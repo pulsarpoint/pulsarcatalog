@@ -494,6 +494,8 @@ type Report struct {
 	ServiceNamed         []ServiceNote  // ServiceNote{ServiceKey, Name, SameNameAs string}
 	IdentityChanged      []KeyNote
 	Retired, New         []KeyNote
+	Returned             []KeyNote      // retired rows that came back
+	DuplicateServiceKeys []ServiceDuplicate // ServiceDuplicate{ServiceKey, Kept string; Dropped []string}: a service key two providers list
 	// the lists of Tasks 9 and 10 are added there
 }
 ```
@@ -504,7 +506,7 @@ type Report struct {
 2. Group the distinct exact names by `Normalize`. A group in which one source has two or more of the names is a collision: each name is its own candidate with identity `exact:<name>`. Any other group is one candidate with identity `norm:<normalised>`; its name is the spelling of the first source in `source.NameOrder`; a group with more than one spelling is reported in `JoinedByNormalisedName`.
 3. Every registry service without a `technology` is a candidate with identity `service:<service_key>`, name = its display name, `NameFrom = "service"`. It is reported in `ServiceNamed`, with `SameNameAs` set to the key of a product that has the same exact name, if any.
 4. A service with a `technology` goes into `Services` of the candidate that has that exact name.
-5. The row of a candidate that is not service-named: (a) the known rows with identity kind `norm:` or `exact:` that carried one of the candidate's names (`KnownProduct.Names`); of several, the one whose `Name` is the candidate's name, else the lowest key; when two candidates claim one row, the candidate whose name is the row's `Name` gets it, else the first in name order; (b) else the known row with the candidate's identity key: the living one, or when only retired rows have it (several can, since only living rows are unique on it) the one with the lowest key; (c) else a new row. A service-named candidate takes only the known row with its identity key, else a new row. A row whose identity key changes is reported in `IdentityChanged`.
+5. The row of a candidate that is not service-named: (a) the known rows with identity kind `norm:` or `exact:` that carried one of the candidate's names (`KnownProduct.Names`); of several, a living row before a retired one, then the one whose `Name` is the candidate's name, else the lowest key; when two candidates claim one row, the candidate whose name is the row's `Name` gets it, else the first in name order; (b) else the known row with the candidate's identity key: the living one, or when only retired rows have it (several can, since only living rows are unique on it) the one with the lowest key; (c) else a new row. A service-named candidate takes only the known row with its identity key, else a new row. A row whose identity key changes is reported in `IdentityChanged`.
 6. New rows get their key in name order (byte order): `Slug(name)`, for a service-named one `Slug(service_key)`; when a known key (living or retired) or a key given in this merge has it, `-2`, `-3`, … Each numbered key is reported.
 7. Known rows that no candidate took are not in `Products`; the ones that were living are reported in `Retired`.
 

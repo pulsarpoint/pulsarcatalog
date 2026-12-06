@@ -1,0 +1,80 @@
+// Package api is the HTTP API of PulsarCatalog: sign-in and, on top of it, the data API.
+//
+// Every error answers {"error": text, "code": code} with one of the codes: unauthorized
+// (401), forbidden (403, another Origin), bad_request (400), not_found (404), rate_limited
+// (429), internal (500) and unavailable (503, the sign-in limit's store failed).
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
+)
+
+// maxBody is the ceiling of a request body: 1 MiB, copied from PulsarProtect's admin API.
+// It is not a measured size. The largest body this API takes is the sign-in's two fields.
+const maxBody = 1 << 20
+
+// Server is the API. The clock is injected so tests need no sleeping.
+type Server struct {
+	st    *store.Store
+	clock func() time.Time
+
+	// userByName is the user lookup of the sign-in; tests replace it to count lookups.
+	userByName func(ctx context.Context, name string) (store.User, error)
+}
+
+// New returns the API on the store.
+func New(st *store.Store, clock func() time.Time) *Server {
+	return &Server{st: st, clock: clock, userByName: st.UserByName}
+}
+
+// Handler returns the API's routes. Every handler of a later task is registered here and
+// wrapped in authed.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/login", s.login)
+	mux.HandleFunc("POST /api/logout", s.logout)
+	mux.Handle("GET /api/me", s.authed(s.me))
+	mux.Handle("GET /api/entries", s.authed(s.entries))
+	mux.Handle("GET /api/entries/{key}", s.authed(s.entry))
+	mux.Handle("GET /api/vendors", s.authed(s.vendors))
+	mux.Handle("GET /api/vendors/{key}", s.authed(s.vendor))
+	mux.Handle("GET /api/detections", s.authed(s.detections))
+	mux.Handle("GET /api/imports", s.authed(s.imports))
+	mux.Handle("GET /api/imports/{id}", s.authed(s.importByID))
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such API path")
+	})
+	return s.sameOrigin(mux)
+}
+
+// sameOrigin refuses a state-changing request whose Origin header names another host than
+// the request's Host. A request without an Origin header (command-line clients) passes.
+func (s *Server) sameOrigin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+			if o := r.Header.Get("Origin"); o != "" {
+				u, err := url.Parse(o)
+				if err != nil || u.Host == "" || u.Host != r.Host {
+					httpx.WriteErr(w, http.StatusForbidden, "forbidden", "the request comes from another origin")
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type ctxKey struct{}
+
+// Username is the signed-in user of a request that went through authed; "" otherwise.
+func Username(ctx context.Context) string {
+	u, _ := ctx.Value(ctxKey{}).(string)
+	return u
+}

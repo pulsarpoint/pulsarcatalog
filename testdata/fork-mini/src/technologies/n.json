@@ -1,0 +1,18 @@
+{
+  "Beta": {
+    "cats": [22],
+    "certIssuer": "Beta CA",
+    "probe": {"/beta/status": "beta ([\\d.]+)\\;version:\\1"},
+    "robots": "Disallow: /beta/",
+    "url": "^https?://beta\\.example/",
+    "xhr": "beta\\.example/api",
+    "website": "https://beta.example"
+  },
+  "Odd": {
+    "cats": [27],
+    "html": 5,
+    "headers": {"Server": "odd"}
+  },
+  "PHP": {"cats": [27]},
+  "Lua": {"cats": [27]}
+}

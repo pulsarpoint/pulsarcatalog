@@ -1,0 +1,8 @@
+{
+  "name": "Apache HTTP Server",
+  "upstream_fallback": true,
+  "aliases": [
+    "Apache",
+    "httpd"
+  ]
+}

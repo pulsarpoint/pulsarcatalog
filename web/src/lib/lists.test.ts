@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest';
+import {
+	detectionFiltersFromURL, detectionsHref, detectionsTotal, importCounts, importStatusLabel, reportLine, reportSections, vendorFiltersFromURL,
+	vendorsHref
+} from './lists';
+
+describe('list addresses', () => {
+	it('builds the vendors address and reads it back', () => {
+		const f = { q: 'a&b #c+d', source: 'registry', retired: true, sort: 'products' };
+		const href = vendorsHref(f, 3);
+		expect(vendorFiltersFromURL(new URL('http://x' + href))).toEqual(f);
+		expect(new URL('http://x' + href).searchParams.get('page')).toBe('3');
+		expect(vendorsHref({ q: '', source: '', retired: false, sort: '' }, 1)).toBe('/vendors');
+	});
+	it('builds the detections address and reads it back', () => {
+		const f = { q: 'x-powered by', source: 'wappalyzer', method: 'headers', evaluated: '0' as const };
+		const href = detectionsHref(f, 2);
+		expect(href).toBe('/detections?q=x-powered+by&method=headers&source=wappalyzer&evaluated=0&page=2');
+		expect(detectionFiltersFromURL(new URL('http://x' + href))).toEqual(f);
+		expect(detectionsHref({ q: '', source: '', method: '', evaluated: '' }, 1)).toBe('/detections');
+		expect(detectionFiltersFromURL(new URL('http://x/detections?evaluated=7')).evaluated).toBe('');
+	});
+});
+
+describe('import texts', () => {
+	it('labels statuses', () => {
+		expect(importStatusLabel('merge_failed')).toBe('Merge failed');
+		expect(importStatusLabel('merged')).toBe('Merged');
+		expect(importStatusLabel('odd')).toBe('odd');
+	});
+	it('makes a section for each non-empty list, in order', () => {
+		const report = {
+			numbered_keys: [{ key: 'titan-2', name: 'Titan' }],
+			joined_by_normalised_name: [{ name: 'sendgrid', names: [{ name: 'Sendgrid', source: 'registry' }, { name: 'SendGrid', source: 'wappalyzer' }] }],
+			new: [], retired: []
+		};
+		const s = reportSections(report);
+		expect(s.map((x) => x.title)).toEqual(['Joined by normalised name', 'Keys that got a number']);
+		expect(s[0].lines).toEqual(['name: sendgrid, names: name: Sendgrid, source: registry / name: SendGrid, source: wappalyzer']);
+		expect(s[1].lines).toEqual(['key: titan-2, name: Titan']);
+		expect(reportSections({ counts: { products: 3 }, new: [] })).toEqual([]);
+	});
+	it('shows the first 100 lines and counts the rest', () => {
+		const s = reportSections({ rules_not_understood: Array.from({ length: 130 }, (_, i) => 'r' + i) });
+		expect(s[0].count).toBe(130);
+		expect(s[0].lines.length).toBe(100);
+		expect(s[0].more).toBe(30);
+	});
+	it('writes lists and strings as text', () => {
+		expect(reportLine(['a', 'b'])).toBe('a / b');
+		expect(reportLine('plain')).toBe('plain');
+	});
+});
+
+describe('importCounts', () => {
+	it('gives the lines the counts have', () => {
+		const rec = { added: 0, changed: 0, removed: 0, unchanged: 28 };
+		const merge = { products: 7836, vendors: 200, services: 274, detections: 16226, not_evaluated: 250 };
+		expect(importCounts({ ...rec, ...merge })).toEqual([
+			'Records: 0 added, 0 changed, 0 removed, 28 unchanged',
+			'After the merge: 7,836 entries, 200 vendors, 274 services, 16,226 evaluated rules, 250 not evaluated'
+		]);
+		expect(importCounts(rec)).toEqual(['Records: 0 added, 0 changed, 0 removed, 28 unchanged']);
+		expect(importCounts(merge)).toHaveLength(1);
+		expect(importCounts(merge)[0]).toMatch(/^After the merge: 7,836 entries/);
+		expect(importCounts({})).toEqual([]);
+	});
+});
+
+describe('report sections of this fix', () => {
+	it('titles the relations without a target and the records not read', () => {
+		const s = reportSections({
+			relations_without_target: [{ product_key: 'wordpress', kind: 'implies', target: 'Ghost' }],
+			records_not_read: [{ source: 'wappalyzer', kind: 'technology', key: 'X', reason: 'the document does not have the shape of its kind' }]
+		});
+		expect(s.map((x) => x.title)).toEqual(['Relations whose target is no entry', 'Records the merge could not read']);
+		expect(s[0].lines).toEqual(['product_key: wordpress, kind: implies, target: Ghost']);
+	});
+});
+
+describe('detectionsTotal', () => {
+	it('says how many of the rules no scanner evaluates', () => {
+		expect(detectionsTotal(16476, 250)).toBe('16,476 rules, 250 of them not evaluated by a scanner');
+		expect(detectionsTotal(16226, 0)).toBe('16,226 rules');
+		expect(detectionsTotal(1, 0)).toBe('1 rule');
+		expect(detectionsTotal(0, 0)).toBe('0 rules');
+		expect(detectionsTotal(1, 1)).toBe('1 rule, 1 of them not evaluated by a scanner');
+		expect(detectionsTotal(5, undefined)).toBe('5 rules');
+	});
+});

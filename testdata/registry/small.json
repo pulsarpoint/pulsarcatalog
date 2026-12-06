@@ -1,0 +1,53 @@
+{
+  "format": "provider-recon-baseline/v1",
+  "run_id": "run-7",
+  "published_at": "2026-12-01T03:00:00Z",
+  "documents": [
+    {
+      "version": "provider-recon/v1",
+      "slug": "acme",
+      "display_name": "Acme",
+      "category": "cloud",
+      "future_field": "the registry may add fields",
+      "aliases": [],
+      "provider_keys": [],
+      "services": [
+        {
+          "service_key": "acme.cloud",
+          "display_name": "Acme Cloud",
+          "service_types": ["iaas"],
+          "traits": [],
+          "evidence": {
+            "ip_ranges": [
+              {"cidr": "10.0.0.0/24", "confidence": 1, "source": "official_feed", "collector": "azure", "status": "active", "first_seen": "2026-01-01", "last_seen": "2026-12-01"},
+              {"cidr": "10.0.1.0/24", "confidence": 1, "source": "official_feed", "collector": "azure", "status": "removed", "first_seen": "2026-01-01", "last_seen": "2026-06-01", "removed_at": "2026-07-01"},
+              {"cidr": "10.0.2.0/24", "confidence": 0.5, "source": "bgp", "collector": "bgp", "status": "active", "first_seen": "2026-01-01", "last_seen": "2026-12-01"},
+              {"cidr": "10.0.3.0/24", "confidence": 0.5, "source": "official_feed", "collector": "ripe", "status": "missing", "first_seen": "2026-01-01", "last_seen": "2026-11-20", "missing_since": "2026-11-21"}
+            ],
+            "asns": [], "dns_rules": [], "http_rules": [], "ptr_rules": [], "certificate_identities": []
+          }
+        },
+        {
+          "service_key": "acme.dns",
+          "display_name": "Acme DNS",
+          "service_types": ["dns"],
+          "traits": [],
+          "evidence": {"ip_ranges": [], "asns": [], "dns_rules": [], "http_rules": [], "ptr_rules": [], "certificate_identities": []}
+        }
+      ],
+      "collection": {"collected_at": "2026-12-01T03:00:00Z", "collectors": {}, "content_hash": "x"},
+      "candidates": []
+    },
+    {
+      "version": "provider-recon/v1",
+      "slug": "beta",
+      "display_name": "Beta",
+      "category": "dns",
+      "aliases": [],
+      "provider_keys": [],
+      "services": [],
+      "collection": {"collected_at": "2026-12-01T03:00:00Z", "collectors": {}, "content_hash": "y"},
+      "candidates": []
+    }
+  ]
+}

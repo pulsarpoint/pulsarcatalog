@@ -1,0 +1,132 @@
+package wappalyzer
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// maxUnpacked caps the total size of unpacked files (a variable for tests).
+// Measured 2026-12-06 on the fork's commit 7dba7bf3e8b4f25c6a5b4b2c9f5e7a0e73e6a1bf:
+// the src/ part holds 7,039 files with 72,469,260 bytes in all (about 69 MiB, mostly
+// icons); of that the technologies are 3,340,732 bytes and categories.json 10,346
+// bytes. The 300 MiB cap is about four times the measured whole of src/. It was
+// copied from PulsarProtect with no measured basis of its own; this figure is the
+// largest real case, so the cap may be lowered to a margin over it.
+var maxUnpacked int64 = 300 << 20
+
+var refRE = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// Fetch downloads the tarball of ref (a full commit sha) from baseURL
+// (production: https://codeload.github.com), unpacks the */src/ part into dir
+// and returns it as a file system rooted at src/.
+func Fetch(ctx context.Context, client *http.Client, baseURL, ref, dir string) (fs.FS, error) {
+	if !refRE.MatchString(ref) {
+		return nil, fmt.Errorf("wappalyzer: ref %q is not a 40-character commit sha", ref)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/"+ForkRepo+"/tar.gz/"+ref, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("wappalyzer: fetching %s: %s", ref, resp.Status)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	gz, err := gzip.NewReader(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("wappalyzer: %w", err)
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	var total int64
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("wappalyzer: %w", err)
+		}
+		// Strip the top directory; only the src/ part matters.
+		_, rest, ok := strings.Cut(h.Name, "/")
+		if !ok || !strings.HasPrefix(rest, "src/") && rest != "src" {
+			continue
+		}
+		rel := strings.TrimPrefix(strings.TrimPrefix(rest, "src"), "/")
+		if h.Typeflag == tar.TypeSymlink || h.Typeflag == tar.TypeLink {
+			return nil, fmt.Errorf("wappalyzer: link entry %q in src", h.Name)
+		}
+		if rel == "" {
+			continue
+		}
+		if strings.HasPrefix(rel, "/") || !fs.ValidPath(path.Clean(rel)) || hasDotDot(rel) {
+			return nil, fmt.Errorf("wappalyzer: unsafe entry %q", h.Name)
+		}
+		target := filepath.Join(dir, filepath.FromSlash(path.Clean(rel)))
+		switch h.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return nil, err
+			}
+		case tar.TypeReg:
+			// compared before it is added: a header may claim any size, and the sum must not overflow
+			if h.Size < 0 || h.Size > maxUnpacked-total {
+				return nil, fmt.Errorf("wappalyzer: unpacked size is over %d bytes", maxUnpacked)
+			}
+			total += h.Size
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return nil, err
+			}
+			if err := writeFile(target, tr, h.Size); err != nil {
+				return nil, err
+			}
+		default:
+			// other kinds (pax headers, devices) carry nothing we read
+		}
+	}
+	// The tar reader stops at its end marker; reading on to the end of the
+	// gzip stream checks the trailer (CRC and length) of the download.
+	if _, err := io.Copy(io.Discard, io.LimitReader(gz, maxUnpacked)); err != nil {
+		return nil, fmt.Errorf("wappalyzer: %w", err)
+	}
+	return os.DirFS(dir), nil
+}
+
+func hasDotDot(p string) bool {
+	for _, s := range strings.Split(p, "/") {
+		if s == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func writeFile(target string, r io.Reader, size int64) error {
+	f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	// Copy at most the declared size; the reader never yields more anyway.
+	if _, err := io.Copy(f, io.LimitReader(r, size)); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}

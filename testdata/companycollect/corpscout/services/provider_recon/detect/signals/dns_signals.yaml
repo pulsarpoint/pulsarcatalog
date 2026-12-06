@@ -1,0 +1,22 @@
+# Small fixture in the shape of the real file.
+signals:
+  - technology: Microsoft Exchange
+    record_types: [SRV]
+    labels: ["_autodiscover._tcp"]
+    service_type: email
+    targets: [microsoft, self-hosted]
+    confidence: 0.8
+  - technology: Microsoft Exchange
+    record_types: [CNAME]
+    labels: ["autodiscover"]
+    target_hosts: ["autodiscover.outlook.com"]
+    confidence: 0.9
+  - technology: Apple Business Manager
+    record_types: [TXT]
+    labels: ["@"]
+    confidence: 0.75
+  - technology: Azure API Management
+    record_types: [CNAME]
+    labels: ["api"]
+    protocol: https
+    confidence: 0.6

@@ -1,0 +1,43 @@
+{
+  "Acme": {
+    "cats": [22],
+    "cookies": {"acme_sid": "", "acme_pref": "dark\\;confidence:50"},
+    "cpe": "cpe:2.3:a:acme:acme_server:*:*:*:*:*:*:*:*",
+    "description": "Acme is a web server.",
+    "dns": {"TXT": ["acme-verification=", "v=acme"], "MX": "mail\\.acme\\.example"},
+    "dom": "div.acme",
+    "excludes": ["Beta"],
+    "headers": {"Server": "acme(?:/([\\d.]+))?\\;version:\\1", "X-Acme": ""},
+    "icon": "Acme.svg",
+    "implies": ["PHP\\;confidence:50", "Lua"],
+    "js": {"Acme.version": "^([\\d.]+)$\\;version:\\1"},
+    "meta": {"generator": "Acme ([\\d.]+)\\;version:\\1"},
+    "oss": false,
+    "pricing": ["freemium", "low"],
+    "requires": "Beta",
+    "requiresCategory": [27],
+    "saas": true,
+    "scriptSrc": ["acme\\.js", "acme\\.js"],
+    "website": "https://acme.example"
+  },
+  "Boxed": {
+    "cats": [27],
+    "dom": ["div.x", "span.y"],
+    "requiresCategory": 22,
+    "scripts": "boxed\\(\\)",
+    "text": "Powered by Boxed"
+  },
+  "Cobalt": {
+    "cats": [27],
+    "css": ["\\.cobalt-"],
+    "dom": {
+      "div.x": {
+        "exists": "",
+        "text": "hello",
+        "properties": {"value": "^v([\\d.]+)$\\;version:\\1"},
+        "attributes": {"href": "/cobalt"}
+      }
+    },
+    "html": ["<cobalt>\\;confidence:50", "plain"]
+  }
+}

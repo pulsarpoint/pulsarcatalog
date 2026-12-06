@@ -1,0 +1,413 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/db"
+	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
+	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+)
+
+// ErrBadFilter is returned for a filter or sort that names something that does not exist
+// or is not a name at all.
+var ErrBadFilter = errors.New("bad filter")
+
+var methodRE = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
+
+// EntryFilter is the entries list's search, filters and sort. An empty text, a false flag
+// and a Category of 0 are off; Retired false shows the living entries only.
+type EntryFilter struct {
+	Search, Source, Method, Vendor                                 string
+	Category                                                       int
+	HasService, NoVendor, NoDetection, Disagree, Protocol, Retired bool
+	Sort                                                           string // "name" (or ""), "vendor" or "detections"
+}
+
+// VendorRef is a vendor as an entry names it.
+type VendorRef struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
+// EntryRow is one item of the entries list.
+type EntryRow struct {
+	Key               string         `json:"key"`
+	Name              string         `json:"name"`
+	NameFrom          string         `json:"name_from"`
+	Vendor            *VendorRef     `json:"vendor"`
+	Categories        []string       `json:"categories"`
+	SaaS              *bool          `json:"saas"`
+	OSS               *bool          `json:"oss"`
+	Protocol          bool           `json:"protocol"`
+	Sources           []string       `json:"sources"`
+	Methods           map[string]int `json:"methods"`
+	DetectionCount    int            `json:"detection_count"`
+	ServiceCount      int            `json:"service_count"`
+	DisagreementCount int            `json:"disagreement_count"`
+	FirstSeen         time.Time      `json:"first_seen"`
+	Retired           bool           `json:"retired"`
+	RetiredAt         *time.Time     `json:"retired_at"`
+}
+
+// Category is a category as the lists name it.
+type Category struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
+// Filters are the values the list's filter controls offer.
+type Filters struct {
+	Sources    []string   `json:"sources"`
+	Methods    []string   `json:"methods"`
+	Categories []Category `json:"categories"`
+}
+
+func (f EntryFilter) params() (dbq.ListEntriesParams, error) {
+	if f.Source != "" && !slices.Contains(source.NameOrder, f.Source) {
+		return dbq.ListEntriesParams{}, ErrBadFilter
+	}
+	if f.Method != "" && !methodRE.MatchString(f.Method) {
+		return dbq.ListEntriesParams{}, ErrBadFilter
+	}
+	switch f.Sort {
+	case "", "name", "vendor", "detections":
+	default:
+		return dbq.ListEntriesParams{}, ErrBadFilter
+	}
+	if f.Category < 0 || f.Category > 1<<31-1 {
+		return dbq.ListEntriesParams{}, ErrBadFilter
+	}
+	return dbq.ListEntriesParams{Retired: f.Retired, Search: f.Search, Source: f.Source, Method: f.Method,
+		Category: int32(f.Category), Vendor: f.Vendor, HasService: f.HasService, NoVendor: f.NoVendor,
+		NoDetection: f.NoDetection, Disagree: f.Disagree, Protocol: f.Protocol, Sort: f.Sort}, nil
+}
+
+// Entries lists one page of the entries that match the filter. The bool says whether more
+// pages follow. Searching, filtering, sorting and paging happen in SQL; the categories of
+// the rows come with the same query.
+func (s *Store) Entries(ctx context.Context, f EntryFilter, page int64) ([]EntryRow, bool, error) {
+	p, err := f.params()
+	if err != nil {
+		return nil, false, err
+	}
+	page = Page(page)
+	p.PageLimit, p.PageOffset = PageSize+1, int32((page-1)*PageSize)
+	rows, err := s.q.ListEntries(ctx, p)
+	if err != nil {
+		return nil, false, db.CleanError(err)
+	}
+	more := len(rows) > PageSize
+	if more {
+		rows = rows[:PageSize]
+	}
+	out := make([]EntryRow, len(rows))
+	for i, r := range rows {
+		m := map[string]int{}
+		if err := json.Unmarshal(r.Methods, &m); err != nil {
+			return nil, false, errors.New("an entry's methods are not readable")
+		}
+		out[i] = EntryRow{Key: r.Key, Name: r.Name, NameFrom: r.NameFrom, Vendor: vendorRef(r.VendorKey, r.VendorName),
+			Categories: strs(r.CategoryNames), SaaS: nullBool(r.Saas), OSS: nullBool(r.Oss), Protocol: r.Protocol,
+			Sources: strs(r.Sources), Methods: m, DetectionCount: int(r.DetectionCount), ServiceCount: int(r.ServiceCount),
+			DisagreementCount: int(r.DisagreementCount), FirstSeen: r.FirstSeen.UTC(), Retired: r.RetiredAt.Valid,
+			RetiredAt: nullTime(r.RetiredAt)}
+	}
+	return out, more, nil
+}
+
+// CountEntries is the number of entries that match the filter, whatever the page.
+func (s *Store) CountEntries(ctx context.Context, f EntryFilter) (int64, error) {
+	p, err := f.params()
+	if err != nil {
+		return 0, err
+	}
+	n, err := s.q.CountEntries(ctx, dbq.CountEntriesParams{Retired: p.Retired, Search: p.Search, Source: p.Source,
+		Method: p.Method, Category: p.Category, Vendor: p.Vendor, HasService: p.HasService, NoVendor: p.NoVendor,
+		NoDetection: p.NoDetection, Disagree: p.Disagree, Protocol: p.Protocol})
+	return n, db.CleanError(err)
+}
+
+// EntryFilters gives the sources, the methods some evaluated detection has and the
+// categories some living product has.
+func (s *Store) EntryFilters(ctx context.Context) (Filters, error) {
+	methods, err := s.q.FilterMethods(ctx)
+	if err != nil {
+		return Filters{}, db.CleanError(err)
+	}
+	cats, err := s.q.FilterCategories(ctx)
+	if err != nil {
+		return Filters{}, db.CleanError(err)
+	}
+	f := Filters{Sources: slices.Clone(source.NameOrder), Methods: methods, Categories: make([]Category, len(cats))}
+	for i, c := range cats {
+		f.Categories[i] = Category{ID: int(c.ID), Name: c.Name}
+	}
+	return f, nil
+}
+
+// strs reads a JSON array of texts (the queries give array columns as JSON, as the merge's
+// writes pass them); never nil, so an empty list is [] in the answer.
+func strs(raw json.RawMessage) []string {
+	out := []string{}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &out) // the database made it with to_jsonb, an array of texts
+	}
+	if out == nil {
+		out = []string{}
+	}
+	return out
+}
+
+func vendorRef(key, name sql.NullString) *VendorRef {
+	if !key.Valid {
+		return nil
+	}
+	return &VendorRef{Key: key.String, Name: name.String}
+}
+
+func nullBool(b sql.NullBool) *bool {
+	if !b.Valid {
+		return nil
+	}
+	return &b.Bool
+}
+
+func nullTime(t sql.NullTime) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	u := t.Time.UTC()
+	return &u
+}
+
+// NameSource, AliasSource, FieldValue, Service, Relation, Rule, RuleGroup, Detections and Record are the parts of an
+// entry's detail.
+type (
+	NameSource struct {
+		Name   string `json:"name"`
+		Source string `json:"source"`
+	}
+	AliasSource struct {
+		Alias  string `json:"alias"`
+		Source string `json:"source"`
+	}
+	FieldValue struct {
+		Field  string `json:"field"`
+		Source string `json:"source"`
+		Value  string `json:"value"`
+		Wins   bool   `json:"wins"`
+	}
+	Service struct {
+		Key          string          `json:"key"`
+		DisplayName  string          `json:"display_name"`
+		ServiceTypes []string        `json:"service_types"`
+		Traits       []string        `json:"traits"`
+		LegacyKeys   []string        `json:"legacy_keys"`
+		Guidance     json.RawMessage `json:"guidance"`
+		RangeCount   int             `json:"range_count"`
+		RangeFeeds   []string        `json:"range_feeds"`
+	}
+	Relation struct {
+		Kind       string  `json:"kind"`
+		Target     string  `json:"target"`
+		TargetKey  *string `json:"target_key"` // the key of the target product; nil when none (always for a category)
+		TargetName string  `json:"target_name"`
+		Confidence *int    `json:"confidence"`
+		Version    string  `json:"version"`
+	}
+	Rule struct {
+		Fingerprint    string          `json:"fingerprint"`
+		ServiceKey     string          `json:"service_key"`
+		Source         string          `json:"source"`
+		Method         string          `json:"method"`
+		Subject        string          `json:"subject"`
+		MatcherType    string          `json:"matcher_type"`
+		Pattern        string          `json:"pattern"`
+		Constraints    json.RawMessage `json:"constraints"`
+		Attributes     json.RawMessage `json:"attributes"`
+		Confidence     *float64        `json:"confidence"`
+		VersionCapture string          `json:"version_capture"`
+		Raw            string          `json:"raw"`
+		RecordKind     string          `json:"record_kind"`
+		RecordKey      string          `json:"record_key"`
+	}
+	RuleGroup struct {
+		Method string `json:"method"`
+		Rules  []Rule `json:"rules"`
+	}
+	Detections struct {
+		Evaluated    []RuleGroup `json:"evaluated"`
+		NotEvaluated []RuleGroup `json:"not_evaluated"`
+	}
+	Record struct {
+		Source   string          `json:"source"`
+		Kind     string          `json:"kind"`
+		Key      string          `json:"key"`
+		Document json.RawMessage `json:"document"`
+	}
+)
+
+// EntryDetail is one entry with everything the catalogue knows about it.
+type EntryDetail struct {
+	Key               string            `json:"key"`
+	Name              string            `json:"name"`
+	NameFrom          string            `json:"name_from"`
+	Description       string            `json:"description"`
+	Website           string            `json:"website"`
+	Icon              string            `json:"icon"`
+	SaaS              *bool             `json:"saas"`
+	OSS               *bool             `json:"oss"`
+	Protocol          bool              `json:"protocol"`
+	Pricing           []string          `json:"pricing"`
+	CPEVendor         string            `json:"cpe_vendor"`
+	CPEProduct        string            `json:"cpe_product"`
+	Sources           []string          `json:"sources"`
+	Methods           map[string]int    `json:"methods"`
+	DetectionCount    int               `json:"detection_count"`
+	ServiceCount      int               `json:"service_count"`
+	DisagreementCount int               `json:"disagreement_count"`
+	FirstSeen         time.Time         `json:"first_seen"`
+	Retired           bool              `json:"retired"`
+	RetiredAt         *time.Time        `json:"retired_at"`
+	Vendor            *VendorRef        `json:"vendor"`
+	Names             []NameSource      `json:"names"`
+	Aliases           []AliasSource     `json:"aliases"`
+	Categories        []Category        `json:"categories"`
+	CategoryNames     map[string]string `json:"category_names"` // id → name of every id in any source's categories field
+	Fields            []FieldValue      `json:"fields"`
+	Services          []Service         `json:"services"`
+	Relations         []Relation        `json:"relations"`
+	Detections        Detections        `json:"detections"`
+	Records           []Record          `json:"records"`
+}
+
+// Entry returns one entry by its key, retired or not, or ErrNotFound. The parts are read
+// with one query each.
+func (s *Store) Entry(ctx context.Context, key string) (EntryDetail, error) {
+	p, err := s.q.EntryProduct(ctx, key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return EntryDetail{}, ErrNotFound
+	}
+	if err != nil {
+		return EntryDetail{}, db.CleanError(err)
+	}
+	m := map[string]int{}
+	if err := json.Unmarshal(p.Methods, &m); err != nil {
+		return EntryDetail{}, errors.New("an entry's methods are not readable")
+	}
+	d := EntryDetail{Key: p.Key, Name: p.Name, NameFrom: p.NameFrom, Description: p.Description, Website: p.Website,
+		Icon: p.Icon, SaaS: nullBool(p.Saas), OSS: nullBool(p.Oss), Protocol: p.Protocol, Pricing: strs(p.Pricing),
+		CPEVendor: p.CpeVendor, CPEProduct: p.CpeProduct, Sources: strs(p.Sources), Methods: m,
+		DetectionCount: int(p.DetectionCount), ServiceCount: int(p.ServiceCount), DisagreementCount: int(p.DisagreementCount),
+		FirstSeen: p.FirstSeen.UTC(), Retired: p.RetiredAt.Valid, RetiredAt: nullTime(p.RetiredAt),
+		Vendor: vendorRef(p.VendorKey, p.VendorName)}
+
+	names, err := s.q.EntryNames(ctx, key)
+	if err != nil {
+		return EntryDetail{}, db.CleanError(err)
+	}
+	d.Names = make([]NameSource, len(names))
+	for i, n := range names {
+		d.Names[i] = NameSource{Name: n.Name, Source: n.Source}
+	}
+	aliases, err := s.q.EntryAliases(ctx, key)
+	if err != nil {
+		return EntryDetail{}, db.CleanError(err)
+	}
+	d.Aliases = make([]AliasSource, len(aliases))
+	for i, a := range aliases {
+		d.Aliases[i] = AliasSource{Alias: a.Alias, Source: a.Source}
+	}
+	cats, err := s.q.EntryCategories(ctx, key)
+	if err != nil {
+		return EntryDetail{}, db.CleanError(err)
+	}
+	d.Categories = make([]Category, len(cats))
+	for i, c := range cats {
+		d.Categories[i] = Category{ID: int(c.ID), Name: c.Name}
+	}
+	catNames, err := s.q.EntryCategoryNames(ctx, key)
+	if err != nil {
+		return EntryDetail{}, db.CleanError(err)
+	}
+	d.CategoryNames = make(map[string]string, len(catNames))
+	for _, c := range catNames {
+		d.CategoryNames[strconv.Itoa(int(c.ID))] = c.Name
+	}
+	fields, err := s.q.EntryFields(ctx, key)
+	if err != nil {
+		return EntryDetail{}, db.CleanError(err)
+	}
+	d.Fields = make([]FieldValue, len(fields))
+	for i, f := range fields {
+		d.Fields[i] = FieldValue(f)
+	}
+	services, err := s.q.EntryServices(ctx, key)
+	if err != nil {
+		return EntryDetail{}, db.CleanError(err)
+	}
+	d.Services = make([]Service, len(services))
+	for i, v := range services {
+		d.Services[i] = Service{Key: v.Key, DisplayName: v.DisplayName, ServiceTypes: strs(v.ServiceTypes), Traits: strs(v.Traits),
+			LegacyKeys: strs(v.LegacyKeys), Guidance: v.Guidance, RangeCount: int(v.RangeCount), RangeFeeds: strs(v.RangeFeeds)}
+	}
+	rels, err := s.q.EntryRelations(ctx, key)
+	if err != nil {
+		return EntryDetail{}, db.CleanError(err)
+	}
+	d.Relations = make([]Relation, len(rels))
+	for i, r := range rels {
+		d.Relations[i] = Relation{Kind: r.Kind, Target: r.Target, TargetName: r.TargetName, Version: r.Version}
+		if r.TargetKey.Valid {
+			k := r.TargetKey.String
+			d.Relations[i].TargetKey = &k
+		}
+		if r.Confidence.Valid {
+			c := int(r.Confidence.Int32)
+			d.Relations[i].Confidence = &c
+		}
+	}
+	dets, err := s.q.EntryDetections(ctx, key)
+	if err != nil {
+		return EntryDetail{}, db.CleanError(err)
+	}
+	d.Detections = Detections{Evaluated: []RuleGroup{}, NotEvaluated: []RuleGroup{}}
+	for _, r := range dets { // sorted by method first, so a group is a run of rows
+		rule := Rule{Fingerprint: r.Fingerprint, ServiceKey: r.ServiceKey, Source: r.Source, Method: r.Method,
+			Subject: r.Subject, MatcherType: r.MatcherType, Pattern: r.Pattern, Constraints: r.Constraints,
+			Attributes: r.Attributes, VersionCapture: r.VersionCapture, Raw: r.Raw, RecordKind: r.RecordKind,
+			RecordKey: r.RecordKey}
+		if r.Confidence.Valid {
+			rule.Confidence = &r.Confidence.Float64
+		}
+		list := &d.Detections.NotEvaluated
+		if r.Evaluated {
+			list = &d.Detections.Evaluated
+		}
+		if n := len(*list); n > 0 && (*list)[n-1].Method == r.Method {
+			(*list)[n-1].Rules = append((*list)[n-1].Rules, rule)
+		} else {
+			*list = append(*list, RuleGroup{Method: r.Method, Rules: []Rule{rule}})
+		}
+	}
+	// There is no cap on a record's size. Measured 2026-12-06 on the real import of all four
+	// sources (7,836 products): the largest source record is the registry provider "microsoft",
+	// 4,865 bytes stored (pg_column_size of the document, compressed) and 20,765 bytes as
+	// JSON text; the next ones are 2,943, 2,770, 1,949 and 1,869 bytes stored. A cap is not needed at these sizes.
+	recs, err := s.q.EntryRecords(ctx, key)
+	if err != nil {
+		return EntryDetail{}, db.CleanError(err)
+	}
+	d.Records = make([]Record, len(recs))
+	for i, r := range recs {
+		d.Records[i] = Record{Source: r.Source, Kind: r.RecordKind, Key: r.RecordKey, Document: r.Document}
+	}
+	return d, nil
+}

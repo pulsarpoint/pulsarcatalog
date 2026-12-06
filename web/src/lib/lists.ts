@@ -1,0 +1,154 @@
+/** The address builders and texts of the Vendors, Detections and Imports pages. */
+
+export type VendorFilters = { q: string; source: string; retired: boolean; sort: string };
+export type DetectionFilters = { q: string; method: string; source: string; evaluated: '' | '1' | '0' };
+
+export const emptyVendorFilters: VendorFilters = { q: '', source: '', retired: false, sort: '' };
+export const emptyDetectionFilters: DetectionFilters = { q: '', method: '', source: '', evaluated: '' };
+
+function finish(path: string, p: URLSearchParams, page: number): string {
+	if (page > 1) p.set('page', String(page));
+	const q = p.toString();
+	return q ? path + '?' + q : path;
+}
+
+/** The query the vendors API takes: the same names as the address. */
+export function vendorParams(f: VendorFilters, page: number): URLSearchParams {
+	const p = new URLSearchParams();
+	if (f.q) p.set('q', f.q);
+	if (f.source) p.set('source', f.source);
+	if (f.retired) p.set('retired', '1');
+	if (f.sort) p.set('sort', f.sort);
+	if (page > 1) p.set('page', String(page));
+	return p;
+}
+
+export function vendorsHref(f: VendorFilters, page: number): string {
+	const p = vendorParams(f, 1);
+	return finish('/vendors', p, page);
+}
+
+export function vendorFiltersFromURL(url: URL): VendorFilters {
+	const g = (k: string) => url.searchParams.get(k) ?? '';
+	return { q: g('q'), source: g('source'), retired: g('retired') === '1', sort: g('sort') };
+}
+
+/** The query the detections API takes. */
+export function detectionParams(f: DetectionFilters, page: number): URLSearchParams {
+	const p = new URLSearchParams();
+	if (f.q) p.set('q', f.q);
+	if (f.method) p.set('method', f.method);
+	if (f.source) p.set('source', f.source);
+	if (f.evaluated) p.set('evaluated', f.evaluated);
+	if (page > 1) p.set('page', String(page));
+	return p;
+}
+
+export function detectionsHref(f: DetectionFilters, page: number): string {
+	return finish('/detections', detectionParams(f, 1), page);
+}
+
+export function detectionFiltersFromURL(url: URL): DetectionFilters {
+	const g = (k: string) => url.searchParams.get(k) ?? '';
+	const e = g('evaluated');
+	return { q: g('q'), method: g('method'), source: g('source'), evaluated: e === '1' || e === '0' ? e : '' };
+}
+
+const STATUSES: Record<string, string> = {
+	imported: 'Imported',
+	merged: 'Merged',
+	merge_failed: 'Merge failed'
+};
+
+export function importStatusLabel(status: string): string {
+	return STATUSES[status] ?? status;
+}
+
+/** The report's lists, in the order and with the titles the Imports page shows. */
+const SECTIONS: [string, string][] = [
+	['joined_by_normalised_name', 'Joined by normalised name'],
+	['collision_names', 'Names one source spells two ways'],
+	['numbered_keys', 'Keys that got a number'],
+	['service_named', 'Entries named by their service'],
+	['identity_changed', 'Entries whose identity kind changed'],
+	['new', 'New entries'],
+	['retired', 'Retired entries'],
+	['returned', 'Entries that came back'],
+	['duplicate_service_keys', 'Service keys listed twice'],
+	['vendors_joined_by_name', 'Vendors joined by name'],
+	['vendors_joined_twice', 'Vendors joined twice'],
+	['vendor_disagreements', 'Vendor disagreements'],
+	['field_disagreements', 'Field disagreements'],
+	['technology_on_two_providers', 'Technologies on two providers'],
+	['vendor_lines_without_product', 'Vendor lines without a product'],
+	['unknown_vendor_keys', 'Unknown vendor keys'],
+	['unknown_categories', 'Unknown categories'],
+	['registry_only_technologies', 'Technologies only the registry names'],
+	['protocol_marks_without_product', 'Protocol marks without a product'],
+	['rules_without_product', 'Rules without a product'],
+	['rules_not_understood', 'Rules not understood'],
+	['relations_without_target', 'Relations whose target is no entry'],
+	['records_not_read', 'Records the merge could not read']
+];
+
+/** How many lines of a report list the page shows: a display choice, not a data limit; the whole report is in the database. */
+export const REPORT_LINES_SHOWN = 100;
+
+/** One item of a report list as plain text. */
+export function reportLine(item: unknown): string {
+	if (item === null || item === undefined) return '—';
+	if (Array.isArray(item)) return item.map(reportLine).join(' / ');
+	if (typeof item === 'object') {
+		return Object.entries(item as Record<string, unknown>)
+			.map(([k, v]) => `${k}: ${reportLine(v)}`)
+			.join(', ');
+	}
+	return String(item);
+}
+
+export type ReportSection = { title: string; count: number; lines: string[]; more: number };
+
+/** One section per non-empty list of the report. */
+export function reportSections(report: Record<string, unknown>): ReportSection[] {
+	const out: ReportSection[] = [];
+	for (const [key, title] of SECTIONS) {
+		const list = report?.[key];
+		if (!Array.isArray(list) || list.length === 0) continue;
+		const shown = list.slice(0, REPORT_LINES_SHOWN);
+		out.push({ title, count: list.length, lines: shown.map(reportLine), more: list.length - shown.length });
+	}
+	return out;
+}
+
+/** The commands that import each source (the README's), shown as text. */
+export const IMPORT_COMMANDS: Record<string, string> = {
+	wappalyzer: 'pulsarcatalog import wappalyzer',
+	registry: 'pulsarcatalog import registry -file FILE   (or -bucket, run by the owner)',
+	companycollect: 'pulsarcatalog import companycollect -dir DIR',
+	pulsarprotect: 'pulsarcatalog import pulsarprotect -dir DIR',
+	merge: 'pulsarcatalog merge'
+};
+
+const num = (n: number) => n.toLocaleString('en-US');
+
+/** An import's counts as up to two short lines: its records, and the merge's totals. */
+export function importCounts(counts: Record<string, number> | null | undefined): string[] {
+	const c = counts ?? {};
+	const out: string[] = [];
+	if (['added', 'changed', 'removed', 'unchanged'].some((k) => k in c)) {
+		out.push(`Records: ${num(c.added ?? 0)} added, ${num(c.changed ?? 0)} changed, ${num(c.removed ?? 0)} removed, ${num(c.unchanged ?? 0)} unchanged`);
+	}
+	if (['products', 'vendors', 'services', 'detections', 'not_evaluated'].some((k) => k in c)) {
+		out.push(
+			`After the merge: ${num(c.products ?? 0)} entries, ${num(c.vendors ?? 0)} vendors, ${num(c.services ?? 0)} services, ` +
+				`${num(c.detections ?? 0)} evaluated rules, ${num(c.not_evaluated ?? 0)} not evaluated`
+		);
+	}
+	return out;
+}
+
+/** The Detections page's total: the rules that match, and how many of them no scanner evaluates. */
+export function detectionsTotal(total: number, notEvaluated: number | undefined): string {
+	const line = `${num(total)} ${total === 1 ? 'rule' : 'rules'}`;
+	return notEvaluated && notEvaluated > 0 ? `${line}, ${num(notEvaluated)} of them not evaluated by a scanner` : line;
+}

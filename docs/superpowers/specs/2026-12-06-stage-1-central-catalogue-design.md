@@ -267,7 +267,9 @@ name gets a new row, the merge looks for the row it belongs to:
 
 1. a living or retired row that carried exactly this name at the last merge **as a declared
    product name** (its identity is `norm:` or `exact:`): the name stays with that row, and the
-   row's `identity_key` is rewritten to the kind that now applies;
+   row's `identity_key` is rewritten to the kind that now applies. When several rows carried
+   it, a living row comes before a retired one (a product that is in the list never moves to
+   an old key), then the row whose name it is, then the lowest key;
 2. else the row with the `identity_key` the name now has;
 3. else a new row.
 
@@ -391,8 +393,9 @@ matcher_type, pattern, constraints)` (with empty `service_key`, `matcher_type`, 
 `constraints` where unused), so the same rule keeps its row across imports while rules on
 different services, different registry matcher types (`exact` vs `suffix`), or different
 `dns_label` target filters never collide. A source that writes the exact same rule twice in
-one technology gives one row (4 such repeats in Wappalyzer today, so 15,874 patterns are
-15,870 rows).
+one technology gives one row (4 such repeats in Wappalyzer today). The first count of
+15,874 patterns missed 2 DOM rules written as an empty object ("the selector exists"), so the
+real import of 2026-12-06 stored 15,872 rows: 15,668 evaluated and 204 not evaluated.
 
 **Not evaluated.** Some rules are in the sources and no scanner evaluates them today:
 

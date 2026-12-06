@@ -1,0 +1,194 @@
+// The shapes of the API's answers. Field names are those of internal/api and internal/store/lists.go.
+
+export type VendorRef = { key: string; name: string };
+export type Category = { id: number; name: string };
+
+export type EntryRow = {
+	key: string;
+	name: string;
+	name_from: string; // "service" when the name is a service's display name
+	vendor: VendorRef | null;
+	categories: string[];
+	saas: boolean | null;
+	oss: boolean | null;
+	protocol: boolean;
+	sources: string[];
+	methods: Record<string, number>;
+	detection_count: number;
+	service_count: number;
+	disagreement_count: number;
+	first_seen: string;
+	retired: boolean;
+	retired_at: string | null;
+};
+
+export type EntryFilterValues = { sources: string[]; methods: string[]; categories: Category[] };
+
+export type EntryList = {
+	items: EntryRow[];
+	page: number;
+	page_size: number;
+	has_more: boolean;
+	total: number;
+	filters: EntryFilterValues;
+};
+
+export type NameSource = { name: string; source: string };
+export type AliasSource = { alias: string; source: string };
+export type FieldValue = { field: string; source: string; value: string; wins: boolean };
+
+export type Service = {
+	key: string;
+	display_name: string;
+	service_types: string[];
+	traits: string[];
+	legacy_keys: string[];
+	guidance: Record<string, unknown> | null; // help_url, host_hint, fix_text, spf_include
+	range_count: number;
+	range_feeds: string[];
+};
+
+/** target_key is the key of the target entry (null when none, always for requiresCategory); target_name is what to show. */
+export type Relation = {
+	kind: string;
+	target: string;
+	target_key: string | null;
+	target_name: string;
+	confidence: number | null;
+	version: string;
+};
+
+export type Rule = {
+	fingerprint: string;
+	service_key: string;
+	source: string;
+	method: string;
+	subject: string;
+	matcher_type: string;
+	pattern: string;
+	constraints: unknown;
+	attributes: unknown;
+	confidence: number | null;
+	version_capture: string;
+	raw: string;
+	record_kind: string;
+	record_key: string;
+};
+export type RuleGroup = { method: string; rules: Rule[] };
+export type Detections = { evaluated: RuleGroup[]; not_evaluated: RuleGroup[] };
+
+export type SourceRecord = { source: string; kind: string; key: string; document: unknown };
+
+export type EntryDetail = {
+	key: string;
+	name: string;
+	name_from: string;
+	description: string;
+	website: string;
+	icon: string;
+	saas: boolean | null;
+	oss: boolean | null;
+	protocol: boolean;
+	pricing: string[];
+	cpe_vendor: string;
+	cpe_product: string;
+	sources: string[];
+	methods: Record<string, number>;
+	detection_count: number;
+	service_count: number;
+	disagreement_count: number;
+	first_seen: string;
+	retired: boolean;
+	retired_at: string | null;
+	vendor: VendorRef | null;
+	names: NameSource[];
+	aliases: AliasSource[];
+	categories: Category[];
+	/** id → name of every category id in any source's categories field value (an id with no category is left out) */
+	category_names: Record<string, string>;
+	fields: FieldValue[];
+	services: Service[];
+	relations: Relation[];
+	detections: Detections;
+	records: SourceRecord[];
+};
+
+export type Me = { username: string };
+
+export type VendorRow = {
+	key: string;
+	name: string;
+	website: string;
+	country: string;
+	sources: string[];
+	product_count: number;
+	retired: boolean;
+};
+export type VendorList = {
+	items: VendorRow[];
+	page: number;
+	page_size: number;
+	has_more: boolean;
+	total: number;
+};
+export type VendorProduct = { key: string; name: string; detection_count: number; service_count: number; retired: boolean };
+export type VendorDetail = {
+	key: string;
+	name: string;
+	description: string;
+	website: string;
+	country: string;
+	icon: string;
+	cpe_vendors: string[];
+	provider_keys: string[];
+	aliases: string[];
+	sources: string[];
+	retired: boolean;
+	retired_at: string | null;
+	fields: FieldValue[];
+	products: VendorProduct[];
+};
+
+export type DetectionRow = {
+	fingerprint: string;
+	product: { key: string; name: string };
+	service_key: string;
+	source: string;
+	method: string;
+	subject: string;
+	matcher_type: string;
+	pattern: string;
+	confidence: number | null;
+	version_capture: string;
+	evaluated: boolean;
+};
+export type DetectionList = {
+	items: DetectionRow[];
+	page: number;
+	page_size: number;
+	has_more: boolean;
+	total: number;
+	not_evaluated: number; // how many of the total no scanner evaluates
+	filters: { methods: string[]; sources: string[] };
+};
+
+export type ImportView = {
+	id: number;
+	version: string;
+	status: string;
+	started_at: string;
+	finished_at: string | null;
+	imported_by: string;
+	counts: Record<string, number>;
+	warning_count: number;
+};
+export type ImportItem = ImportView & { source: string };
+export type ImportList = {
+	items: ImportItem[];
+	page: number;
+	page_size: number;
+	has_more: boolean;
+	total: number;
+	sources: { source: string; import: ImportView | null }[];
+};
+export type ImportDetail = ImportItem & { report: Record<string, unknown>; error: string; warnings: string[] };

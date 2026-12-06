@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import { entriesHref, fieldLabel, fieldValueText, filtersFromURL, methodLabel, relationTarget, sourceLabel, ynLabel } from './entries';
+
+describe('entries helpers', () => {
+	it('builds the address of a filtered list and reads it back', () => {
+		const f = { q: 'x-powered', source: 'registry', method: 'dns_record', category: '', vendor: '', has_service: true,
+			no_vendor: false, no_detection: false, disagree: false, protocol: false, retired: false, sort: 'detections' };
+		const href = entriesHref(f, 2);
+		expect(href).toBe('/?q=x-powered&source=registry&method=dns_record&has_service=1&sort=detections&page=2');
+		expect(filtersFromURL(new URL('http://x' + href))).toEqual(f);
+		expect(entriesHref({ ...f, q: '', source: '', method: '', has_service: false, sort: '' }, 1)).toBe('/');
+	});
+	it('labels methods and sources', () => {
+		expect(methodLabel('scriptSrc')).toBe('Script address');
+		expect(methodLabel('dns_record')).toBe('DNS record');
+		expect(methodLabel('mail_banner')).toBe('Mail greeting');
+		expect(methodLabel('something_new')).toBe('something_new');
+		expect(sourceLabel('wappalyzer')).toBe('Wappalyzer');
+		expect(sourceLabel('registry')).toBe('Provider registry');
+		expect(ynLabel(null)).toBe('—');
+	});
+});
+
+describe('entries address with special characters', () => {
+	it('round-trips a q with &, #, + and a space', () => {
+		const f = { q: 'a&b #c+d e', source: '', method: '', category: '', vendor: '', has_service: false,
+			no_vendor: false, no_detection: false, disagree: false, protocol: false, retired: false, sort: '' };
+		const href = entriesHref(f, 1);
+		expect(href).not.toContain('#');
+		expect(filtersFromURL(new URL('http://x' + href)).q).toBe('a&b #c+d e');
+	});
+});
+
+describe('field texts', () => {
+	it('labels fields', () => {
+		expect(fieldLabel('saas')).toBe('SaaS');
+		expect(fieldLabel('oss')).toBe('Open source');
+		expect(fieldLabel('cpe')).toBe('CPE');
+		expect(fieldLabel('odd')).toBe('odd');
+	});
+	it('writes values readably', () => {
+		const cats = { '903': 'Identity & directory', '75': 'Email' };
+		expect(fieldValueText('saas', 'true')).toBe('Yes');
+		expect(fieldValueText('oss', 'false')).toBe('No');
+		expect(fieldValueText('categories', '903', cats)).toBe('Identity & directory');
+		expect(fieldValueText('categories', '32,75', cats)).toBe('32, Email');
+		expect(fieldValueText('description', 'true')).toBe('true');
+	});
+	it("names a losing source's category ids from the entry's category_names", () => {
+		// the winner says 900; the losing source's 1 is named although only the winner's ids are the entry's categories
+		const names = { '1': 'Web servers', '900': 'Email security' };
+		expect(fieldValueText('categories', '1', names)).toBe('Web servers');
+		expect(fieldValueText('categories', '1, 4242', names)).toBe('Web servers, 4242');
+	});
+});
+
+describe('relationTarget', () => {
+	const rel = (kind: string, target: string, target_key: string | null, target_name: string) =>
+		({ kind, target, target_key, target_name, confidence: null, version: '' });
+	it('links only a target that has a key, to that key', () => {
+		expect(relationTarget(rel('implies', 'PHP', 'php', 'PHP'))).toEqual({ href: '/entries/php', text: 'PHP' });
+		expect(relationTarget(rel('implies', 'A/B', 'a b', 'A/B'))).toEqual({ href: '/entries/a%20b', text: 'A/B' });
+		expect(relationTarget(rel('requires', 'Ghost', null, 'Ghost'))).toEqual({ href: null, text: 'Ghost' });
+		expect(relationTarget(rel('excludes', 'Ghost', null, ''))).toEqual({ href: null, text: 'Ghost' });
+	});
+	it('shows a category relation as text with its name', () => {
+		expect(relationTarget(rel('requiresCategory', '6', null, 'Blogs'))).toEqual({ href: null, text: 'category: Blogs' });
+		expect(relationTarget(rel('requiresCategory', '99', null, '99'))).toEqual({ href: null, text: 'category: 99' });
+	});
+});

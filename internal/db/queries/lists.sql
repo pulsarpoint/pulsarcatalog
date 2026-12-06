@@ -1,0 +1,193 @@
+-- The entries list. The filters are the same in the page query and the count; a parameter
+-- left empty (empty text, false, 0 for a category) is off. The search is literal: strpos, never LIKE.
+
+-- KEEP IN STEP: the WHERE clause of ListEntries and of CountEntries must be edited together. sqlc cannot
+-- share a SQL fragment between two queries, so the filters are written twice; if they differ, the
+-- list's rows and its total disagree.
+-- name: ListEntries :many
+SELECT p.key, p.name, p.name_from, p.vendor_key, v.name AS vendor_name, p.saas, p.oss, p.protocol, to_jsonb(p.sources) AS sources,
+    p.methods, p.detection_count, p.service_count, p.disagreement_count, p.first_seen, p.retired_at,
+    COALESCE((SELECT jsonb_agg(c.name ORDER BY lower(c.name), c.id) FROM product_categories pc
+        JOIN categories c ON c.id = pc.category_id WHERE pc.product_key = p.key), '[]'::jsonb)::jsonb AS category_names
+FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key
+WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
+  AND (@search::text = '' OR strpos(lower(p.name), lower(@search::text)) > 0 OR strpos(lower(p.key), lower(@search::text)) > 0
+       OR EXISTS (SELECT 1 FROM product_aliases a WHERE a.product_key = p.key AND strpos(lower(a.alias), lower(@search::text)) > 0)
+       OR strpos(lower(COALESCE(v.name, '')), lower(@search::text)) > 0)
+  AND (@source::text = '' OR @source::text = ANY (p.sources))
+  AND (@method::text = '' OR jsonb_exists(p.methods, @method::text))
+  AND (@category::int = 0 OR EXISTS (SELECT 1 FROM product_categories pc WHERE pc.product_key = p.key AND pc.category_id = @category::int))
+  AND (@vendor::text = '' OR p.vendor_key = @vendor::text)
+  AND (NOT @has_service::boolean OR p.service_count > 0)
+  AND (NOT @no_vendor::boolean OR p.vendor_key IS NULL)
+  AND (NOT @no_detection::boolean OR p.detection_count = 0)
+  AND (NOT @disagree::boolean OR p.disagreement_count > 0)
+  AND (NOT @protocol::boolean OR p.protocol)
+ORDER BY
+    CASE WHEN @sort::text = 'vendor' AND v.name IS NULL THEN 1 ELSE 0 END,
+    CASE WHEN @sort::text = 'vendor' THEN lower(v.name) END,
+    CASE WHEN @sort::text = 'detections' THEN p.detection_count END DESC,
+    lower(p.name), p.key
+LIMIT @page_limit::int OFFSET @page_offset::int;
+
+-- KEEP IN STEP: the WHERE clause of CountEntries and of ListEntries must be edited together. sqlc cannot
+-- share a SQL fragment between two queries, so the filters are written twice; if they differ, the
+-- list's rows and its total disagree.
+-- name: CountEntries :one
+SELECT count(*) FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key
+WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
+  AND (@search::text = '' OR strpos(lower(p.name), lower(@search::text)) > 0 OR strpos(lower(p.key), lower(@search::text)) > 0
+       OR EXISTS (SELECT 1 FROM product_aliases a WHERE a.product_key = p.key AND strpos(lower(a.alias), lower(@search::text)) > 0)
+       OR strpos(lower(COALESCE(v.name, '')), lower(@search::text)) > 0)
+  AND (@source::text = '' OR @source::text = ANY (p.sources))
+  AND (@method::text = '' OR jsonb_exists(p.methods, @method::text))
+  AND (@category::int = 0 OR EXISTS (SELECT 1 FROM product_categories pc WHERE pc.product_key = p.key AND pc.category_id = @category::int))
+  AND (@vendor::text = '' OR p.vendor_key = @vendor::text)
+  AND (NOT @has_service::boolean OR p.service_count > 0)
+  AND (NOT @no_vendor::boolean OR p.vendor_key IS NULL)
+  AND (NOT @no_detection::boolean OR p.detection_count = 0)
+  AND (NOT @disagree::boolean OR p.disagreement_count > 0)
+  AND (NOT @protocol::boolean OR p.protocol);
+
+-- name: FilterMethods :many
+SELECT method FROM detections WHERE evaluated GROUP BY method ORDER BY method COLLATE "C";
+
+-- name: FilterCategories :many
+SELECT c.id, c.name FROM categories c
+WHERE EXISTS (SELECT 1 FROM product_categories pc JOIN products p ON p.key = pc.product_key
+              WHERE pc.category_id = c.id AND p.retired_at IS NULL)
+ORDER BY lower(c.name), c.id;
+
+-- The entry's detail: one query per part.
+
+-- name: EntryProduct :one
+SELECT p.key, p.name, p.name_from, p.description, p.website, p.icon, p.saas, p.oss, p.protocol, to_jsonb(p.pricing) AS pricing,
+    p.cpe_vendor, p.cpe_product, to_jsonb(p.sources) AS sources, p.methods, p.detection_count, p.service_count, p.disagreement_count,
+    p.first_seen, p.retired_at, p.vendor_key, v.name AS vendor_name
+FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key WHERE p.key = $1;
+
+-- name: EntryNames :many
+SELECT name, source FROM product_names WHERE product_key = $1 ORDER BY name COLLATE "C", source COLLATE "C";
+
+-- name: EntryAliases :many
+SELECT alias, source FROM product_aliases WHERE product_key = $1 ORDER BY alias COLLATE "C", source COLLATE "C";
+
+-- name: EntryCategories :many
+SELECT c.id, c.name FROM product_categories pc JOIN categories c ON c.id = pc.category_id
+WHERE pc.product_key = $1 ORDER BY lower(c.name), c.id;
+
+-- The name of every category id written in any source's categories field of the entry (a
+-- comma-separated list of ids); an id with no category row is left out.
+-- name: EntryCategoryNames :many
+SELECT DISTINCT c.id, c.name FROM field_values f
+CROSS JOIN LATERAL unnest(string_to_array(f.value, ',')) AS part (id)
+JOIN categories c ON c.id::text = trim(part.id)
+WHERE f.owner_kind = 'product' AND f.owner_key = $1 AND f.field = 'categories'
+ORDER BY c.id;
+
+-- name: EntryFields :many
+SELECT field, source, value, wins FROM field_values WHERE owner_kind = 'product' AND owner_key = $1
+ORDER BY array_position(ARRAY['description','website','saas','oss','pricing','cpe','icon','categories'], field),
+    array_position(ARRAY['pulsarprotect','companycollect','wappalyzer'], source), source COLLATE "C";
+
+-- name: EntryServices :many
+SELECT key, display_name, to_jsonb(service_types) AS service_types, to_jsonb(traits) AS traits,
+    to_jsonb(legacy_keys) AS legacy_keys, guidance, range_count, to_jsonb(range_feeds) AS range_feeds
+FROM product_services WHERE product_key = $1 ORDER BY key COLLATE "C";
+
+-- name: EntryRelations :many
+SELECT kind, target, target_key, target_name, confidence, version FROM product_relations WHERE product_key = $1
+ORDER BY kind COLLATE "C", target COLLATE "C";
+
+-- name: EntryDetections :many
+SELECT fingerprint, service_key, source, method, subject, matcher_type, pattern, constraints, attributes, confidence,
+    version_capture, raw, evaluated, record_kind, record_key
+FROM detections WHERE product_key = $1
+ORDER BY method COLLATE "C", subject COLLATE "C", pattern COLLATE "C", service_key COLLATE "C", fingerprint COLLATE "C";
+
+-- name: EntryRecords :many
+SELECT psr.source, psr.record_kind, psr.record_key, sr.document
+FROM product_source_records psr
+JOIN source_records sr ON sr.source = psr.source AND sr.kind = psr.record_kind AND sr.key = psr.record_key
+WHERE psr.product_key = $1
+ORDER BY psr.source COLLATE "C", psr.record_kind COLLATE "C", psr.record_key COLLATE "C";
+
+-- The vendors list. KEEP IN STEP: the WHERE clause of ListVendors and of CountVendors must be
+-- edited together (sqlc cannot share a fragment). An empty text or false is off.
+
+-- name: ListVendors :many
+SELECT v.key, v.name, v.website, v.country, to_jsonb(v.sources) AS sources, v.retired_at,
+    (SELECT count(*) FROM products p WHERE p.vendor_key = v.key AND p.retired_at IS NULL)::int AS product_count
+FROM vendors v
+WHERE (@retired::boolean = (v.retired_at IS NOT NULL))
+  AND (@search::text = '' OR strpos(lower(v.name), lower(@search::text)) > 0 OR strpos(lower(v.key), lower(@search::text)) > 0
+       OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS a WHERE strpos(lower(a), lower(@search::text)) > 0)
+       OR strpos(lower(v.country), lower(@search::text)) > 0)
+  AND (@source::text = '' OR @source::text = ANY (v.sources))
+ORDER BY
+    CASE WHEN @sort::text = 'products'
+        THEN (SELECT count(*) FROM products p WHERE p.vendor_key = v.key AND p.retired_at IS NULL) END DESC,
+    lower(v.name), v.key
+LIMIT @page_limit::int OFFSET @page_offset::int;
+
+-- KEEP IN STEP with ListVendors: the two WHERE clauses must be edited together.
+
+-- name: CountVendors :one
+SELECT count(*) FROM vendors v
+WHERE (@retired::boolean = (v.retired_at IS NOT NULL))
+  AND (@search::text = '' OR strpos(lower(v.name), lower(@search::text)) > 0 OR strpos(lower(v.key), lower(@search::text)) > 0
+       OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS a WHERE strpos(lower(a), lower(@search::text)) > 0)
+       OR strpos(lower(v.country), lower(@search::text)) > 0)
+  AND (@source::text = '' OR @source::text = ANY (v.sources));
+
+-- name: VendorByKey :one
+SELECT key, name, description, website, country, icon, to_jsonb(cpe_vendors) AS cpe_vendors,
+    to_jsonb(provider_keys) AS provider_keys, to_jsonb(aliases) AS aliases, to_jsonb(sources) AS sources, retired_at
+FROM vendors WHERE key = $1;
+
+-- name: VendorFields :many
+SELECT field, source, value, wins FROM field_values WHERE owner_kind = 'vendor' AND owner_key = $1
+ORDER BY array_position(ARRAY['name','description','website','country','icon'], field),
+    array_position(ARRAY['companycollect','registry'], source), source COLLATE "C";
+
+-- name: VendorProducts :many
+SELECT key, name, detection_count, service_count, retired_at FROM products WHERE vendor_key = $1
+ORDER BY (retired_at IS NOT NULL), lower(name), key;
+
+-- The detections search across all rules of living products. KEEP IN STEP: the WHERE clause of
+-- ListDetections and of CountDetections must be edited together (sqlc cannot share a fragment).
+-- @evaluated is '' (both), '1' or '0'.
+
+-- name: ListDetections :many
+SELECT d.fingerprint, p.key AS product_key, p.name AS product_name, d.service_key, d.source, d.method, d.subject,
+    d.matcher_type, d.pattern, d.constraints, d.attributes, d.confidence, d.version_capture, d.evaluated
+FROM detections d JOIN products p ON p.key = d.product_key AND p.retired_at IS NULL
+WHERE (@search::text = '' OR strpos(lower(d.subject), lower(@search::text)) > 0 OR strpos(lower(d.pattern), lower(@search::text)) > 0)
+  AND (@method::text = '' OR d.method = @method::text)
+  AND (@source::text = '' OR d.source = @source::text)
+  AND (@evaluated::text = '' OR d.evaluated = (@evaluated::text = '1'))
+ORDER BY d.method COLLATE "C", d.subject COLLATE "C", d.pattern COLLATE "C", p.key COLLATE "C", d.fingerprint COLLATE "C"
+LIMIT @page_limit::int OFFSET @page_offset::int;
+
+-- KEEP IN STEP with ListDetections: the two WHERE clauses must be edited together.
+
+-- not_evaluated is how many of the rules that match no scanner evaluates.
+-- name: CountDetections :one
+SELECT count(*) AS total, count(*) FILTER (WHERE NOT d.evaluated) AS not_evaluated FROM detections d JOIN products p ON p.key = d.product_key AND p.retired_at IS NULL
+WHERE (@search::text = '' OR strpos(lower(d.subject), lower(@search::text)) > 0 OR strpos(lower(d.pattern), lower(@search::text)) > 0)
+  AND (@method::text = '' OR d.method = @method::text)
+  AND (@source::text = '' OR d.source = @source::text)
+  AND (@evaluated::text = '' OR d.evaluated = (@evaluated::text = '1'));
+
+-- name: DetectionMethods :many
+SELECT d.method FROM detections d JOIN products p ON p.key = d.product_key AND p.retired_at IS NULL
+GROUP BY d.method ORDER BY d.method COLLATE "C";
+
+-- The imports page: the newest import of each source and the total of the history. The history
+-- itself is ListImports (imports.sql). The imports list has no filter, so no pair to keep in step.
+
+-- name: NewestImports :many
+SELECT DISTINCT ON (source) * FROM imports ORDER BY source, id DESC;
+
+-- name: CountImports :one
+SELECT count(*) FROM imports;

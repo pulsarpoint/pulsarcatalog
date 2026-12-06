@@ -1,0 +1,26 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { api, ApiError } from './api';
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('api client', () => {
+	it('turns a 401 answer into an ApiError with its code', async () => {
+		vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'sign in first', code: 'unauthorized' }), { status: 401 })));
+		const err = await api.me().catch((e) => e);
+		expect(err).toBeInstanceOf(ApiError);
+		expect(err).toMatchObject({ status: 401, code: 'unauthorized', message: 'sign in first' });
+	});
+	it('turns a network failure into code network', async () => {
+		vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('failed'); }));
+		const err = await api.me().catch((e) => e);
+		expect(err).toMatchObject({ status: 0, code: 'network' });
+	});
+	it('sends the sign-in as JSON with the cookie', async () => {
+		const f = vi.fn(async () => new Response(JSON.stringify({ username: 'a' }), { status: 200 }));
+		vi.stubGlobal('fetch', f);
+		await api.login('a', 'b');
+		const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe('/api/login');
+		expect(init).toMatchObject({ method: 'POST', credentials: 'same-origin', body: JSON.stringify({ username: 'a', password: 'b' }) });
+	});
+});
