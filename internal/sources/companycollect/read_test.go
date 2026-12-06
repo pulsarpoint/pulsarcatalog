@@ -222,3 +222,50 @@ func TestBadShape(t *testing.T) {
 		t.Fatalf("yaml error %v", err)
 	}
 }
+
+func readWith(t *testing.T, rel, content string) (source.Batch, error) {
+	t.Helper()
+	dir := copyTree(t)
+	if err := os.WriteFile(filepath.Join(dir, rel), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return Read(dir)
+}
+
+func TestInvalidDocuments(t *testing.T) {
+	tech := files[0]
+	cases := []struct{ name, rel, content, want string }{
+		{"dns is a string", tech, `{"X": {"cats": [1], "dns": "TXT"}}`, `technology "X"`},
+		{"technology is a string", tech, `{"X": "nope"}`, `technology "X"`},
+		{"technology is null", tech, `{"X": null}`, `technology "X"`},
+		{"technologies null", tech, `null`, tech},
+		{"technologies list", tech, `[]`, tech},
+		{"technologies empty", tech, `{}`, tech},
+		{"category without name", files[1], `{"900": {"priority": 1}}`, `category "900"`},
+		{"category is a string", files[1], `{"900": "x"}`, `category "900"`},
+		{"categories null", files[1], `null`, files[1]},
+		{"signals missing", files[5], "other: 1\n", files[5]},
+		{"signals null", files[5], "signals:\n", files[5]},
+		{"duplicate vendor", files[2], `{"vendors": [{"vendor": "a"}, {"vendor": "a"}]}`, `"a"`},
+		{"duplicate alias", files[4], `{"aliases": [{"alias": "z"}, {"alias": "z"}]}`, `"z"`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := readWith(t, c.rel, c.content)
+			if err == nil || !strings.Contains(err.Error(), c.rel) || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("error %v, want it to name %s and %s", err, c.rel, c.want)
+			}
+		})
+	}
+}
+
+func TestDuplicateSignalKeptOnce(t *testing.T) {
+	sig := "  - technology: T\n    record_types: [TXT]\n    labels: [\"@\"]\n    confidence: 0.5\n"
+	b, err := readWith(t, files[5], "signals:\n"+sig+sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := keys(b, "dns_signal"); len(got) != 1 {
+		t.Fatalf("signal keys %v, want one", got)
+	}
+}

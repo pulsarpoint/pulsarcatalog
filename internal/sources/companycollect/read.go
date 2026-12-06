@@ -156,7 +156,29 @@ func Read(dir string) (source.Batch, error) {
 		if err := json.Unmarshal(data[f.rel], &m); err != nil {
 			return fail(f.rel, fmt.Errorf("expected an object keyed by name: %w", err))
 		}
+		if len(m) == 0 {
+			return fail(f.rel, fmt.Errorf("no entries"))
+		}
 		for k, doc := range m {
+			if f.kind == KindTechnology {
+				if !isObject(doc) {
+					return fail(f.rel, fmt.Errorf("technology %q: not an object", k))
+				}
+				if _, err := DecodeTechnology(doc); err != nil {
+					return fail(f.rel, fmt.Errorf("technology %q: %w", k, err))
+				}
+			} else {
+				if !isObject(doc) {
+					return fail(f.rel, fmt.Errorf("category %q: not an object", k))
+				}
+				name, _, err := DecodeCategory(doc)
+				if err != nil {
+					return fail(f.rel, fmt.Errorf("category %q: %w", k, err))
+				}
+				if name == "" {
+					return fail(f.rel, fmt.Errorf("category %q: no name", k))
+				}
+			}
 			c, err := compact(doc)
 			if err != nil {
 				return fail(f.rel, err)
@@ -171,6 +193,7 @@ func Read(dir string) (source.Batch, error) {
 	if err := json.Unmarshal(data[files[2]], &vf); err != nil {
 		return fail(files[2], fmt.Errorf(`expected {"vendors": [...]}: %w`, err))
 	}
+	seenVendor := map[string]bool{}
 	for _, doc := range vf.Vendors {
 		v, err := DecodeVendor(doc)
 		if err != nil {
@@ -179,6 +202,10 @@ func Read(dir string) (source.Batch, error) {
 		if v.Vendor == "" {
 			return fail(files[2], fmt.Errorf("a vendor has no vendor key"))
 		}
+		if seenVendor[v.Vendor] {
+			return fail(files[2], fmt.Errorf("vendor %q appears twice", v.Vendor))
+		}
+		seenVendor[v.Vendor] = true
 		c, err := compact(doc)
 		if err != nil {
 			return fail(files[2], err)
@@ -204,6 +231,7 @@ func Read(dir string) (source.Batch, error) {
 	if err := json.Unmarshal(data[files[4]], &af); err != nil {
 		return fail(files[4], fmt.Errorf(`expected {"aliases": [...]}: %w`, err))
 	}
+	seenAlias := map[string]bool{}
 	for _, doc := range af.Aliases {
 		var a struct {
 			Alias string `json:"alias"`
@@ -211,6 +239,10 @@ func Read(dir string) (source.Batch, error) {
 		if err := json.Unmarshal(doc, &a); err != nil || a.Alias == "" {
 			return fail(files[4], fmt.Errorf("an alias needs an \"alias\" text"))
 		}
+		if seenAlias[a.Alias] {
+			return fail(files[4], fmt.Errorf("alias %q appears twice", a.Alias))
+		}
+		seenAlias[a.Alias] = true
 		c, err := compact(doc)
 		if err != nil {
 			return fail(files[4], err)
@@ -224,6 +256,10 @@ func Read(dir string) (source.Batch, error) {
 	if err := yaml.Unmarshal(data[files[5]], &sf); err != nil {
 		return fail(files[5], err)
 	}
+	if len(sf.Signals) == 0 {
+		return fail(files[5], fmt.Errorf("no signals"))
+	}
+	seenSignal := map[string]bool{}
 	for _, s := range sf.Signals {
 		for _, l := range []*[]string{&s.RecordTypes, &s.Labels, &s.Targets, &s.TargetHosts} {
 			if *l == nil {
@@ -235,10 +271,15 @@ func Read(dir string) (source.Batch, error) {
 			return fail(files[5], err)
 		}
 		sum := sha256.Sum256(doc)
-		add(KindDNSSignal, s.Technology+"#"+hex.EncodeToString(sum[:])[:12], doc)
+		key := s.Technology + "#" + hex.EncodeToString(sum[:])[:12]
+		if seenSignal[key] { // the same signal written twice
+			continue
+		}
+		seenSignal[key] = true
+		add(KindDNSSignal, key, doc)
 	}
 
-	sort.Slice(recs, func(i, j int) bool {
+	sort.SliceStable(recs, func(i, j int) bool {
 		if recs[i].Kind != recs[j].Kind {
 			return recs[i].Kind < recs[j].Kind
 		}
@@ -246,6 +287,10 @@ func Read(dir string) (source.Batch, error) {
 	})
 	batch.Records = recs
 	return batch, nil
+}
+
+func isObject(doc []byte) bool {
+	return len(bytes.TrimSpace(doc)) > 0 && bytes.TrimSpace(doc)[0] == '{'
 }
 
 func compact(doc []byte) ([]byte, error) {
