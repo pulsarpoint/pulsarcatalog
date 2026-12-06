@@ -106,6 +106,9 @@ func buildVendors(records map[string][]source.Record, rep *Report) (*vendorSet, 
 	}
 
 	for _, key := range sortedKeys(parts) {
+		for _, extra := range parts[key].ccKeys[min(1, len(parts[key].ccKeys)):] {
+			rep.VendorsJoinedTwice = append(rep.VendorsJoinedTwice, KeyNote{Key: key, Name: extra})
+		}
 		v := parts[key].vendor()
 		for _, id := range v.CPEVendors {
 			vs.byCPE[id] = append(vs.byCPE[id], key)
@@ -138,8 +141,8 @@ func (p *vendorParts) vendor() Vendor {
 		{"icon", &v.Icon, func(c companycollect.Vendor) string { return c.Icon }, nil},
 	} {
 		var vals []value
-		for _, c := range p.ccs {
-			vals = append(vals, value{source.CompanyCollect, f.cc(c)})
+		if len(p.ccs) > 0 { // the first companycollect vendor by key gives the values
+			vals = append(vals, value{source.CompanyCollect, f.cc(p.ccs[0])})
 		}
 		if p.provider != nil && f.reg != nil {
 			vals = append(vals, value{source.Registry, f.reg(*p.provider)})
@@ -184,33 +187,33 @@ func cleanSet(s []string) []string {
 }
 
 // vote is one rule's answer to "which vendor is this product's".
-type vote struct{ rule, source, vendor string }
+type vote struct{ rule, vendor string }
 
 // vendorOfProduct applies the rules of "A product's vendor" in their order. providers are
 // the slugs of the providers whose services name the product; line and inline are the
 // vendor keys the technology_vendor line and companycollect's technology write ("" =
 // none); cpeVendor is the winning CPE vendor ("" = none), cpeSource the source it is from.
-func (vs *vendorSet) vendorOfProduct(key, name string, providers []string, line, inline, cpeVendor, cpeSource string, rep *Report) string {
+func (vs *vendorSet) vendorOfProduct(key, name string, providers []string, line, inline, cpeVendor string, rep *Report) string {
 	var votes []vote
 	switch {
 	case len(providers) > 1:
 		rep.TechnologyOnTwoProviders = append(rep.TechnologyOnTwoProviders, name)
 	case len(providers) == 1:
-		votes = append(votes, vote{"registry service", source.Registry, providers[0]})
+		votes = append(votes, vote{"registry", providers[0]})
 	}
-	for _, w := range []struct{ rule, key string }{{"technology_vendor", line}, {"technology vendor", inline}} {
+	for _, w := range []struct{ rule, key string }{{"technology_vendors", line}, {"technology", inline}} {
 		if w.key == "" {
 			continue
 		}
 		if v, ok := vs.resolve[w.key]; ok {
-			votes = append(votes, vote{w.rule, source.CompanyCollect, v})
+			votes = append(votes, vote{w.rule, v})
 		} else {
 			rep.UnknownVendorKeys = append(rep.UnknownVendorKeys, KeyNote{Key: w.key, Name: name})
 		}
 	}
 	if cpeVendor != "" {
 		if vendors := vs.byCPE[cpeVendor]; len(vendors) == 1 {
-			votes = append(votes, vote{"cpe", cpeSource, vendors[0]})
+			votes = append(votes, vote{"cpe", vendors[0]})
 		}
 	}
 	if len(votes) == 0 {
@@ -219,7 +222,7 @@ func (vs *vendorSet) vendorOfProduct(key, name string, providers []string, line,
 	var values []FieldValue
 	distinct := map[string]bool{}
 	for i, v := range votes {
-		values = append(values, FieldValue{Field: v.rule, Source: v.source, Value: v.vendor, Wins: i == 0})
+		values = append(values, FieldValue{Field: "vendor", Source: v.rule, Value: v.vendor, Wins: i == 0})
 		distinct[v.vendor] = true
 	}
 	if len(distinct) > 1 {

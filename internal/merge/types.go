@@ -131,8 +131,9 @@ type Report struct {
 	VendorLinesWithoutProduct   []string       `json:"vendor_lines_without_product"`
 	RegistryOnlyTechnologies    []string       `json:"registry_only_technologies"`
 	ProtocolMarksWithoutProduct []string       `json:"protocol_marks_without_product"`
-	UnknownVendorKeys           []KeyNote      `json:"unknown_vendor_keys"` // Key = the vendor key a rule names, Name = the product
-	UnknownCategories           []KeyNote      `json:"unknown_categories"`  // Key = the category id, Name = the product
+	UnknownVendorKeys           []KeyNote      `json:"unknown_vendor_keys"`  // Key = the vendor key a rule names, Name = the product
+	VendorsJoinedTwice          []KeyNote      `json:"vendors_joined_twice"` // Key = the vendor, Name = a companycollect vendor key whose values are not used
+	UnknownCategories           []KeyNote      `json:"unknown_categories"`   // Key = the category id, Name = the product
 	// the lists of Task 10 are added there
 }
 

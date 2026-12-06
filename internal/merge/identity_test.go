@@ -312,7 +312,7 @@ func TestTheReportsListsAreEmptyListsInJSON(t *testing.T) {
 	}
 	for _, field := range []string{"joined_by_normalised_name", "collision_names", "numbered_keys", "service_named", "identity_changed", "retired", "new",
 		"returned", "duplicate_service_keys", "vendors_joined_by_name", "vendor_disagreements", "field_disagreements", "technology_on_two_providers",
-		"vendor_lines_without_product", "registry_only_technologies", "protocol_marks_without_product", "unknown_vendor_keys", "unknown_categories"} {
+		"vendor_lines_without_product", "registry_only_technologies", "protocol_marks_without_product", "unknown_vendor_keys", "unknown_categories", "vendors_joined_twice"} {
 		if !strings.Contains(string(b), `"`+field+`":[]`) {
 			t.Errorf("%s is not an empty list in %s", field, b)
 		}

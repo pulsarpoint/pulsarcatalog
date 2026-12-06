@@ -107,13 +107,25 @@ func TestCategoriesOfBothSourcesAndTheirGroups(t *testing.T) {
 	}) {
 		t.Fatalf("%+v", r.Categories)
 	}
-	if len(r.Report.FieldDisagreements) != 1 || r.Report.FieldDisagreements[0].Key != "category:2" || r.Report.FieldDisagreements[0].Field != "name" ||
-		r.Report.FieldDisagreements[0].Values[0].Source != "companycollect" || !r.Report.FieldDisagreements[0].Values[0].Wins {
-		t.Errorf("%+v", r.Report.FieldDisagreements)
+	var clashes []string // wappalyzer's priority is 2 and companycollect's 1: every id both have clashes on it
+	for _, d := range r.Report.FieldDisagreements {
+		if d.Values[0].Source != "companycollect" || !d.Values[0].Wins || d.Values[1].Source != "wappalyzer" {
+			t.Errorf("%+v", d)
+		}
+		clashes = append(clashes, d.Key+"/"+d.Field)
+	}
+	if !slices.Equal(clashes, []string{"category:1/priority", "category:2/name", "category:2/priority"}) {
+		t.Errorf("%v", clashes)
 	}
 	p := only(t, r.Products)
 	if !slices.Equal(p.Categories, []int{1, 2, 40}) || !slices.Equal(r.Report.UnknownCategories, []merge.KeyNote{{Key: "40", Name: "Press"}}) {
 		t.Errorf("%+v %+v", p.Categories, r.Report.UnknownCategories)
+	}
+	// a different priority is a clash too, reported under its own field
+	pr := merge1(t, recs(wapCategory(1, "CMS"), raw("companycollect", "category", "1", map[string]any{"name": "CMS", "priority": 9})), merge.Known{})
+	if len(pr.Report.FieldDisagreements) != 1 || pr.Report.FieldDisagreements[0].Field != "priority" || pr.Report.FieldDisagreements[0].Values[0].Value != "9" ||
+		pr.Categories[0].Priority != 9 {
+		t.Errorf("%+v", pr.Report.FieldDisagreements)
 	}
 	// without companycollect's, Wappalyzer's categories carry the names of their groups
 	only1 := merge1(t, recs(wapCategory(1, "CMS", 3, 9), wapGroup(3, "Content")), merge.Known{})

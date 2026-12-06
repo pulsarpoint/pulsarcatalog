@@ -39,6 +39,28 @@ func TestAVendorJoinsAProviderByNameAndKeepsTheProvidersKey(t *testing.T) {
 	}
 }
 
+func TestTwoCompanycollectVendorsJoiningOneProviderGiveOneValuePerField(t *testing.T) {
+	r := merge1(t, recs(provider("aws", "Amazon Web Services", nil),
+		ccVendor("aws", map[string]any{"name": "AWS", "website": "https://aws.example/cc"}),
+		ccVendor("amazon", map[string]any{"name": "amazon web services", "website": "https://amazon.example", "description": "second"})), merge.Known{})
+	v := vendorOf(t, r, "aws")
+	if len(r.Vendors) != 1 || v.Website != "https://amazon.example" || v.Description != "second" || !slices.Equal(v.Aliases, []string{"amazon"}) {
+		t.Fatalf("%+v", v)
+	}
+	if got := r.Report.VendorsJoinedTwice; !slices.Equal(got, []merge.KeyNote{{Key: "aws", Name: "aws"}}) {
+		t.Fatalf("%+v", got)
+	}
+	n := 0
+	for _, f := range v.Fields {
+		if f.Field == "website" && f.Source == "companycollect" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%+v", v.Fields)
+	}
+}
+
 func TestAVendorOfItsOwn(t *testing.T) {
 	r := merge1(t, recs(ccVendor("acme", map[string]any{"name": "Acme"})), merge.Known{})
 	if v := vendorOf(t, r, "acme"); len(r.Vendors) != 1 || !slices.Equal(v.Sources, []string{"companycollect"}) || v.Name != "Acme" {
@@ -56,7 +78,8 @@ func TestTheRegistryComesFirstForAProductsVendor(t *testing.T) {
 		t.Fatalf("%q %+v", p.VendorKey, r.Report.VendorDisagreements)
 	}
 	d := r.Report.VendorDisagreements[0]
-	if d.Key != p.Key || d.Field != "vendor" || len(d.Values) != 2 || d.Values[0].Value != "microsoft" || !d.Values[0].Wins || d.Values[1].Value != "other" || d.Values[1].Wins {
+	if d.Key != p.Key || d.Field != "vendor" || len(d.Values) != 2 || d.Values[0] != (merge.FieldValue{Field: "vendor", Source: "registry", Value: "microsoft", Wins: true}) ||
+		d.Values[1] != (merge.FieldValue{Field: "vendor", Source: "technology_vendors", Value: "other"}) {
 		t.Fatalf("%+v", d)
 	}
 	if !slices.Contains(p.Records, merge.SourceRef{Source: "companycollect", Kind: "technology_vendor", Key: "Microsoft Intune"}) {

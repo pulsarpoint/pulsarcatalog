@@ -87,7 +87,55 @@ func merge1(t *testing.T, records map[string][]source.Record, known merge.Known)
 	if err != nil {
 		t.Fatalf("Merge: %v", err)
 	}
+	noRepeats(t, r)
 	return r
+}
+
+// noRepeats fails when a result repeats what the store keeps once: a (field, source) pair
+// of a vendor or product, an alias, a relation (kind, target), a category id.
+func noRepeats(t *testing.T, r merge.Result) {
+	t.Helper()
+	type pair struct{ a, b string }
+	check := func(owner string, fields []merge.FieldValue) {
+		seen := map[pair]bool{}
+		for _, f := range fields {
+			if k := (pair{f.Field, f.Source}); seen[k] {
+				t.Errorf("%s: field %v is listed twice", owner, k)
+			} else {
+				seen[k] = true
+			}
+		}
+	}
+	for _, v := range r.Vendors {
+		check("vendor "+v.Key, v.Fields)
+		if c := slices.Clone(v.Aliases); len(slices.Compact(slices.Sorted(slices.Values(c)))) != len(c) {
+			t.Errorf("vendor %s: repeated alias in %v", v.Key, c)
+		}
+	}
+	for _, p := range r.Products {
+		check("product "+p.Key, p.Fields)
+		seenA, seenR, seenC := map[pair]bool{}, map[pair]bool{}, map[int]bool{}
+		for _, a := range p.Aliases {
+			if k := (pair{a.Name, a.Source}); seenA[k] {
+				t.Errorf("product %s: alias %v twice", p.Key, k)
+			} else {
+				seenA[k] = true
+			}
+		}
+		for _, rel := range p.Relations {
+			if k := (pair{rel.Kind, rel.Target}); seenR[k] {
+				t.Errorf("product %s: relation %v twice", p.Key, k)
+			} else {
+				seenR[k] = true
+			}
+		}
+		for _, c := range p.Categories {
+			if seenC[c] {
+				t.Errorf("product %s: category %d twice", p.Key, c)
+			}
+			seenC[c] = true
+		}
+	}
 }
 
 // keys gives name → key of the products named by a product name (not by a service).

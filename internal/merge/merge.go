@@ -19,6 +19,8 @@ import (
 const (
 	kindWappalyzerTechnology = "technology"
 	kindRegistryProvider     = "provider"
+	kindWappalyzerCategory   = "category"
+	kindWappalyzerGroup      = "group"
 )
 
 // Merge decides from the raw records (by source) and the rows of earlier merges which
@@ -50,6 +52,7 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		ProtocolMarksWithoutProduct: []string{},
 		UnknownVendorKeys:           []KeyNote{},
 		UnknownCategories:           []KeyNote{},
+		VendorsJoinedTwice:          []KeyNote{},
 	}
 	cands := buildCandidates(decls, services, &rep)
 	keys := assignKeys(cands, known.Products, &rep)
@@ -111,7 +114,7 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		}
 		rep.Counts["services"] += len(c.services)
 
-		cpeSource := applyFields(&p, f.sources(ci), &rep)
+		applyFields(&p, f.sources(ci), &rep)
 		for _, id := range p.Categories {
 			if !knownCats[id] {
 				rep.UnknownCategories = append(rep.UnknownCategories, KeyNote{Key: strconv.Itoa(id), Name: c.name})
@@ -133,7 +136,7 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 			line = f.lines[ci][i].vendor
 		}
 		cpeVendor := p.CPEVendor
-		p.VendorKey = vs.vendorOfProduct(p.Key, c.name, providersOf[ci], line, strings.TrimSpace(f.cc[ci].Vendor), cpeVendor, cpeSource, &rep)
+		p.VendorKey = vs.vendorOfProduct(p.Key, c.name, providersOf[ci], line, strings.TrimSpace(f.cc[ci].Vendor), cpeVendor, &rep)
 		res.Products = append(res.Products, p)
 	}
 	slices.SortFunc(res.Products, func(a, b Product) int { return strings.Compare(a.Key, b.Key) })
@@ -157,7 +160,7 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		slices.Sort(*l)
 		*l = slices.Compact(*l)
 	}
-	for _, l := range [][]KeyNote{rep.NumberedKeys, rep.IdentityChanged, rep.Retired, rep.New, rep.Returned, rep.UnknownVendorKeys, rep.UnknownCategories} {
+	for _, l := range [][]KeyNote{rep.NumberedKeys, rep.IdentityChanged, rep.Retired, rep.New, rep.Returned, rep.UnknownVendorKeys, rep.UnknownCategories, rep.VendorsJoinedTwice} {
 		slices.SortFunc(l, compareNotes)
 	}
 	res.Report = rep

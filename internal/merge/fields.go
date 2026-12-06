@@ -224,7 +224,7 @@ func deref(s *string) string {
 
 // applyFields gives the product the value of the first source that sets each field, lists
 // every source's value in p.Fields and reports a field whose sources give different texts.
-func applyFields(p *Product, srcs []*srcFields, rep *Report) (cpeSource string) {
+func applyFields(p *Product, srcs []*srcFields, rep *Report) {
 	for _, field := range productFields {
 		var values []FieldValue
 		var win *srcFields
@@ -262,12 +262,10 @@ func applyFields(p *Product, srcs []*srcFields, rep *Report) (cpeSource string) 
 			p.Pricing = win.pricing
 		case "cpe":
 			p.CPEVendor, p.CPEProduct = win.cpeVendor, win.cpeProduct
-			cpeSource = win.source
 		case "categories":
 			p.Categories = win.cats
 		}
 	}
-	return cpeSource
 }
 
 func boolPtr(b bool) *bool { return &b }
@@ -323,7 +321,7 @@ func relationsOf(t wappalyzer.Technology, has bool) []Relation {
 func buildCategories(records map[string][]source.Record, rep *Report) ([]Category, error) {
 	groups := map[string]string{} // group id → its name
 	for _, r := range records[source.Wappalyzer] {
-		if r.Kind != "group" {
+		if r.Kind != kindWappalyzerGroup {
 			continue
 		}
 		var d struct {
@@ -336,7 +334,7 @@ func buildCategories(records map[string][]source.Record, rep *Report) ([]Categor
 	}
 	byID := map[int]Category{}
 	for _, r := range records[source.Wappalyzer] {
-		if r.Kind != "category" {
+		if r.Kind != kindWappalyzerCategory {
 			continue
 		}
 		id, err := strconv.Atoi(r.Key)
@@ -374,11 +372,21 @@ func buildCategories(records map[string][]source.Record, rep *Report) ([]Categor
 		if err != nil {
 			return nil, fmt.Errorf("merge: %s %s %q: %w", source.CompanyCollect, r.Kind, r.Key, err)
 		}
-		if w, clash := byID[id]; clash && w.Name != name {
-			rep.FieldDisagreements = append(rep.FieldDisagreements, Disagreement{Key: "category:" + r.Key, Field: "name", Values: []FieldValue{
-				{Field: "name", Source: source.CompanyCollect, Value: name, Wins: true},
-				{Field: "name", Source: source.Wappalyzer, Value: w.Name},
-			}})
+		if w, clash := byID[id]; clash {
+			for _, d := range []struct {
+				field, cc, wap string
+				differs        bool
+			}{
+				{"name", name, w.Name, name != w.Name},
+				{"priority", strconv.Itoa(priority), strconv.Itoa(w.Priority), priority != w.Priority},
+			} {
+				if d.differs {
+					rep.FieldDisagreements = append(rep.FieldDisagreements, Disagreement{Key: "category:" + r.Key, Field: d.field, Values: []FieldValue{
+						{Field: d.field, Source: source.CompanyCollect, Value: d.cc, Wins: true},
+						{Field: d.field, Source: source.Wappalyzer, Value: d.wap},
+					}})
+				}
+			}
 		}
 		byID[id] = Category{ID: id, Name: name, Priority: priority, Source: source.CompanyCollect}
 	}
