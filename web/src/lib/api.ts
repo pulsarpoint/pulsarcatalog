@@ -1,0 +1,51 @@
+import type { EntryDetail, EntryList, Me } from './types';
+
+/** An error answer of the API ({error, code}), or a failed connection (status 0, code "network"). */
+export class ApiError extends Error {
+	status: number;
+	code: string;
+	constructor(status: number, code: string, message: string) {
+		super(message);
+		this.name = 'ApiError';
+		this.status = status;
+		this.code = code;
+	}
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+	let res: Response;
+	try {
+		res = await fetch(path, {
+			method,
+			credentials: 'same-origin',
+			headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+			body: body === undefined ? undefined : JSON.stringify(body)
+		});
+	} catch {
+		throw new ApiError(0, 'network', 'The service cannot be reached.');
+	}
+	if (!res.ok) {
+		let code = 'error';
+		let message = `The service answered ${res.status}.`;
+		try {
+			const b = await res.json();
+			if (typeof b?.code === 'string') code = b.code;
+			if (typeof b?.error === 'string') message = b.error;
+		} catch {
+			// not JSON: keep the generic text
+		}
+		throw new ApiError(res.status, code, message);
+	}
+	return (await res.json()) as T;
+}
+
+export const api = {
+	login: (username: string, password: string) => request<Me>('POST', '/api/login', { username, password }),
+	logout: () => request<{ ok: boolean }>('POST', '/api/logout'),
+	me: () => request<Me>('GET', '/api/me'),
+	entries: (params: URLSearchParams) => {
+		const q = params.toString();
+		return request<EntryList>('GET', '/api/entries' + (q ? '?' + q : ''));
+	},
+	entry: (key: string) => request<EntryDetail>('GET', '/api/entries/' + encodeURIComponent(key))
+};

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/api"
+	"github.com/pulsarpoint/pulsarcatalog/internal/webui"
 )
 
 // runServe is `serve`: migrate, then serve the API on PC_LISTEN until ctx ends.
@@ -29,7 +30,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err != nil {
 		return fail(stderr, fmt.Errorf("cannot listen on %s: %w", cfg.Listen, err))
 	}
-	srv := &http.Server{Handler: api.New(st, time.Now).Handler()}
+	srv := &http.Server{Handler: siteHandler(api.New(st, time.Now).Handler(), webui.Handler())}
 	fmt.Fprintf(stderr, "pulsarcatalog: listening on %s\n", ln.Addr())
 
 	done := make(chan error, 1)
@@ -48,4 +49,13 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return fail(stderr, err)
 	}
 	return 0
+}
+
+// siteHandler sends every request whose path starts with /api/ to the API and all others to
+// the admin interface.
+func siteHandler(apiHandler, ui http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/api/", apiHandler)
+	mux.Handle("/", ui)
+	return mux
 }

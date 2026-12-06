@@ -1,0 +1,106 @@
+// The shapes of the API's answers. Field names are those of internal/api and internal/store/lists.go.
+
+export type VendorRef = { key: string; name: string };
+export type Category = { id: number; name: string };
+
+export type EntryRow = {
+	key: string;
+	name: string;
+	name_from: string; // "service" when the name is a service's display name
+	vendor: VendorRef | null;
+	categories: string[];
+	saas: boolean | null;
+	oss: boolean | null;
+	protocol: boolean;
+	sources: string[];
+	methods: Record<string, number>;
+	detection_count: number;
+	service_count: number;
+	disagreement_count: number;
+	first_seen: string;
+	retired: boolean;
+	retired_at: string | null;
+};
+
+export type EntryFilterValues = { sources: string[]; methods: string[]; categories: Category[] };
+
+export type EntryList = {
+	items: EntryRow[];
+	page: number;
+	page_size: number;
+	has_more: boolean;
+	total: number;
+	filters: EntryFilterValues;
+};
+
+export type NameSource = { name: string; source: string };
+export type AliasSource = { alias: string; source: string };
+export type FieldValue = { field: string; source: string; value: string; wins: boolean };
+
+export type Service = {
+	key: string;
+	display_name: string;
+	service_types: string[];
+	traits: string[];
+	legacy_keys: string[];
+	guidance: Record<string, unknown> | null; // help_url, host_hint, fix_text, spf_include
+	range_count: number;
+	range_feeds: string[];
+};
+
+export type Relation = { kind: string; target: string; confidence: number | null; version: string };
+
+export type Rule = {
+	fingerprint: string;
+	service_key: string;
+	source: string;
+	method: string;
+	subject: string;
+	matcher_type: string;
+	pattern: string;
+	constraints: unknown;
+	attributes: unknown;
+	confidence: number | null;
+	version_capture: string;
+	raw: string;
+	record_kind: string;
+	record_key: string;
+};
+export type RuleGroup = { method: string; rules: Rule[] };
+export type Detections = { evaluated: RuleGroup[]; not_evaluated: RuleGroup[] };
+
+export type SourceRecord = { source: string; kind: string; key: string; document: unknown };
+
+export type EntryDetail = {
+	key: string;
+	name: string;
+	name_from: string;
+	description: string;
+	website: string;
+	icon: string;
+	saas: boolean | null;
+	oss: boolean | null;
+	protocol: boolean;
+	pricing: string[];
+	cpe_vendor: string;
+	cpe_product: string;
+	sources: string[];
+	methods: Record<string, number>;
+	detection_count: number;
+	service_count: number;
+	disagreement_count: number;
+	first_seen: string;
+	retired: boolean;
+	retired_at: string | null;
+	vendor: VendorRef | null;
+	names: NameSource[];
+	aliases: AliasSource[];
+	categories: Category[];
+	fields: FieldValue[];
+	services: Service[];
+	relations: Relation[];
+	detections: Detections;
+	records: SourceRecord[];
+};
+
+export type Me = { username: string };

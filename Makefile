@@ -1,7 +1,7 @@
 COMPOSE := docker compose -f compose.dev.yml -p pulsarcatalog-dev
 GO_TEST := go test -count=1 -p 2
 
-.PHONY: dev-db test-db gen sqlc-check fmt-check test check
+.PHONY: dev-db test-db gen sqlc-check fmt-check test check web web-dev
 
 # the development Postgres (compose.dev.yml, port 55443, database pc)
 dev-db:
@@ -23,10 +23,20 @@ fmt-check:
 test: test-db
 	$(GO_TEST) ./...
 
-# Everything that must pass before a merge. From Task 15 on it also runs
-# `pnpm --dir web check` and `pnpm --dir web test`.
+# the admin interface: build it into internal/webui/dist, which the binary embeds
+web:
+	pnpm --dir web install --frozen-lockfile
+	pnpm --dir web build
+
+# vite dev server on :5175, /api proxied to a running `pulsarcatalog serve` on 127.0.0.1:9020
+web-dev:
+	pnpm --dir web dev
+
+# Everything that must pass before a merge.
 check: fmt-check sqlc-check test-db
 	go vet ./...
 	staticcheck ./...
 	$(GO_TEST) ./...
+	pnpm --dir web check
+	pnpm --dir web test
 	@echo "check: all passed"
