@@ -69,7 +69,7 @@ accept written there would be wiped out. So:
 - PulsarProtect detects with the rules of the version it has loaded, stores every finding as
   seen, and maps all stored findings again on every new version.
 - A person's choice for an item is never overwritten by the mapping.
-- One fixed combined rule: a product and its own vendor's service on the same host give one
+- One fixed combined rule: a product and one of its own services on the same host give one
   finding "run by the vendor".
 - The browser scan uses the page rules of the loaded version; no baked copy.
 - Unknown names reach PulsarCatalog without any customer's domain in them; agents propose,
@@ -84,7 +84,7 @@ accept written there would be wiped out. So:
   back office.
 - No address ranges in the snapshot; no change to `provider-recon` or companycollect.
 - No combined rules other than the one fixed "run by the vendor" rule, and no "self-hosted"
-  claim when the vendor's service does not match.
+  claim when none of the product's own services matches.
 - No versions, end-of-life or CVE data (`eol_slug` is dropped, not moved).
 - No change to how a scan finds things (which headers are read, which pages are visited);
   only where the rules and names come from.
@@ -108,7 +108,7 @@ Decided in the conversation, one question at a time:
 
 **How a vendor-run offering is told apart (the Grafana example).** (a) A separate entry
 "Grafana Cloud" with all of Grafana's rules plus the CNAME. (b) The offering is a service under
-its product, and one fixed rule says: the product and its vendor's service on the same host is
+its product, and one fixed rule says: the product and one of its own services on the same host is
 "run by the vendor" (chosen). (a) copies every rule into a second entry and has to be repeated
 for every SaaS product; (b) reuses the registry's services, which already exist for this.
 
@@ -236,14 +236,13 @@ All versions are kept: one is about 2.5 MB (measured, below), and a few a day ar
   (`technologies` and `categories`) under the central products' names, with all four relations
   (`implies`, `requires`, `excludes`, `requiresCategory`) and their tags, so the browser
   extension's engine reads them unchanged.
-  - **Relation targets are rewritten to central names.** Stage 1 stores a relation's target as
-    the text the source wrote (of 1,413 `implies`, 737 `requires` and 53 `excludes` in the dev
-    database, 8 targets happen to equal a key; none is resolved). The engine looks targets up by
-    exact name (`technologiesByName.get(name)`) and silently drops one it does not find, so an
-    `implies: "Sendgrid"` would be lost once the product is named "SendGrid". The writer
-    resolves each target through the products' names (as layer 2's name step does) and writes
-    the central name; a target that resolves to nothing is left out and counted in the merge
-    report.
+  - **Relation targets are written as central names.** The engine looks targets up by exact
+    name (`technologiesByName.get(name)`) and silently drops one it does not find, so an
+    `implies: "Sendgrid"` would be lost once the product is named "SendGrid". Stage 1's merge
+    already resolves them (migration 0004, `product_relations.target_key` and `target_name`):
+    in the dev database all 1,413 `implies`, 737 `requires` and 53 `excludes` have a
+    `target_key`. The writer uses `target_name` where `target_key` is set; a relation without
+    one is left out and counted in the merge report.
   - `requiresCategory` (90 in the dev database) targets category ids, which do not change.
 
 **Measured (2026-12-06, the dev database after the real import of all four sources):** 7,836
@@ -636,7 +635,9 @@ Database tests follow PulsarProtect's rule: they skip themselves under `-short`.
 ## Decided by the owner (2026-12-06)
 
 - A vendor-run offering is a service under its product; one fixed rule, product + its vendor's
-  service on the same host = run by the vendor; no self-hosted claim otherwise.
+  service on the same host = run by the vendor; no self-hosted claim otherwise. (Narrowed in
+  review, section 4: only one of the product's own services counts, not any service of its
+  vendor, so self-hosted IIS on Azure is not "run by Microsoft".)
 - Delivery as a versioned snapshot in a bucket.
 - PulsarCatalog runs on the companycollect server beside `provider-recon`, admin on the tailnet,
   publishing to RustFS.
@@ -689,8 +690,8 @@ Database tests follow PulsarProtect's rule: they skip themselves under `-short`.
   in today's 27-letter-file layout, `background.js` stops loading `local-html-patterns.json`
   and `wappalyzer.py` reads `catalogue-version.json` instead of `DATA_COMMIT`; with no rules it
   answers `needs_rules`.
-- Relation targets in the page rules are resolved to central names; an unresolved one is left
-  out and reported.
+- Relation targets in the page rules are stage 1's resolved `target_name`; one without a
+  `target_key` is left out and reported.
 - Layer stays in PulsarProtect: category default plus a table of exceptions; `provider_key` is
   replaced by vendor and service; `eol_slug` is dropped.
 - The switch joins products by name (never by key), as a dry run first.
