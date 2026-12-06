@@ -172,9 +172,17 @@ The 15 files of PulsarProtect's `catalogue/products/`, the Apache Tomcat HTML pa
 protocol mark. Git history of the definitions is kept by the same mechanism PulsarProtect uses
 today, moved here:
 
-- At start the service applies the folder (the one built into its image) as the `local` source.
-- An accepted proposal writes the definition into the database's `local` records, merges, and
-  publishes. It does not wait for git.
+- At start the service applies the folder (the one built into its image) as the `local` source,
+  **per definition, never by replacing the source**: stage 1's `Store.Import` replaces all
+  records of a source, and used here a restart between an accept and its `pull` would wipe the
+  accept. The rule is PulsarProtect's (`internal/app/softwaredefs.go`): the folder is applied
+  only when its fingerprint differs from the last applied one; it wins for the definitions it
+  names, except one edited in the database (an accept) that the folder has not pulled, which is
+  left as it is and named in the log; a definition the folder does not name is left alone. The
+  apply is one transaction; a folder at fault is not applied, logged, and does not stop the
+  start.
+- An accepted proposal writes the definition into the database's `local` records with a new
+  edit mark, merges, and publishes. It does not wait for git.
 - `pulsarcatalog pull` (run from a checkout, against the server) writes the server's `local`
   definitions into `definitions/`, for a commit.
 - The deploy runs a guard first: it stops when the server has `local` definitions the folder
@@ -182,6 +190,21 @@ today, moved here:
   copied from PulsarProtect's `catalog-guard` and `catalog-apply`.
 
 In the merge, `local` takes the place `pulsarprotect` had: first in the order of fields.
+
+**Patterns PulsarProtect runs in Go are checked with Go.** The own definitions' header,
+generator and greeting patterns (today's `server_regex`, `powered_by_regex`, `generator_regex`
+and `banner_regex`, e.g. Exim's `banner_patterns` with `(?P<version>…)`) are evaluated by
+PulsarProtect's Go detectors, so they are kept as their own kinds, apart from Wappalyzer's
+JavaScript patterns, and compiled with Go's `regexp` (RE2):
+
+- when the folder is applied: a definition with a pattern that does not compile fails the
+  apply (the folder is at fault, as above);
+- when a proposal is made and again when it is accepted: refused with the compiler's error, so
+  an agent never gets a JavaScript-only pattern (a lookahead, a backreference) in;
+- when a snapshot is written: every rule PulsarProtect evaluates in Go (these four kinds, and
+  the registry's rules with a regular-expression matcher) is compiled; one that fails is left
+  out of the snapshot and listed in the merge report, so a bad rule from a source we do not edit
+  here can never stop PulsarProtect from loading a version.
 
 ### 3. Publishing
 
@@ -509,9 +532,14 @@ PulsarCatalog:
   rules (patterns, tags, all four relations); a relation whose target's spelling differs from
   the central name ("Sendgrid" → "SendGrid") is written with the central name; a target that
   resolves to nothing is left out and reported.
-- The `local` source: the folder applied at start; an accept writes, merges, publishes; the
-  guard stops on an accept not in the folder; `pull` writes it; stage 1's `pulsarprotect`
-  records moved to `local` keep every key.
+- The `local` source: the folder applied at start; an accept writes, merges, publishes; a
+  restart after an accept and before `pull` keeps the accept (the folder's older definition of
+  that product is not applied, the log names it); a definition the folder does not name stays;
+  the same folder twice applies nothing; the guard stops on an accept not in the folder; `pull`
+  writes it; stage 1's `pulsarprotect` records moved to `local` keep every key.
+- Go patterns: a folder with a pattern Go cannot compile is not applied; a proposal with one is
+  refused at proposing and at accepting; a registry regex rule Go cannot compile is left out of
+  the snapshot and reported; Exim's `(?P<version>…)` pattern passes.
 - Unknown names: a new list replaces the old; a sample with a hostname or address is masked; a
   request without a client key, or with an agent key, is refused.
 - Proposals: accept while unchanged, refuse when the product changed, one open per product,
@@ -569,9 +597,11 @@ Database tests follow PulsarProtect's rule: they skip themselves under `-short`.
 - The Wappalyzer import is started by a person (button or command); the registry import runs
   on a new `provider-recon` run, checked every 5 minutes; companycollect daily from a read-only
   checkout.
-- PulsarCatalog's own definitions live in `definitions/` of this repository, with the apply,
-  pull and guard mechanism copied from PulsarProtect; the `pulsarprotect` source becomes
-  `local`.
+- PulsarCatalog's own definitions live in `definitions/` of this repository, with the apply
+  (per definition, an unpulled accept kept), pull and guard mechanism copied from
+  PulsarProtect; the `pulsarprotect` source becomes `local`.
+- Every pattern PulsarProtect runs in Go is compiled with Go at apply, at proposing and
+  accepting, and before a snapshot is written; a failing source rule is left out and reported.
 - Its own bucket, `v1/versions/<n>.json.gz` plus `v1/latest.json`, all versions kept; the page
   rules are in the snapshot in the fork's format.
 - PulsarProtect checks for a new version every 5 minutes.
