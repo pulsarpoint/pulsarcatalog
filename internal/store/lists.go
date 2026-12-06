@@ -381,9 +381,10 @@ func (s *Store) Entry(ctx context.Context, key string) (EntryDetail, error) {
 			*list = append(*list, RuleGroup{Method: r.Method, Rules: []Rule{rule}})
 		}
 	}
-	// There is no cap on a record's size: a registry provider with many services can be
-	// large, and the largest real one is not measured yet (the last task of the stage
-	// measures it on real data and decides then whether a cap is needed).
+	// There is no cap on a record's size. Measured 2026-12-06 on the real import of all four
+	// sources (7,836 products): the largest source record is the registry provider "microsoft",
+	// 4,865 bytes stored (pg_column_size of the document, compressed) and 20,765 bytes as
+	// JSON text; the next ones are 2,943, 2,770, 1,949 and 1,869 bytes stored. A cap is not needed at these sizes.
 	recs, err := s.q.EntryRecords(ctx, key)
 	if err != nil {
 		return EntryDetail{}, db.CleanError(err)

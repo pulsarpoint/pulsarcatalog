@@ -17,9 +17,12 @@ import (
 )
 
 // maxUnpacked caps the total size of unpacked files (a variable for tests).
-// Measured: the technologies of a local copy of the fork's src/ are 3,340,732
-// bytes and its categories.json 10,346 bytes (2026-12-06). The 300 MiB figure
-// itself was copied from PulsarProtect with no measured basis of its own.
+// Measured 2026-12-06 on the fork's commit 7dba7bf3e8b4f25c6a5b4b2c9f5e7a0e73e6a1bf:
+// the src/ part holds 7,039 files with 72,469,260 bytes in all (about 69 MiB, mostly
+// icons); of that the technologies are 3,340,732 bytes and categories.json 10,346
+// bytes. The 300 MiB cap is about four times the measured whole of src/. It was
+// copied from PulsarProtect with no measured basis of its own; this figure is the
+// largest real case, so the cap may be lowered to a margin over it.
 var maxUnpacked int64 = 300 << 20
 
 var refRE = regexp.MustCompile(`^[0-9a-f]{40}$`)
