@@ -226,13 +226,27 @@ when the hash equals the last published one nothing is written.
 
 One fixed rule in stage 2, applied by PulsarProtect's layer 2:
 
-> A finding mapped to product P on a host, and a finding of a service of P's vendor on the same
-> host (in the same company and domain), make P's finding **run by the vendor**.
+> A finding mapped to product P on a host, and a match of a service of P's vendor for the same
+> host name (in the same company and domain, any port or protocol), make P's finding **run by
+> the vendor**.
 
 Example: the browser reports Grafana on `dash.example.com`, and the host's CNAME matches the
 registry's Grafana Cloud service: Grafana there is run by Grafana Labs. Without the service
 match nothing is claimed: no "self-hosted". A finding that is itself a service's rule match is
 run by the vendor by definition.
+
+**Where the service match comes from.** Today's scan writes host-level provider findings only
+for the apex and `www` and only for six service types (cdn, paas, hosting, waf,
+ddos_protection, iaas); everything else is stored at the domain. So the rule does not wait for
+a stored provider finding: layer 2 evaluates the host's **stored DNS records** (its CNAME chain
+and addresses, already kept in `dns_records`) against the DNS rules and address ranges of the
+services of P's vendor. That needs no new scan and no change to what a scan stores, and it is
+redone on every version like the rest of layer 2. A service found only at the domain (an SPF
+include, a verification TXT) does not count for a host: Microsoft 365 at the domain does not
+make IIS on a host "run by Microsoft".
+
+"Run by the vendor" sits beside the existing `via_provider`, which means something else (a
+provider fronts the host, so a header may be the provider's, not the customer's software).
 
 The rule is in PulsarProtect's code, not in the snapshot; a format for rules over several
 findings is a later stage's.
@@ -253,8 +267,9 @@ names, which replaces the list it sent before (`POST /api/v1/unknown-names`, cli
 name:
 
 - the name as seen and its normalised form;
-- where it was seen: `Server` header, `X-Powered-By`, meta generator, mail greeting, DNS
-  record, browser page;
+- where it was seen: `Server` header, `X-Powered-By`, meta generator, mail greeting, browser
+  page (DNS findings are always rule matches; the DNS targets no rule knows are
+  `provider-recon`'s to research and move with it in stage 3);
 - how many domains have it, first and last seen;
 - one evidence sample (500 characters at most, as stored), with every hostname and IP address
   replaced by `<host>` and `<ip>`.
@@ -295,7 +310,7 @@ proposal may also be a replacement link (section 5).
 
 | Detector | Rules from the version |
 |---|---|
-| `Server`, `X-Powered-By`, meta generator | the names of products; rules on these headers |
+| `Server`, `X-Powered-By`, meta generator | the names of products, and the header and generator patterns of the own definitions (today's four fact kinds); Wappalyzer's `headers` and `meta` rules stay the browser's only (JavaScript regexes, some not valid in Go, and evaluating them here would find the same thing twice) |
 | Mail greeting | `mail_banner` rules |
 | DNS, PTR, envelope from, HTTP probes | the registry's rules and the DNS name signals, by service |
 | Address ranges | unchanged: the registry sync's documents, by service key |
@@ -303,22 +318,41 @@ proposal may also be a replacement link (section 5).
 
 Every finding stores what was seen: the name, version text and evidence (the 500 characters as
 today), and for a rule match the rule's product and service. A finding without a name, which
-the schema allows today, is no longer written.
+the schema allows today, is no longer written; a rule match on DNS or a header (today a
+provider slug only) stores the service key it matched, and is shown by the service's name
+from the version.
+
+**A finding's identity is what was seen, never the mapping.** The claim's `value_key`, part of
+the open-claim unique index and of the periods and history, is built from what was seen (the
+normalised name, or the matched rule's service key and the evidence for a rule match), so it
+does not change when a version maps the finding differently. Two findings "Apache" and
+"httpd" stay two claims; the views group them by the mapped product. `p:`, `v:` and `pv:` keys
+are rewritten by the switch.
 
 The provider knowledge index (`internal/provrecon/knowledge`) is compiled from the version's
 services and rules plus the ranges of the registry sync's documents, joined by service key.
 
 **Layer 2 (map).** For each finding, the first that applies:
 
-1. a person's choice for the item (choose, reject), see below;
-2. a rule match: the rule's product (and service);
-3. the name: a product's own name, then any name a source gives it, then an alias, then the
+1. a rule match: the rule's product (and service);
+2. the name: a product's own name, then any name a source gives it, then an alias, then the
    normalised name when exactly one product has it;
-4. otherwise the finding is an unknown name.
+3. otherwise the finding is an unknown name.
 
 A product that is retired with a replacement maps to its replacement. Then the combined rule
 of section 4. The result (product key, service key, run by the vendor) is written on the finding
 beside what was seen.
+
+**Kind and layer follow the mapping.** Which item a finding belongs to depends on its product,
+as today in `detect.foundOf`: a product with services of the six host-level types (cdn, paas,
+hosting, waf, ddos_protection, iaas) is a provider finding on that type's layer, in that order
+when it has several; any other product is software on its layer (below); an unknown name is on
+the detector's default layer. When a new version changes that, the remap **moves the claim**
+to the right item (created when missing, with `created_at` = the claim's `first_seen`), keeping
+its `first_seen`, `last_seen` and `ended_at`; an item left with no claims is retired. When the
+target item already has an open claim with the same identity, the two become one, keeping the
+earliest `first_seen` and the latest `last_seen`. A move is a correction of where a finding was
+filed, not a change at the domain: it writes no event.
 
 Layer 2 runs at detection time for new findings, and over **all** stored findings, ended ones
 included, after every newly loaded version. Mail greetings are matched again against the new
@@ -329,9 +363,14 @@ A remapping writes no events, opens and closes no issues, sends nothing: only th
 change. Its duration over production's findings is measured in the switch's dry run (section
 11) before it is called a task that may run every few hours.
 
-**Choices.** A choice is stored with the central key. When a load retires the chosen product,
-the choice follows its replacement; when there is none, the item shows "the chosen product is
-no longer in the catalogue" and asks a person again. Nothing is chosen silently.
+**Choices.** Stay what they are today: checkpoints for a whole item, applied when the item is
+read, never written onto findings. Layer 2 neither writes nor changes them. A choice of a
+product is stored with the central key; a reject points at a finding's identity (what was
+seen), so a rejected "foo" stays rejected after "foo" maps to a product. A version choice
+stores the version text (`software_versions` is gone); `follow_version` keeps its meaning.
+When a load retires the chosen product, the choice follows its replacement; when there is
+none, the item shows "the chosen product is no longer in the catalogue" and asks a person
+again. Nothing is chosen silently.
 
 **Layer.** Stays in PulsarProtect. A product's layer is its first category's default layer, as
 today; a small PulsarProtect table holds the exceptions by central key, edited on one admin
@@ -423,9 +462,12 @@ PulsarProtect:
 
 - Loading: a newer version replaces the tables in one transaction; an older or equal one is
   not loaded; a bad hash leaves the loaded version.
-- Layer 2, one test per step of its order, the combined rule (with and without the vendor's
-  service on the same host; another vendor's service does not count), a retired product with
-  and without a replacement, a choice never overwritten.
+- Layer 2, one test per step of its order, the combined rule (the vendor's service matched
+  from the host's stored CNAME; no match; another vendor's service; a service found only at the
+  domain), a retired product with and without a replacement, a choice never overwritten, a
+  reject of an unknown name that later maps.
+- A remap that changes a finding's layer or kind moves the claim and keeps its times; two
+  claims that land on one identity become one; no event is written.
 - Remapping: a new alias maps past findings; a new `mail_banner` rule finds a past greeting; no
   event, issue or e-mail comes from it.
 - Detectors with rules from a version instead of the old catalogue tables.
@@ -464,6 +506,13 @@ Database tests follow PulsarProtect's rule: they skip themselves under `-short`.
 - A person sets "replaced by" on a retired product; layer 2 and choices follow it.
 - A person's choice wins over layer 2; a choice of a product that is gone without a
   replacement asks again.
+- "Same host" in the run-by-the-vendor rule: the same host name, any port; the vendor's service
+  is matched by layer 2 from the host's stored DNS records, so no scan change is needed; a
+  domain-level service does not count for a host.
+- A finding's identity (`value_key`) is what was seen; a remap that changes a finding's kind or
+  layer moves the claim to the right item, without an event.
+- The Go header detectors do not evaluate Wappalyzer's header and meta rules; the browser does.
+- Unknown DNS targets are not sent in stage 2; they stay with `provider-recon` until stage 3.
 - Mail greetings are matched again from stored evidence on every new version; browser findings
   are mapped again by name only (the page is not stored).
 - A remapping writes no events, issues or e-mail.
