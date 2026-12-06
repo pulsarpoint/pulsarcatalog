@@ -58,6 +58,28 @@ func TestVendorsFilters(t *testing.T) {
 	}
 }
 
+func TestVendorsSearchCountry(t *testing.T) {
+	st := newStore(t)
+	var recs []rec
+	for _, d := range []registry.Document{
+		{Slug: "shamrock", DisplayName: "Shamrock Hosting", Country: "Ireland"},
+		{Slug: "maple", DisplayName: "Maple Hosting", Country: "Canada"},
+	} {
+		recs = append(recs, mk(source.Registry, "provider", d.Slug, registry.Provider{Document: d, Ranges: map[string]registry.RangeSummary{}})...)
+	}
+	importAll(t, st, recs)
+	if _, err := st.Merge(t.Context(), 0, at); err != nil {
+		t.Fatal(err)
+	}
+	f := VendorFilter{Search: "IREL"}
+	if got := vendorKeys(t, st, f); !slices.Equal(got, []string{"shamrock"}) {
+		t.Errorf("search country: %v, want [shamrock]", got)
+	}
+	if n, err := st.CountVendors(t.Context(), f); err != nil || n != 1 {
+		t.Errorf("count %d (%v), want 1", n, err)
+	}
+}
+
 func TestVendorsRowsAndProductCount(t *testing.T) {
 	st := catalogue(t)
 	rows, _, err := st.Vendors(t.Context(), VendorFilter{}, 1)

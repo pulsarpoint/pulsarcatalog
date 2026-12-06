@@ -39,12 +39,18 @@ describe('field texts', () => {
 		expect(fieldLabel('odd')).toBe('odd');
 	});
 	it('writes values readably', () => {
-		const cats = [{ id: 903, name: 'Identity & directory' }, { id: 75, name: 'Email' }];
+		const cats = { '903': 'Identity & directory', '75': 'Email' };
 		expect(fieldValueText('saas', 'true')).toBe('Yes');
 		expect(fieldValueText('oss', 'false')).toBe('No');
 		expect(fieldValueText('categories', '903', cats)).toBe('Identity & directory');
 		expect(fieldValueText('categories', '32,75', cats)).toBe('32, Email');
 		expect(fieldValueText('description', 'true')).toBe('true');
+	});
+	it("names a losing source's category ids from the entry's category_names", () => {
+		// the winner says 900; the losing source's 1 is named although only the winner's ids are the entry's categories
+		const names = { '1': 'Web servers', '900': 'Email security' };
+		expect(fieldValueText('categories', '1', names)).toBe('Web servers');
+		expect(fieldValueText('categories', '1, 4242', names)).toBe('Web servers, 4242');
 	});
 });
 

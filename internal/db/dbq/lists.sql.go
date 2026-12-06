@@ -116,7 +116,8 @@ const countVendors = `-- name: CountVendors :one
 SELECT count(*) FROM vendors v
 WHERE ($1::boolean = (v.retired_at IS NOT NULL))
   AND ($2::text = '' OR strpos(lower(v.name), lower($2::text)) > 0 OR strpos(lower(v.key), lower($2::text)) > 0
-       OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS a WHERE strpos(lower(a), lower($2::text)) > 0))
+       OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS a WHERE strpos(lower(a), lower($2::text)) > 0)
+       OR strpos(lower(v.country), lower($2::text)) > 0)
   AND ($3::text = '' OR $3::text = ANY (v.sources))
 `
 
@@ -213,6 +214,44 @@ func (q *Queries) EntryCategories(ctx context.Context, productKey string) ([]Ent
 	items := []EntryCategoriesRow{}
 	for rows.Next() {
 		var i EntryCategoriesRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const entryCategoryNames = `-- name: EntryCategoryNames :many
+SELECT DISTINCT c.id, c.name FROM field_values f
+CROSS JOIN LATERAL unnest(string_to_array(f.value, ',')) AS part (id)
+JOIN categories c ON c.id::text = trim(part.id)
+WHERE f.owner_kind = 'product' AND f.owner_key = $1 AND f.field = 'categories'
+ORDER BY c.id
+`
+
+type EntryCategoryNamesRow struct {
+	ID   int32
+	Name string
+}
+
+// The name of every category id written in any source's categories field of the entry (a
+// comma-separated list of ids); an id with no category row is left out.
+func (q *Queries) EntryCategoryNames(ctx context.Context, ownerKey string) ([]EntryCategoryNamesRow, error) {
+	rows, err := q.db.QueryContext(ctx, entryCategoryNames, ownerKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EntryCategoryNamesRow{}
+	for rows.Next() {
+		var i EntryCategoryNamesRow
 		if err := rows.Scan(&i.ID, &i.Name); err != nil {
 			return nil, err
 		}
@@ -842,7 +881,8 @@ SELECT v.key, v.name, v.website, v.country, to_jsonb(v.sources) AS sources, v.re
 FROM vendors v
 WHERE ($1::boolean = (v.retired_at IS NOT NULL))
   AND ($2::text = '' OR strpos(lower(v.name), lower($2::text)) > 0 OR strpos(lower(v.key), lower($2::text)) > 0
-       OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS a WHERE strpos(lower(a), lower($2::text)) > 0))
+       OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS a WHERE strpos(lower(a), lower($2::text)) > 0)
+       OR strpos(lower(v.country), lower($2::text)) > 0)
   AND ($3::text = '' OR $3::text = ANY (v.sources))
 ORDER BY
     CASE WHEN $4::text = 'products'

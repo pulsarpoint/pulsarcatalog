@@ -104,6 +104,8 @@ export type EntryDetail = {
 	names: NameSource[];
 	aliases: AliasSource[];
 	categories: Category[];
+	/** id → name of every category id in any source's categories field value (an id with no category is left out) */
+	category_names: Record<string, string>;
 	fields: FieldValue[];
 	services: Service[];
 	relations: Relation[];

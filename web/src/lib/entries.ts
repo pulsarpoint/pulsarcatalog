@@ -124,10 +124,10 @@ export function fieldLabel(field: string): string {
 }
 
 /**
- * A field's value as text: true/false as Yes/No, category ids as their names (the id alone when
- * no name is known). Everything else as it is.
+ * A field's value as text: true/false as Yes/No, category ids as their names from categoryNames
+ * (an entry's category_names: id → name; the id alone when no name is known). Everything else as it is.
  */
-export function fieldValueText(field: string, value: string, categories: { id: number; name: string }[] = []): string {
+export function fieldValueText(field: string, value: string, categoryNames: Record<string, string> = {}): string {
 	if (field === 'saas' || field === 'oss') {
 		if (value === 'true') return 'Yes';
 		if (value === 'false') return 'No';
@@ -138,7 +138,7 @@ export function fieldValueText(field: string, value: string, categories: { id: n
 			.split(',')
 			.map((s) => s.trim())
 			.filter((s) => s !== '')
-			.map((s) => categories.find((c) => String(c.id) === s)?.name ?? s)
+			.map((s) => (Object.hasOwn(categoryNames, s) ? categoryNames[s] : s))
 			.join(', ');
 	}
 	return value;

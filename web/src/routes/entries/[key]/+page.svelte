@@ -70,7 +70,7 @@
 								{#if row.win}
 									{#if row.field === 'website' && safeLink(row.win.value)}
 										<a class="text-primary hover:underline" href={row.win.value} rel="noopener noreferrer" target="_blank">{row.win.value}</a>
-									{:else}{fieldValueText(row.field, row.win.value, e.categories)}{/if}
+									{:else}{fieldValueText(row.field, row.win.value, e.category_names)}{/if}
 								{:else}<span class="text-muted-foreground">—</span>{/if}
 							</Table.Cell>
 							<Table.Cell class="align-top">
@@ -78,7 +78,7 @@
 							</Table.Cell>
 							<Table.Cell class="max-w-xl whitespace-normal break-words align-top">
 								{#each row.others as o (o.source + o.value)}
-									<div><Badge variant="outline">{sourceLabel(o.source)}</Badge> {fieldValueText(row.field, o.value, e.categories)}</div>
+									<div><Badge variant="outline">{sourceLabel(o.source)}</Badge> {fieldValueText(row.field, o.value, e.category_names)}</div>
 								{/each}
 							</Table.Cell>
 						</Table.Row>

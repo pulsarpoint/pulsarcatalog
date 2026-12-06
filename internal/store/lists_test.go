@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -241,6 +242,43 @@ func TestEntriesPaging(t *testing.T) {
 	}
 	if n, err := st.CountEntries(t.Context(), EntryFilter{}); err != nil || n != 51 {
 		t.Errorf("count %d %v", n, err)
+	}
+}
+
+func TestEntryCategoryNamesOfEverySource(t *testing.T) {
+	st := newStore(t)
+	importAll(t, st,
+		mk(source.Wappalyzer, "category", "1", map[string]any{"groups": []int{1}, "name": "Web servers", "priority": 2}),
+		mk(source.Wappalyzer, "category", "3", map[string]any{"groups": []int{1}, "name": "Unused", "priority": 2}),
+		mk(source.CompanyCollect, "category", "900", map[string]any{"name": "Email security", "priority": 1}),
+		// the two sources disagree: companycollect wins, Wappalyzer's id 1 is only in the losing value;
+		// 4242 has no category row
+		mk(source.Wappalyzer, "technology", "Split", map[string]any{"cats": []int{1}}),
+		mk(source.CompanyCollect, "technology", "Split", map[string]any{"cats": []int{900, 4242}}),
+		mk(source.Wappalyzer, "technology", "Plain", map[string]any{}),
+	)
+	if _, err := st.Merge(t.Context(), 0, at); err != nil {
+		t.Fatal(err)
+	}
+	d, err := st.Entry(t.Context(), "split")
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{}
+	for _, f := range d.Fields {
+		if f.Field == "categories" {
+			values[f.Source] = f.Value
+		}
+	}
+	if values["companycollect"] != "900,4242" || values["wappalyzer"] != "1" {
+		t.Fatalf("the sources do not disagree as the test wants: %v", values)
+	}
+	if want := map[string]string{"1": "Web servers", "900": "Email security"}; !maps.Equal(d.CategoryNames, want) {
+		t.Errorf("category names %v, want %v", d.CategoryNames, want)
+	}
+	p, err := st.Entry(t.Context(), "plain")
+	if err != nil || p.CategoryNames == nil || len(p.CategoryNames) != 0 {
+		t.Errorf("no categories: %v %v", p.CategoryNames, err)
 	}
 }
 

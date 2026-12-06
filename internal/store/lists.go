@@ -7,6 +7,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
@@ -255,35 +256,36 @@ type (
 
 // EntryDetail is one entry with everything the catalogue knows about it.
 type EntryDetail struct {
-	Key               string         `json:"key"`
-	Name              string         `json:"name"`
-	NameFrom          string         `json:"name_from"`
-	Description       string         `json:"description"`
-	Website           string         `json:"website"`
-	Icon              string         `json:"icon"`
-	SaaS              *bool          `json:"saas"`
-	OSS               *bool          `json:"oss"`
-	Protocol          bool           `json:"protocol"`
-	Pricing           []string       `json:"pricing"`
-	CPEVendor         string         `json:"cpe_vendor"`
-	CPEProduct        string         `json:"cpe_product"`
-	Sources           []string       `json:"sources"`
-	Methods           map[string]int `json:"methods"`
-	DetectionCount    int            `json:"detection_count"`
-	ServiceCount      int            `json:"service_count"`
-	DisagreementCount int            `json:"disagreement_count"`
-	FirstSeen         time.Time      `json:"first_seen"`
-	Retired           bool           `json:"retired"`
-	RetiredAt         *time.Time     `json:"retired_at"`
-	Vendor            *VendorRef     `json:"vendor"`
-	Names             []NameSource   `json:"names"`
-	Aliases           []AliasSource  `json:"aliases"`
-	Categories        []Category     `json:"categories"`
-	Fields            []FieldValue   `json:"fields"`
-	Services          []Service      `json:"services"`
-	Relations         []Relation     `json:"relations"`
-	Detections        Detections     `json:"detections"`
-	Records           []Record       `json:"records"`
+	Key               string            `json:"key"`
+	Name              string            `json:"name"`
+	NameFrom          string            `json:"name_from"`
+	Description       string            `json:"description"`
+	Website           string            `json:"website"`
+	Icon              string            `json:"icon"`
+	SaaS              *bool             `json:"saas"`
+	OSS               *bool             `json:"oss"`
+	Protocol          bool              `json:"protocol"`
+	Pricing           []string          `json:"pricing"`
+	CPEVendor         string            `json:"cpe_vendor"`
+	CPEProduct        string            `json:"cpe_product"`
+	Sources           []string          `json:"sources"`
+	Methods           map[string]int    `json:"methods"`
+	DetectionCount    int               `json:"detection_count"`
+	ServiceCount      int               `json:"service_count"`
+	DisagreementCount int               `json:"disagreement_count"`
+	FirstSeen         time.Time         `json:"first_seen"`
+	Retired           bool              `json:"retired"`
+	RetiredAt         *time.Time        `json:"retired_at"`
+	Vendor            *VendorRef        `json:"vendor"`
+	Names             []NameSource      `json:"names"`
+	Aliases           []AliasSource     `json:"aliases"`
+	Categories        []Category        `json:"categories"`
+	CategoryNames     map[string]string `json:"category_names"` // id → name of every id in any source's categories field
+	Fields            []FieldValue      `json:"fields"`
+	Services          []Service         `json:"services"`
+	Relations         []Relation        `json:"relations"`
+	Detections        Detections        `json:"detections"`
+	Records           []Record          `json:"records"`
 }
 
 // Entry returns one entry by its key, retired or not, or ErrNotFound. The parts are read
@@ -330,6 +332,14 @@ func (s *Store) Entry(ctx context.Context, key string) (EntryDetail, error) {
 	d.Categories = make([]Category, len(cats))
 	for i, c := range cats {
 		d.Categories[i] = Category{ID: int(c.ID), Name: c.Name}
+	}
+	catNames, err := s.q.EntryCategoryNames(ctx, key)
+	if err != nil {
+		return EntryDetail{}, db.CleanError(err)
+	}
+	d.CategoryNames = make(map[string]string, len(catNames))
+	for _, c := range catNames {
+		d.CategoryNames[strconv.Itoa(int(c.ID))] = c.Name
 	}
 	fields, err := s.q.EntryFields(ctx, key)
 	if err != nil {

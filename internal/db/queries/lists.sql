@@ -76,6 +76,15 @@ SELECT alias, source FROM product_aliases WHERE product_key = $1 ORDER BY alias 
 SELECT c.id, c.name FROM product_categories pc JOIN categories c ON c.id = pc.category_id
 WHERE pc.product_key = $1 ORDER BY lower(c.name), c.id;
 
+-- The name of every category id written in any source's categories field of the entry (a
+-- comma-separated list of ids); an id with no category row is left out.
+-- name: EntryCategoryNames :many
+SELECT DISTINCT c.id, c.name FROM field_values f
+CROSS JOIN LATERAL unnest(string_to_array(f.value, ',')) AS part (id)
+JOIN categories c ON c.id::text = trim(part.id)
+WHERE f.owner_kind = 'product' AND f.owner_key = $1 AND f.field = 'categories'
+ORDER BY c.id;
+
 -- name: EntryFields :many
 SELECT field, source, value, wins FROM field_values WHERE owner_kind = 'product' AND owner_key = $1
 ORDER BY array_position(ARRAY['description','website','saas','oss','pricing','cpe','icon','categories'], field),
@@ -112,7 +121,8 @@ SELECT v.key, v.name, v.website, v.country, to_jsonb(v.sources) AS sources, v.re
 FROM vendors v
 WHERE (@retired::boolean = (v.retired_at IS NOT NULL))
   AND (@search::text = '' OR strpos(lower(v.name), lower(@search::text)) > 0 OR strpos(lower(v.key), lower(@search::text)) > 0
-       OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS a WHERE strpos(lower(a), lower(@search::text)) > 0))
+       OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS a WHERE strpos(lower(a), lower(@search::text)) > 0)
+       OR strpos(lower(v.country), lower(@search::text)) > 0)
   AND (@source::text = '' OR @source::text = ANY (v.sources))
 ORDER BY
     CASE WHEN @sort::text = 'products'
@@ -126,7 +136,8 @@ LIMIT @page_limit::int OFFSET @page_offset::int;
 SELECT count(*) FROM vendors v
 WHERE (@retired::boolean = (v.retired_at IS NOT NULL))
   AND (@search::text = '' OR strpos(lower(v.name), lower(@search::text)) > 0 OR strpos(lower(v.key), lower(@search::text)) > 0
-       OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS a WHERE strpos(lower(a), lower(@search::text)) > 0))
+       OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS a WHERE strpos(lower(a), lower(@search::text)) > 0)
+       OR strpos(lower(v.country), lower(@search::text)) > 0)
   AND (@source::text = '' OR @source::text = ANY (v.sources));
 
 -- name: VendorByKey :one

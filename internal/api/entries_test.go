@@ -126,6 +126,13 @@ func TestEntryDetailAnswer(t *testing.T) {
 	if len(d["evaluated"].([]any)) != 1 || len(d["not_evaluated"].([]any)) != 0 || len(b["records"].([]any)) != 1 {
 		t.Errorf("%s", w.Body)
 	}
+	if n, ok := b["category_names"].(map[string]any); !ok || len(n) != 1 || n["1"] != "Web servers" {
+		t.Errorf("category_names: %v", b["category_names"])
+	}
+	// an entry without categories answers an empty object, not null
+	if w := e.do("GET", "/api/entries/apache", "", "", c); !strings.Contains(w.Body.String(), `"category_names":{}`) {
+		t.Errorf("%s", w.Body)
+	}
 	errCode(t, e.do("GET", "/api/entries/nope", "", "", c), 404, "not_found")
 }
 

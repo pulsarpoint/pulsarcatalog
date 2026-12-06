@@ -20,7 +20,8 @@
 		q = data.filters.q;
 	});
 
-	const sources = ['wappalyzer', 'registry', 'companycollect', 'pulsarprotect'];
+	// only these two sources give vendors
+	const sources = ['registry', 'companycollect'];
 	const sorts = [
 		{ value: '', label: 'Name' },
 		{ value: 'products', label: 'Number of products' }
