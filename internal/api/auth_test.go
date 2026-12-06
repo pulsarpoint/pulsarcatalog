@@ -1,0 +1,308 @@
+package api_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/api"
+	"github.com/pulsarpoint/pulsarcatalog/internal/db"
+	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
+	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
+)
+
+const goodPassword = "correct horse battery"
+
+type env struct {
+	t   *testing.T
+	d   *sql.DB
+	st  *store.Store
+	h   http.Handler
+	clk *fakeClock
+}
+
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fakeClock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *fakeClock) add(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	d, err := db.Open(t.Context(), dbtest.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	st := store.New(d)
+	clk := &fakeClock{t: time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)}
+	hash, err := httpx.HashPassword(goodPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddUser(t.Context(), "owner", hash, clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	return &env{t: t, d: d, st: st, h: api.New(st, clk.now).Handler(), clk: clk}
+}
+
+func (e *env) do(method, path, body, remote string, cookie *http.Cookie, hdr ...string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	if remote != "" {
+		r.RemoteAddr = remote
+	}
+	if cookie != nil {
+		r.AddCookie(cookie)
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		r.Header.Set(hdr[i], hdr[i+1])
+	}
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, r)
+	return w
+}
+
+func (e *env) login(user, pw, remote string) *httptest.ResponseRecorder {
+	b, _ := json.Marshal(map[string]string{"username": user, "password": pw})
+	return e.do("POST", "/api/login", string(b), remote, nil)
+}
+
+func sessionCookie(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
+	t.Helper()
+	for _, c := range w.Result().Cookies() {
+		if c.Name == "pc_session" {
+			return c
+		}
+	}
+	t.Fatalf("no pc_session cookie in %v", w.Result().Header)
+	return nil
+}
+
+func errCode(t *testing.T, w *httptest.ResponseRecorder, status int, code string) {
+	t.Helper()
+	if w.Code != status {
+		t.Fatalf("status %d, want %d (%s)", w.Code, status, w.Body)
+	}
+	var b struct{ Error, Code string }
+	if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil || b.Code != code || b.Error == "" {
+		t.Fatalf("body %q, want code %q", w.Body, code)
+	}
+}
+
+func TestLoginSetsSessionCookie(t *testing.T) {
+	e := newEnv(t)
+	w := e.login("owner", goodPassword, "")
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"username":"owner"}` {
+		t.Fatalf("login: %d %s", w.Code, w.Body)
+	}
+	c := sessionCookie(t, w)
+	if !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.MaxAge != 12*3600 || c.Secure {
+		t.Errorf("cookie attributes: %+v", c)
+	}
+	if len(c.Value) != 43 { // 32 bytes, base64url without padding
+		t.Errorf("token %q is not 32 bytes of base64url", c.Value)
+	}
+	// over TLS the cookie is Secure
+	r := httptest.NewRequest("POST", "https://x.test/api/login", strings.NewReader(`{"username":"owner","password":"`+goodPassword+`"}`))
+	w2 := httptest.NewRecorder()
+	e.h.ServeHTTP(w2, r)
+	if c2 := sessionCookie(t, w2); !c2.Secure {
+		t.Errorf("cookie over TLS is not Secure: %+v", c2)
+	}
+}
+
+func TestWrongPasswordAndUnknownUserLookAlike(t *testing.T) {
+	e := newEnv(t)
+	a := e.login("owner", "wrong password here", "")
+	b := e.login("nobody", "wrong password here", "")
+	errCode(t, a, 401, "unauthorized")
+	errCode(t, b, 401, "unauthorized")
+	if a.Body.String() != b.Body.String() {
+		t.Errorf("bodies differ: %q vs %q", a.Body, b.Body)
+	}
+	for _, w := range []*httptest.ResponseRecorder{a, b} {
+		if len(w.Result().Cookies()) != 0 {
+			t.Errorf("a failed sign-in set a cookie")
+		}
+	}
+}
+
+func TestLoginBadBody(t *testing.T) {
+	e := newEnv(t)
+	errCode(t, e.do("POST", "/api/login", "{not json", "", nil), 400, "bad_request")
+	errCode(t, e.do("POST", "/api/login", strings.Repeat("x", 2<<20), "", nil), 400, "bad_request")
+}
+
+func TestMe(t *testing.T) {
+	e := newEnv(t)
+	errCode(t, e.do("GET", "/api/me", "", "", nil), 401, "unauthorized")
+	c := sessionCookie(t, e.login("owner", goodPassword, ""))
+	w := e.do("GET", "/api/me", "", "", c)
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"username":"owner"}` {
+		t.Fatalf("me: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestExpiredSessionIsRefusedAndDeleted(t *testing.T) {
+	e := newEnv(t)
+	c := sessionCookie(t, e.login("owner", goodPassword, ""))
+	e.clk.add(12*time.Hour - time.Second)
+	if w := e.do("GET", "/api/me", "", "", c); w.Code != 200 {
+		t.Fatalf("just before expiry: %d", w.Code)
+	}
+	e.clk.add(2 * time.Second)
+	errCode(t, e.do("GET", "/api/me", "", "", c), 401, "unauthorized")
+	if n := countSessions(t, e); n != 0 {
+		t.Errorf("%d sessions left, the expired one must be deleted when seen", n)
+	}
+}
+
+func TestLogout(t *testing.T) {
+	e := newEnv(t)
+	c := sessionCookie(t, e.login("owner", goodPassword, ""))
+	w := e.do("POST", "/api/logout", "", "", c)
+	if w.Code != 200 {
+		t.Fatalf("logout: %d", w.Code)
+	}
+	if cleared := sessionCookie(t, w); cleared.MaxAge >= 0 || cleared.Value != "" {
+		t.Errorf("cookie not cleared: %+v", cleared)
+	}
+	errCode(t, e.do("GET", "/api/me", "", "", c), 401, "unauthorized")
+	if w := e.do("POST", "/api/logout", "", "", nil); w.Code != 200 {
+		t.Errorf("logout without a session: %d", w.Code)
+	}
+}
+
+func countSessions(t *testing.T, e *env) int {
+	t.Helper()
+	var n int
+	if err := e.d.QueryRowContext(t.Context(), `SELECT count(*) FROM sessions`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestDatabaseHoldsTheTokenHash(t *testing.T) {
+	e := newEnv(t)
+	c := sessionCookie(t, e.login("owner", goodPassword, ""))
+	sum := sha256.Sum256([]byte(c.Value))
+	want := hex.EncodeToString(sum[:])
+	var hashes []string
+	rows, err := e.d.QueryContext(t.Context(), `SELECT token_hash FROM sessions`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			t.Fatal(err)
+		}
+		hashes = append(hashes, h)
+	}
+	if len(hashes) != 1 || hashes[0] != want || hashes[0] == c.Value {
+		t.Errorf("stored %v, want the SHA-256 %s", hashes, want)
+	}
+}
+
+func TestFailedLoginsAreLimitedPerAddress(t *testing.T) {
+	e := newEnv(t)
+	const bad = "198.51.100.7:4000"
+	for i := range 5 {
+		errCode(t, e.login("owner", "wrong password here", bad), 401, "unauthorized")
+		_ = i
+	}
+	errCode(t, e.login("owner", goodPassword, bad), 429, "rate_limited")
+	// another port is the same address
+	errCode(t, e.login("owner", goodPassword, "198.51.100.7:4001"), 429, "rate_limited")
+	// another address is not limited
+	if w := e.login("owner", goodPassword, "198.51.100.8:4000"); w.Code != 200 {
+		t.Fatalf("other address: %d %s", w.Code, w.Body)
+	}
+	// a header does not change the address
+	b, _ := json.Marshal(map[string]string{"username": "owner", "password": goodPassword})
+	errCode(t, e.do("POST", "/api/login", string(b), bad, nil, "X-Forwarded-For", "203.0.113.1"), 429, "rate_limited")
+	// 10 an hour: after 6 minutes one token is back
+	e.clk.add(6 * time.Minute)
+	if w := e.login("owner", goodPassword, bad); w.Code != 200 {
+		t.Fatalf("after a refill: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestLimiterFailsClosed(t *testing.T) {
+	e := newEnv(t)
+	d, err := db.Open(t.Context(), dbtest.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Close() // every query on this store fails
+	h := api.New(store.New(d), e.clk.now).Handler()
+	r := httptest.NewRequest("POST", "/api/login", strings.NewReader(`{"username":"owner","password":"`+goodPassword+`"}`))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 503 {
+		t.Fatalf("with the store down the sign-in must be refused: %d %s", w.Code, w.Body)
+	}
+	if len(w.Result().Cookies()) != 0 {
+		t.Error("cookie set")
+	}
+}
+
+func TestOriginOfAnotherHostIsForbidden(t *testing.T) {
+	e := newEnv(t)
+	b, _ := json.Marshal(map[string]string{"username": "owner", "password": goodPassword})
+	for _, m := range []string{"POST", "PUT", "PATCH", "DELETE"} {
+		w := e.do(m, "/api/login", string(b), "", nil, "Origin", "https://evil.test")
+		errCode(t, w, 403, "forbidden")
+	}
+	errCode(t, e.do("POST", "/api/login", string(b), "", nil, "Origin", "null"), 403, "forbidden")
+	// the same host, no Origin, and GET all pass
+	if w := e.do("POST", "/api/login", string(b), "", nil, "Origin", "http://example.com"); w.Code != 200 {
+		t.Errorf("same host: %d", w.Code)
+	}
+	if w := e.do("POST", "/api/login", string(b), "", nil); w.Code != 200 {
+		t.Errorf("no Origin: %d", w.Code)
+	}
+	if w := e.do("GET", "/api/me", "", "", nil, "Origin", "https://evil.test"); w.Code != 401 {
+		t.Errorf("GET with a foreign Origin: %d", w.Code)
+	}
+}
+
+func TestUnknownAPIPathIsJSON404(t *testing.T) {
+	e := newEnv(t)
+	errCode(t, e.do("GET", "/api/nope", "", "", nil), 404, "not_found")
+	errCode(t, e.do("GET", "/api/login", "", "", nil), 404, "not_found")
+}
+
+func TestUsernameInContext(t *testing.T) {
+	e := newEnv(t)
+	c := sessionCookie(t, e.login("owner", goodPassword, ""))
+	s := api.New(e.st, e.clk.now)
+	var got string
+	h := s.AuthedForTest(func(w http.ResponseWriter, r *http.Request) { got = api.Username(r.Context()) })
+	r := httptest.NewRequest("GET", "/x", nil)
+	r.AddCookie(c)
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	if got != "owner" {
+		t.Errorf("username %q", got)
+	}
+	if api.Username(context.Background()) != "" {
+		t.Error("username in an empty context")
+	}
+}

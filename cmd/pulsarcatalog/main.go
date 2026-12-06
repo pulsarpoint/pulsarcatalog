@@ -37,6 +37,12 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	switch args[0] {
 	case "import":
 		return runImport(ctx, args[1:], stdout, stderr)
+	case "serve":
+		return runServe(ctx, args[1:], stdout, stderr)
+	case "user-add":
+		return runUserAdd(ctx, args[1:], stdin, stdout, stderr)
+	case "user-password":
+		return runUserPassword(ctx, args[1:], stdin, stdout, stderr)
 	case "merge":
 		return runMerge(ctx, args[1:], stdout, stderr)
 	default:

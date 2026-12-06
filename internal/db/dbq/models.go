@@ -127,6 +127,12 @@ type ProductSourceRecord struct {
 	RecordKey  string
 }
 
+type RateLimit struct {
+	Key       string
+	Tokens    float64
+	UpdatedAt time.Time
+}
+
 type Session struct {
 	TokenHash string
 	UserID    int64
