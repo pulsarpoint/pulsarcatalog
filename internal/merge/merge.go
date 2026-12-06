@@ -54,6 +54,7 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		UnknownCategories:           []KeyNote{},
 		VendorsJoinedTwice:          []KeyNote{},
 		RulesNotUnderstood:          []string{},
+		RulesWithoutProduct:         []string{},
 	}
 	cands := buildCandidates(decls, services, &rep)
 	keys := assignKeys(cands, known.Products, &rep)
@@ -147,12 +148,13 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 			keyOfService[s.Key] = p.Key
 		}
 	}
-	dets, odd, detRefs, err := buildDetections(detectionInput{records: records, keyOfName: keyOfName, keyOfService: keyOfService, liveServices: services})
+	dets, odd, without, detRefs, err := buildDetections(detectionInput{records: records, keyOfName: keyOfName, keyOfService: keyOfService, liveServices: services})
 	if err != nil {
 		return Result{}, err
 	}
 	res.Detections = dets
 	rep.RulesNotUnderstood = append(rep.RulesNotUnderstood, odd...)
+	rep.RulesWithoutProduct = append(rep.RulesWithoutProduct, without...)
 	for i := range res.Products {
 		for _, ref := range detRefs[res.Products[i].Key] {
 			res.Products[i].Records = addSorted(res.Products[i].Records, ref, compareRefs)

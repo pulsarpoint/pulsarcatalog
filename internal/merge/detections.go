@@ -50,7 +50,7 @@ func (d Detection) Fingerprint() string {
 // canonicalJSON writes a JSON value with object keys sorted and no insignificant
 // whitespace; nothing at all is the empty object. A text that is not JSON stays as it is.
 func canonicalJSON(raw json.RawMessage) string {
-	if len(bytes.TrimSpace(raw)) == 0 {
+	if t := bytes.TrimSpace(raw); len(t) == 0 || string(t) == "null" {
 		return "{}"
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -92,17 +92,19 @@ type detectionInput struct {
 // evaluates marked. It returns the rows sorted and without repeats, the kinds of rule the
 // Wappalyzer parser did not understand (as "<technology>: <kind>") and, for every product
 // key, the records its rows came from.
-func buildDetections(in detectionInput) ([]Detection, []string, map[string][]SourceRef, error) {
+func buildDetections(in detectionInput) ([]Detection, []string, []string, map[string][]SourceRef, error) {
 	var rows []Detection
-	var odd []string
+	var odd, without []string
 	fail := func(src string, r source.Record, err error) error {
 		return fmt.Errorf("merge: %s %s %q: %w", src, r.Kind, r.Key, err)
 	}
-	productOf := func(src string, r source.Record, name string) (string, error) {
+	// productOf finds the product that declares a name; a rule without one makes no row and is reported.
+	productOf := func(src string, r source.Record, name string) (string, bool) {
 		if k, ok := in.keyOfName[name]; ok {
-			return k, nil
+			return k, true
 		}
-		return "", fmt.Errorf("merge: %s %s %q: no product declares the name %q", src, r.Kind, r.Key, name)
+		without = append(without, fmt.Sprintf("%s %s %q", src, r.Kind, r.Key))
+		return "", false
 	}
 
 	for _, r := range sortedRecords(in.records[source.Wappalyzer]) {
@@ -111,11 +113,11 @@ func buildDetections(in detectionInput) ([]Detection, []string, map[string][]Sou
 		}
 		t, notUnderstood, err := wappalyzer.Parse(r.Key, r.Document)
 		if err != nil {
-			return nil, nil, nil, fail(source.Wappalyzer, r, err)
+			return nil, nil, nil, nil, fail(source.Wappalyzer, r, err)
 		}
-		pk, err := productOf(source.Wappalyzer, r, r.Key)
-		if err != nil {
-			return nil, nil, nil, err
+		pk, ok := productOf(source.Wappalyzer, r, r.Key)
+		if !ok {
+			continue
 		}
 		for _, kind := range notUnderstood {
 			odd = append(odd, r.Key+": "+kind)
@@ -135,14 +137,14 @@ func buildDetections(in detectionInput) ([]Detection, []string, map[string][]Sou
 		case companycollect.KindTechnology:
 			t, err := companycollect.DecodeTechnology(r.Document)
 			if err != nil {
-				return nil, nil, nil, fail(source.CompanyCollect, r, err)
+				return nil, nil, nil, nil, fail(source.CompanyCollect, r, err)
 			}
 			if len(t.DNS) == 0 {
 				continue
 			}
-			pk, err := productOf(source.CompanyCollect, r, r.Key)
-			if err != nil {
-				return nil, nil, nil, err
+			pk, ok := productOf(source.CompanyCollect, r, r.Key)
+			if !ok {
+				continue
 			}
 			for _, recordType := range sortedKeys(t.DNS) {
 				for _, pattern := range t.DNS[recordType] {
@@ -156,11 +158,11 @@ func buildDetections(in detectionInput) ([]Detection, []string, map[string][]Sou
 		case companycollect.KindDNSSignal:
 			s, err := companycollect.DecodeSignal(r.Document)
 			if err != nil {
-				return nil, nil, nil, fail(source.CompanyCollect, r, err)
+				return nil, nil, nil, nil, fail(source.CompanyCollect, r, err)
 			}
-			pk, err := productOf(source.CompanyCollect, r, s.Technology)
-			if err != nil {
-				return nil, nil, nil, err
+			pk, ok := productOf(source.CompanyCollect, r, s.Technology)
+			if !ok {
+				continue
 			}
 			cons, attrs := map[string]any{}, map[string]any{}
 			if len(s.Targets) > 0 {
@@ -172,10 +174,16 @@ func buildDetections(in detectionInput) ([]Detection, []string, map[string][]Sou
 			if s.ServiceType != "" {
 				attrs["service_type"] = s.ServiceType
 			}
-			conf := s.Confidence
+			conf := s.Confidence // the source struct cannot tell an absent confidence from 0, so 0 stays 0
+			if len(s.Labels) == 0 {
+				without = append(without, fmt.Sprintf("%s %s %q", source.CompanyCollect, r.Kind, r.Key))
+			}
+			types := slices.Clone(s.RecordTypes)
+			slices.Sort(types)
+			types = slices.Compact(types)
 			for _, label := range s.Labels {
 				rows = append(rows, Detection{
-					ProductKey: pk, Source: source.CompanyCollect, Method: methodDNSLabel, Subject: strings.Join(s.RecordTypes, ","), Pattern: label,
+					ProductKey: pk, Source: source.CompanyCollect, Method: methodDNSLabel, Subject: strings.Join(types, ","), Pattern: label,
 					Constraints: object(cons), Attributes: object(attrs), Confidence: &conf, Raw: string(compactJSON(r.Document)),
 					Evaluated: true, RecordKind: r.Kind, RecordKey: r.Key,
 				})
@@ -188,14 +196,14 @@ func buildDetections(in detectionInput) ([]Detection, []string, map[string][]Sou
 		case pulsarprotect.KindProduct:
 			p, err := pulsarprotect.DecodeProduct(r.Document)
 			if err != nil {
-				return nil, nil, nil, fail(source.PulsarProtect, r, err)
+				return nil, nil, nil, nil, fail(source.PulsarProtect, r, err)
 			}
 			if len(p.BannerPatterns) == 0 {
 				continue
 			}
-			pk, err := productOf(source.PulsarProtect, r, p.Name)
-			if err != nil {
-				return nil, nil, nil, err
+			pk, ok := productOf(source.PulsarProtect, r, p.Name)
+			if !ok {
+				continue
 			}
 			for _, pattern := range p.BannerPatterns {
 				rows = append(rows, Detection{
@@ -206,14 +214,14 @@ func buildDetections(in detectionInput) ([]Detection, []string, map[string][]Sou
 		case pulsarprotect.KindHTMLPattern:
 			patterns, err := pulsarprotect.DecodePatterns(r.Document)
 			if err != nil {
-				return nil, nil, nil, fail(source.PulsarProtect, r, err)
+				return nil, nil, nil, nil, fail(source.PulsarProtect, r, err)
 			}
 			if len(patterns) == 0 {
 				continue
 			}
-			pk, err := productOf(source.PulsarProtect, r, r.Key)
-			if err != nil {
-				return nil, nil, nil, err
+			pk, ok := productOf(source.PulsarProtect, r, r.Key)
+			if !ok {
+				continue
 			}
 			for _, raw := range patterns {
 				text, conf, version := wappalyzer.SplitTags(raw)
@@ -226,24 +234,27 @@ func buildDetections(in detectionInput) ([]Detection, []string, map[string][]Sou
 		}
 	}
 
-	regRows, err := registryDetections(in)
+	regRows, regWithout, err := registryDetections(in)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	rows = append(rows, regRows...)
+	without = append(without, regWithout...)
 
 	rows = sortedDistinct(rows)
 	slices.Sort(odd)
 	odd = slices.Compact(odd)
+	slices.Sort(without)
+	without = slices.Compact(without)
 	refs := map[string][]SourceRef{}
 	for _, d := range rows {
 		refs[d.ProductKey] = addSorted(refs[d.ProductKey], SourceRef{Source: d.Source, Kind: d.RecordKind, Key: d.RecordKey}, compareRefs)
 	}
-	return rows, odd, refs, nil
+	return rows, odd, without, refs, nil
 }
 
 // registryDetections reads the rules of the services that are kept and live.
-func registryDetections(in detectionInput) ([]Detection, error) {
+func registryDetections(in detectionInput) ([]Detection, []string, error) {
 	type place struct {
 		slug  string
 		order int
@@ -253,13 +264,14 @@ func registryDetections(in detectionInput) ([]Detection, error) {
 		kept[s.service.Key] = place{s.ref.Key, s.order}
 	}
 	var rows []Detection
+	var without []string
 	for _, r := range sortedRecords(in.records[source.Registry]) {
 		if r.Kind != kindRegistryProvider {
 			continue
 		}
 		p, err := registry.Decode(r.Document)
 		if err != nil {
-			return nil, fmt.Errorf("merge: %s %s %q: %w", source.Registry, r.Kind, r.Key, err)
+			return nil, nil, fmt.Errorf("merge: %s %s %q: %w", source.Registry, r.Kind, r.Key, err)
 		}
 		for i, s := range p.Document.Services {
 			if s.RemovedAt != "" || kept[s.Key] != (place{r.Key, i}) {
@@ -267,7 +279,8 @@ func registryDetections(in detectionInput) ([]Detection, error) {
 			}
 			pk, ok := in.keyOfService[s.Key]
 			if !ok {
-				return nil, fmt.Errorf("merge: %s %s %q: no product holds the service %q", source.Registry, r.Kind, r.Key, s.Key)
+				without = append(without, fmt.Sprintf("%s %s %q", source.Registry, r.Kind, r.Key))
+				continue
 			}
 			add := func(lc registry.Lifecycle, rule any, d Detection, cons, attrs map[string]any, confidence float64) error {
 				if lc.Status == registry.Removed {
@@ -293,7 +306,7 @@ func registryDetections(in detectionInput) ([]Detection, error) {
 				setIf(attrs, "source_url", x.SourceURL)
 				setIf(attrs, "source", string(x.Source))
 				if err := add(x.Lifecycle, x, Detection{Method: methodDNSRecord, Subject: x.RecordType + "/" + x.MatchField, MatcherType: x.MatcherType, Pattern: x.Pattern}, cons, attrs, x.Confidence); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 			}
 			for _, x := range ev.HTTPRules {
@@ -307,34 +320,34 @@ func registryDetections(in detectionInput) ([]Detection, error) {
 				setIf(attrs, "priority", x.Priority)
 				setIf(attrs, "note", x.Note)
 				if err := add(x.Lifecycle, x, Detection{Method: methodHTTP, Subject: subject, MatcherType: x.MatcherType, Pattern: x.Pattern}, cons, attrs, x.Confidence); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 			}
 			for _, x := range ev.PTRRules {
 				if err := add(x.Lifecycle, x, Detection{Method: methodPTR, MatcherType: x.MatcherType, Pattern: x.Pattern}, nil, nil, x.Confidence); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 			}
 			for _, x := range ev.EnvFromRules {
 				if err := add(x.Lifecycle, x, Detection{Method: methodEnvelopeFrom, MatcherType: x.MatcherType, Pattern: x.Pattern}, nil, nil, x.Confidence); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 			}
 			for _, x := range ev.ASNs {
 				if err := add(x.Lifecycle, x, Detection{Method: methodASN, Pattern: "AS" + strconv.FormatUint(uint64(x.ASN), 10)}, nil, nil, x.Confidence); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 			}
 			for _, x := range ev.CertificateIdentities {
 				if err := add(x.Lifecycle, x, Detection{Method: methodCertificate, Subject: x.IdentityType, Pattern: x.IdentityValue}, nil, nil, x.Confidence); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 			}
 			for _, x := range ev.BannerRules {
 				attrs := map[string]any{}
 				setIf(attrs, "priority", x.Priority)
 				if err := add(x.Lifecycle, x, Detection{Method: methodMailBanner, Subject: x.Protocol, Pattern: x.Pattern}, nil, attrs, x.Confidence); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 			}
 			for _, x := range ev.ProbeRules {
@@ -343,12 +356,12 @@ func registryDetections(in detectionInput) ([]Detection, error) {
 				setIf(cons, "record_type", x.RecordType)
 				setIf(attrs, "purpose", x.Purpose)
 				if err := add(x.Lifecycle, x, Detection{Method: methodProbe, Subject: x.Label}, cons, attrs, x.Confidence); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 			}
 		}
 	}
-	return rows, nil
+	return rows, without, nil
 }
 
 // setIf sets a key only when the value is not the zero value (a false flag is not set).

@@ -90,7 +90,7 @@ func TestASignalWithThreeLabelsIsThreeRows(t *testing.T) {
 		t.Fatalf("%+v", rows)
 	}
 	d := rows[0]
-	if d.Pattern != "_a" || d.Subject != "TXT,CNAME" || d.Source != "companycollect" || !d.Evaluated || d.Confidence == nil || *d.Confidence != 0.6 ||
+	if d.Pattern != "_a" || d.Subject != "CNAME,TXT" || d.Source != "companycollect" || !d.Evaluated || d.Confidence == nil || *d.Confidence != 0.6 ||
 		string(d.Constraints) != `{"target_hosts":["h.example"]}` || string(d.Attributes) != `{"service_type":"email"}` ||
 		d.RecordKind != "dns_signal" || d.RecordKey != "Mailer#aaa" || d.ProductKey != "mailer" {
 		t.Fatalf("%+v", d)
@@ -244,9 +244,59 @@ func TestDetectionsAreSortedByProductMethodSubjectPattern(t *testing.T) {
 	}
 }
 
-func TestARuleWhoseProductIsMissingIsAnErrorNamingTheRecord(t *testing.T) {
-	_, err := merge.Merge(recs(ccSignalDoc("Ghost#1", `{"technology":"","record_types":["TXT"],"labels":["_x"],"targets":[],"target_hosts":[],"service_type":"","confidence":0.5}`)), merge.Known{})
-	if err == nil || !strings.Contains(err.Error(), "Ghost#1") {
-		t.Fatalf("err = %v", err)
+func TestARuleWithoutAProductMakesNoRowAndIsReported(t *testing.T) {
+	sig := func(tech, labels string) string {
+		return `{"technology":"` + tech + `","record_types":["TXT"],"labels":` + labels + `,"targets":[],"target_hosts":[],"service_type":"","confidence":0.5}`
+	}
+	r, err := merge.Merge(recs(wap("Ok"),
+		ccSignalDoc("Ghost#1", sig("", `["_x"]`)),
+		ccSignalDoc("Ghost#1", sig("", `["_x"]`)),
+		ccSignalDoc("Bare#2", sig("Bare", `[]`))), merge.Known{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Detections) != 0 {
+		t.Fatalf("%+v", r.Detections)
+	}
+	want := []string{`companycollect dns_signal "Bare#2"`, `companycollect dns_signal "Ghost#1"`}
+	if !slices.Equal(r.Report.RulesWithoutProduct, want) {
+		t.Fatalf("%q", r.Report.RulesWithoutProduct)
+	}
+}
+
+func TestASignalGetsRowsEvenWhenNoOtherSourceNamesItsTechnology(t *testing.T) {
+	r := merge1(t, recs(ccSignalDoc("Lone#1", `{"technology":"Lone","record_types":["TXT"],"labels":["_l"],"targets":[],"target_hosts":[],"service_type":"","confidence":0.5}`)), merge.Known{})
+	d := oneRow(t, r.Detections)
+	if d.ProductKey != "lone" || len(r.Report.RulesWithoutProduct) != 0 {
+		t.Fatalf("%+v %v", d, r.Report.RulesWithoutProduct)
+	}
+}
+
+func TestRecordTypesAreSortedAndDeduplicatedInTheSubject(t *testing.T) {
+	sig := func(types string) string {
+		return `{"technology":"Mailer","record_types":` + types + `,"labels":["_a"],"targets":[],"target_hosts":[],"service_type":"","confidence":0.6}`
+	}
+	r := merge1(t, recs(wap("Mailer"), ccSignalDoc("Mailer#1", sig(`["TXT","CNAME","TXT"]`)), ccSignalDoc("Mailer#2", sig(`["CNAME","TXT"]`))), merge.Known{})
+	d := oneRow(t, r.Detections)
+	if d.Subject != "CNAME,TXT" {
+		t.Fatalf("%+v", d)
+	}
+}
+
+func TestAMissingRuleIsKeptAndARemovedOneIsDropped(t *testing.T) {
+	missing := dnsRule("MX", "target", "suffix", "keep.net")
+	missing.Status = "missing"
+	r := merge1(t, recs(regDoc("acme", svc("acme.mail", "Acme", missing, removed(dnsRule("MX", "target", "suffix", "drop.net"))))), merge.Known{})
+	if d := oneRow(t, r.Detections); d.Pattern != "keep.net" {
+		t.Fatalf("%+v", d)
+	}
+}
+
+func TestANullConstraintCountsAsEmpty(t *testing.T) {
+	d := merge.Detection{ProductKey: "p", Method: "m"}
+	e := d
+	e.Constraints = json.RawMessage("null")
+	if d.Fingerprint() != e.Fingerprint() {
+		t.Error("null and nil differ")
 	}
 }
