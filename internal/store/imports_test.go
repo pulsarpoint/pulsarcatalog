@@ -1,0 +1,163 @@
+package store_test
+
+import (
+	"encoding/json"
+	"errors"
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/db"
+	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
+	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
+)
+
+var at = time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+
+func newStore(t *testing.T) *store.Store {
+	t.Helper()
+	d, err := db.Open(t.Context(), dbtest.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	return store.New(d)
+}
+
+func rec(kind, key, doc string) source.Record {
+	return source.Record{Kind: kind, Key: key, Document: json.RawMessage(doc)}
+}
+
+func TestImportReplacesTheSourcesRecords(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	first, err := st.Import(ctx, source.Batch{Source: source.Wappalyzer, Version: "c1", Records: []source.Record{
+		rec("technology", "Nginx", `{"cats":[22]}`), rec("technology", "Gone", `{}`), rec("category", "22", `{"name":"Web servers"}`)}}, "cli", at)
+	if err != nil || first.Added != 3 {
+		t.Fatalf("first: %+v %v", first, err)
+	}
+	other, _ := st.Import(ctx, source.Batch{Source: source.Registry, Version: "r1", Records: []source.Record{rec("provider", "acme", `{}`)}}, "cli", at)
+	second, err := st.Import(ctx, source.Batch{Source: source.Wappalyzer, Version: "c2", Records: []source.Record{
+		rec("technology", "Nginx", `{"cats":[22,64]}`), rec("technology", "New", `{}`), rec("category", "22", `{ "name": "Web servers" }`)}}, "cli", at)
+	if err != nil || second.Added != 1 || second.Changed != 1 || second.Removed != 1 || second.Unchanged != 1 {
+		t.Fatalf("second: %+v %v", second, err)
+	}
+	all, _ := st.Records(ctx)
+	if len(all[source.Wappalyzer]) != 3 || len(all[source.Registry]) != 1 || other.ID == second.ID {
+		t.Fatalf("records: %+v", all)
+	}
+	w := all[source.Wappalyzer]
+	if w[0].Kind != "category" || w[1].Key != "New" || w[2].Key != "Nginx" {
+		t.Fatalf("order: %+v", w)
+	}
+}
+
+// Review Focus 2: text Postgres cannot store fails the whole import and names the record.
+func TestImportRefusesTextTheDatabaseCannotStore(t *testing.T) {
+	st := newStore(t)
+	good := source.Batch{Source: source.Wappalyzer, Version: "c1", Records: []source.Record{{Kind: "technology", Key: "Nginx", Document: json.RawMessage(`{}`)}}}
+	if _, err := st.Import(t.Context(), good, "cli", at); err != nil {
+		t.Fatal(err)
+	}
+	bad := source.Batch{Source: source.Wappalyzer, Version: "c2", Records: []source.Record{
+		{Kind: "technology", Key: "Other", Document: json.RawMessage(`{}`)},
+		{Kind: "technology", Key: "Broken", Document: json.RawMessage(`{"description":"a\u0000b"}`)}}}
+	_, err := st.Import(t.Context(), bad, "cli", at)
+	if err == nil || !strings.Contains(err.Error(), `wappalyzer technology "Broken"`) {
+		t.Fatalf("err = %v", err)
+	}
+	all, _ := st.Records(t.Context())
+	if len(all[source.Wappalyzer]) != 1 || all[source.Wappalyzer][0].Key != "Nginx" {
+		t.Fatalf("the failed import changed the records: %+v", all)
+	}
+}
+
+func TestImportRefusesBadDocuments(t *testing.T) {
+	st := newStore(t)
+	for name, doc := range map[string]string{"not json": `{`, "bad utf8": "{\"a\":\"\xff\"}", "nul in key": `{"a\u0000":1}`} {
+		b := source.Batch{Source: source.Wappalyzer, Version: "v", Records: []source.Record{rec("technology", "X", doc)}}
+		if _, err := st.Import(t.Context(), b, "cli", at); err == nil || !strings.Contains(err.Error(), `wappalyzer technology "X"`) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	// an escaped backslash followed by u0000 is plain text and storable
+	b := source.Batch{Source: source.Wappalyzer, Version: "v", Records: []source.Record{rec("technology", "X", `{"a":"\\u0000"}`)}}
+	if _, err := st.Import(t.Context(), b, "cli", at); err != nil {
+		t.Errorf("escaped backslash: %v", err)
+	}
+}
+
+func TestImportRefusesUnknownSourceAndEmptyBatch(t *testing.T) {
+	st := newStore(t)
+	if _, err := st.Import(t.Context(), source.Batch{Source: "nope", Version: "v", Records: []source.Record{rec("k", "x", `{}`)}}, "cli", at); err == nil {
+		t.Error("unknown source accepted")
+	}
+	_, err := st.Import(t.Context(), source.Batch{Source: source.Wappalyzer, Version: "v"}, "cli", at)
+	if err == nil || !strings.Contains(err.Error(), "the source gave no records") {
+		t.Errorf("empty batch: %v", err)
+	}
+}
+
+func TestImportsListAndByID(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	var last store.ImportResult
+	for i, v := range []string{"a", "b", "c"} {
+		r, err := st.Import(ctx, source.Batch{Source: source.Registry, Version: v, Records: []source.Record{rec("provider", "acme", `{"n":`+string(rune('0'+i))+`}`)}}, "cli", at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		last = r
+	}
+	rows, more, err := st.Imports(ctx, 1)
+	if err != nil || more || len(rows) != 3 || rows[0].Version != "c" || rows[0].ID != last.ID {
+		t.Fatalf("%+v %v %v", rows, more, err)
+	}
+	r := rows[0]
+	if r.Status != "imported" || r.ImportedBy != "cli" || !r.StartedAt.Equal(at) || !r.FinishedAt.Equal(at) || !strings.Contains(string(r.Counts), `"changed": 1`) {
+		t.Fatalf("row: %+v counts=%s", r, r.Counts)
+	}
+	if rows, more, _ := st.Imports(ctx, 2); len(rows) != 0 || more {
+		t.Fatalf("page 2: %+v %v", rows, more)
+	}
+	got, err := st.ImportByID(ctx, last.ID)
+	if err != nil || got.ID != last.ID {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if _, err := st.ImportByID(ctx, 999999); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("missing: %v", err)
+	}
+}
+
+func TestImportsMorePagesFollow(t *testing.T) {
+	st := newStore(t)
+	for i := 0; i < store.PageSize+1; i++ {
+		if _, err := st.Import(t.Context(), source.Batch{Source: source.Registry, Version: "v", Records: []source.Record{rec("provider", "a", `{}`)}}, "cli", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, more, _ := st.Imports(t.Context(), 1)
+	if len(rows) != store.PageSize || !more {
+		t.Fatalf("page 1: %d %v", len(rows), more)
+	}
+	rows, more, _ = st.Imports(t.Context(), 2)
+	if len(rows) != 1 || more {
+		t.Fatalf("page 2: %d %v", len(rows), more)
+	}
+}
+
+func TestPage(t *testing.T) {
+	tooLarge := int64(math.MaxInt32/store.PageSize) + 2
+	for _, c := range []struct{ in, want int64 }{
+		{0, 1}, {-1, 1}, {1, 1}, {7, 7}, {math.MaxInt64, 1}, {tooLarge, 1}, {tooLarge - 1, tooLarge - 1},
+	} {
+		if got := store.Page(c.in); got != c.want {
+			t.Errorf("Page(%d) = %d, want %d", c.in, got, c.want)
+		}
+	}
+	if o := (store.Page(tooLarge-1) - 1) * store.PageSize; o > math.MaxInt32 {
+		t.Errorf("largest page's offset %d overflows int32", o)
+	}
+}
