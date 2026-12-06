@@ -95,7 +95,7 @@ func TestReadWarnsOfADuplicateNameAndOfADocumentThatIsNoObject(t *testing.T) {
 			}
 		}
 	}
-	if kept != 2 { // X (first) and Bad (still a record, it is only warned of)
+	if kept != 1 { // X (first); Bad is dropped with its warning
 		t.Fatalf("%d technology records", kept)
 	}
 }

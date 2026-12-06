@@ -50,6 +50,9 @@ var relationKinds = []string{"implies", "requires", "requiresCategory", "exclude
 // Rules come out sorted by method, subject, pattern. An exact repeat of a rule inside
 // one technology stays as two entries here; the merge of a later task collapses them.
 func Parse(name string, doc json.RawMessage) (Technology, []string, error) {
+	if firstByte(doc) != '{' {
+		return Technology{}, nil, fmt.Errorf("wappalyzer: technology %q is not a JSON object", name)
+	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(doc, &fields); err != nil {
 		return Technology{}, nil, fmt.Errorf("wappalyzer: technology %q: %w", name, err)
@@ -165,8 +168,8 @@ func domRules(raw json.RawMessage) ([]Rule, bool) {
 	if firstByte(raw) != '{' {
 		var sels []Rule
 		r, good := walk("dom", "", raw, false)
-		for _, x := range r { // the selector is the subject, the pattern is empty
-			sels = append(sels, Rule{Method: "dom", Subject: x.Raw, Raw: ""})
+		for _, x := range r { // the selector (tags split off) is the subject, the pattern is empty
+			sels = append(sels, Rule{Method: "dom", Subject: x.Pattern, VersionCapture: x.VersionCapture, Confidence: x.Confidence, Raw: x.Raw})
 		}
 		return sels, good
 	}
@@ -186,6 +189,10 @@ func domRules(raw json.RawMessage) ([]Rule, bool) {
 		}
 		var spec map[string]json.RawMessage
 		_ = json.Unmarshal(m[sel], &spec)
+		if len(spec) == 0 { // an empty object: the selector exists
+			rules = append(rules, Rule{Method: "dom", Subject: sel})
+			continue
+		}
 		if v, ok := spec["exists"]; ok {
 			add(sel, v)
 		}

@@ -163,3 +163,61 @@ func TestParseRefusesADocumentThatIsNotAnObject(t *testing.T) {
 		t.Fatal("no error")
 	}
 }
+
+func TestParseRefusesNullAndOtherNonObjects(t *testing.T) {
+	for _, doc := range []string{`null`, `"x"`, `5`} {
+		if _, _, err := wappalyzer.Parse("T", json.RawMessage(doc)); err == nil {
+			t.Errorf("%s accepted", doc)
+		}
+	}
+}
+
+func TestParseDomSelectorWithAnEmptyObjectExists(t *testing.T) {
+	tech := parse(t, `{"dom":{"link#style-css":{}}}`)
+	if !reflect.DeepEqual(tech.Rules, []wappalyzer.Rule{{Method: "dom", Subject: "link#style-css"}}) {
+		t.Fatalf("%+v", tech.Rules)
+	}
+}
+
+func TestParseDomSelectorWithAStringOrListValueIsOdd(t *testing.T) {
+	for _, doc := range []string{`{"dom":{"div.x":"p"}}`, `{"dom":{"div.x":["p"]}}`} {
+		tech, odd, err := wappalyzer.Parse("T", json.RawMessage(doc))
+		if err != nil || !reflect.DeepEqual(odd, []string{"dom"}) || len(tech.Rules) != 0 {
+			t.Fatalf("%s: %+v %v %v", doc, tech.Rules, odd, err)
+		}
+	}
+}
+
+func TestParseDomSelectorCarriesTags(t *testing.T) {
+	tech := parse(t, `{"dom":["div.x\\;confidence:50","a.y\\;version:\\1"]}`)
+	want := []wappalyzer.Rule{
+		{Method: "dom", Subject: "a.y", VersionCapture: `\1`, Raw: `a.y\;version:\1`},
+		{Method: "dom", Subject: "div.x", Confidence: ptr(50), Raw: `div.x\;confidence:50`},
+	}
+	if !reflect.DeepEqual(tech.Rules, want) {
+		t.Fatalf("%+v", tech.Rules)
+	}
+	one := parse(t, `{"dom":"div.x\\;confidence:50"}`)
+	if len(one.Rules) != 1 || one.Rules[0].Subject != "div.x" || one.Rules[0].Confidence == nil {
+		t.Fatalf("%+v", one.Rules)
+	}
+}
+
+func TestParseTagEdgeCases(t *testing.T) {
+	for _, c := range []struct {
+		raw  string
+		want wappalyzer.Rule
+	}{
+		{`x\;confidence:50\;version:\1`, wappalyzer.Rule{Method: "html", Pattern: "x", Confidence: ptr(50), VersionCapture: `\1`}},
+		{`x\;version:`, wappalyzer.Rule{Method: "html", Pattern: "x"}},
+		{`\;confidence:30`, wappalyzer.Rule{Method: "html", Confidence: ptr(30)}},
+		{`x\;confidence:high`, wappalyzer.Rule{Method: "html", Pattern: "x"}},
+	} {
+		c.want.Raw = c.raw
+		doc, _ := json.Marshal(map[string]string{"html": c.raw})
+		tech := parse(t, string(doc))
+		if len(tech.Rules) != 1 || !reflect.DeepEqual(tech.Rules[0], c.want) {
+			t.Errorf("%q: %+v, want %+v", c.raw, tech.Rules, c.want)
+		}
+	}
+}

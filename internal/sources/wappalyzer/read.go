@@ -16,7 +16,7 @@ import (
 // document is the object as the fork has it, compacted.
 //
 // The warnings name a technology that is in two files (the later one is dropped) and a
-// technology whose document is not a JSON object (kept as it is). A file that is not
+// technology whose document is not a JSON object (it is dropped). A file that is not
 // valid JSON is an error naming the file.
 func Read(fsys fs.FS, commit string) (source.Batch, []string, error) {
 	if !refRE.MatchString(commit) {
@@ -61,7 +61,8 @@ func Read(fsys fs.FS, commit string) (source.Batch, []string, error) {
 				return source.Batch{}, nil, fmt.Errorf("wappalyzer: %s: %q: %w", f, name, err)
 			}
 			if len(doc) == 0 || doc[0] != '{' {
-				warnings = append(warnings, fmt.Sprintf("technology %q in %s is not a JSON object", name, f))
+				warnings = append(warnings, fmt.Sprintf("technology %q in %s is not a JSON object; it is dropped", name, f))
+				continue
 			}
 			b.Records = append(b.Records, source.Record{Kind: "technology", Key: name, Document: doc})
 		}
