@@ -21,7 +21,8 @@
             "ip_ranges": [
               {"cidr": "10.0.0.0/24", "confidence": 1, "source": "official_feed", "collector": "azure", "status": "active", "first_seen": "2026-01-01", "last_seen": "2026-12-01"},
               {"cidr": "10.0.1.0/24", "confidence": 1, "source": "official_feed", "collector": "azure", "status": "removed", "first_seen": "2026-01-01", "last_seen": "2026-06-01", "removed_at": "2026-07-01"},
-              {"cidr": "10.0.2.0/24", "confidence": 0.5, "source": "bgp", "collector": "bgp", "status": "active", "first_seen": "2026-01-01", "last_seen": "2026-12-01"}
+              {"cidr": "10.0.2.0/24", "confidence": 0.5, "source": "bgp", "collector": "bgp", "status": "active", "first_seen": "2026-01-01", "last_seen": "2026-12-01"},
+              {"cidr": "10.0.3.0/24", "confidence": 0.5, "source": "official_feed", "collector": "ripe", "status": "missing", "first_seen": "2026-01-01", "last_seen": "2026-11-20", "missing_since": "2026-11-21"}
             ],
             "asns": [], "dns_rules": [], "http_rules": [], "ptr_rules": [], "certificate_identities": []
           }

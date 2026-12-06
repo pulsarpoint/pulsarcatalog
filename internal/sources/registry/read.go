@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -67,6 +68,7 @@ type snapshot struct {
 
 // ReadFile reads a snapshot file, plain JSON or gzip, into one record per provider.
 func ReadFile(path string) (source.Batch, error) {
+	// No size cap on purpose: no largest real case is measured; the file is the caller's own.
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return source.Batch{}, fmt.Errorf("registry: read snapshot: %w", err)
@@ -77,6 +79,7 @@ func ReadFile(path string) (source.Batch, error) {
 			return source.Batch{}, fmt.Errorf("registry: snapshot %s: %w", path, err)
 		}
 		defer zr.Close()
+		// No size cap on purpose (no measured largest case).
 		if raw, err = io.ReadAll(zr); err != nil {
 			return source.Batch{}, fmt.Errorf("registry: snapshot %s: %w", path, err)
 		}
@@ -87,6 +90,12 @@ func ReadFile(path string) (source.Batch, error) {
 	}
 	if s.Format != snapshotFormat {
 		return source.Batch{}, fmt.Errorf("registry: snapshot %s: format %q, want %q", path, s.Format, snapshotFormat)
+	}
+	if len(s.Documents) == 0 {
+		return source.Batch{}, fmt.Errorf("registry: snapshot %s: no document", path)
+	}
+	if s.RunID == "" {
+		return source.Batch{}, fmt.Errorf("registry: snapshot %s: no run_id", path)
 	}
 	b := source.Batch{Source: source.Registry, Version: version(s.RunID, s.PublishedAt)}
 	seen := map[string]bool{}
@@ -186,10 +195,25 @@ func ReadBucket(ctx context.Context, b *blob.Bucket) (source.Batch, error) {
 	if err := json.Unmarshal(raw, &idx); err != nil {
 		return source.Batch{}, fmt.Errorf("registry bucket: %s: %w", indexKey, err)
 	}
-	out := source.Batch{Source: source.Registry}
-	if len(idx.Runs) > 0 {
-		out.Version = version(idx.Runs[0].RunID, idx.Runs[0].PublishedAt)
+	if len(idx.Providers) == 0 {
+		return source.Batch{}, fmt.Errorf("registry bucket: %s lists no provider", indexKey)
 	}
+	// The newest run is the one with the greatest published_at; the first of equals.
+	best := -1
+	var bestAt time.Time
+	for i, r := range idx.Runs {
+		at, err := time.Parse(time.RFC3339, r.PublishedAt)
+		if err != nil {
+			return source.Batch{}, fmt.Errorf("registry bucket: %s: run %d has no valid published_at", indexKey, i)
+		}
+		if best < 0 || at.After(bestAt) {
+			best, bestAt = i, at
+		}
+	}
+	if best < 0 || idx.Runs[best].RunID == "" {
+		return source.Batch{}, fmt.Errorf("registry bucket: %s names no run", indexKey)
+	}
+	out := source.Batch{Source: source.Registry, Version: version(idx.Runs[best].RunID, idx.Runs[best].PublishedAt)}
 	seen := map[string]bool{}
 	for _, slug := range idx.Providers {
 		if !plainName(slug) {
@@ -224,6 +248,7 @@ func ReadBucket(ctx context.Context, b *blob.Bucket) (source.Batch, error) {
 // get reads one object. Its error names the object key and the kind of failure, never the
 // bucket or the endpoint (gocloud's own text carries them).
 func get(ctx context.Context, b *blob.Bucket, key string) ([]byte, error) {
+	// No size cap on purpose: no largest real case is measured; the caller's context bounds the read.
 	raw, err := b.ReadAll(ctx, key)
 	if err != nil {
 		var what string

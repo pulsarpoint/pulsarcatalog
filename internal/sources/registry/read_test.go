@@ -3,6 +3,8 @@ package registry_test
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -46,7 +48,7 @@ func TestReadFileSummarisesRangesAndDropsThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]registry.RangeSummary{"acme.cloud": {Active: 2, Feeds: []string{"azure", "bgp"}}}
+	want := map[string]registry.RangeSummary{"acme.cloud": {Active: 3, Feeds: []string{"azure", "bgp", "ripe"}}}
 	if !reflect.DeepEqual(p.Ranges, want) {
 		t.Fatalf("ranges %+v, want %+v", p.Ranges, want)
 	}
@@ -98,10 +100,13 @@ func TestReadBucketRefusals(t *testing.T) {
 		docs  map[string]string
 		want  string
 	}{
-		"missing document": {`{"runs":[],"providers":["acme","gone"]}`, map[string]string{"acme": doc("acme", "provider-recon/v1")}, "gone"},
-		"not a plain name": {`{"runs":[],"providers":["../x"]}`, nil, "../x"},
-		"other version":    {`{"runs":[],"providers":["old"]}`, map[string]string{"old": doc("old", "provider-recon/v0")}, "old"},
-		"other slug":       {`{"runs":[],"providers":["a"]}`, map[string]string{"a": doc("b", "provider-recon/v1")}, "a"},
+		"missing document": {`{"runs":[{"run_id":"r","published_at":"2026-12-01T00:00:00Z"}],"providers":["acme","gone"]}`, map[string]string{"acme": doc("acme", "provider-recon/v1")}, "gone"},
+		"not a plain name": {`{"runs":[{"run_id":"r","published_at":"2026-12-01T00:00:00Z"}],"providers":["../x"]}`, nil, "../x"},
+		"other version":    {`{"runs":[{"run_id":"r","published_at":"2026-12-01T00:00:00Z"}],"providers":["old"]}`, map[string]string{"old": doc("old", "provider-recon/v0")}, "old"},
+		"no provider":      {`{"runs":[{"run_id":"r","published_at":"2026-12-01T00:00:00Z"}],"providers":[]}`, nil, "registry bucket: changes/index.json lists no provider"},
+		"no run":           {`{"runs":[],"providers":["a"]}`, map[string]string{"a": doc("a", "provider-recon/v1")}, "registry bucket: changes/index.json names no run"},
+		"run without id":   {`{"runs":[{"run_id":"","published_at":"2026-12-01T00:00:00Z"}],"providers":["a"]}`, map[string]string{"a": doc("a", "provider-recon/v1")}, "names no run"},
+		"other slug":       {`{"runs":[{"run_id":"r","published_at":"2026-12-01T00:00:00Z"}],"providers":["a"]}`, map[string]string{"a": doc("b", "provider-recon/v1")}, "a"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -145,5 +150,35 @@ func TestOpenBucketNotConfigured(t *testing.T) {
 	_, err := registry.OpenBucket(config.RegistryS3{Bucket: "b"})
 	if err == nil || err.Error() != "registry bucket: not configured (PC_REGISTRY_S3_*)" {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestReadBucketNewestRunIsNotTheFirst(t *testing.T) {
+	bk := memblob.OpenBucket(nil)
+	defer bk.Close()
+	put(t, bk, "changes/index.json", `{"runs":[{"run_id":"old","published_at":"2026-11-01T00:00:00Z"},{"run_id":"new","published_at":"2026-12-05T10:00:00+01:00"},{"run_id":"mid","published_at":"2026-12-01T00:00:00Z"}],"providers":["a"]}`)
+	put(t, bk, "providers/a/latest.json", doc("a", "provider-recon/v1"))
+	b, err := registry.ReadBucket(context.Background(), bk)
+	if err != nil || b.Version != "new 2026-12-05T10:00:00+01:00" {
+		t.Fatalf("%q %v", b.Version, err)
+	}
+}
+
+func TestReadFileRefusals(t *testing.T) {
+	cases := map[string]string{
+		"no documents": `{"format":"provider-recon-baseline/v1","run_id":"r","published_at":"2026-12-01T00:00:00Z","documents":[]}`,
+		"no run id":    `{"format":"provider-recon-baseline/v1","run_id":"","published_at":"2026-12-01T00:00:00Z","documents":[` + doc("a", "provider-recon/v1") + `]}`,
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "snap.json")
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			b, err := registry.ReadFile(path)
+			if err == nil || !strings.Contains(err.Error(), path) || len(b.Records) != 0 {
+				t.Fatalf("err %v", err)
+			}
+		})
 	}
 }
