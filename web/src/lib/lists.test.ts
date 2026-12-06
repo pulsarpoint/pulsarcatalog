@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest';
+import {
+	detectionFiltersFromURL, detectionsHref, importStatusLabel, reportLine, reportSections, vendorFiltersFromURL, vendorsHref
+} from './lists';
+
+describe('list addresses', () => {
+	it('builds the vendors address and reads it back', () => {
+		const f = { q: 'a&b #c+d', source: 'registry', retired: true, sort: 'products' };
+		const href = vendorsHref(f, 3);
+		expect(vendorFiltersFromURL(new URL('http://x' + href))).toEqual(f);
+		expect(new URL('http://x' + href).searchParams.get('page')).toBe('3');
+		expect(vendorsHref({ q: '', source: '', retired: false, sort: '' }, 1)).toBe('/vendors');
+	});
+	it('builds the detections address and reads it back', () => {
+		const f = { q: 'x-powered by', source: 'wappalyzer', method: 'headers', evaluated: '0' as const };
+		const href = detectionsHref(f, 2);
+		expect(href).toBe('/detections?q=x-powered+by&method=headers&source=wappalyzer&evaluated=0&page=2');
+		expect(detectionFiltersFromURL(new URL('http://x' + href))).toEqual(f);
+		expect(detectionsHref({ q: '', source: '', method: '', evaluated: '' }, 1)).toBe('/detections');
+		expect(detectionFiltersFromURL(new URL('http://x/detections?evaluated=7')).evaluated).toBe('');
+	});
+});
+
+describe('import texts', () => {
+	it('labels statuses', () => {
+		expect(importStatusLabel('merge_failed')).toBe('Merge failed');
+		expect(importStatusLabel('merged')).toBe('Merged');
+		expect(importStatusLabel('odd')).toBe('odd');
+	});
+	it('makes a section for each non-empty list, in order', () => {
+		const report = {
+			numbered_keys: [{ key: 'titan-2', name: 'Titan' }],
+			joined_by_normalised_name: [{ name: 'sendgrid', names: [{ name: 'Sendgrid', source: 'registry' }, { name: 'SendGrid', source: 'wappalyzer' }] }],
+			new: [], retired: []
+		};
+		const s = reportSections(report);
+		expect(s.map((x) => x.title)).toEqual(['Joined by normalised name', 'Keys that got a number']);
+		expect(s[0].lines).toEqual(['name: sendgrid, names: name: Sendgrid, source: registry / name: SendGrid, source: wappalyzer']);
+		expect(s[1].lines).toEqual(['key: titan-2, name: Titan']);
+		expect(reportSections({ counts: { products: 3 }, new: [] })).toEqual([]);
+	});
+	it('shows the first 100 lines and counts the rest', () => {
+		const s = reportSections({ rules_not_understood: Array.from({ length: 130 }, (_, i) => 'r' + i) });
+		expect(s[0].count).toBe(130);
+		expect(s[0].lines.length).toBe(100);
+		expect(s[0].more).toBe(30);
+	});
+	it('writes lists and strings as text', () => {
+		expect(reportLine(['a', 'b'])).toBe('a / b');
+		expect(reportLine('plain')).toBe('plain');
+	});
+});

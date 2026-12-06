@@ -25,12 +25,17 @@ func Handler() http.Handler {
 }
 
 // NewHandler serves a file of fsys when the request's path is one and index.html (200) for
-// any other path: the app is client-rendered and routes in the browser. When fsys has no
+// any other path (GET and HEAD only; any other method answers 405): the app is client-rendered and routes in the browser. When fsys has no
 // index.html it answers 503 with a text that says how to build it.
 func NewHandler(fsys fs.FS) http.Handler {
 	index, indexErr := fs.ReadFile(fsys, "index.html")
 	files := http.FileServerFS(fsys)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
 		if indexErr != nil {
 			http.Error(w, notBuilt, http.StatusServiceUnavailable)
 			return

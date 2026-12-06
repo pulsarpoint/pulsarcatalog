@@ -51,3 +51,19 @@ func TestHandlerEmbedded(t *testing.T) {
 		t.Errorf("got %d, want 200 (built) or 503 (not built)", rec.Code)
 	}
 }
+
+func TestNewHandlerRefusesOtherMethods(t *testing.T) {
+	h := NewHandler(fstest.MapFS{"index.html": {Data: []byte("<html>app</html>")}})
+	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(m, "/entries/nginx", nil))
+		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" {
+			t.Errorf("%s = %d (Allow %q), want 405 with Allow GET, HEAD", m, rec.Code, rec.Header().Get("Allow"))
+		}
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodHead, "/", nil))
+	if rec.Code != http.StatusOK {
+		t.Errorf("HEAD = %d, want 200", rec.Code)
+	}
+}

@@ -5,6 +5,7 @@
 	import { Card } from '#lib/components/ui/card';
 	import { Checkbox } from '#lib/components/ui/checkbox';
 	import { Input } from '#lib/components/ui/input';
+	import FilterSelect from '#lib/components/FilterSelect.svelte';
 	import { Label } from '#lib/components/ui/label';
 	import * as Table from '#lib/components/ui/table';
 	import { emptyFilters, entriesHref, methodLabel, sourceLabel, ynLabel, type EntryFilters } from '#lib/entries.js';
@@ -18,13 +19,10 @@
 		q = data.filters.q;
 	});
 
-	const selectClass =
-		'h-9 rounded-md border border-input bg-transparent px-2 text-sm shadow-xs focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 outline-none dark:bg-input/30';
-
 	const flags: { key: 'has_service' | 'no_vendor' | 'no_detection' | 'disagree' | 'protocol' | 'retired'; label: string }[] = [
 		{ key: 'has_service', label: 'Run by the vendor' },
 		{ key: 'no_vendor', label: 'No vendor' },
-		{ key: 'no_detection', label: 'No detection' },
+		{ key: 'no_detection', label: 'No evaluated detection' },
 		{ key: 'disagree', label: 'Sources disagree' },
 		{ key: 'protocol', label: 'Plain protocol' },
 		{ key: 'retired', label: 'Retired' }
@@ -38,9 +36,6 @@
 	// Every control changes the address; the list loads from it.
 	function go(next: Partial<EntryFilters>, page = 1) {
 		void goto(entriesHref({ ...f, ...next }, page));
-	}
-	function chosen(e: Event): string {
-		return (e.currentTarget as HTMLSelectElement).value;
 	}
 	const filtered = $derived(entriesHref(f, 1) !== '/');
 </script>
@@ -66,33 +61,25 @@
 		</form>
 
 		<div class="flex flex-wrap items-end gap-4">
-			<label class="space-y-1 text-sm">
-				<span class="block text-muted-foreground">Source</span>
-				<select class={selectClass} value={f.source} onchange={(e) => go({ source: chosen(e) })}>
-					<option value="">Any source</option>
-					{#each list.filters.sources as s (s)}<option value={s}>{sourceLabel(s)}</option>{/each}
-				</select>
-			</label>
-			<label class="space-y-1 text-sm">
-				<span class="block text-muted-foreground">Detection method</span>
-				<select class={selectClass} value={f.method} onchange={(e) => go({ method: chosen(e) })}>
-					<option value="">Any method</option>
-					{#each list.filters.methods as m (m)}<option value={m}>{methodLabel(m)}</option>{/each}
-				</select>
-			</label>
-			<label class="space-y-1 text-sm">
-				<span class="block text-muted-foreground">Category</span>
-				<select class={selectClass} value={f.category} onchange={(e) => go({ category: chosen(e) })}>
-					<option value="">Any category</option>
-					{#each list.filters.categories as c (c.id)}<option value={String(c.id)}>{c.name}</option>{/each}
-				</select>
-			</label>
-			<label class="space-y-1 text-sm">
-				<span class="block text-muted-foreground">Sort by</span>
-				<select class={selectClass} value={f.sort} onchange={(e) => go({ sort: chosen(e) })}>
-					{#each sorts as s (s.value)}<option value={s.value}>{s.label}</option>{/each}
-				</select>
-			</label>
+			<FilterSelect
+				label="Source"
+				value={f.source}
+				options={[{ value: '', label: 'Any source' }, ...list.filters.sources.map((s) => ({ value: s, label: sourceLabel(s) }))]}
+				onchange={(v) => go({ source: v })}
+			/>
+			<FilterSelect
+				label="Detection method"
+				value={f.method}
+				options={[{ value: '', label: 'Any method' }, ...list.filters.methods.map((m) => ({ value: m, label: methodLabel(m) }))]}
+				onchange={(v) => go({ method: v })}
+			/>
+			<FilterSelect
+				label="Category"
+				value={f.category}
+				options={[{ value: '', label: 'Any category' }, ...list.filters.categories.map((c) => ({ value: String(c.id), label: c.name }))]}
+				onchange={(v) => go({ category: v })}
+			/>
+			<FilterSelect label="Sort by" value={f.sort} options={sorts} onchange={(v) => go({ sort: v })} />
 		</div>
 
 		<div class="flex flex-wrap gap-x-6 gap-y-2">
@@ -176,8 +163,8 @@
 	</Card>
 
 	<div class="flex items-center justify-between text-sm">
-		<Button variant="outline" disabled={data.pageNo <= 1} href={entriesHref(f, data.pageNo - 1)}>Previous</Button>
-		<span class="text-muted-foreground">Page {data.pageNo}</span>
-		<Button variant="outline" disabled={!list.has_more} href={entriesHref(f, data.pageNo + 1)}>Next</Button>
+		<Button variant="outline" disabled={list.page <= 1} href={entriesHref(f, list.page - 1)}>Previous</Button>
+		<span class="text-muted-foreground">Page {list.page}</span>
+		<Button variant="outline" disabled={!list.has_more} href={entriesHref(f, list.page + 1)}>Next</Button>
 	</div>
 </div>

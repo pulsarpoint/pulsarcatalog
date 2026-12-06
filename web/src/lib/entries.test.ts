@@ -20,3 +20,13 @@ describe('entries helpers', () => {
 		expect(ynLabel(null)).toBe('—');
 	});
 });
+
+describe('entries address with special characters', () => {
+	it('round-trips a q with &, #, + and a space', () => {
+		const f = { q: 'a&b #c+d e', source: '', method: '', category: '', vendor: '', has_service: false,
+			no_vendor: false, no_detection: false, disagree: false, protocol: false, retired: false, sort: '' };
+		const href = entriesHref(f, 1);
+		expect(href).not.toContain('#');
+		expect(filtersFromURL(new URL('http://x' + href)).q).toBe('a&b #c+d e');
+	});
+});

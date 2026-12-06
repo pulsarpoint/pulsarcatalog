@@ -1,4 +1,4 @@
-import type { EntryDetail, EntryList, Me } from './types';
+import type { DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, VendorDetail, VendorList } from './types';
 
 /** An error answer of the API ({error, code}), or a failed connection (status 0, code "network"). */
 export class ApiError extends Error {
@@ -47,5 +47,19 @@ export const api = {
 		const q = params.toString();
 		return request<EntryList>('GET', '/api/entries' + (q ? '?' + q : ''));
 	},
-	entry: (key: string) => request<EntryDetail>('GET', '/api/entries/' + encodeURIComponent(key))
+	entry: (key: string) => request<EntryDetail>('GET', '/api/entries/' + encodeURIComponent(key)),
+	vendors: (params: URLSearchParams) => {
+		const q = params.toString();
+		return request<VendorList>('GET', '/api/vendors' + (q ? '?' + q : ''));
+	},
+	vendor: (key: string) => request<VendorDetail>('GET', '/api/vendors/' + encodeURIComponent(key)),
+	detections: (params: URLSearchParams) => {
+		const q = params.toString();
+		return request<DetectionList>('GET', '/api/detections' + (q ? '?' + q : ''));
+	},
+	imports: (params: URLSearchParams) => {
+		const q = params.toString();
+		return request<ImportList>('GET', '/api/imports' + (q ? '?' + q : ''));
+	},
+	importById: (id: string) => request<ImportDetail>('GET', '/api/imports/' + encodeURIComponent(id))
 };

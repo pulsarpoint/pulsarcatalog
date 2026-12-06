@@ -104,3 +104,79 @@ export type EntryDetail = {
 };
 
 export type Me = { username: string };
+
+export type VendorRow = {
+	key: string;
+	name: string;
+	website: string;
+	country: string;
+	sources: string[];
+	product_count: number;
+	retired: boolean;
+};
+export type VendorList = {
+	items: VendorRow[];
+	page: number;
+	page_size: number;
+	has_more: boolean;
+	total: number;
+};
+export type VendorProduct = { key: string; name: string; detection_count: number; service_count: number; retired: boolean };
+export type VendorDetail = {
+	key: string;
+	name: string;
+	description: string;
+	website: string;
+	country: string;
+	icon: string;
+	cpe_vendors: string[];
+	provider_keys: string[];
+	aliases: string[];
+	sources: string[];
+	retired: boolean;
+	retired_at: string | null;
+	fields: FieldValue[];
+	products: VendorProduct[];
+};
+
+export type DetectionRow = {
+	fingerprint: string;
+	product: { key: string; name: string };
+	service_key: string;
+	source: string;
+	method: string;
+	subject: string;
+	matcher_type: string;
+	pattern: string;
+	confidence: number | null;
+	version_capture: string;
+	evaluated: boolean;
+};
+export type DetectionList = {
+	items: DetectionRow[];
+	page: number;
+	page_size: number;
+	has_more: boolean;
+	total: number;
+	filters: { methods: string[]; sources: string[] };
+};
+
+export type ImportView = {
+	id: number;
+	version: string;
+	status: string;
+	started_at: string;
+	finished_at: string | null;
+	imported_by: string;
+	counts: Record<string, number>;
+};
+export type ImportItem = ImportView & { source: string };
+export type ImportList = {
+	items: ImportItem[];
+	page: number;
+	page_size: number;
+	has_more: boolean;
+	total: number;
+	sources: { source: string; import: ImportView | null }[];
+};
+export type ImportDetail = ImportItem & { report: Record<string, unknown>; error: string };
