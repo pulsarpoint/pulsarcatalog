@@ -153,7 +153,7 @@ The rule, copied from PulsarProtect's `internal/software/catsync/local.go` (`Lef
   "created_at": "2026-12-07T10:00:00.000Z",
   "content_sha256": "<hex of the document without version, created_at, content_sha256>",
   "sources": {"wappalyzer": "<40-hex commit>", "registry": "<run id and time>", "companycollect": "<fingerprint>", "local": "<fingerprint>"},
-  "vendors":    [{"key": "", "name": "", "website": "", "icon": "", "aliases": []}],
+  "vendors":    [{"key": "", "name": "", "website": "", "icon": "", "aliases": [], "provider_keys": []}],
   "categories": [{"id": 1, "name": "", "groups": [], "priority": 0}],
   "products":   [{"key": "", "name": "", "vendor": "", "description": "", "website": "", "icon": "",
                   "saas": null, "oss": null, "protocol": false, "categories": [],
@@ -165,6 +165,7 @@ The rule, copied from PulsarProtect's `internal/software/catsync/local.go` (`Lef
 }
 ```
 
+- `vendors.provider_keys` is stage 1's `vendors.provider_keys` (exact and `*` glob host keys): PulsarProtect's knowledge index attributes hosts to a provider by them (`exactKeys`, `globKeys` in its `knowledge.go`), so they are part of the contract.
 - `products` holds living and retired products; `names` is every declared name of every source (stage 1 `product_names`), `aliases` every alias. Sorted by key; every list sorted, empty lists `[]` never `null`.
 - `rules` holds only evaluated rules of the methods PulsarProtect runs in Go: `server_regex`, `powered_by_regex`, `generator_regex`, `mail_banner`, `dns_record`, `ptr`, `asn`, `certificate`, `envelope_from`, `http`, `probe`, `dns_label` (a package constant `publish.GoMethods`). Page methods go only into `page_rules`.
 - `page_rules.technologies` is the fork's technology format, keyed by the product's central name. **Which products:** every living product that has evaluated page-method rules, plus every living product reached from those, transitively, through `implies`, `requires` or `excludes` (a target without page rules of its own — a language or platform known only by implication — must be there, or the engine's `technologiesByName.get` drops the implication silently); each with `cats`, `website`, `icon` and its own outgoing relations. **Per product:** each method's patterns rebuilt from the detection rows, the inverse of `internal/sources/wappalyzer/parse.go`: `raw` carries the pattern with its `\;` tags as the source wrote it; `dom` rows have empty `constraints` and carry the check in the subject — `sel` (exists; empty `raw` for a bare `{}`), `sel | text`, `sel | prop:X`, `sel | attr:Y` — rebuilt into the fork's `dom` object (`{"sel": {"exists": "", "text": …, "properties": {X: …}, "attributes": {Y: …}}}`), or the selector list when every rule of the product is a bare selector; a product's Wappalyzer and `local` `html` patterns are one `html` list (Apache Tomcat has both); `implies`/`requires`/`excludes` from `product_relations.target_name` where `target_key IS NOT NULL` (confidence/version tags written back), `requiresCategory` as category ids. A relation without `target_key` is left out and counted. `page_rules.categories` is the fork's `categories.json` shape from `categories`.
@@ -175,6 +176,7 @@ The rule, copied from PulsarProtect's `internal/software/catsync/local.go` (`Lef
 - [ ] **Step 1: Write the failing tests** (`dbtest`, the stage 1 fixtures merged):
   - `TestTheSnapshotHoldsEveryProductWithItsNamesAndAliases` — a retired product is there with `retired: true`.
   - `TestTheSnapshotHoldsNoNotEvaluatedRuleAndNoPageRuleInRules`.
+  - `TestVendorsCarryTheirProviderKeys` (an exact and a glob key of a registry provider).
   - `TestTheContentHashIgnoresVersionAndTime`; `TestTheSameTablesGiveTheSameHash`; `TestAChangedAliasChangesTheHash`.
   - `TestARuleGoCannotCompileIsLeftOutAndReported` (a registry `regex` rule `(?<=a)b`).
   - `TestPageRulesRoundTrip`: the repository's small fork copy (stage 1 testdata) imported, merged and written back gives, per technology, the same patterns, tags, `cats`, `implies`/`requires`/`excludes`/`requiresCategory` as the fork's files (compare decoded JSON).
