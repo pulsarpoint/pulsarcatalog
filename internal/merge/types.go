@@ -103,14 +103,16 @@ type Detection struct {
 // Report tells what a merge decided that a person should see. Every list is sorted and is
 // an empty list, not null, in JSON.
 type Report struct {
-	Counts                 map[string]int `json:"counts"` // products, vendors, services, detections, not_evaluated
-	JoinedByNormalisedName []Join         `json:"joined_by_normalised_name"`
-	CollisionNames         [][]string     `json:"collision_names"` // names one source has with the same normalised form
-	NumberedKeys           []KeyNote      `json:"numbered_keys"`
-	ServiceNamed           []ServiceNote  `json:"service_named"`
-	IdentityChanged        []KeyNote      `json:"identity_changed"`
-	Retired                []KeyNote      `json:"retired"`
-	New                    []KeyNote      `json:"new"`
+	Counts                 map[string]int     `json:"counts"` // products, vendors, services, detections, not_evaluated
+	JoinedByNormalisedName []Join             `json:"joined_by_normalised_name"`
+	CollisionNames         [][]string         `json:"collision_names"` // names one source has with the same normalised form
+	NumberedKeys           []KeyNote          `json:"numbered_keys"`
+	ServiceNamed           []ServiceNote      `json:"service_named"`
+	IdentityChanged        []KeyNote          `json:"identity_changed"`
+	Retired                []KeyNote          `json:"retired"`
+	New                    []KeyNote          `json:"new"`
+	Returned               []KeyNote          `json:"returned"`               // retired rows that came back
+	DuplicateServiceKeys   []ServiceDuplicate `json:"duplicate_service_keys"` // a service key listed twice
 	// the lists of Tasks 9 and 10 are added there
 }
 
@@ -132,4 +134,12 @@ type ServiceNote struct {
 	ServiceKey string `json:"service_key"`
 	Name       string `json:"name"`
 	SameNameAs string `json:"same_name_as"`
+}
+
+// ServiceDuplicate is a service key that several providers (or one provider twice) list:
+// the provider slug whose service was kept and the slugs of the ones dropped.
+type ServiceDuplicate struct {
+	ServiceKey string   `json:"service_key"`
+	Kept       string   `json:"kept"`
+	Dropped    []string `json:"dropped"`
 }

@@ -24,7 +24,7 @@ const (
 // records are one product, and gives every product its key. The same input, in any order,
 // gives the same result. It fails only for a record it cannot decode.
 func Merge(records map[string][]source.Record, known Known) (Result, error) {
-	decls, services, err := readNames(records)
+	decls, services, dups, err := readNames(records)
 	if err != nil {
 		return Result{}, err
 	}
@@ -37,6 +37,8 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		IdentityChanged:        []KeyNote{},
 		Retired:                []KeyNote{},
 		New:                    []KeyNote{},
+		Returned:               []KeyNote{},
+		DuplicateServiceKeys:   dups,
 	}
 	cands := buildCandidates(decls, services, &rep)
 	keys := assignKeys(cands, known.Products, &rep)
@@ -68,7 +70,7 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 	slices.SortFunc(rep.ServiceNamed, func(a, b ServiceNote) int {
 		return cmp.Or(strings.Compare(a.ServiceKey, b.ServiceKey), strings.Compare(a.Name, b.Name))
 	})
-	for _, l := range [][]KeyNote{rep.NumberedKeys, rep.IdentityChanged, rep.Retired, rep.New} {
+	for _, l := range [][]KeyNote{rep.NumberedKeys, rep.IdentityChanged, rep.Retired, rep.New, rep.Returned} {
 		slices.SortFunc(l, compareNotes)
 	}
 	res.Report = rep
@@ -80,9 +82,9 @@ func compareNotes(a, b KeyNote) int {
 }
 
 // readNames applies step 1: it decodes the records that declare a product name or give a
-// service, and returns every declaration and every live registry service, one per
-// service key, sorted by service key.
-func readNames(records map[string][]source.Record) ([]declared, []liveService, error) {
+// service, and returns every declaration, every live registry service (one per service
+// key, sorted by service key) and the service keys listed more than once.
+func readNames(records map[string][]source.Record) ([]declared, []liveService, []ServiceDuplicate, error) {
 	var decls []declared
 	declare := func(src string, r source.Record, name string) {
 		if name != "" {
@@ -96,7 +98,7 @@ func readNames(records map[string][]source.Record) ([]declared, []liveService, e
 	for _, r := range records[source.Wappalyzer] {
 		if r.Kind == kindWappalyzerTechnology {
 			if _, _, err := wappalyzer.Parse(r.Key, r.Document); err != nil {
-				return nil, nil, fail(source.Wappalyzer, r, err)
+				return nil, nil, nil, fail(source.Wappalyzer, r, err)
 			}
 			declare(source.Wappalyzer, r, r.Key)
 		}
@@ -106,13 +108,13 @@ func readNames(records map[string][]source.Record) ([]declared, []liveService, e
 		switch r.Kind {
 		case companycollect.KindTechnology:
 			if _, err := companycollect.DecodeTechnology(r.Document); err != nil {
-				return nil, nil, fail(source.CompanyCollect, r, err)
+				return nil, nil, nil, fail(source.CompanyCollect, r, err)
 			}
 			declare(source.CompanyCollect, r, r.Key)
 		case companycollect.KindDNSSignal:
 			s, err := companycollect.DecodeSignal(r.Document)
 			if err != nil {
-				return nil, nil, fail(source.CompanyCollect, r, err)
+				return nil, nil, nil, fail(source.CompanyCollect, r, err)
 			}
 			declare(source.CompanyCollect, r, s.Technology)
 		}
@@ -123,12 +125,12 @@ func readNames(records map[string][]source.Record) ([]declared, []liveService, e
 		case pulsarprotect.KindProduct:
 			p, err := pulsarprotect.DecodeProduct(r.Document)
 			if err != nil {
-				return nil, nil, fail(source.PulsarProtect, r, err)
+				return nil, nil, nil, fail(source.PulsarProtect, r, err)
 			}
 			declare(source.PulsarProtect, r, p.Name)
 		case pulsarprotect.KindHTMLPattern:
 			if _, err := pulsarprotect.DecodePatterns(r.Document); err != nil {
-				return nil, nil, fail(source.PulsarProtect, r, err)
+				return nil, nil, nil, fail(source.PulsarProtect, r, err)
 			}
 			declare(source.PulsarProtect, r, r.Key)
 		}
@@ -141,21 +143,22 @@ func readNames(records map[string][]source.Record) ([]declared, []liveService, e
 		}
 		p, err := registry.Decode(r.Document)
 		if err != nil {
-			return nil, nil, fail(source.Registry, r, err)
+			return nil, nil, nil, fail(source.Registry, r, err)
 		}
-		for _, s := range p.Document.Services {
+		for i, s := range p.Document.Services {
 			if s.RemovedAt != "" {
 				continue
 			}
 			var guidance json.RawMessage
 			if s.Guidance != nil {
 				if guidance, err = json.Marshal(s.Guidance); err != nil {
-					return nil, nil, fail(source.Registry, r, err)
+					return nil, nil, nil, fail(source.Registry, r, err)
 				}
 			}
 			ranges := p.Ranges[s.Key]
 			services = append(services, liveService{
 				technology: s.Technology,
+				order:      i,
 				ref:        SourceRef{Source: source.Registry, Kind: r.Kind, Key: r.Key},
 				service: Service{
 					Key: s.Key, DisplayName: s.DisplayName, Types: s.ServiceTypes, Traits: s.Traits, LegacyKeys: s.LegacyKeys,
@@ -164,17 +167,29 @@ func readNames(records map[string][]source.Record) ([]declared, []liveService, e
 			})
 		}
 	}
-	// One service per service key: when two providers (or one twice) list a key, the
-	// provider first by slug keeps it.
-	slices.SortStableFunc(services, func(a, b liveService) int {
-		return cmp.Or(strings.Compare(a.service.Key, b.service.Key), strings.Compare(a.ref.Key, b.ref.Key),
-			strings.Compare(a.technology, b.technology), strings.Compare(a.service.DisplayName, b.service.DisplayName))
+	// One service per service key: when two providers list a key, the provider first by slug
+	// keeps it; when one provider lists it twice, the first in its document. Both are reported.
+	slices.SortFunc(services, func(a, b liveService) int {
+		return cmp.Or(strings.Compare(a.service.Key, b.service.Key), strings.Compare(a.ref.Key, b.ref.Key), cmp.Compare(a.order, b.order))
 	})
-	services = slices.CompactFunc(services, func(a, b liveService) bool { return a.service.Key == b.service.Key })
+	dups := []ServiceDuplicate{}
+	kept := services[:0]
+	for _, s := range services {
+		if n := len(kept); n > 0 && kept[n-1].service.Key == s.service.Key {
+			if d := len(dups) - 1; d >= 0 && dups[d].ServiceKey == s.service.Key {
+				dups[d].Dropped = append(dups[d].Dropped, s.ref.Key) // in slug order already
+			} else {
+				dups = append(dups, ServiceDuplicate{ServiceKey: s.service.Key, Kept: kept[n-1].ref.Key, Dropped: []string{s.ref.Key}})
+			}
+			continue
+		}
+		kept = append(kept, s)
+	}
+	services = kept
 	for _, s := range services {
 		if s.technology != "" {
 			decls = append(decls, declared{name: s.technology, source: source.Registry, ref: s.ref})
 		}
 	}
-	return decls, services, nil
+	return decls, services, dups, nil
 }

@@ -152,3 +152,16 @@ func noteKeys(ns []merge.KeyNote) []string {
 	}
 	return out
 }
+
+// carry is the Known the store holds after a merge: the result's products living, every
+// earlier row that is not among them retired with the names it carried before.
+func carry(prev merge.Known, r merge.Result) merge.Known {
+	next := known(r)
+	for _, row := range prev.Products {
+		if !slices.ContainsFunc(r.Products, func(p merge.Product) bool { return p.Key == row.Key }) {
+			row.Retired = true
+			next.Products = append(next.Products, row)
+		}
+	}
+	return next
+}

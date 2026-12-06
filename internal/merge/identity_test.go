@@ -180,7 +180,9 @@ func TestANameLeavesAndReturnsTwoMergesLater(t *testing.T) {
 	k := known(second)
 	k.Products = append(k.Products, merge.KnownProduct{Key: "beta", IdentityKey: "norm:beta", Name: "Beta", Names: []string{"Beta"}, Retired: true})
 	third := merge1(t, recs(wap("Alpha", "Beta")), k)
-	if got := keys(third); got["Beta"] != "beta" || got["Alpha"] != "alpha" || len(third.Report.New) != 0 || len(third.Report.NumberedKeys) != 0 {
+	if got := keys(third); got["Beta"] != "beta" || identity(third, "Beta") != "norm:beta" || got["Alpha"] != "alpha" || identity(third, "Alpha") != "norm:alpha" ||
+		len(third.Report.New) != 0 || len(third.Report.NumberedKeys) != 0 ||
+		!reflect.DeepEqual(third.Report.Returned, []merge.KeyNote{{Key: "beta", Name: "Beta"}}) {
 		t.Fatalf("%v %+v", got, third.Report)
 	}
 }
@@ -255,7 +257,7 @@ func TestADNSSignalsTechnologyNobodyElseNames(t *testing.T) {
 func TestAnHTMLPatternForANameNobodyElseNames(t *testing.T) {
 	r := merge1(t, recs(ppPattern("Widgetly")), merge.Known{})
 	p := only(t, r.Products)
-	if p.Key != "widgetly" || p.Name != "Widgetly" || !slices.Equal(p.Sources, []string{"pulsarprotect"}) ||
+	if p.Key != "widgetly" || p.IdentityKey != "norm:widgetly" || p.Name != "Widgetly" || !slices.Equal(p.Sources, []string{"pulsarprotect"}) ||
 		!slices.Equal(p.Records, []merge.SourceRef{{Source: "pulsarprotect", Kind: "html_pattern", Key: "Widgetly"}}) {
 		t.Fatalf("%+v", p)
 	}
@@ -308,7 +310,8 @@ func TestTheReportsListsAreEmptyListsInJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"joined_by_normalised_name", "collision_names", "numbered_keys", "service_named", "identity_changed", "retired", "new"} {
+	for _, field := range []string{"joined_by_normalised_name", "collision_names", "numbered_keys", "service_named", "identity_changed", "retired", "new",
+		"returned", "duplicate_service_keys"} {
 		if !strings.Contains(string(b), `"`+field+`":[]`) {
 			t.Errorf("%s is not an empty list in %s", field, b)
 		}
@@ -363,5 +366,93 @@ func TestMergeIsDeterministic(t *testing.T) {
 		if got := merge1(t, shuffled, ks); !reflect.DeepEqual(got, want) {
 			t.Fatalf("seed %d: the result differs\n got %+v\nwant %+v", seed, got, want)
 		}
+	}
+}
+
+func TestALivingRowComesBeforeARetiredOneThatCarriedTheName(t *testing.T) {
+	k := merge.Known{Products: []merge.KnownProduct{
+		{Key: "sendgrid", IdentityKey: "norm:sendgrid", Name: "SendGrid", Names: []string{"SendGrid", "Sendgrid"}},
+		{Key: "sendgrid-2", IdentityKey: "exact:Sendgrid", Name: "Sendgrid", Names: []string{"Sendgrid"}, Retired: true},
+	}}
+	r := merge1(t, recs(wap("Sendgrid")), k)
+	p := only(t, r.Products)
+	if p.Key != "sendgrid" || p.IdentityKey != "norm:sendgrid" || len(r.Report.Retired) != 0 || len(r.Report.New) != 0 || len(r.Report.Returned) != 0 {
+		t.Fatalf("%+v %+v", p, r.Report)
+	}
+}
+
+func TestACollisionEpisodeNeverMovesALivingProductToAnOldKey(t *testing.T) {
+	steps := []map[string][]source.Record{
+		recs(wap("Sendgrid"), reg("twilio", "twilio.sendgrid", "Sendgrid", "SendGrid"), cc("SendGrid")),             // one product
+		recs(wap("Sendgrid", "SendGrid"), reg("twilio", "twilio.sendgrid", "Sendgrid", "SendGrid"), cc("SendGrid")), // a collision appears
+		recs(wap("SendGrid"), reg("twilio", "twilio.sendgrid", "Sendgrid", "SendGrid"), cc("SendGrid")),             // it goes
+		recs(wap("SendGrid"), reg("twilio", "twilio.sendgrid", "Sendgrid", "SendGrid"), cc("Sendgrid")),             // the winning spelling becomes Sendgrid
+	}
+	// per merge: the key of the product holding twilio.sendgrid, the living keys, the retired keys
+	want := []struct {
+		service      string
+		living, gone []string
+	}{
+		{"sendgrid", []string{"sendgrid"}, []string{}},
+		{"sendgrid-2", []string{"sendgrid", "sendgrid-2"}, []string{}}, // SendGrid keeps the row, Sendgrid is new
+		{"sendgrid", []string{"sendgrid"}, []string{"sendgrid-2"}},     // the collision goes: the name that is left keeps its row
+		{"sendgrid", []string{"sendgrid"}, []string{}},                 // the living row stays; the retired one stays retired
+	}
+	var k merge.Known
+	for i, in := range steps {
+		r := merge1(t, in, k)
+		var living []string
+		for _, p := range r.Products {
+			living = append(living, p.Key)
+		}
+		if got := keyOfService(r, "twilio.sendgrid"); got != want[i].service || !slices.Equal(living, want[i].living) ||
+			!slices.Equal(noteKeys(r.Report.Retired), want[i].gone) || len(r.Report.Returned) != 0 {
+			t.Fatalf("merge %d: twilio.sendgrid under %q, living %v, report %+v; want %+v", i+1, got, living, r.Report, want[i])
+		}
+		k = carry(k, r)
+	}
+}
+
+func TestACollisionVariantKeepsTheLivingRow(t *testing.T) {
+	k := merge.Known{Products: []merge.KnownProduct{
+		{Key: "fastspring", IdentityKey: "norm:fastspring", Name: "FastSpring", Names: []string{"FastSpring"}},
+		{Key: "fastspring-2", IdentityKey: "exact:Fastspring", Name: "Fastspring", Names: []string{"Fastspring"}, Retired: true},
+	}}
+	r := merge1(t, recs(wap("FastSpring"), cc("Fastspring")), k)
+	p := only(t, r.Products)
+	if p.Key != "fastspring" || p.IdentityKey != "norm:fastspring" || len(r.Report.Returned) != 0 || len(r.Report.Retired) != 0 || len(r.Report.New) != 0 {
+		t.Fatalf("%+v %+v", p, r.Report)
+	}
+}
+
+func TestAServiceKeyTwoProvidersListIsReported(t *testing.T) {
+	in := recs(
+		reg("zeta", "shared.mail", "", "Zeta Mail"),
+		reg("alpha", "shared.mail", "", "Alpha Mail"),
+		reg("mid", "shared.mail", "", "Mid Mail"),
+	)
+	r := merge1(t, in, merge.Known{})
+	p := only(t, r.Products)
+	if p.Name != "Alpha Mail" || !slices.Equal(p.Records, []merge.SourceRef{{Source: "registry", Kind: "provider", Key: "alpha"}}) {
+		t.Fatalf("%+v", p)
+	}
+	want := []merge.ServiceDuplicate{{ServiceKey: "shared.mail", Kept: "alpha", Dropped: []string{"mid", "zeta"}}}
+	if !reflect.DeepEqual(r.Report.DuplicateServiceKeys, want) {
+		t.Fatalf("%+v", r.Report.DuplicateServiceKeys)
+	}
+}
+
+func TestAServiceKeyOneProviderListsTwiceIsReported(t *testing.T) {
+	in := recs(regServices("acme",
+		registry.Service{Key: "acme.mail", DisplayName: "Second", Technology: "Zed"},
+		registry.Service{Key: "acme.mail", DisplayName: "First"},
+	), regServices("beta", registry.Service{Key: "beta.mail", DisplayName: "Beta Mail"}))
+	r := merge1(t, in, merge.Known{})
+	if keyOfService(r, "acme.mail") != "zed" || len(r.Products) != 2 {
+		t.Fatalf("the first in document order is kept: %+v", r.Products)
+	}
+	want := []merge.ServiceDuplicate{{ServiceKey: "acme.mail", Kept: "acme", Dropped: []string{"acme"}}}
+	if !reflect.DeepEqual(r.Report.DuplicateServiceKeys, want) {
+		t.Fatalf("%+v", r.Report.DuplicateServiceKeys)
 	}
 }

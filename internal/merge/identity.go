@@ -28,6 +28,7 @@ type declared struct {
 // ("" = none) and the provider record it comes from.
 type liveService struct {
 	technology string
+	order      int // the service's place in its provider's document
 	service    Service
 	ref        SourceRef
 }
@@ -246,6 +247,9 @@ func assignKeys(cands []*candidate, known []KnownProduct, rep *Report) []string 
 			if rows[ri].IdentityKey != c.identity {
 				rep.IdentityChanged = append(rep.IdentityChanged, KeyNote{Key: rows[ri].Key, Name: c.name})
 			}
+			if rows[ri].Retired {
+				rep.Returned = append(rep.Returned, KeyNote{Key: rows[ri].Key, Name: c.name})
+			}
 			continue
 		}
 		base := names.Slug(c.name)
@@ -272,8 +276,12 @@ func assignKeys(cands []*candidate, known []KnownProduct, rep *Report) []string 
 }
 
 // preferRow reports whether, of two rows that carried one of a candidate's names, a is
-// preferred to b: the one named as the candidate, else the lower key.
+// preferred to b: a living row before a retired one (a product in the list never moves to
+// an old key), then the one named as the candidate, else the lower key.
 func preferRow(a, b KnownProduct, name string) bool {
+	if a.Retired != b.Retired {
+		return !a.Retired
+	}
 	if (a.Name == name) != (b.Name == name) {
 		return a.Name == name
 	}
