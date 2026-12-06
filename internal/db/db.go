@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -52,9 +53,15 @@ func isURL(dsn string) bool {
 	return strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://")
 }
 
+// errConnectionLost is the whole text of an error whose chain holds a socket error: a
+// *net.OpError (or another net.Error, such as a DNS timeout) names both ends' addresses.
+var errConnectionLost = errors.New("postgres: the connection to the database was lost")
+
 // CleanError turns a failure to reach the database, or to read its address, into an error
 // without the connection's host, port, user or database name (pgx puts them in its
-// message). Any other error is returned as "postgres: " plus its own text.
+// message); an error whose chain holds a socket error becomes one fixed phrase, which
+// still wraps context.Canceled or DeadlineExceeded when the chain held one. Any other
+// error is returned as "postgres: " plus its own text.
 func CleanError(err error) error {
 	if err == nil {
 		return nil
@@ -73,7 +80,35 @@ func CleanError(err error) error {
 		}
 		return errors.New("postgres: cannot connect to the database")
 	}
+	if socketError(err) {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %w", errConnectionLost, ctxErr(err))
+		}
+		return errConnectionLost
+	}
 	return fmt.Errorf("postgres: %w", err)
+}
+
+// socketError says whether any error in the chain (both kinds of Unwrap) is a net.Error
+// other than context.DeadlineExceeded, which also has that method set but names no address.
+func socketError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if _, ok := err.(net.Error); ok && err != context.DeadlineExceeded {
+		return true
+	}
+	switch u := err.(type) {
+	case interface{ Unwrap() error }:
+		return socketError(u.Unwrap())
+	case interface{ Unwrap() []error }:
+		for _, e := range u.Unwrap() {
+			if socketError(e) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func ctxErr(err error) error {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/api"
@@ -32,6 +33,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	srv := &http.Server{Handler: siteHandler(api.New(st, time.Now).Handler(), webui.Handler())}
 	fmt.Fprintf(stderr, "pulsarcatalog: listening on %s\n", ln.Addr())
+	if !loopbackListen(cfg.Listen) {
+		fmt.Fprintf(stderr, "pulsarcatalog: warning: %s\n", nonLoopbackWarning)
+	}
 
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
@@ -58,4 +62,23 @@ func siteHandler(apiHandler, ui http.Handler) http.Handler {
 	mux.Handle("/api/", apiHandler)
 	mux.Handle("/", ui)
 	return mux
+}
+
+// nonLoopbackWarning is the one line serve logs when it listens beyond the machine.
+const nonLoopbackWarning = "listening on a non-loopback address: this service has no TLS and no timeouts; " +
+	"put it behind a proxy or a private network"
+
+// loopbackListen says whether a listen address (host:port) is on the loopback interface
+// only: 127.0.0.0/8, ::1 or the name localhost. An empty host (all interfaces), any other
+// address or name, and a text that is not host:port are not.
+func loopbackListen(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || host == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

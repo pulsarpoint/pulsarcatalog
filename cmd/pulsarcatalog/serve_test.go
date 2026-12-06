@@ -18,3 +18,16 @@ func TestSiteHandlerRoutesAPIAndPages(t *testing.T) {
 		}
 	}
 }
+
+func TestLoopbackListen(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"127.0.0.1:9020": true, "127.0.0.2:9020": true, "127.255.255.254:80": true, "[::1]:9020": true,
+		"localhost:9020": true, "LOCALHOST:9020": true,
+		"0.0.0.0:9020": false, ":9020": false, "[::]:9020": false, "192.168.1.10:9020": false, "10.0.0.1:9020": false,
+		"[fe80::1]:9020": false, "example.com:9020": false, "127.0.0.1": false, "": false, "[::ffff:127.0.0.1]:9020": true,
+	} {
+		if got := loopbackListen(addr); got != want {
+			t.Errorf("loopbackListen(%q) = %v, want %v", addr, got, want)
+		}
+	}
+}

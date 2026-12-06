@@ -2,8 +2,11 @@ package db_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -170,5 +173,55 @@ func TestAMigrateOpenFailureIsAFixedPhrase(t *testing.T) {
 	err = db.Migrate(t.Context(), two)
 	if err == nil || err.Error() != "migrate: the database could not be opened" {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestALostConnectionNamesNoAddress(t *testing.T) {
+	lost := &net.OpError{Op: "read", Net: "tcp",
+		Source: &net.TCPAddr{IP: net.IPv4(10, 1, 2, 3), Port: 50123},
+		Addr:   &net.TCPAddr{IP: net.IPv4(10, 9, 8, 7), Port: 55443},
+		Err:    errors.New("connection reset by peer")}
+	for name, in := range map[string]error{
+		"wrapped":       fmt.Errorf("failed to receive message: %w", lost),
+		"joined":        errors.Join(errors.New("conn closed"), fmt.Errorf("read: %w", lost)),
+		"dns":           fmt.Errorf("x: %w", &net.DNSError{Err: "timeout", Name: "db.internal.example", Server: "10.9.8.53:53", IsTimeout: true}),
+		"wrapped twice": fmt.Errorf("merge: writing products: %w", db.CleanError(fmt.Errorf("failed: %w", lost))),
+	} {
+		got := db.CleanError(in)
+		if want := "postgres: the connection to the database was lost"; got == nil || !strings.HasSuffix(got.Error(), want) {
+			t.Errorf("%s: %v", name, got)
+		}
+		for e := got; e != nil; e = errors.Unwrap(e) {
+			for _, s := range []string{"10.9.8.7", "55443", "10.1.2.3", "50123", "db.internal.example", "10.9.8.53"} {
+				if strings.Contains(e.Error(), s) {
+					t.Errorf("%s: %q is in %q", name, s, e.Error())
+				}
+			}
+		}
+		var oe *net.OpError
+		if errors.As(got, &oe) {
+			t.Errorf("%s: the result still holds the socket error", name)
+		}
+	}
+}
+
+func TestAContextErrorStaysRecognisable(t *testing.T) {
+	lost := &net.OpError{Op: "read", Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(10, 9, 8, 7), Port: 55443}, Err: os.ErrDeadlineExceeded}
+	for name, c := range map[string]struct {
+		in   error
+		want error
+	}{
+		"canceled":                 {fmt.Errorf("query: %w", context.Canceled), context.Canceled},
+		"deadline":                 {fmt.Errorf("query: %w", context.DeadlineExceeded), context.DeadlineExceeded},
+		"deadline with the socket": {errors.Join(context.DeadlineExceeded, lost), context.DeadlineExceeded},
+		"canceled with the socket": {fmt.Errorf("%w: %w", context.Canceled, lost), context.Canceled},
+	} {
+		got := db.CleanError(c.in)
+		if !errors.Is(got, c.want) {
+			t.Errorf("%s: %v is not %v", name, got, c.want)
+		}
+		if strings.Contains(got.Error(), "10.9.8.7") || strings.Contains(got.Error(), "55443") {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }
