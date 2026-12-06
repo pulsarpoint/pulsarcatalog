@@ -3,7 +3,7 @@
 	import { Badge } from '#lib/components/ui/badge';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
-	import { methodLabel, safeLink, sourceLabel, ynLabel } from '#lib/entries.js';
+	import { fieldLabel, fieldValueText, methodLabel, safeLink, sourceLabel } from '#lib/entries.js';
 	import type { FieldValue } from '#lib/types.js';
 
 	let { data } = $props();
@@ -65,12 +65,12 @@
 				<Table.Body>
 					{#each fields as row (row.field)}
 						<Table.Row>
-							<Table.Cell class="align-top font-medium">{row.field}</Table.Cell>
+							<Table.Cell class="align-top font-medium">{fieldLabel(row.field)}</Table.Cell>
 							<Table.Cell class="max-w-xl whitespace-normal break-words align-top">
 								{#if row.win}
 									{#if row.field === 'website' && safeLink(row.win.value)}
 										<a class="text-primary hover:underline" href={row.win.value} rel="noopener noreferrer" target="_blank">{row.win.value}</a>
-									{:else}{row.win.value}{/if}
+									{:else}{fieldValueText(row.field, row.win.value, e.categories)}{/if}
 								{:else}<span class="text-muted-foreground">—</span>{/if}
 							</Table.Cell>
 							<Table.Cell class="align-top">
@@ -78,31 +78,13 @@
 							</Table.Cell>
 							<Table.Cell class="max-w-xl whitespace-normal break-words align-top">
 								{#each row.others as o (o.source + o.value)}
-									<div><Badge variant="outline">{sourceLabel(o.source)}</Badge> {o.value}</div>
+									<div><Badge variant="outline">{sourceLabel(o.source)}</Badge> {fieldValueText(row.field, o.value, e.categories)}</div>
 								{/each}
 							</Table.Cell>
 						</Table.Row>
 					{:else}
 						<Table.Row><Table.Cell colspan={4} class="text-muted-foreground">No fields.</Table.Cell></Table.Row>
 					{/each}
-					<Table.Row>
-						<Table.Cell class="font-medium">Categories</Table.Cell>
-						<Table.Cell colspan={3} class="whitespace-normal">{e.categories.map((c) => c.name).join(', ') || '—'}</Table.Cell>
-					</Table.Row>
-					<Table.Row>
-						<Table.Cell class="font-medium">SaaS / open source</Table.Cell>
-						<Table.Cell colspan={3}>SaaS: {ynLabel(e.saas)}, open source: {ynLabel(e.oss)}</Table.Cell>
-					</Table.Row>
-					{#if e.website}
-						<Table.Row>
-							<Table.Cell class="font-medium">Website</Table.Cell>
-							<Table.Cell colspan={3} class="break-all">
-								{#if safeLink(e.website)}
-									<a class="text-primary hover:underline" href={e.website} rel="noopener noreferrer" target="_blank">{e.website}</a>
-								{:else}{e.website}{/if}
-							</Table.Cell>
-						</Table.Row>
-					{/if}
 					{#if e.aliases.length}
 						<Table.Row>
 							<Table.Cell class="align-top font-medium">Aliases</Table.Cell>

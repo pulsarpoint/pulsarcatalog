@@ -24,9 +24,10 @@ func Handler() http.Handler {
 	return NewHandler(sub)
 }
 
-// NewHandler serves a file of fsys when the request's path is one and index.html (200) for
-// any other path (GET and HEAD only; any other method answers 405): the app is client-rendered and routes in the browser. When fsys has no
-// index.html it answers 503 with a text that says how to build it.
+// NewHandler serves a file of fsys when the request's path is one and index.html (200)
+// for any other path: the app is client-rendered and routes in the browser. Only GET and
+// HEAD are served; any other method answers 405. When fsys has no index.html it answers
+// 503 with a text that says how to build it.
 func NewHandler(fsys fs.FS) http.Handler {
 	index, indexErr := fs.ReadFile(fsys, "index.html")
 	files := http.FileServerFS(fsys)

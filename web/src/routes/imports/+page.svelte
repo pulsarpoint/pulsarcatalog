@@ -4,7 +4,7 @@
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
 	import { sourceLabel } from '#lib/entries.js';
-	import { IMPORT_COMMANDS, importStatusLabel } from '#lib/lists.js';
+	import { IMPORT_COMMANDS, importCounts, importStatusLabel } from '#lib/lists.js';
 
 	let { data } = $props();
 	const list = $derived(data.list);
@@ -14,10 +14,6 @@
 	}
 	function when(t: string | null): string {
 		return t ? new Date(t).toLocaleString() : '—';
-	}
-	function counts(c: Record<string, number>): string {
-		const e = Object.entries(c ?? {});
-		return e.length ? e.map(([k, v]) => `${k} ${v}`).join(', ') : '—';
 	}
 	const wappalyzer = $derived(list.sources.find((s) => s.source === 'wappalyzer')?.import ?? null);
 	const page = (n: number) => (n > 1 ? '/imports?page=' + n : '/imports');
@@ -46,9 +42,9 @@
 						</div>
 						<div class="break-all">Version <code class="font-mono text-xs">{s.import.version}</code></div>
 						<div>Started {when(s.import.started_at)}</div>
-						<div class="text-muted-foreground">{counts(s.import.counts)}</div>
+						{#each importCounts(s.import.counts) as line (line)}<div class="text-muted-foreground">{line}</div>{/each}
 					{:else}
-						<p class="text-muted-foreground">Never imported.</p>
+						<p class="text-muted-foreground">{s.source === 'merge' ? 'Never run on its own.' : 'Never imported.'}</p>
 					{/if}
 					<pre class="overflow-x-auto rounded-md bg-muted/60 p-2 text-xs whitespace-pre-wrap">{IMPORT_COMMANDS[s.source] ?? ''}</pre>
 				</CardContent>
@@ -85,7 +81,9 @@
 									<Badge variant={i.status === 'merge_failed' ? 'destructive' : 'secondary'}>{importStatusLabel(i.status)}</Badge>
 								</Table.Cell>
 								<Table.Cell>{i.imported_by}</Table.Cell>
-								<Table.Cell class="whitespace-normal">{counts(i.counts)}</Table.Cell>
+								<Table.Cell class="whitespace-normal">
+									{#each importCounts(i.counts) as line (line)}<div>{line}</div>{:else}—{/each}
+								</Table.Cell>
 							</Table.Row>
 						{/each}
 					</Table.Body>

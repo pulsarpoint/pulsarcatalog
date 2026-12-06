@@ -103,3 +103,43 @@ export function ynLabel(v: boolean | null): string {
 export function safeLink(url: string): boolean {
 	return url.startsWith('http://') || url.startsWith('https://');
 }
+
+const FIELD_LABELS: Record<string, string> = {
+	name: 'Name',
+	description: 'Description',
+	website: 'Website',
+	saas: 'SaaS',
+	oss: 'Open source',
+	pricing: 'Pricing',
+	cpe: 'CPE',
+	icon: 'Icon',
+	categories: 'Categories',
+	country: 'Country',
+	vendor: 'Vendor'
+};
+
+/** A field's name as a reader wants it; an unknown field keeps its name. */
+export function fieldLabel(field: string): string {
+	return FIELD_LABELS[field] ?? field;
+}
+
+/**
+ * A field's value as text: true/false as Yes/No, category ids as their names (the id alone when
+ * no name is known). Everything else as it is.
+ */
+export function fieldValueText(field: string, value: string, categories: { id: number; name: string }[] = []): string {
+	if (field === 'saas' || field === 'oss') {
+		if (value === 'true') return 'Yes';
+		if (value === 'false') return 'No';
+		return value;
+	}
+	if (field === 'categories') {
+		return value
+			.split(',')
+			.map((s) => s.trim())
+			.filter((s) => s !== '')
+			.map((s) => categories.find((c) => String(c.id) === s)?.name ?? s)
+			.join(', ');
+	}
+	return value;
+}

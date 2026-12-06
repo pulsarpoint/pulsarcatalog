@@ -2,7 +2,7 @@
 	import { Badge } from '#lib/components/ui/badge';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
-	import { safeLink, sourceLabel } from '#lib/entries.js';
+	import { fieldLabel, fieldValueText, safeLink, sourceLabel } from '#lib/entries.js';
 	import type { FieldValue } from '#lib/types.js';
 
 	let { data } = $props();
@@ -47,12 +47,12 @@
 				<Table.Body>
 					{#each fields as row (row.field)}
 						<Table.Row>
-							<Table.Cell class="align-top font-medium">{row.field}</Table.Cell>
+							<Table.Cell class="align-top font-medium">{fieldLabel(row.field)}</Table.Cell>
 							<Table.Cell class="max-w-xl whitespace-normal break-words align-top">
 								{#if row.win}
 									{#if row.field === 'website' && safeLink(row.win.value)}
 										<a class="text-primary hover:underline" href={row.win.value} rel="noopener noreferrer" target="_blank">{row.win.value}</a>
-									{:else}{row.win.value}{/if}
+									{:else}{fieldValueText(row.field, row.win.value)}{/if}
 								{:else}<span class="text-muted-foreground">—</span>{/if}
 							</Table.Cell>
 							<Table.Cell class="align-top">
@@ -60,7 +60,7 @@
 							</Table.Cell>
 							<Table.Cell class="max-w-xl whitespace-normal break-words align-top">
 								{#each row.others as o (o.source + o.value)}
-									<div><Badge variant="outline">{sourceLabel(o.source)}</Badge> {o.value}</div>
+									<div><Badge variant="outline">{sourceLabel(o.source)}</Badge> {fieldValueText(row.field, o.value)}</div>
 								{/each}
 							</Table.Cell>
 						</Table.Row>

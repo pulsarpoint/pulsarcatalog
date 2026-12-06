@@ -211,7 +211,7 @@ func openStore(ctx context.Context) (*config.Config, *store.Store, func(), error
 // and length, and its first items as compact JSON.
 func printReport(w io.Writer, rep merge.Report) {
 	c := rep.Counts
-	fmt.Fprintf(w, "merged: %d products, %d vendors, %d services, %d detections (%d not evaluated)\n",
+	fmt.Fprintf(w, "merged: %d products, %d vendors, %d services, %d evaluated detections and %d not evaluated\n",
 		c["products"], c["vendors"], c["services"], c["detections"], c["not_evaluated"])
 	v := reflect.ValueOf(rep)
 	for i := range v.NumField() {

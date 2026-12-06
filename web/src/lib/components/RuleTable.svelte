@@ -21,7 +21,9 @@
 	<Table.Body>
 		{#each rules as r (r.fingerprint)}
 			<Table.Row>
-				<Table.Cell class="whitespace-normal break-all">{r.subject || '—'}</Table.Cell>
+				<Table.Cell class="whitespace-normal [overflow-wrap:anywhere]">
+					<span class={r.subject.length <= 32 ? 'whitespace-nowrap' : ''}>{r.subject || '—'}</span>
+				</Table.Cell>
 				<Table.Cell class="max-w-xl whitespace-normal">
 					<code class="block font-mono text-xs break-all">{r.pattern}</code>
 					{#if r.matcher_type}<span class="text-xs text-muted-foreground">{r.matcher_type}</span>{/if}

@@ -38,7 +38,8 @@ needs the `PC_REGISTRY_S3_*` settings in `.env`, and the owner runs it.
                   # on 127.0.0.1:9020 and the development Postgres (compose profile `stack`)
     docker compose -f compose.dev.yml -p pulsarcatalog-dev exec app pulsarcatalog user-add NAME
     make logs
-    make down
+    make down     # removes this project's containers (the service, the development Postgres and the test Postgres) and
+                  # its network; the development database's volume stays
 
 ## What the report says
 

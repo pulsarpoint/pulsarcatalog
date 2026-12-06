@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	detectionFiltersFromURL, detectionsHref, importStatusLabel, reportLine, reportSections, vendorFiltersFromURL, vendorsHref
+	detectionFiltersFromURL, detectionsHref, importCounts, importStatusLabel, reportLine, reportSections, vendorFiltersFromURL, vendorsHref
 } from './lists';
 
 describe('list addresses', () => {
@@ -48,5 +48,20 @@ describe('import texts', () => {
 	it('writes lists and strings as text', () => {
 		expect(reportLine(['a', 'b'])).toBe('a / b');
 		expect(reportLine('plain')).toBe('plain');
+	});
+});
+
+describe('importCounts', () => {
+	it('gives the lines the counts have', () => {
+		const rec = { added: 0, changed: 0, removed: 0, unchanged: 28 };
+		const merge = { products: 7836, vendors: 200, services: 274, detections: 16226, not_evaluated: 250 };
+		expect(importCounts({ ...rec, ...merge })).toEqual([
+			'Records: 0 added, 0 changed, 0 removed, 28 unchanged',
+			'After the merge: 7,836 entries, 200 vendors, 274 services, 16,226 evaluated rules, 250 not evaluated'
+		]);
+		expect(importCounts(rec)).toEqual(['Records: 0 added, 0 changed, 0 removed, 28 unchanged']);
+		expect(importCounts(merge)).toHaveLength(1);
+		expect(importCounts(merge)[0]).toMatch(/^After the merge: 7,836 entries/);
+		expect(importCounts({})).toEqual([]);
 	});
 });

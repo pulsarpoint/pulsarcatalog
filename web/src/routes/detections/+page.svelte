@@ -98,8 +98,10 @@
 								<a class="font-medium text-primary hover:underline" href={'/entries/' + encodeURIComponent(r.product.key)}>{r.product.name}</a>
 								{#if !r.evaluated}<Badge class="ml-1" variant="outline">Not evaluated</Badge>{/if}
 							</Table.Cell>
-							<Table.Cell class="whitespace-normal">{methodLabel(r.method)}</Table.Cell>
-							<Table.Cell class="whitespace-normal break-all">{r.subject || '—'}</Table.Cell>
+							<Table.Cell>{methodLabel(r.method)}</Table.Cell>
+							<Table.Cell class="whitespace-normal [overflow-wrap:anywhere]">
+								<span class={r.subject.length <= 32 ? 'whitespace-nowrap' : ''}>{r.subject || '—'}</span>
+							</Table.Cell>
 							<Table.Cell class="max-w-xl whitespace-normal">
 								<code class="block font-mono text-xs break-all">{r.pattern}</code>
 							</Table.Cell>

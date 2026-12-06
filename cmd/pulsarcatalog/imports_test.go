@@ -82,7 +82,7 @@ func (c *cli) count(query string) int {
 }
 
 var (
-	mergedLine = regexp.MustCompile(`^merged: (\d+) products, \d+ vendors, \d+ services, \d+ detections \(\d+ not evaluated\)$`)
+	mergedLine = regexp.MustCompile(`^merged: (\d+) products, \d+ vendors, \d+ services, \d+ evaluated detections and \d+ not evaluated$`)
 	listLine   = regexp.MustCompile(`^[a-z_]+: [1-9]\d*$`)
 )
 

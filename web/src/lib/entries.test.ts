@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { entriesHref, filtersFromURL, methodLabel, sourceLabel, ynLabel } from './entries';
+import { entriesHref, fieldLabel, fieldValueText, filtersFromURL, methodLabel, sourceLabel, ynLabel } from './entries';
 
 describe('entries helpers', () => {
 	it('builds the address of a filtered list and reads it back', () => {
@@ -28,5 +28,22 @@ describe('entries address with special characters', () => {
 		const href = entriesHref(f, 1);
 		expect(href).not.toContain('#');
 		expect(filtersFromURL(new URL('http://x' + href)).q).toBe('a&b #c+d e');
+	});
+});
+
+describe('field texts', () => {
+	it('labels fields', () => {
+		expect(fieldLabel('saas')).toBe('SaaS');
+		expect(fieldLabel('oss')).toBe('Open source');
+		expect(fieldLabel('cpe')).toBe('CPE');
+		expect(fieldLabel('odd')).toBe('odd');
+	});
+	it('writes values readably', () => {
+		const cats = [{ id: 903, name: 'Identity & directory' }, { id: 75, name: 'Email' }];
+		expect(fieldValueText('saas', 'true')).toBe('Yes');
+		expect(fieldValueText('oss', 'false')).toBe('No');
+		expect(fieldValueText('categories', '903', cats)).toBe('Identity & directory');
+		expect(fieldValueText('categories', '32,75', cats)).toBe('32, Email');
+		expect(fieldValueText('description', 'true')).toBe('true');
 	});
 });

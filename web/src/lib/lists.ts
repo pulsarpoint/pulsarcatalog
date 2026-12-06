@@ -126,3 +126,21 @@ export const IMPORT_COMMANDS: Record<string, string> = {
 	pulsarprotect: 'pulsarcatalog import pulsarprotect -dir DIR',
 	merge: 'pulsarcatalog merge'
 };
+
+const num = (n: number) => n.toLocaleString('en-US');
+
+/** An import's counts as up to two short lines: its records, and the merge's totals. */
+export function importCounts(counts: Record<string, number> | null | undefined): string[] {
+	const c = counts ?? {};
+	const out: string[] = [];
+	if (['added', 'changed', 'removed', 'unchanged'].some((k) => k in c)) {
+		out.push(`Records: ${num(c.added ?? 0)} added, ${num(c.changed ?? 0)} changed, ${num(c.removed ?? 0)} removed, ${num(c.unchanged ?? 0)} unchanged`);
+	}
+	if (['products', 'vendors', 'services', 'detections', 'not_evaluated'].some((k) => k in c)) {
+		out.push(
+			`After the merge: ${num(c.products ?? 0)} entries, ${num(c.vendors ?? 0)} vendors, ${num(c.services ?? 0)} services, ` +
+				`${num(c.detections ?? 0)} evaluated rules, ${num(c.not_evaluated ?? 0)} not evaluated`
+		);
+	}
+	return out;
+}
