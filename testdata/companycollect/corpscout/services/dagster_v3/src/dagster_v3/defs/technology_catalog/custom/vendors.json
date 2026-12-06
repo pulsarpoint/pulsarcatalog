@@ -1,0 +1,6 @@
+{
+  "vendors": [
+    {"vendor": "apple", "name": "Apple", "description": "Apple Inc.", "website": "https://www.apple.com"},
+    {"vendor": "microsoft", "name": "Microsoft", "description": "Microsoft Corporation.", "website": "https://www.microsoft.com", "country": "US", "cpe_vendors": ["microsoft"], "aliases": ["MSFT", "Microsoft Corp"], "icon": "microsoft.svg"}
+  ]
+}

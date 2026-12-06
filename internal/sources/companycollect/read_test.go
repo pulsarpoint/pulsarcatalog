@@ -1,0 +1,224 @@
+package companycollect
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+	"github.com/pulsarpoint/pulsarcatalog/testdata"
+)
+
+func keys(b source.Batch, kind string) []string {
+	var out []string
+	for _, r := range b.Records {
+		if r.Kind == kind {
+			out = append(out, r.Key)
+		}
+	}
+	return out
+}
+
+func copyTree(t *testing.T) string {
+	t.Helper()
+	dst := t.TempDir()
+	for _, f := range files {
+		b, err := os.ReadFile(filepath.Join(testdata.Path("companycollect"), f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dst, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dst
+}
+
+func TestReadFixture(t *testing.T) {
+	b, err := Read(testdata.Path("companycollect"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Source != source.CompanyCollect {
+		t.Fatalf("source %q", b.Source)
+	}
+	for kind, n := range map[string]int{"technology": 3, "category": 2, "vendor": 2, "technology_vendor": 3, "technology_alias": 0, "dns_signal": 4} {
+		if got := len(keys(b, kind)); got != n {
+			t.Errorf("%s: %d records, want %d", kind, got, n)
+		}
+	}
+	if got := keys(b, "category"); got[0] != "900" || got[1] != "901" {
+		t.Errorf("category keys %v", got)
+	}
+	// sorted by kind, then key
+	for i := 1; i < len(b.Records); i++ {
+		p, c := b.Records[i-1], b.Records[i]
+		if p.Kind > c.Kind || (p.Kind == c.Kind && p.Key >= c.Key) {
+			t.Fatalf("records out of order at %d: %s/%s then %s/%s", i, p.Kind, p.Key, c.Kind, c.Key)
+		}
+	}
+	for _, r := range b.Records {
+		switch r.Kind {
+		case "technology":
+			tech, err := DecodeTechnology(r.Document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch r.Key {
+			case "Apple Business Manager":
+				if tech.SaaS == nil || !*tech.SaaS || len(tech.DNS["TXT"]) != 1 || tech.Cats[0] != 901 {
+					t.Errorf("apple: %+v", tech)
+				}
+			case "Azure API Management":
+				if tech.Vendor != "microsoft" || tech.SaaS != nil || len(tech.Cats) != 2 {
+					t.Errorf("azure: %+v", tech)
+				}
+			}
+		case "vendor":
+			v, err := DecodeVendor(r.Document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.Key != v.Vendor {
+				t.Errorf("vendor key %q, document %q", r.Key, v.Vendor)
+			}
+			if r.Key == "microsoft" && (len(v.CPEVendors) != 1 || len(v.Aliases) != 2 || v.Country != "US" || v.Icon != "microsoft.svg") {
+				t.Errorf("microsoft: %+v", v)
+			}
+		case "technology_vendor":
+			k, err := DecodeTechnologyVendor(r.Document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.Key == "Microsoft Exchange" && k != "microsoft" {
+				t.Errorf("vendor key %q", k)
+			}
+		case "category":
+			name, prio, err := DecodeCategory(r.Document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.Key == "901" && (name != "Collaboration" || prio != 2) {
+				t.Errorf("category 901: %q %d", name, prio)
+			}
+		}
+	}
+}
+
+func TestSignalKeys(t *testing.T) {
+	b1, err := Read(testdata.Path("companycollect"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2, err := Read(testdata.Path("companycollect"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k1, k2 := keys(b1, "dns_signal"), keys(b2, "dns_signal")
+	if strings.Join(k1, "|") != strings.Join(k2, "|") {
+		t.Fatalf("keys differ between reads: %v %v", k1, k2)
+	}
+	var exch []string
+	for _, k := range k1 {
+		if strings.HasPrefix(k, "Microsoft Exchange#") {
+			exch = append(exch, k)
+			if len(k)-len("Microsoft Exchange#") != 12 {
+				t.Errorf("key %q: want 12 hex chars", k)
+			}
+		}
+	}
+	if len(exch) != 2 || exch[0] == exch[1] {
+		t.Fatalf("two signals of one technology need two keys: %v", exch)
+	}
+	for _, r := range b1.Records {
+		if r.Kind != "dns_signal" {
+			continue
+		}
+		s, err := DecodeSignal(r.Document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Technology == "Microsoft Exchange" && s.ServiceType == "email" {
+			if len(s.Targets) != 2 || len(s.TargetHosts) != 0 || s.Confidence != 0.8 {
+				t.Errorf("signal: %+v", s)
+			}
+		}
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(r.Document, &m); err != nil {
+			t.Fatal(err)
+		}
+		if len(m) != 7 || string(m["targets"]) == "null" || string(m["labels"]) == "null" {
+			t.Errorf("document %s: want 7 keys, lists never null", r.Document)
+		}
+	}
+}
+
+func TestVersion(t *testing.T) {
+	dir := copyTree(t)
+	a, err := Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Version == "" || a.Version != b.Version {
+		t.Fatalf("versions %q %q", a.Version, b.Version)
+	}
+	p := filepath.Join(dir, CustomDir, "categories.json")
+	raw, _ := os.ReadFile(p)
+	if err := os.WriteFile(p, []byte(strings.Replace(string(raw), "Collaboration", "Collaboratiom", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Version == a.Version {
+		t.Fatal("version did not change with one byte")
+	}
+}
+
+func TestMissingFiles(t *testing.T) {
+	dir := copyTree(t)
+	if err := os.Remove(filepath.Join(dir, CustomDir, "vendors.json")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Read(dir)
+	if err == nil || !strings.Contains(err.Error(), CustomDir+"/vendors.json") {
+		t.Fatalf("error %v", err)
+	}
+	if strings.Contains(err.Error(), dir) {
+		t.Fatalf("error names the absolute path: %v", err)
+	}
+	_, err = Read(t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), files[0]) {
+		t.Fatalf("empty dir: error %v, want it to name %s", err, files[0])
+	}
+}
+
+func TestBadShape(t *testing.T) {
+	dir := copyTree(t)
+	p := filepath.Join(dir, CustomDir, "vendors.json")
+	if err := os.WriteFile(p, []byte(`[1,2]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Read(dir)
+	if err == nil || !strings.Contains(err.Error(), CustomDir+"/vendors.json") {
+		t.Fatalf("error %v", err)
+	}
+	dir = copyTree(t)
+	if err := os.WriteFile(filepath.Join(dir, SignalsFile), []byte("signals: [unclosed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(dir); err == nil || !strings.Contains(err.Error(), SignalsFile) {
+		t.Fatalf("yaml error %v", err)
+	}
+}

@@ -1,0 +1,20 @@
+{
+  "Apple Business Manager": {
+    "cats": [901],
+    "description": "Apple portal for managed Apple IDs.",
+    "website": "https://business.apple.com",
+    "saas": true,
+    "dns": {"TXT": ["^apple-domain-verification=\\;confidence:75"]}
+  },
+  "Azure API Management": {
+    "cats": [900, 901],
+    "description": "Managed API gateway.",
+    "website": "https://azure.microsoft.com/products/api-management",
+    "vendor": "microsoft"
+  },
+  "Microsoft Exchange": {
+    "cats": [900],
+    "description": "Microsoft mail server.",
+    "website": "https://www.microsoft.com/exchange"
+  }
+}
