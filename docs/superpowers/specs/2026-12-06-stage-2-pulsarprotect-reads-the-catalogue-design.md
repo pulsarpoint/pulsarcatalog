@@ -226,24 +226,39 @@ when the hash equals the last published one nothing is written.
 
 One fixed rule in stage 2, applied by PulsarProtect's layer 2:
 
-> A finding mapped to product P on a host, and a match of a service of P's vendor for the same
-> host name (in the same company and domain, any port or protocol), make P's finding **run by
-> the vendor**.
+> A finding mapped to product P on a host, and a match of **one of P's own services** (a
+> service whose product is P) for the same host name (in the same company and domain, any port
+> or protocol), make P's finding **run by the vendor**.
 
-Example: the browser reports Grafana on `dash.example.com`, and the host's CNAME matches the
-registry's Grafana Cloud service: Grafana there is run by Grafana Labs. Without the service
-match nothing is claimed: no "self-hosted". A finding that is itself a service's rule match is
-run by the vendor by definition.
+Only P's own services count, never any service of P's vendor. A vendor that runs a cloud also
+makes software people host themselves: IIS, ASP.NET or Exchange on an Azure VM sits in the
+address ranges of `microsoft.azure-cloud`, whose product is Azure, and must not become "run by
+Microsoft". (In the registry today, `microsoft.exchange-autodiscover` is a service of the
+product Microsoft Exchange, so Exchange with that service matched on its host is Exchange run
+by Microsoft, which is right.)
+
+Example: the browser reports Grafana on `dash.example.com`, and the host's CNAME matches a
+Grafana Cloud service of the product Grafana: Grafana there is run by Grafana Labs. Without the
+service match nothing is claimed: no "self-hosted". A finding that is itself a service's rule
+match is run by the vendor by definition. The registry has no Grafana service today
+(2026-12-06); one is added in `provider-recon` with `technology: Grafana`, and a service that
+should belong to a product but has no `technology` is fixed there the same way.
 
 **Where the service match comes from.** Today's scan writes host-level provider findings only
 for the apex and `www` and only for six service types (cdn, paas, hosting, waf,
 ddos_protection, iaas); everything else is stored at the domain. So the rule does not wait for
-a stored provider finding: layer 2 evaluates the host's **stored DNS records** (its CNAME chain
-and addresses, already kept in `dns_records`) against the DNS rules and address ranges of the
-services of P's vendor. That needs no new scan and no change to what a scan stores, and it is
-redone on every version like the rest of layer 2. A service found only at the domain (an SPF
-include, a verification TXT) does not count for a host: Microsoft 365 at the domain does not
-make IIS on a host "run by Microsoft".
+a stored provider finding: layer 2 evaluates the host's **stored DNS records** against the DNS
+rules and address ranges of P's services. Those are the host's own records and its chain rows:
+`dns_records` keeps every hop of a host's CNAME chain, also the hops at names outside the
+domain, as `chain` rows of the domain (migration 0029), and the addresses at its end. That
+needs no new scan and no change to what a scan stores, and it is redone on every version like
+the rest of layer 2. A service found only at the domain (an SPF include, a verification TXT)
+does not count for a host.
+
+**Which records, by time.** An open finding is checked against the host's current records
+(`removed_at IS NULL`). An ended finding is checked against the records that existed while it
+was seen: those whose `[first_seen, removed_at]` (open-ended when not removed) overlaps the
+finding's `[first_seen, ended_at]`.
 
 "Run by the vendor" sits beside the existing `via_provider`, which means something else (a
 provider fronts the host, so a header may be the provider's, not the customer's software).
@@ -462,9 +477,11 @@ PulsarProtect:
 
 - Loading: a newer version replaces the tables in one transaction; an older or equal one is
   not loaded; a bad hash leaves the loaded version.
-- Layer 2, one test per step of its order, the combined rule (the vendor's service matched
-  from the host's stored CNAME; no match; another vendor's service; a service found only at the
-  domain), a retired product with and without a replacement, a choice never overwritten, a
+- Layer 2, one test per step of its order, the combined rule (P's own service matched from the
+  host's stored CNAME chain, also through a hop outside the domain; no match; a service of P's
+  vendor that is not P's, such as IIS in Azure's ranges; another vendor's service; a service
+  found only at the domain; an ended finding matched against the records of its time, not
+  today's), a retired product with and without a replacement, a choice never overwritten, a
   reject of an unknown name that later maps.
 - A remap that changes a finding's layer or kind moves the claim and keeps its times; two
   claims that land on one identity become one; no event is written.
@@ -506,9 +523,10 @@ Database tests follow PulsarProtect's rule: they skip themselves under `-short`.
 - A person sets "replaced by" on a retired product; layer 2 and choices follow it.
 - A person's choice wins over layer 2; a choice of a product that is gone without a
   replacement asks again.
-- "Same host" in the run-by-the-vendor rule: the same host name, any port; the vendor's service
-  is matched by layer 2 from the host's stored DNS records, so no scan change is needed; a
-  domain-level service does not count for a host.
+- "Same host" in the run-by-the-vendor rule: the same host name, any port; only a service of
+  P itself counts (not any service of P's vendor), matched by layer 2 from the host's stored
+  DNS records and chain rows, current ones for an open finding and those of its time for an
+  ended one; a domain-level service does not count for a host.
 - A finding's identity (`value_key`) is what was seen; a remap that changes a finding's kind or
   layer moves the claim to the right item, without an event.
 - The Go header detectors do not evaluate Wappalyzer's header and meta rules; the browser does.
