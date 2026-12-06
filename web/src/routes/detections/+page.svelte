@@ -7,7 +7,7 @@
 	import { Input } from '#lib/components/ui/input';
 	import * as Table from '#lib/components/ui/table';
 	import { methodLabel, sourceLabel } from '#lib/entries.js';
-	import { detectionsHref, emptyDetectionFilters, type DetectionFilters } from '#lib/lists.js';
+	import { detectionsHref, detectionsTotal, emptyDetectionFilters, type DetectionFilters } from '#lib/lists.js';
 
 	let { data } = $props();
 
@@ -35,7 +35,7 @@
 <div class="space-y-4">
 	<div class="flex items-baseline justify-between gap-4">
 		<h1 class="text-xl font-semibold">Detections</h1>
-		<p class="text-sm text-muted-foreground">{list.total} {list.total === 1 ? 'rule' : 'rules'}</p>
+		<p class="text-sm text-muted-foreground">{detectionsTotal(list.total, list.not_evaluated)}</p>
 	</div>
 
 	<Card class="space-y-4 p-4">

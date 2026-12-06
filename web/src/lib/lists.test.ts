@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-	detectionFiltersFromURL, detectionsHref, importCounts, importStatusLabel, reportLine, reportSections, vendorFiltersFromURL, vendorsHref
+	detectionFiltersFromURL, detectionsHref, detectionsTotal, importCounts, importStatusLabel, reportLine, reportSections, vendorFiltersFromURL,
+	vendorsHref
 } from './lists';
 
 describe('list addresses', () => {
@@ -63,5 +64,27 @@ describe('importCounts', () => {
 		expect(importCounts(merge)).toHaveLength(1);
 		expect(importCounts(merge)[0]).toMatch(/^After the merge: 7,836 entries/);
 		expect(importCounts({})).toEqual([]);
+	});
+});
+
+describe('report sections of this fix', () => {
+	it('titles the relations without a target and the records not read', () => {
+		const s = reportSections({
+			relations_without_target: [{ product_key: 'wordpress', kind: 'implies', target: 'Ghost' }],
+			records_not_read: [{ source: 'wappalyzer', kind: 'technology', key: 'X', reason: 'the document does not have the shape of its kind' }]
+		});
+		expect(s.map((x) => x.title)).toEqual(['Relations whose target is no entry', 'Records the merge could not read']);
+		expect(s[0].lines).toEqual(['product_key: wordpress, kind: implies, target: Ghost']);
+	});
+});
+
+describe('detectionsTotal', () => {
+	it('says how many of the rules no scanner evaluates', () => {
+		expect(detectionsTotal(16476, 250)).toBe('16,476 rules, 250 of them not evaluated by a scanner');
+		expect(detectionsTotal(16226, 0)).toBe('16,226 rules');
+		expect(detectionsTotal(1, 0)).toBe('1 rule');
+		expect(detectionsTotal(0, 0)).toBe('0 rules');
+		expect(detectionsTotal(1, 1)).toBe('1 rule, 1 of them not evaluated by a scanner');
+		expect(detectionsTotal(5, undefined)).toBe('5 rules');
 	});
 });

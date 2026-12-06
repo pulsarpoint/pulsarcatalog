@@ -35,6 +35,17 @@
 		</Card>
 	{/if}
 
+	{#if i.warnings?.length}
+		<Card>
+			<CardHeader><CardTitle>Warnings ({i.warnings.length})</CardTitle></CardHeader>
+			<CardContent>
+				<ul class="space-y-1 text-sm">
+					{#each i.warnings as w, n (n)}<li class="break-words">{w}</li>{/each}
+				</ul>
+			</CardContent>
+		</Card>
+	{/if}
+
 	<Card>
 		<CardHeader><CardTitle>Counts</CardTitle></CardHeader>
 		<CardContent class="space-y-2 text-sm">

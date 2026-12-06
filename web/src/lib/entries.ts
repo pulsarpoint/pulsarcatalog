@@ -143,3 +143,18 @@ export function fieldValueText(field: string, value: string, categories: { id: n
 	}
 	return value;
 }
+
+/**
+ * A relation's target as the entry page shows it: a link only when the target is an entry (it has
+ * a key), else plain text; a category relation reads "category: <name>".
+ */
+export function relationTarget(r: {
+	kind: string;
+	target: string;
+	target_key: string | null;
+	target_name: string;
+}): { href: string | null; text: string } {
+	const name = r.target_name || r.target;
+	if (r.kind === 'requiresCategory') return { href: null, text: 'category: ' + name };
+	return { href: r.target_key ? '/entries/' + encodeURIComponent(r.target_key) : null, text: name };
+}

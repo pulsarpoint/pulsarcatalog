@@ -48,7 +48,15 @@ export type Service = {
 	range_feeds: string[];
 };
 
-export type Relation = { kind: string; target: string; confidence: number | null; version: string };
+/** target_key is the key of the target entry (null when none, always for requiresCategory); target_name is what to show. */
+export type Relation = {
+	kind: string;
+	target: string;
+	target_key: string | null;
+	target_name: string;
+	confidence: number | null;
+	version: string;
+};
 
 export type Rule = {
 	fingerprint: string;
@@ -158,6 +166,7 @@ export type DetectionList = {
 	page_size: number;
 	has_more: boolean;
 	total: number;
+	not_evaluated: number; // how many of the total no scanner evaluates
 	filters: { methods: string[]; sources: string[] };
 };
 
@@ -169,6 +178,7 @@ export type ImportView = {
 	finished_at: string | null;
 	imported_by: string;
 	counts: Record<string, number>;
+	warning_count: number;
 };
 export type ImportItem = ImportView & { source: string };
 export type ImportList = {
@@ -179,4 +189,4 @@ export type ImportList = {
 	total: number;
 	sources: { source: string; import: ImportView | null }[];
 };
-export type ImportDetail = ImportItem & { report: Record<string, unknown>; error: string };
+export type ImportDetail = ImportItem & { report: Record<string, unknown>; error: string; warnings: string[] };

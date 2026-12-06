@@ -68,6 +68,7 @@
 							<Table.Head>Status</Table.Head>
 							<Table.Head>By</Table.Head>
 							<Table.Head>Counts</Table.Head>
+							<Table.Head>Warnings</Table.Head>
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
@@ -84,6 +85,7 @@
 								<Table.Cell class="whitespace-normal">
 									{#each importCounts(i.counts) as line (line)}<div>{line}</div>{:else}—{/each}
 								</Table.Cell>
+								<Table.Cell class="tabular">{i.warning_count || '—'}</Table.Cell>
 							</Table.Row>
 						{/each}
 					</Table.Body>

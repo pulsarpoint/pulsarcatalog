@@ -86,7 +86,9 @@ const SECTIONS: [string, string][] = [
 	['registry_only_technologies', 'Technologies only the registry names'],
 	['protocol_marks_without_product', 'Protocol marks without a product'],
 	['rules_without_product', 'Rules without a product'],
-	['rules_not_understood', 'Rules not understood']
+	['rules_not_understood', 'Rules not understood'],
+	['relations_without_target', 'Relations whose target is no entry'],
+	['records_not_read', 'Records the merge could not read']
 ];
 
 /** How many lines of a report list the page shows: a display choice, not a data limit; the whole report is in the database. */
@@ -143,4 +145,10 @@ export function importCounts(counts: Record<string, number> | null | undefined):
 		);
 	}
 	return out;
+}
+
+/** The Detections page's total: the rules that match, and how many of them no scanner evaluates. */
+export function detectionsTotal(total: number, notEvaluated: number | undefined): string {
+	const line = `${num(total)} ${total === 1 ? 'rule' : 'rules'}`;
+	return notEvaluated && notEvaluated > 0 ? `${line}, ${num(notEvaluated)} of them not evaluated by a scanner` : line;
 }

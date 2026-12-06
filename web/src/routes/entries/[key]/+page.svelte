@@ -3,7 +3,7 @@
 	import { Badge } from '#lib/components/ui/badge';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
-	import { fieldLabel, fieldValueText, methodLabel, safeLink, sourceLabel } from '#lib/entries.js';
+	import { fieldLabel, fieldValueText, methodLabel, relationTarget, safeLink, sourceLabel } from '#lib/entries.js';
 	import type { FieldValue } from '#lib/types.js';
 
 	let { data } = $props();
@@ -183,9 +183,12 @@
 					</Table.Header>
 					<Table.Body>
 						{#each e.relations as r (r.kind + r.target + r.version)}
+							{@const t = relationTarget(r)}
 							<Table.Row>
 								<Table.Cell>{r.kind}</Table.Cell>
-								<Table.Cell><a class="text-primary hover:underline" href={'/entries/' + encodeURIComponent(r.target)}>{r.target}</a></Table.Cell>
+								<Table.Cell>
+									{#if t.href}<a class="text-primary hover:underline" href={t.href}>{t.text}</a>{:else}{t.text}{/if}
+								</Table.Cell>
 								<Table.Cell class="tabular">{r.confidence ?? '—'}</Table.Cell>
 								<Table.Cell>{r.version || '—'}</Table.Cell>
 							</Table.Row>

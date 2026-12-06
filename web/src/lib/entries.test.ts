@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { entriesHref, fieldLabel, fieldValueText, filtersFromURL, methodLabel, sourceLabel, ynLabel } from './entries';
+import { entriesHref, fieldLabel, fieldValueText, filtersFromURL, methodLabel, relationTarget, sourceLabel, ynLabel } from './entries';
 
 describe('entries helpers', () => {
 	it('builds the address of a filtered list and reads it back', () => {
@@ -45,5 +45,20 @@ describe('field texts', () => {
 		expect(fieldValueText('categories', '903', cats)).toBe('Identity & directory');
 		expect(fieldValueText('categories', '32,75', cats)).toBe('32, Email');
 		expect(fieldValueText('description', 'true')).toBe('true');
+	});
+});
+
+describe('relationTarget', () => {
+	const rel = (kind: string, target: string, target_key: string | null, target_name: string) =>
+		({ kind, target, target_key, target_name, confidence: null, version: '' });
+	it('links only a target that has a key, to that key', () => {
+		expect(relationTarget(rel('implies', 'PHP', 'php', 'PHP'))).toEqual({ href: '/entries/php', text: 'PHP' });
+		expect(relationTarget(rel('implies', 'A/B', 'a b', 'A/B'))).toEqual({ href: '/entries/a%20b', text: 'A/B' });
+		expect(relationTarget(rel('requires', 'Ghost', null, 'Ghost'))).toEqual({ href: null, text: 'Ghost' });
+		expect(relationTarget(rel('excludes', 'Ghost', null, ''))).toEqual({ href: null, text: 'Ghost' });
+	});
+	it('shows a category relation as text with its name', () => {
+		expect(relationTarget(rel('requiresCategory', '6', null, 'Blogs'))).toEqual({ href: null, text: 'category: Blogs' });
+		expect(relationTarget(rel('requiresCategory', '99', null, '99'))).toEqual({ href: null, text: 'category: 99' });
 	});
 });
