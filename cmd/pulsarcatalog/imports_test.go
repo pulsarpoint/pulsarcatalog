@@ -349,20 +349,21 @@ func TestAFailingImportChangesNothing(t *testing.T) {
 	}
 }
 
-func TestAMergeThatFailsExitsOne(t *testing.T) {
+func TestAMergeSkipsARecordItCannotRead(t *testing.T) {
 	c := newCLI(t)
 	if code, _, errb := c.run("import", "companycollect", "-dir", testdata.Path("companycollect")); code != 0 {
 		t.Fatal(errb)
 	}
-	// a record the merge cannot decode can only come from the database
+	// a record the merge cannot read can only come from the database
 	if _, err := c.db().ExecContext(t.Context(), `UPDATE source_records SET document = '{"cats":"web"}' WHERE kind = 'technology'`); err != nil {
 		t.Fatal(err)
 	}
+	n := c.count(`SELECT count(*) FROM source_records WHERE kind = 'technology'`)
 	code, out, errb := c.run("merge")
-	if code != 1 || out != "" || !strings.Contains(errb, "companycollect technology") {
+	if code != 0 || errb != "" || !strings.Contains(out, fmt.Sprintf("records_not_read: %d\n", n)) || n == 0 {
 		t.Fatalf("exit %d: %q %q", code, out, errb)
 	}
-	if c.count(`SELECT count(*) FROM imports WHERE source = 'merge' AND status = 'merge_failed'`) != 1 {
-		t.Fatal("the failed merge is not recorded")
+	if c.count(`SELECT count(*) FROM imports WHERE source = 'merge' AND status = 'merged'`) != 1 {
+		t.Fatal("the merge is not recorded as merged")
 	}
 }

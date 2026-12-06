@@ -175,8 +175,17 @@ func TestDetectionsSearch(t *testing.T) {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 		n, err := st.CountDetections(t.Context(), c.f)
-		if err != nil || int(n) != len(c.want) {
-			t.Errorf("%s: count %d (%v), want %d", c.name, n, err, len(c.want))
+		if err != nil || int(n.Total) != len(c.want) {
+			t.Errorf("%s: count %d (%v), want %d", c.name, n.Total, err, len(c.want))
+		}
+		notEvaluated := 0
+		for _, k := range c.want {
+			if k == "dnsonly/dns" {
+				notEvaluated++
+			}
+		}
+		if int(n.NotEvaluated) != notEvaluated {
+			t.Errorf("%s: not evaluated %d, want %d", c.name, n.NotEvaluated, notEvaluated)
 		}
 	}
 }
@@ -236,8 +245,8 @@ func TestDetectionsPagingTotal(t *testing.T) {
 		}
 	}
 	n, err := st.CountDetections(t.Context(), DetectionFilter{})
-	if err != nil || int(n) != seen || seen != 55 {
-		t.Errorf("count %d (%v), walked %d", n, err, seen)
+	if err != nil || int(n.Total) != seen || seen != 55 || n.NotEvaluated != 0 {
+		t.Errorf("count %+v (%v), walked %d", n, err, seen)
 	}
 }
 

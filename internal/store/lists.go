@@ -214,10 +214,12 @@ type (
 		RangeFeeds   []string        `json:"range_feeds"`
 	}
 	Relation struct {
-		Kind       string `json:"kind"`
-		Target     string `json:"target"`
-		Confidence *int   `json:"confidence"`
-		Version    string `json:"version"`
+		Kind       string  `json:"kind"`
+		Target     string  `json:"target"`
+		TargetKey  *string `json:"target_key"` // the key of the target product; nil when none (always for a category)
+		TargetName string  `json:"target_name"`
+		Confidence *int    `json:"confidence"`
+		Version    string  `json:"version"`
 	}
 	Rule struct {
 		Fingerprint    string          `json:"fingerprint"`
@@ -352,7 +354,11 @@ func (s *Store) Entry(ctx context.Context, key string) (EntryDetail, error) {
 	}
 	d.Relations = make([]Relation, len(rels))
 	for i, r := range rels {
-		d.Relations[i] = Relation{Kind: r.Kind, Target: r.Target, Version: r.Version}
+		d.Relations[i] = Relation{Kind: r.Kind, Target: r.Target, TargetName: r.TargetName, Version: r.Version}
+		if r.TargetKey.Valid {
+			k := r.TargetKey.String
+			d.Relations[i].TargetKey = &k
+		}
 		if r.Confidence.Valid {
 			c := int(r.Confidence.Int32)
 			d.Relations[i].Confidence = &c

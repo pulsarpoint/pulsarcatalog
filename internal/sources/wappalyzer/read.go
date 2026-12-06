@@ -3,9 +3,11 @@ package wappalyzer
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
+	"strconv"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
@@ -15,9 +17,11 @@ import (
 // one "group" record per entry (key = the id as the fork's file writes it). A record's
 // document is the object as the fork has it, compacted.
 //
-// The warnings name a technology that is in two files (the later one is dropped) and a
-// technology whose document is not a JSON object (it is dropped). A file that is not
-// valid JSON is an error naming the file.
+// The warnings name a technology that is in two files (the later one is dropped), a
+// technology whose document is not a JSON object or that Parse cannot read, and a category
+// or group the merge cannot read (each is dropped, so one mistyped entry never stops a
+// merge). A warning names the entry, its file (relative to src/) and a short reason, never
+// a value of the document. A file that is not valid JSON is an error naming the file.
 func Read(fsys fs.FS, commit string) (source.Batch, []string, error) {
 	if !refRE.MatchString(commit) {
 		return source.Batch{}, nil, fmt.Errorf("wappalyzer: commit %q is not 40 lowercase hex characters", commit)
@@ -34,6 +38,10 @@ func Read(fsys fs.FS, commit string) (source.Batch, []string, error) {
 			doc, err := compact(entries[key])
 			if err != nil {
 				return source.Batch{}, nil, fmt.Errorf("wappalyzer: %s: %q: %w", c.file, key, err)
+			}
+			if reason := entryProblem(c.kind, key, doc); reason != "" {
+				warnings = append(warnings, fmt.Sprintf("%s %q in %s cannot be read (%s); it is dropped", c.kind, key, c.file, reason))
+				continue
 			}
 			b.Records = append(b.Records, source.Record{Kind: c.kind, Key: key, Document: doc})
 		}
@@ -64,10 +72,51 @@ func Read(fsys fs.FS, commit string) (source.Batch, []string, error) {
 				warnings = append(warnings, fmt.Sprintf("technology %q in %s is not a JSON object; it is dropped", name, f))
 				continue
 			}
+			if _, _, err := Parse(name, doc); err != nil {
+				warnings = append(warnings, fmt.Sprintf("technology %q in %s cannot be read (%s); it is dropped", name, f, reason(err)))
+				continue
+			}
 			b.Records = append(b.Records, source.Record{Kind: "technology", Key: name, Document: doc})
 		}
 	}
 	return b, warnings, nil
+}
+
+// entryProblem gives why the merge could not read a category or group entry ("" = it can):
+// a category's key is its numeric id, and both documents decode into the merge's shape.
+func entryProblem(kind, key string, doc json.RawMessage) string {
+	var err error
+	switch kind {
+	case "category":
+		if _, aerr := strconv.Atoi(key); aerr != nil {
+			return "the key is not a number"
+		}
+		var d struct {
+			Groups   []int  `json:"groups"`
+			Name     string `json:"name"`
+			Priority int    `json:"priority"`
+		}
+		err = json.Unmarshal(doc, &d)
+	case "group":
+		var d struct {
+			Name string `json:"name"`
+		}
+		err = json.Unmarshal(doc, &d)
+	}
+	if err != nil {
+		return reason(err)
+	}
+	return ""
+}
+
+// reason describes a decoding error in a few fixed words and the field's name, never with
+// a value of the document.
+func reason(err error) string {
+	var te *json.UnmarshalTypeError
+	if errors.As(err, &te) && te.Field != "" {
+		return fmt.Sprintf("the field %q has a value of the wrong type", te.Field)
+	}
+	return "it is not in the shape of its kind"
 }
 
 func readObject(fsys fs.FS, name string) (map[string]json.RawMessage, error) {

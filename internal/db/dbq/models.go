@@ -57,6 +57,7 @@ type Import struct {
 	Counts     json.RawMessage
 	Report     json.RawMessage
 	Error      string
+	Warnings   json.RawMessage
 }
 
 type Product struct {
@@ -106,6 +107,8 @@ type ProductRelation struct {
 	Target     string
 	Confidence sql.NullInt32
 	Version    string
+	TargetKey  sql.NullString
+	TargetName string
 }
 
 type ProductService struct {

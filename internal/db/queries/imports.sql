@@ -1,6 +1,6 @@
 -- name: InsertImport :one
-INSERT INTO imports (source, version, started_at, imported_by, status)
-VALUES ($1, $2, $3, $4, 'imported')
+INSERT INTO imports (source, version, started_at, imported_by, status, warnings)
+VALUES ($1, $2, $3, $4, 'imported', $5)
 RETURNING id;
 
 -- name: FinishImport :exec

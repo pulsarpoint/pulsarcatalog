@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,13 +35,13 @@ func TestImportReplacesTheSourcesRecords(t *testing.T) {
 	st := newStore(t)
 	ctx := t.Context()
 	first, err := st.Import(ctx, source.Batch{Source: source.Wappalyzer, Version: "c1", Records: []source.Record{
-		rec("technology", "Nginx", `{"cats":[22]}`), rec("technology", "Gone", `{}`), rec("category", "22", `{"name":"Web servers"}`)}}, "cli", at)
+		rec("technology", "Nginx", `{"cats":[22]}`), rec("technology", "Gone", `{}`), rec("category", "22", `{"name":"Web servers"}`)}}, nil, "cli", at)
 	if err != nil || first.Added != 3 {
 		t.Fatalf("first: %+v %v", first, err)
 	}
-	other, _ := st.Import(ctx, source.Batch{Source: source.Registry, Version: "r1", Records: []source.Record{rec("provider", "acme", `{}`)}}, "cli", at)
+	other, _ := st.Import(ctx, source.Batch{Source: source.Registry, Version: "r1", Records: []source.Record{rec("provider", "acme", `{}`)}}, nil, "cli", at)
 	second, err := st.Import(ctx, source.Batch{Source: source.Wappalyzer, Version: "c2", Records: []source.Record{
-		rec("technology", "Nginx", `{"cats":[22,64]}`), rec("technology", "New", `{}`), rec("category", "22", `{ "name": "Web servers" }`)}}, "cli", at)
+		rec("technology", "Nginx", `{"cats":[22,64]}`), rec("technology", "New", `{}`), rec("category", "22", `{ "name": "Web servers" }`)}}, nil, "cli", at)
 	if err != nil || second.Added != 1 || second.Changed != 1 || second.Removed != 1 || second.Unchanged != 1 {
 		t.Fatalf("second: %+v %v", second, err)
 	}
@@ -58,13 +59,13 @@ func TestImportReplacesTheSourcesRecords(t *testing.T) {
 func TestImportRefusesTextTheDatabaseCannotStore(t *testing.T) {
 	st := newStore(t)
 	good := source.Batch{Source: source.Wappalyzer, Version: "c1", Records: []source.Record{{Kind: "technology", Key: "Nginx", Document: json.RawMessage(`{}`)}}}
-	if _, err := st.Import(t.Context(), good, "cli", at); err != nil {
+	if _, err := st.Import(t.Context(), good, nil, "cli", at); err != nil {
 		t.Fatal(err)
 	}
 	bad := source.Batch{Source: source.Wappalyzer, Version: "c2", Records: []source.Record{
 		{Kind: "technology", Key: "Other", Document: json.RawMessage(`{}`)},
 		{Kind: "technology", Key: "Broken", Document: json.RawMessage(`{"description":"a\u0000b"}`)}}}
-	_, err := st.Import(t.Context(), bad, "cli", at)
+	_, err := st.Import(t.Context(), bad, nil, "cli", at)
 	if err == nil || !strings.Contains(err.Error(), `wappalyzer technology "Broken"`) {
 		t.Fatalf("err = %v", err)
 	}
@@ -78,23 +79,23 @@ func TestImportRefusesBadDocuments(t *testing.T) {
 	st := newStore(t)
 	for name, doc := range map[string]string{"not json": `{`, "bad utf8": "{\"a\":\"\xff\"}", "nul in key": `{"a\u0000":1}`} {
 		b := source.Batch{Source: source.Wappalyzer, Version: "v", Records: []source.Record{rec("technology", "X", doc)}}
-		if _, err := st.Import(t.Context(), b, "cli", at); err == nil || !strings.Contains(err.Error(), `wappalyzer technology "X"`) {
+		if _, err := st.Import(t.Context(), b, nil, "cli", at); err == nil || !strings.Contains(err.Error(), `wappalyzer technology "X"`) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
 	// an escaped backslash followed by u0000 is plain text and storable
 	b := source.Batch{Source: source.Wappalyzer, Version: "v", Records: []source.Record{rec("technology", "X", `{"a":"\\u0000"}`)}}
-	if _, err := st.Import(t.Context(), b, "cli", at); err != nil {
+	if _, err := st.Import(t.Context(), b, nil, "cli", at); err != nil {
 		t.Errorf("escaped backslash: %v", err)
 	}
 }
 
 func TestImportRefusesUnknownSourceAndEmptyBatch(t *testing.T) {
 	st := newStore(t)
-	if _, err := st.Import(t.Context(), source.Batch{Source: "nope", Version: "v", Records: []source.Record{rec("k", "x", `{}`)}}, "cli", at); err == nil {
+	if _, err := st.Import(t.Context(), source.Batch{Source: "nope", Version: "v", Records: []source.Record{rec("k", "x", `{}`)}}, nil, "cli", at); err == nil {
 		t.Error("unknown source accepted")
 	}
-	_, err := st.Import(t.Context(), source.Batch{Source: source.Wappalyzer, Version: "v"}, "cli", at)
+	_, err := st.Import(t.Context(), source.Batch{Source: source.Wappalyzer, Version: "v"}, nil, "cli", at)
 	if err == nil || !strings.Contains(err.Error(), "the source gave no records") {
 		t.Errorf("empty batch: %v", err)
 	}
@@ -105,7 +106,7 @@ func TestImportsListAndByID(t *testing.T) {
 	ctx := t.Context()
 	var last store.ImportResult
 	for i, v := range []string{"a", "b", "c"} {
-		r, err := st.Import(ctx, source.Batch{Source: source.Registry, Version: v, Records: []source.Record{rec("provider", "acme", `{"n":`+string(rune('0'+i))+`}`)}}, "cli", at)
+		r, err := st.Import(ctx, source.Batch{Source: source.Registry, Version: v, Records: []source.Record{rec("provider", "acme", `{"n":`+string(rune('0'+i))+`}`)}}, nil, "cli", at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -131,10 +132,39 @@ func TestImportsListAndByID(t *testing.T) {
 	}
 }
 
+func TestAnImportKeepsItsReadersWarningsAndAMergeLeavesThem(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	warnings := []string{`technology "X" in technologies/x.json is not a JSON object; it is dropped`, "second"}
+	with, err := st.Import(ctx, source.Batch{Source: source.Wappalyzer, Version: "c1", Records: []source.Record{rec("technology", "Nginx", `{}`)}}, warnings, "cli", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Merge(ctx, with.ID, at); err != nil {
+		t.Fatal(err)
+	}
+	without, err := st.Import(ctx, source.Batch{Source: source.Registry, Version: "r1", Records: []source.Record{rec("provider", "acme", `{}`)}}, nil, "cli", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.ImportByID(ctx, with.ID)
+	if err != nil || got.Status != "merged" || !slices.Equal(got.Warnings, warnings) {
+		t.Fatalf("with: %+v %v", got, err)
+	}
+	none, err := st.ImportByID(ctx, without.ID)
+	if err != nil || none.Warnings == nil || len(none.Warnings) != 0 {
+		t.Fatalf("without: %#v %v", none.Warnings, err)
+	}
+	rows, _, err := st.Imports(ctx, 1)
+	if err != nil || len(rows) != 2 || len(rows[1].Warnings) != 2 || rows[0].Warnings == nil {
+		t.Fatalf("list: %+v %v", rows, err)
+	}
+}
+
 func TestImportsMorePagesFollow(t *testing.T) {
 	st := newStore(t)
 	for i := 0; i < store.PageSize+1; i++ {
-		if _, err := st.Import(t.Context(), source.Batch{Source: source.Registry, Version: "v", Records: []source.Record{rec("provider", "a", `{}`)}}, "cli", at); err != nil {
+		if _, err := st.Import(t.Context(), source.Batch{Source: source.Registry, Version: "v", Records: []source.Record{rec("provider", "a", `{}`)}}, nil, "cli", at); err != nil {
 			t.Fatal(err)
 		}
 	}

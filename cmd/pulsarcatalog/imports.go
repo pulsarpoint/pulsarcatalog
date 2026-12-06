@@ -71,7 +71,7 @@ func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	for _, w := range warnings {
 		fmt.Fprintf(stderr, "warning: %s\n", w)
 	}
-	res, err := st.Import(ctx, b, importedBy, time.Now())
+	res, err := st.Import(ctx, b, warnings, importedBy, time.Now())
 	if err != nil {
 		return fail(stderr, err)
 	}

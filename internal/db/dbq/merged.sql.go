@@ -218,9 +218,10 @@ func (q *Queries) InsertProductNames(ctx context.Context, rows json.RawMessage) 
 }
 
 const insertProductRelations = `-- name: InsertProductRelations :exec
-INSERT INTO product_relations (product_key, kind, target, confidence, version)
-SELECT r.product_key, r.kind, r.target, r.confidence, r.version
-FROM jsonb_to_recordset($1::jsonb) AS r (product_key text, kind text, target text, confidence int, version text)
+INSERT INTO product_relations (product_key, kind, target, target_key, target_name, confidence, version)
+SELECT r.product_key, r.kind, r.target, NULLIF(r.target_key, ''), r.target_name, r.confidence, r.version
+FROM jsonb_to_recordset($1::jsonb) AS r (product_key text, kind text, target text, target_key text, target_name text,
+    confidence int, version text)
 `
 
 func (q *Queries) InsertProductRelations(ctx context.Context, rows json.RawMessage) error {

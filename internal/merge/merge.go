@@ -25,8 +25,10 @@ const (
 
 // Merge decides from the raw records (by source) and the rows of earlier merges which
 // records are one product, and gives every product its key. The same input, in any order,
-// gives the same result. It fails only for a record it cannot decode.
+// gives the same result. A record it cannot read is skipped and listed in the report's
+// records_not_read; an error is a programming error, never the data's.
 func Merge(records map[string][]source.Record, known Known) (Result, error) {
+	records, notRead := readable(records)
 	decls, services, dups, err := readNames(records)
 	if err != nil {
 		return Result{}, err
@@ -55,6 +57,8 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		VendorsJoinedTwice:          []KeyNote{},
 		RulesNotUnderstood:          []string{},
 		RulesWithoutProduct:         []string{},
+		RelationsWithoutTarget:      []RelationNote{},
+		RecordsNotRead:              notRead,
 	}
 	cands := buildCandidates(decls, services, &rep)
 	keys := assignKeys(cands, known.Products, &rep)
@@ -84,8 +88,23 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		return Result{}, err
 	}
 	knownCats := map[int]bool{}
+	catNames := map[string]string{} // a category id as text → its name
 	for _, c := range cats {
 		knownCats[c.ID] = true
+		catNames[strconv.Itoa(c.ID)] = c.Name
+	}
+	// target resolves a relation's target: a product target to the key and name of the
+	// product that declares that exact name, a category to its name.
+	target := func(r Relation) Relation {
+		if r.Kind == relationCategory {
+			r.TargetName = cmp.Or(catNames[r.Target], r.Target)
+			return r
+		}
+		r.TargetName = r.Target
+		if ci, ok := candOfName[r.Target]; ok {
+			r.TargetKey, r.TargetName = keys[ci], cands[ci].name
+		}
+		return r
 	}
 	providersOf := map[int][]string{} // candidate → the slugs of the providers whose services name it
 	for _, s := range services {
@@ -125,7 +144,12 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		pp, hasPP := f.pp[ci]
 		p.Aliases = aliasesOf(c, &pp, hasPP)
 		wt, hasWap := f.wap[ci]
-		p.Relations = relationsOf(wt, hasWap)
+		p.Relations = relationsOf(wt, hasWap, target)
+		for _, r := range p.Relations {
+			if r.Kind != relationCategory && r.TargetKey == "" {
+				rep.RelationsWithoutTarget = append(rep.RelationsWithoutTarget, RelationNote{ProductKey: p.Key, Kind: r.Kind, Target: r.Target})
+			}
+		}
 		for _, l := range f.lines[ci] {
 			p.Records = addSorted(p.Records, l.ref, compareRefs)
 		}
@@ -172,6 +196,9 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 
 	slices.SortFunc(rep.JoinedByNormalisedName, func(a, b Join) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortFunc(rep.CollisionNames, slices.Compare[[]string])
+	slices.SortFunc(rep.RelationsWithoutTarget, func(a, b RelationNote) int {
+		return cmp.Or(strings.Compare(a.ProductKey, b.ProductKey), strings.Compare(a.Kind, b.Kind), strings.Compare(a.Target, b.Target))
+	})
 	slices.SortFunc(rep.ServiceNamed, func(a, b ServiceNote) int {
 		return cmp.Or(strings.Compare(a.ServiceKey, b.ServiceKey), strings.Compare(a.Name, b.Name))
 	})
@@ -192,6 +219,82 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 	}
 	res.Report = rep
 	return res, nil
+}
+
+// The short fixed reasons of records_not_read: never the record's content.
+const (
+	reasonNotDecoded    = "the document does not have the shape of its kind"
+	reasonKeyNotANumber = "the key is not a number"
+)
+
+// readable returns the records the merge can read and a note for every other one, sorted
+// by source, kind and key. It decodes each record of a kind the merge reads exactly as the
+// merge's steps do, so a record that passes here never fails them.
+func readable(records map[string][]source.Record) (map[string][]source.Record, []RecordNote) {
+	notRead := []RecordNote{}
+	out := make(map[string][]source.Record, len(records))
+	for src, rs := range records {
+		for _, r := range rs {
+			if reason := unreadable(src, r); reason != "" {
+				notRead = append(notRead, RecordNote{Source: src, Kind: r.Kind, Key: r.Key, Reason: reason})
+				continue
+			}
+			out[src] = append(out[src], r)
+		}
+	}
+	slices.SortFunc(notRead, func(a, b RecordNote) int {
+		return cmp.Or(strings.Compare(a.Source, b.Source), strings.Compare(a.Kind, b.Kind), strings.Compare(a.Key, b.Key))
+	})
+	return out, notRead
+}
+
+// unreadable gives the reason the merge cannot read a record, or "" when it can (or does
+// not read records of its kind).
+func unreadable(src string, r source.Record) string {
+	numeric := func() bool { _, err := strconv.Atoi(r.Key); return err == nil }
+	var err error
+	switch src + "/" + r.Kind {
+	case source.Wappalyzer + "/" + kindWappalyzerTechnology:
+		_, _, err = wappalyzer.Parse(r.Key, r.Document)
+	case source.Wappalyzer + "/" + kindWappalyzerGroup:
+		var d struct {
+			Name string `json:"name"`
+		}
+		err = json.Unmarshal(r.Document, &d)
+	case source.Wappalyzer + "/" + kindWappalyzerCategory:
+		if !numeric() {
+			return reasonKeyNotANumber
+		}
+		var d struct {
+			Groups   []int  `json:"groups"`
+			Name     string `json:"name"`
+			Priority int    `json:"priority"`
+		}
+		err = json.Unmarshal(r.Document, &d)
+	case source.CompanyCollect + "/" + companycollect.KindTechnology:
+		_, err = companycollect.DecodeTechnology(r.Document)
+	case source.CompanyCollect + "/" + companycollect.KindDNSSignal:
+		_, err = companycollect.DecodeSignal(r.Document)
+	case source.CompanyCollect + "/" + companycollect.KindTechnologyVendor:
+		_, err = companycollect.DecodeTechnologyVendor(r.Document)
+	case source.CompanyCollect + "/" + companycollect.KindVendor:
+		_, err = companycollect.DecodeVendor(r.Document)
+	case source.CompanyCollect + "/" + companycollect.KindCategory:
+		if !numeric() {
+			return reasonKeyNotANumber
+		}
+		_, _, err = companycollect.DecodeCategory(r.Document)
+	case source.PulsarProtect + "/" + pulsarprotect.KindProduct:
+		_, err = pulsarprotect.DecodeProduct(r.Document)
+	case source.PulsarProtect + "/" + pulsarprotect.KindHTMLPattern:
+		_, err = pulsarprotect.DecodePatterns(r.Document)
+	case source.Registry + "/" + kindRegistryProvider:
+		_, err = registry.Decode(r.Document)
+	}
+	if err != nil {
+		return reasonNotDecoded
+	}
+	return ""
 }
 
 func compareNotes(a, b KeyNote) int {

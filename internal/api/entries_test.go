@@ -2,7 +2,9 @@ package api_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +21,7 @@ func (e *env) signedIn() *http.Cookie {
 		{Kind: "technology", Key: "Nginx", Document: json.RawMessage(`{"cats":[1],"headers":{"Server":"nginx"}}`)},
 		{Kind: "technology", Key: "Apache", Document: json.RawMessage(`{}`)},
 	}
-	if _, err := e.st.Import(ctx, source.Batch{Source: source.Wappalyzer, Version: "v", Records: recs}, "cli", e.clk.now()); err != nil {
+	if _, err := e.st.Import(ctx, source.Batch{Source: source.Wappalyzer, Version: "v", Records: recs}, nil, "cli", e.clk.now()); err != nil {
 		e.t.Fatal(err)
 	}
 	if _, err := e.st.Merge(ctx, 0, e.clk.now().Add(time.Second)); err != nil {
@@ -125,6 +127,43 @@ func TestEntryDetailAnswer(t *testing.T) {
 		t.Errorf("%s", w.Body)
 	}
 	errCode(t, e.do("GET", "/api/entries/nope", "", "", c), 404, "not_found")
+}
+
+func TestEntryRelationsAnswerTheirTargetKeyAndName(t *testing.T) {
+	e := newEnv(t)
+	recs := []source.Record{
+		{Kind: "category", Key: "6", Document: json.RawMessage(`{"groups":[],"name":"Blogs","priority":1}`)},
+		{Kind: "technology", Key: "WordPress", Document: json.RawMessage(`{"implies":["PHP","Ghost"],"requiresCategory":6}`)},
+		{Kind: "technology", Key: "PHP", Document: json.RawMessage(`{}`)},
+	}
+	if _, err := e.st.Import(t.Context(), source.Batch{Source: source.Wappalyzer, Version: "v", Records: recs}, nil, "cli", e.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.Merge(t.Context(), 0, e.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	c := sessionCookie(t, e.login("owner", goodPassword, ""))
+	w := e.do("GET", "/api/entries/wordpress", "", "", c)
+	if w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var b struct {
+		Relations []map[string]any `json:"relations"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range b.Relations {
+		k, ok := r["target_key"]
+		if !ok {
+			t.Fatalf("no target_key in %v", r)
+		}
+		got = append(got, fmt.Sprintf("%v|%v|%v", r["target"], k, r["target_name"]))
+	}
+	if want := []string{"Ghost|<nil>|Ghost", "PHP|php|PHP", "6|<nil>|Blogs"}; !slices.Equal(got, want) {
+		t.Errorf("%v, want %v", got, want)
+	}
 }
 
 func TestNoAnswerHasASecret(t *testing.T) {

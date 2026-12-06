@@ -63,8 +63,14 @@ type SourceRef struct{ Source, Kind, Key string }
 
 type Alias struct{ Name, Source string }
 
+// Relation is one Wappalyzer relation of a product. Target is as Wappalyzer writes it (a
+// technology name, or a category id for requiresCategory). TargetKey is the key of the
+// product of this merge that declares that exact name ("" = none, and always "" for a
+// category); TargetName is that product's name, the category's name, or the target as written.
 type Relation struct {
 	Kind, Target string // Kind: implies, requires, requiresCategory, excludes
+	TargetKey    string
+	TargetName   string
 	Confidence   *int
 	Version      string
 }
@@ -136,6 +142,25 @@ type Report struct {
 	UnknownCategories           []KeyNote      `json:"unknown_categories"`    // Key = the category id, Name = the product
 	RulesWithoutProduct         []string       `json:"rules_without_product"` // `<source> <kind> "<record key>"` of a rule no product declares, or a signal without labels
 	RulesNotUnderstood          []string       `json:"rules_not_understood"`  // "<technology>: <kind>" of a Wappalyzer rule kind that was in a shape the parser does not know
+
+	RelationsWithoutTarget []RelationNote `json:"relations_without_target"` // a product relation whose target no product of this merge declares
+	RecordsNotRead         []RecordNote   `json:"records_not_read"`         // a stored record the merge could not read; it is skipped
+}
+
+// RelationNote is a relation of a product whose target is no product of the merge.
+type RelationNote struct {
+	ProductKey string `json:"product_key"`
+	Kind       string `json:"kind"`
+	Target     string `json:"target"`
+}
+
+// RecordNote is a stored record the merge skipped, with a short fixed reason (never the
+// record's content).
+type RecordNote struct {
+	Source string `json:"source"`
+	Kind   string `json:"kind"`
+	Key    string `json:"key"`
+	Reason string `json:"reason"`
 }
 
 // Join is a product whose declared names differ in spelling and share a normalised form.

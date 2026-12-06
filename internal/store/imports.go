@@ -36,6 +36,7 @@ type ImportRow struct {
 	Counts     json.RawMessage
 	Report     json.RawMessage
 	Error      string
+	Warnings   []string // the reader's warnings, never nil
 }
 
 var knownSources = map[string]bool{
@@ -47,8 +48,9 @@ type prepared struct {
 	hash string
 }
 
-// Import replaces the records of b.Source with b.Records in one transaction.
-func (s *Store) Import(ctx context.Context, b source.Batch, by string, now time.Time) (ImportResult, error) {
+// Import replaces the records of b.Source with b.Records in one transaction, and keeps the
+// warnings the source's reader gave on the import's row.
+func (s *Store) Import(ctx context.Context, b source.Batch, warnings []string, by string, now time.Time) (ImportResult, error) {
 	if !knownSources[b.Source] {
 		return ImportResult{}, fmt.Errorf("import: unknown source %q", b.Source)
 	}
@@ -80,7 +82,15 @@ func (s *Store) Import(ctx context.Context, b source.Batch, by string, now time.
 	}
 	q := s.q.WithTx(tx)
 	now = now.UTC().Truncate(time.Millisecond)
-	id, err := q.InsertImport(ctx, dbq.InsertImportParams{Source: b.Source, Version: b.Version, StartedAt: now, ImportedBy: by})
+	if warnings == nil {
+		warnings = []string{}
+	}
+	warningsJSON, err := json.Marshal(warnings)
+	if err != nil {
+		return ImportResult{}, fmt.Errorf("import %s: %w", b.Source, err)
+	}
+	id, err := q.InsertImport(ctx, dbq.InsertImportParams{Source: b.Source, Version: b.Version, StartedAt: now, ImportedBy: by,
+		Warnings: warningsJSON})
 	if err != nil {
 		return ImportResult{}, db.CleanError(err)
 	}
@@ -245,6 +255,10 @@ func (s *Store) ImportByID(ctx context.Context, id int64) (ImportRow, error) {
 }
 
 func importRow(r dbq.Import) ImportRow {
+	warnings := []string{}
+	if err := json.Unmarshal(r.Warnings, &warnings); err != nil || warnings == nil {
+		warnings = []string{} // the column is an array of texts by its default and its only writer
+	}
 	return ImportRow{ID: r.ID, Source: r.Source, Version: r.Version, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt.Time,
-		ImportedBy: r.ImportedBy, Status: r.Status, Counts: r.Counts, Report: r.Report, Error: r.Error}
+		ImportedBy: r.ImportedBy, Status: r.Status, Counts: r.Counts, Report: r.Report, Error: r.Error, Warnings: warnings}
 }

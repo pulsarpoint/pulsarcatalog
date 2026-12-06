@@ -14,7 +14,7 @@ import (
 
 const countDetections = `-- name: CountDetections :one
 
-SELECT count(*) FROM detections d JOIN products p ON p.key = d.product_key AND p.retired_at IS NULL
+SELECT count(*) AS total, count(*) FILTER (WHERE NOT d.evaluated) AS not_evaluated FROM detections d JOIN products p ON p.key = d.product_key AND p.retired_at IS NULL
 WHERE ($1::text = '' OR strpos(lower(d.subject), lower($1::text)) > 0 OR strpos(lower(d.pattern), lower($1::text)) > 0)
   AND ($2::text = '' OR d.method = $2::text)
   AND ($3::text = '' OR d.source = $3::text)
@@ -28,17 +28,23 @@ type CountDetectionsParams struct {
 	Evaluated string
 }
 
+type CountDetectionsRow struct {
+	Total        int64
+	NotEvaluated int64
+}
+
 // KEEP IN STEP with ListDetections: the two WHERE clauses must be edited together.
-func (q *Queries) CountDetections(ctx context.Context, arg CountDetectionsParams) (int64, error) {
+// not_evaluated is how many of the rules that match no scanner evaluates.
+func (q *Queries) CountDetections(ctx context.Context, arg CountDetectionsParams) (CountDetectionsRow, error) {
 	row := q.db.QueryRowContext(ctx, countDetections,
 		arg.Search,
 		arg.Method,
 		arg.Source,
 		arg.Evaluated,
 	)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+	var i CountDetectionsRow
+	err := row.Scan(&i.Total, &i.NotEvaluated)
+	return i, err
 }
 
 const countEntries = `-- name: CountEntries :one
@@ -464,13 +470,15 @@ func (q *Queries) EntryRecords(ctx context.Context, productKey string) ([]EntryR
 }
 
 const entryRelations = `-- name: EntryRelations :many
-SELECT kind, target, confidence, version FROM product_relations WHERE product_key = $1
+SELECT kind, target, target_key, target_name, confidence, version FROM product_relations WHERE product_key = $1
 ORDER BY kind COLLATE "C", target COLLATE "C"
 `
 
 type EntryRelationsRow struct {
 	Kind       string
 	Target     string
+	TargetKey  sql.NullString
+	TargetName string
 	Confidence sql.NullInt32
 	Version    string
 }
@@ -487,6 +495,8 @@ func (q *Queries) EntryRelations(ctx context.Context, productKey string) ([]Entr
 		if err := rows.Scan(
 			&i.Kind,
 			&i.Target,
+			&i.TargetKey,
+			&i.TargetName,
 			&i.Confidence,
 			&i.Version,
 		); err != nil {
@@ -902,7 +912,7 @@ func (q *Queries) ListVendors(ctx context.Context, arg ListVendorsParams) ([]Lis
 
 const newestImports = `-- name: NewestImports :many
 
-SELECT DISTINCT ON (source) id, source, version, started_at, finished_at, imported_by, status, counts, report, error FROM imports ORDER BY source, id DESC
+SELECT DISTINCT ON (source) id, source, version, started_at, finished_at, imported_by, status, counts, report, error, warnings FROM imports ORDER BY source, id DESC
 `
 
 // The imports page: the newest import of each source and the total of the history. The history
@@ -927,6 +937,7 @@ func (q *Queries) NewestImports(ctx context.Context) ([]Import, error) {
 			&i.Counts,
 			&i.Report,
 			&i.Error,
+			&i.Warnings,
 		); err != nil {
 			return nil, err
 		}

@@ -198,6 +198,8 @@ type (
 		ProductKey string `json:"product_key"`
 		Kind       string `json:"kind"`
 		Target     string `json:"target"`
+		TargetKey  string `json:"target_key"` // "" = none, written as NULL
+		TargetName string `json:"target_name"`
 		Confidence *int   `json:"confidence"`
 		Version    string `json:"version"`
 	}
@@ -330,7 +332,8 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 			productCats = append(productCats, productCategoryRow{ProductKey: p.Key, CategoryID: c})
 		}
 		for _, r := range p.Relations {
-			relations = append(relations, relationRow{ProductKey: p.Key, Kind: r.Kind, Target: r.Target, Confidence: r.Confidence, Version: r.Version})
+			relations = append(relations, relationRow{ProductKey: p.Key, Kind: r.Kind, Target: r.Target, TargetKey: r.TargetKey,
+				TargetName: r.TargetName, Confidence: r.Confidence, Version: r.Version})
 		}
 		for _, r := range p.Records {
 			sourceRecords = append(sourceRecords, sourceRecordRow{ProductKey: p.Key, Source: r.Source, RecordKind: r.Kind, RecordKey: r.Key})

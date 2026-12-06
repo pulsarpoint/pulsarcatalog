@@ -83,7 +83,7 @@ func (q *Queries) FinishImport(ctx context.Context, arg FinishImportParams) erro
 }
 
 const importByID = `-- name: ImportByID :one
-SELECT id, source, version, started_at, finished_at, imported_by, status, counts, report, error FROM imports WHERE id = $1
+SELECT id, source, version, started_at, finished_at, imported_by, status, counts, report, error, warnings FROM imports WHERE id = $1
 `
 
 func (q *Queries) ImportByID(ctx context.Context, id int64) (Import, error) {
@@ -100,13 +100,14 @@ func (q *Queries) ImportByID(ctx context.Context, id int64) (Import, error) {
 		&i.Counts,
 		&i.Report,
 		&i.Error,
+		&i.Warnings,
 	)
 	return i, err
 }
 
 const insertImport = `-- name: InsertImport :one
-INSERT INTO imports (source, version, started_at, imported_by, status)
-VALUES ($1, $2, $3, $4, 'imported')
+INSERT INTO imports (source, version, started_at, imported_by, status, warnings)
+VALUES ($1, $2, $3, $4, 'imported', $5)
 RETURNING id
 `
 
@@ -115,6 +116,7 @@ type InsertImportParams struct {
 	Version    string
 	StartedAt  time.Time
 	ImportedBy string
+	Warnings   json.RawMessage
 }
 
 func (q *Queries) InsertImport(ctx context.Context, arg InsertImportParams) (int64, error) {
@@ -123,6 +125,7 @@ func (q *Queries) InsertImport(ctx context.Context, arg InsertImportParams) (int
 		arg.Version,
 		arg.StartedAt,
 		arg.ImportedBy,
+		arg.Warnings,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -130,7 +133,7 @@ func (q *Queries) InsertImport(ctx context.Context, arg InsertImportParams) (int
 }
 
 const listImports = `-- name: ListImports :many
-SELECT id, source, version, started_at, finished_at, imported_by, status, counts, report, error FROM imports ORDER BY id DESC LIMIT $1 OFFSET $2
+SELECT id, source, version, started_at, finished_at, imported_by, status, counts, report, error, warnings FROM imports ORDER BY id DESC LIMIT $1 OFFSET $2
 `
 
 type ListImportsParams struct {
@@ -158,6 +161,7 @@ func (q *Queries) ListImports(ctx context.Context, arg ListImportsParams) ([]Imp
 			&i.Counts,
 			&i.Report,
 			&i.Error,
+			&i.Warnings,
 		); err != nil {
 			return nil, err
 		}

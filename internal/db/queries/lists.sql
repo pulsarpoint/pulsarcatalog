@@ -87,7 +87,7 @@ SELECT key, display_name, to_jsonb(service_types) AS service_types, to_jsonb(tra
 FROM product_services WHERE product_key = $1 ORDER BY key COLLATE "C";
 
 -- name: EntryRelations :many
-SELECT kind, target, confidence, version FROM product_relations WHERE product_key = $1
+SELECT kind, target, target_key, target_name, confidence, version FROM product_relations WHERE product_key = $1
 ORDER BY kind COLLATE "C", target COLLATE "C";
 
 -- name: EntryDetections :many
@@ -160,8 +160,9 @@ LIMIT @page_limit::int OFFSET @page_offset::int;
 
 -- KEEP IN STEP with ListDetections: the two WHERE clauses must be edited together.
 
+-- not_evaluated is how many of the rules that match no scanner evaluates.
 -- name: CountDetections :one
-SELECT count(*) FROM detections d JOIN products p ON p.key = d.product_key AND p.retired_at IS NULL
+SELECT count(*) AS total, count(*) FILTER (WHERE NOT d.evaluated) AS not_evaluated FROM detections d JOIN products p ON p.key = d.product_key AND p.retired_at IS NULL
 WHERE (@search::text = '' OR strpos(lower(d.subject), lower(@search::text)) > 0 OR strpos(lower(d.pattern), lower(@search::text)) > 0)
   AND (@method::text = '' OR d.method = @method::text)
   AND (@source::text = '' OR d.source = @source::text)

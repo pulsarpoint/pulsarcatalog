@@ -16,18 +16,19 @@ import (
 // importView is an import as the answers show it. It names no bucket, endpoint or key: the
 // store holds none, and the registry's version is "<run_id> <published_at>".
 type importView struct {
-	ID         int64           `json:"id"`
-	Version    string          `json:"version"`
-	Status     string          `json:"status"`
-	StartedAt  time.Time       `json:"started_at"`
-	FinishedAt *time.Time      `json:"finished_at"`
-	ImportedBy string          `json:"imported_by"`
-	Counts     json.RawMessage `json:"counts"`
+	ID           int64           `json:"id"`
+	Version      string          `json:"version"`
+	Status       string          `json:"status"`
+	StartedAt    time.Time       `json:"started_at"`
+	FinishedAt   *time.Time      `json:"finished_at"`
+	ImportedBy   string          `json:"imported_by"`
+	Counts       json.RawMessage `json:"counts"`
+	WarningCount int             `json:"warning_count"` // how many warnings the source's reader gave
 }
 
 func view(r store.ImportRow) importView {
 	v := importView{ID: r.ID, Version: r.Version, Status: r.Status, StartedAt: r.StartedAt.UTC(), ImportedBy: r.ImportedBy,
-		Counts: orEmptyObject(r.Counts)}
+		Counts: orEmptyObject(r.Counts), WarningCount: len(r.Warnings)}
 	if !r.FinishedAt.IsZero() {
 		t := r.FinishedAt.UTC()
 		v.FinishedAt = &t
@@ -88,7 +89,8 @@ func (s *Server) imports(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, body)
 }
 
-// importByID answers GET /api/imports/{id}: the row with its report and error.
+// importByID answers GET /api/imports/{id}: the row with its report, error and the
+// reader's warnings (always a list).
 func (s *Server) importByID(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -105,9 +107,14 @@ func (s *Server) importByID(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the import")
 		return
 	}
+	warnings := row.Warnings
+	if warnings == nil {
+		warnings = []string{}
+	}
 	httpx.WriteJSON(w, http.StatusOK, struct {
 		historyItem
-		Report json.RawMessage `json:"report"`
-		Error  string          `json:"error"`
-	}{historyItem{view(row), row.Source}, orEmptyObject(row.Report), row.Error})
+		Report   json.RawMessage `json:"report"`
+		Error    string          `json:"error"`
+		Warnings []string        `json:"warnings"`
+	}{historyItem{view(row), row.Source}, orEmptyObject(row.Report), row.Error, warnings})
 }

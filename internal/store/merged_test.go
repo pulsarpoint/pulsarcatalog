@@ -91,7 +91,7 @@ func importAll(t *testing.T, st *Store, groups ...[]rec) {
 		}
 	}
 	for _, src := range slices.Sorted(maps.Keys(by)) {
-		if _, err := st.Import(t.Context(), source.Batch{Source: src, Version: "v", Records: by[src]}, "cli", at); err != nil {
+		if _, err := st.Import(t.Context(), source.Batch{Source: src, Version: "v", Records: by[src]}, nil, "cli", at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -353,7 +353,7 @@ func TestADetectionKeepsItsRow(t *testing.T) {
 func TestMergeRowsInImports(t *testing.T) {
 	st := newStore(t)
 	ctx := t.Context()
-	res, err := st.Import(ctx, source.Batch{Source: source.Wappalyzer, Version: "c1", Records: []source.Record{wap("Nginx")[0].r}}, "cli", at)
+	res, err := st.Import(ctx, source.Batch{Source: source.Wappalyzer, Version: "c1", Records: []source.Record{wap("Nginx")[0].r}}, nil, "cli", at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +386,7 @@ func TestAFailedMergeChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := snapshot(t, st)
-	res, err := st.Import(ctx, source.Batch{Source: source.Wappalyzer, Version: "c2", Records: []source.Record{wap("Nginx")[0].r, wap("New")[0].r}}, "cli", at)
+	res, err := st.Import(ctx, source.Batch{Source: source.Wappalyzer, Version: "c2", Records: []source.Record{wap("Nginx")[0].r, wap("New")[0].r}}, nil, "cli", at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,17 +420,62 @@ func TestAFailedMergeChangesNothing(t *testing.T) {
 	}
 }
 
-func TestAMergeThatCannotDecodeIsRecorded(t *testing.T) {
+func TestAMergeSkipsARecordItCannotReadAndReportsIt(t *testing.T) {
 	st := newStore(t)
 	ctx := t.Context()
-	importAll(t, st, ccTech("Nginx", `{"cats":"web"}`))
-	_, err := st.Merge(ctx, 0, at)
-	if err == nil || !strings.Contains(err.Error(), `companycollect technology "Nginx"`) {
-		t.Fatalf("err = %v", err)
+	importAll(t, st, ccTech("Nginx", `{"cats":"web"}`), wapDoc("Priced", `{"pricing":"low"}`), wap("Apache"))
+	rep, err := st.Merge(ctx, 0, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.RecordsNotRead) != 2 || rep.RecordsNotRead[0].Key != "Nginx" || rep.RecordsNotRead[1].Key != "Priced" {
+		t.Fatalf("%+v", rep.RecordsNotRead)
 	}
 	rows, _, _ := st.Imports(ctx, 1)
-	if r := rows[0]; r.Source != "merge" || r.Status != "merge_failed" || r.Error != err.Error() {
-		t.Fatalf("%+v", r)
+	var stored struct {
+		RecordsNotRead []merge.RecordNote `json:"records_not_read"`
+	}
+	if r := rows[0]; r.Source != "merge" || r.Status != "merged" || json.Unmarshal(r.Report, &stored) != nil ||
+		!slices.Equal(stored.RecordsNotRead, rep.RecordsNotRead) {
+		t.Fatalf("%+v %s", r, r.Report)
+	}
+	if n := count(t, st, `SELECT count(*) FROM products WHERE retired_at IS NULL`); n != 1 {
+		t.Fatalf("%d products", n)
+	}
+}
+
+func TestRelationTargetsAreStoredAndRead(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	importAll(t, st, wapDoc("WordPress", `{"implies":["PHP","Ghost"],"requiresCategory":6}`), wap("PHP"),
+		[]rec{{source.Wappalyzer, source.Record{Kind: "category", Key: "6", Document: json.RawMessage(`{"name":"Blogs","groups":[],"priority":1}`)}}})
+	rep, err := st.Merge(ctx, 0, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.RelationsWithoutTarget) != 1 || rep.RelationsWithoutTarget[0].Target != "Ghost" {
+		t.Fatalf("%+v", rep.RelationsWithoutTarget)
+	}
+	d, err := st.Entry(ctx, "wordpress")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range d.Relations {
+		k := "<nil>"
+		if r.TargetKey != nil {
+			k = *r.TargetKey
+		}
+		got = append(got, r.Kind+"|"+r.Target+"|"+k+"|"+r.TargetName)
+	}
+	if want := []string{"implies|Ghost|<nil>|Ghost", "implies|PHP|php|PHP", "requiresCategory|6|<nil>|Blogs"}; !slices.Equal(got, want) {
+		t.Fatalf("%v, want %v", got, want)
+	}
+	if _, err := st.Merge(ctx, 0, at); err != nil { // a second merge replaces the rows with the same
+		t.Fatal(err)
+	}
+	if n := count(t, st, `SELECT count(*) FROM product_relations WHERE target_key = 'php' AND target_name = 'PHP'`); n != 1 {
+		t.Fatalf("%d rows", n)
 	}
 }
 
@@ -504,7 +549,7 @@ func TestAnImportAndAMergeAtOnce(t *testing.T) {
 		return a, b
 	}
 	batch := source.Batch{Source: source.Wappalyzer, Version: "c2", Records: []source.Record{wap("Nginx")[0].r, wap("Arrives")[0].r}}
-	doImport := func(st *Store) error { _, err := st.Import(context.Background(), batch, "cli", at); return err }
+	doImport := func(st *Store) error { _, err := st.Import(context.Background(), batch, nil, "cli", at); return err }
 	doMerge := func(st *Store) error { _, err := st.Merge(context.Background(), 0, at); return err }
 
 	importFirst, mergeFirst := func() map[string]string {
@@ -570,7 +615,7 @@ func TestTheFixturesMergeTwiceTheSame(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, b := range []source.Batch{w, r, c, p} {
-		if _, err := st.Import(ctx, b, "cli", at); err != nil {
+		if _, err := st.Import(ctx, b, nil, "cli", at); err != nil {
 			t.Fatal(err)
 		}
 	}

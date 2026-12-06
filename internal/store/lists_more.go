@@ -214,15 +214,20 @@ func (s *Store) Detections(ctx context.Context, f DetectionFilter, page int64) (
 	return out, more, nil
 }
 
-// CountDetections is the number of rules that match the filter, whatever the page.
-func (s *Store) CountDetections(ctx context.Context, f DetectionFilter) (int64, error) {
+// DetectionCount is how many rules match a filter, and how many of them no scanner evaluates.
+type DetectionCount struct {
+	Total, NotEvaluated int64
+}
+
+// CountDetections counts the rules that match the filter, whatever the page.
+func (s *Store) CountDetections(ctx context.Context, f DetectionFilter) (DetectionCount, error) {
 	p, err := f.params()
 	if err != nil {
-		return 0, err
+		return DetectionCount{}, err
 	}
 	n, err := s.q.CountDetections(ctx, dbq.CountDetectionsParams{Search: p.Search, Method: p.Method, Source: p.Source,
 		Evaluated: p.Evaluated})
-	return n, db.CleanError(err)
+	return DetectionCount{Total: n.Total, NotEvaluated: n.NotEvaluated}, db.CleanError(err)
 }
 
 // DetectionMethods gives every method some rule of a living product has, sorted.

@@ -312,7 +312,8 @@ func TestTheReportsListsAreEmptyListsInJSON(t *testing.T) {
 	}
 	for _, field := range []string{"joined_by_normalised_name", "collision_names", "numbered_keys", "service_named", "identity_changed", "retired", "new",
 		"returned", "duplicate_service_keys", "vendors_joined_by_name", "vendor_disagreements", "field_disagreements", "technology_on_two_providers",
-		"vendor_lines_without_product", "registry_only_technologies", "protocol_marks_without_product", "unknown_vendor_keys", "unknown_categories", "vendors_joined_twice", "rules_not_understood", "rules_without_product"} {
+		"vendor_lines_without_product", "registry_only_technologies", "protocol_marks_without_product", "unknown_vendor_keys", "unknown_categories", "vendors_joined_twice", "rules_not_understood", "rules_without_product",
+		"relations_without_target", "records_not_read"} {
 		if !strings.Contains(string(b), `"`+field+`":[]`) {
 			t.Errorf("%s is not an empty list in %s", field, b)
 		}
@@ -334,11 +335,36 @@ func TestARemovedServiceIsIgnored(t *testing.T) {
 	}
 }
 
-func TestARecordThatCannotBeDecodedIsAnErrorNamingIt(t *testing.T) {
-	bad := []rec{{source.PulsarProtect, source.Record{Kind: "product", Key: "broken", Document: json.RawMessage(`[1]`)}}}
-	_, err := merge.Merge(recs(wap("Nginx"), bad), merge.Known{})
-	if err == nil || !strings.Contains(err.Error(), "pulsarprotect") || !strings.Contains(err.Error(), "product") || !strings.Contains(err.Error(), "broken") {
-		t.Fatalf("err = %v", err)
+func TestARecordThatCannotBeReadIsSkippedAndReported(t *testing.T) {
+	in := recs(
+		wapDoc("Priced", `{"pricing":"low-secret-text"}`),
+		wapDoc("Catted", `{"cats":["web"]}`),
+		[]rec{{source.PulsarProtect, source.Record{Kind: "product", Key: "broken", Document: json.RawMessage(`["secret-text"]`)}}},
+		[]rec{{source.Wappalyzer, source.Record{Kind: "category", Key: "x", Document: json.RawMessage(`{"name":"X"}`)}}},
+		[]rec{{source.Registry, source.Record{Kind: "provider", Key: "acme", Document: json.RawMessage(`{"document":"secret-text"}`)}}},
+		wap("Nginx"), ccTech("Apache", map[string]any{"description": "d"}), ppFile("pp", map[string]any{"name": "Postfix"}),
+	)
+	r := merge1(t, in, merge.Known{})
+	var got []string
+	for _, n := range r.Report.RecordsNotRead {
+		got = append(got, n.Source+" "+n.Kind+" "+n.Key)
+		if n.Reason == "" || strings.Contains(n.Reason, "secret") || strings.Contains(n.Reason, "web") {
+			t.Errorf("reason %q", n.Reason)
+		}
+	}
+	want := []string{"pulsarprotect product broken", "registry provider acme", "wappalyzer category x", "wappalyzer technology Catted", "wappalyzer technology Priced"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("records_not_read %v, want %v", got, want)
+	}
+	var names []string
+	for _, p := range r.Products {
+		names = append(names, p.Name)
+	}
+	if !slices.Equal(names, []string{"Apache", "Nginx", "Postfix"}) {
+		t.Fatalf("products %v", names)
+	}
+	if len(r.Vendors) != 0 || len(r.Categories) != 0 {
+		t.Fatalf("vendors %+v categories %+v", r.Vendors, r.Categories)
 	}
 }
 

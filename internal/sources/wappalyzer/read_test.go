@@ -3,6 +3,7 @@ package wappalyzer_test
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -97,6 +98,37 @@ func TestReadWarnsOfADuplicateNameAndOfADocumentThatIsNoObject(t *testing.T) {
 	}
 	if kept != 1 { // X (first); Bad is dropped with its warning
 		t.Fatalf("%d technology records", kept)
+	}
+}
+
+func TestReadDropsATechnologyTheMergeCannotReadWithAWarning(t *testing.T) {
+	fsys := fstest.MapFS{
+		"categories.json":     {Data: []byte(`{"1":{"name":"One","priority":1,"groups":[]},"x":{"name":"Bad"}}`)},
+		"groups.json":         {Data: []byte(`{}`)},
+		"technologies/p.json": {Data: []byte(`{"Priced":{"pricing":"low-secret-text"},"Catted":{"cats":["web-secret"]},"Good":{"cats":[1]}}`)},
+	}
+	b, warnings, err := wappalyzer.Read(fsys, commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, r := range b.Records {
+		kept = append(kept, r.Kind+"/"+r.Key)
+	}
+	if !slices.Equal(kept, []string{"category/1", "technology/Good"}) {
+		t.Fatalf("kept %v", kept)
+	}
+	if len(warnings) != 3 {
+		t.Fatalf("%q", warnings)
+	}
+	joined := strings.Join(warnings, "\n")
+	for _, want := range []string{`technology "Priced" in technologies/p.json`, `technology "Catted" in technologies/p.json`, `category "x" in categories.json`, "dropped"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("no %q in %q", want, warnings)
+		}
+	}
+	if strings.Contains(joined, "secret") {
+		t.Errorf("a warning carries a value of the document: %q", warnings)
 	}
 }
 

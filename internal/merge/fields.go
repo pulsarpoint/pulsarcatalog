@@ -292,9 +292,12 @@ func aliasesOf(c *candidate, pp *pulsarprotect.Product, hasPP bool) []Alias {
 	return out
 }
 
+// relationCategory is the relation kind whose target is a category id, not a product.
+const relationCategory = "requiresCategory"
+
 // relationsOf gives Wappalyzer's relations of a product without repeats of (kind, target),
-// the first kept, sorted by kind then target.
-func relationsOf(t wappalyzer.Technology, has bool) []Relation {
+// the first kept, sorted by kind then target, each with its target resolved by target.
+func relationsOf(t wappalyzer.Technology, has bool, target func(Relation) Relation) []Relation {
 	var out []Relation
 	if !has {
 		return out
@@ -307,7 +310,7 @@ func relationsOf(t wappalyzer.Technology, has bool) []Relation {
 			continue
 		}
 		seen[k] = true
-		out = append(out, Relation{Kind: r.Kind, Target: r.Target, Confidence: r.Confidence, Version: r.Version})
+		out = append(out, target(Relation{Kind: r.Kind, Target: r.Target, Confidence: r.Confidence, Version: r.Version}))
 	}
 	slices.SortStableFunc(out, func(a, b Relation) int {
 		return cmp.Or(strings.Compare(a.Kind, b.Kind), strings.Compare(a.Target, b.Target))

@@ -156,6 +156,31 @@ func TestAliasesAndRelations(t *testing.T) {
 	}
 }
 
+func TestARelationTargetResolvesToTheKeyOfItsProduct(t *testing.T) {
+	in := recs(
+		wapDoc("WordPress", `{"implies":["PHP","Ghost\\;confidence:50"],"requiresCategory":[6,99],"excludes":"WordPress"}`),
+		wap("PHP"), wapCategory(6, "Blogs"))
+	r := merge1(t, in, merge.Known{})
+	wp := productNamed(t, r, "WordPress")
+	got := make([]string, len(wp.Relations))
+	for i, rel := range wp.Relations {
+		got[i] = rel.Kind + "|" + rel.Target + "|" + rel.TargetKey + "|" + rel.TargetName
+	}
+	want := []string{
+		"excludes|WordPress|wordpress|WordPress",
+		"implies|Ghost||Ghost",
+		"implies|PHP|php|PHP",
+		"requiresCategory|6||Blogs",
+		"requiresCategory|99||99",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("relations:\n%v\nwant\n%v", got, want)
+	}
+	if want := []merge.RelationNote{{ProductKey: "wordpress", Kind: "implies", Target: "Ghost"}}; !slices.Equal(r.Report.RelationsWithoutTarget, want) {
+		t.Errorf("relations_without_target: %+v", r.Report.RelationsWithoutTarget)
+	}
+}
+
 func TestMergeFieldsAreDeterministic(t *testing.T) {
 	in := recs(
 		ppFile("tool", map[string]any{"name": "Tool", "aliases": []string{"B", "A"}, "saas": false}), ppMark("Tool"),
