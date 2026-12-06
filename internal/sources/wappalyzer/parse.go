@@ -96,7 +96,6 @@ func Parse(name string, doc json.RawMessage) (Technology, []string, error) {
 			odd = append(odd, method)
 		}
 	}
-	sort.Strings(odd)
 	sort.SliceStable(t.Rules, func(i, j int) bool {
 		a, b := t.Rules[i], t.Rules[j]
 		if a.Method != b.Method {
@@ -119,6 +118,7 @@ func Parse(name string, doc json.RawMessage) (Technology, []string, error) {
 			odd = append(odd, kind)
 		}
 	}
+	sort.Strings(odd)
 	return t, odd, nil
 }
 

@@ -83,6 +83,7 @@ func object(m map[string]any) json.RawMessage {
 // detectionInput is what buildDetections needs of the merge so far.
 type detectionInput struct {
 	records      map[string][]source.Record
+	decoded      *decoded
 	keyOfName    map[string]string // an exact declared name → its product's key
 	keyOfService map[string]string // a service key → the key of the product that holds it
 	liveServices []liveService     // the registry services that are kept
@@ -111,7 +112,7 @@ func buildDetections(in detectionInput) ([]Detection, []string, []string, map[st
 		if r.Kind != kindWappalyzerTechnology {
 			continue
 		}
-		t, notUnderstood, err := wappalyzer.Parse(r.Key, r.Document)
+		t, err := in.decoded.technology(r)
 		if err != nil {
 			return nil, nil, nil, nil, fail(source.Wappalyzer, r, err)
 		}
@@ -119,10 +120,10 @@ func buildDetections(in detectionInput) ([]Detection, []string, []string, map[st
 		if !ok {
 			continue
 		}
-		for _, kind := range notUnderstood {
+		for _, kind := range t.notUnderstood {
 			odd = append(odd, r.Key+": "+kind)
 		}
-		for _, rule := range t.Rules {
+		for _, rule := range t.tech.Rules {
 			rows = append(rows, Detection{
 				ProductKey: pk, Source: source.Wappalyzer, Method: rule.Method, Subject: rule.Subject, Pattern: rule.Pattern,
 				Constraints: object(nil), Attributes: object(nil), Confidence: fraction(rule.Confidence),
@@ -269,7 +270,7 @@ func registryDetections(in detectionInput) ([]Detection, []string, error) {
 		if r.Kind != kindRegistryProvider {
 			continue
 		}
-		p, err := registry.Decode(r.Document)
+		p, err := in.decoded.provider(r)
 		if err != nil {
 			return nil, nil, fmt.Errorf("merge: %s %s %q: %w", source.Registry, r.Kind, r.Key, err)
 		}

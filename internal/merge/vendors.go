@@ -24,14 +24,14 @@ type vendorSet struct {
 type vendorParts struct {
 	key      string
 	provider *registry.Document
-	ccs      []companycollect.Vendor // in key order
+	ccs      []companycollect.Vendor // the one with the vendor's key first, then in key order
 	ccKeys   []string
 }
 
 // buildVendors applies "Vendors": every registry provider is a vendor under its slug; a
 // companycollect vendor joins the provider with the same key, else the provider whose
 // display name or alias has its normalised name, else it is a vendor of its own.
-func buildVendors(records map[string][]source.Record, rep *Report) (*vendorSet, error) {
+func buildVendors(records map[string][]source.Record, dec *decoded, rep *Report) (*vendorSet, error) {
 	type provider struct {
 		slug, recordKey string
 		doc             registry.Document
@@ -41,7 +41,7 @@ func buildVendors(records map[string][]source.Record, rep *Report) (*vendorSet, 
 		if r.Kind != kindRegistryProvider {
 			continue
 		}
-		p, err := registry.Decode(r.Document)
+		p, err := dec.provider(r)
 		if err != nil {
 			return nil, fmt.Errorf("merge: %s %s %q: %w", source.Registry, r.Kind, r.Key, err)
 		}
@@ -106,6 +106,7 @@ func buildVendors(records map[string][]source.Record, rep *Report) (*vendorSet, 
 	}
 
 	for _, key := range sortedKeys(parts) {
+		parts[key].exactKeyFirst()
 		for _, extra := range parts[key].ccKeys[min(1, len(parts[key].ccKeys)):] {
 			rep.VendorsJoinedTwice = append(rep.VendorsJoinedTwice, KeyNote{Key: key, Name: extra})
 		}
@@ -122,6 +123,19 @@ func buildVendors(records map[string][]source.Record, rep *Report) (*vendorSet, 
 		}})
 	}
 	return vs, nil
+}
+
+// exactKeyFirst moves the companycollect vendor whose key is the vendor's key to the front,
+// so it gives the fields; the others stay in key order.
+func (p *vendorParts) exactKeyFirst() {
+	i := slices.Index(p.ccKeys, p.key)
+	if i <= 0 {
+		return
+	}
+	cc, k := p.ccs[i], p.ccKeys[i]
+	copy(p.ccs[1:i+1], p.ccs[:i])
+	copy(p.ccKeys[1:i+1], p.ccKeys[:i])
+	p.ccs[0], p.ccKeys[0] = cc, k
 }
 
 // vendor chooses the fields of a vendor: companycollect's first, then the registry's.
@@ -141,7 +155,7 @@ func (p *vendorParts) vendor() Vendor {
 		{"icon", &v.Icon, func(c companycollect.Vendor) string { return c.Icon }, nil},
 	} {
 		var vals []value
-		if len(p.ccs) > 0 { // the first companycollect vendor by key gives the values
+		if len(p.ccs) > 0 { // the first companycollect vendor (exactKeyFirst) gives the values
 			vals = append(vals, value{source.CompanyCollect, f.cc(p.ccs[0])})
 		}
 		if p.provider != nil && f.reg != nil {

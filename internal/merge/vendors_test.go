@@ -40,14 +40,24 @@ func TestAVendorJoinsAProviderByNameAndKeepsTheProvidersKey(t *testing.T) {
 }
 
 func TestTwoCompanycollectVendorsJoiningOneProviderGiveOneValuePerField(t *testing.T) {
-	r := merge1(t, recs(provider("aws", "Amazon Web Services", nil),
+	// The companycollect vendor with the provider's own key gives the fields, although
+	// "amazon" (joined by its name) and "amzn" (joined by the provider's alias) sort before it;
+	// the others are reported in key order, whatever the order of the records.
+	groups := [][]rec{provider("aws", "Amazon Web Services", []string{"AWS Cloud"}),
 		ccVendor("aws", map[string]any{"name": "AWS", "website": "https://aws.example/cc"}),
-		ccVendor("amazon", map[string]any{"name": "amazon web services", "website": "https://amazon.example", "description": "second"})), merge.Known{})
+		ccVendor("amazon", map[string]any{"name": "amazon web services", "website": "https://amazon.example", "description": "second"}),
+		ccVendor("amzn", map[string]any{"name": "AWS Cloud", "website": "https://amzn.example", "description": "third"})}
+	r := merge1(t, recs(groups...), merge.Known{})
+	slices.Reverse(groups)
+	if back := merge1(t, recs(groups...), merge.Known{}); !reflect.DeepEqual(back, r) {
+		t.Fatalf("the order of the records changes the result:\n%+v\n%+v", r.Vendors, back.Vendors)
+	}
 	v := vendorOf(t, r, "aws")
-	if len(r.Vendors) != 1 || v.Website != "https://amazon.example" || v.Description != "second" || !slices.Equal(v.Aliases, []string{"amazon"}) {
+	if len(r.Vendors) != 1 || v.Name != "AWS" || v.Website != "https://aws.example/cc" || v.Description != "" ||
+		!slices.Equal(v.Aliases, []string{"AWS Cloud", "amazon", "amzn"}) {
 		t.Fatalf("%+v", v)
 	}
-	if got := r.Report.VendorsJoinedTwice; !slices.Equal(got, []merge.KeyNote{{Key: "aws", Name: "aws"}}) {
+	if got := r.Report.VendorsJoinedTwice; !slices.Equal(got, []merge.KeyNote{{Key: "aws", Name: "amazon"}, {Key: "aws", Name: "amzn"}}) {
 		t.Fatalf("%+v", got)
 	}
 	n := 0

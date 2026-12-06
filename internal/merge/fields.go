@@ -45,7 +45,7 @@ func sortedRecords(rs []source.Record) []source.Record {
 // mark and finds the candidate each belongs to by its exact name. Lines and marks that
 // name no product are reported. When a source has two records for one candidate, the first
 // by (kind, key) is the one read.
-func readFacts(records map[string][]source.Record, candOfName map[string]int, rep *Report) (*facts, error) {
+func readFacts(records map[string][]source.Record, dec *decoded, candOfName map[string]int, rep *Report) (*facts, error) {
 	f := &facts{wap: map[int]wappalyzer.Technology{}, cc: map[int]companycollect.Technology{}, pp: map[int]pulsarprotect.Product{},
 		lines: map[int][]vendorLine{}, marks: map[int][]SourceRef{}}
 	fail := func(src string, r source.Record, err error) error {
@@ -55,13 +55,13 @@ func readFacts(records map[string][]source.Record, candOfName map[string]int, re
 		if r.Kind != kindWappalyzerTechnology {
 			continue
 		}
-		t, _, err := wappalyzer.Parse(r.Key, r.Document)
+		t, err := dec.technology(r)
 		if err != nil {
 			return nil, fail(source.Wappalyzer, r, err)
 		}
 		if ci, ok := candOfName[r.Key]; ok {
 			if _, done := f.wap[ci]; !done {
-				f.wap[ci] = t
+				f.wap[ci] = t.tech
 			}
 		}
 	}

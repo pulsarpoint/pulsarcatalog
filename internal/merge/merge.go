@@ -3,6 +3,7 @@ package merge
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -28,8 +29,8 @@ const (
 // gives the same result. A record it cannot read is skipped and listed in the report's
 // records_not_read; an error is a programming error, never the data's.
 func Merge(records map[string][]source.Record, known Known) (Result, error) {
-	records, notRead := readable(records)
-	decls, services, dups, err := readNames(records)
+	records, notRead, dec := readable(records)
+	decls, services, dups, err := readNames(records, dec)
 	if err != nil {
 		return Result{}, err
 	}
@@ -75,11 +76,11 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 			candOfService[c.serviceKey] = ci
 		}
 	}
-	vs, err := buildVendors(records, &rep)
+	vs, err := buildVendors(records, dec, &rep)
 	if err != nil {
 		return Result{}, err
 	}
-	f, err := readFacts(records, candOfName, &rep)
+	f, err := readFacts(records, dec, candOfName, &rep)
 	if err != nil {
 		return Result{}, err
 	}
@@ -172,7 +173,7 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 			keyOfService[s.Key] = p.Key
 		}
 	}
-	dets, odd, without, detRefs, err := buildDetections(detectionInput{records: records, keyOfName: keyOfName, keyOfService: keyOfService, liveServices: services})
+	dets, odd, without, detRefs, err := buildDetections(detectionInput{records: records, decoded: dec, keyOfName: keyOfName, keyOfService: keyOfService, liveServices: services})
 	if err != nil {
 		return Result{}, err
 	}
@@ -227,15 +228,52 @@ const (
 	reasonKeyNotANumber = "the key is not a number"
 )
 
+// parsedTechnology is a Wappalyzer technology record as wappalyzer.Parse gives it.
+type parsedTechnology struct {
+	tech          wappalyzer.Technology
+	notUnderstood []string // the kinds of rules and relations in a shape Parse does not know
+}
+
+// decoded holds the readable records of the kinds Merge decodes once, in readable, and
+// hands to the steps that need them, by record key: Wappalyzer technologies and registry
+// providers (the store keeps one record per source, kind and key).
+type decoded struct {
+	technologies map[string]parsedTechnology
+	providers    map[string]registry.Provider
+}
+
+// errNotDecoded is a programming error: a step asked for a record readable did not decode.
+var errNotDecoded = errors.New("the record was not decoded by readable")
+
+// technology gives a Wappalyzer technology record parsed.
+func (d *decoded) technology(r source.Record) (parsedTechnology, error) {
+	t, ok := d.technologies[r.Key]
+	if !ok {
+		return parsedTechnology{}, errNotDecoded
+	}
+	return t, nil
+}
+
+// provider gives a registry provider record decoded.
+func (d *decoded) provider(r source.Record) (registry.Provider, error) {
+	p, ok := d.providers[r.Key]
+	if !ok {
+		return registry.Provider{}, errNotDecoded
+	}
+	return p, nil
+}
+
 // readable returns the records the merge can read and a note for every other one, sorted
 // by source, kind and key. It decodes each record of a kind the merge reads exactly as the
-// merge's steps do, so a record that passes here never fails them.
-func readable(records map[string][]source.Record) (map[string][]source.Record, []RecordNote) {
+// merge's steps do, so a record that passes here never fails them, and keeps the decoded
+// Wappalyzer technologies and registry providers.
+func readable(records map[string][]source.Record) (map[string][]source.Record, []RecordNote, *decoded) {
 	notRead := []RecordNote{}
 	out := make(map[string][]source.Record, len(records))
+	dec := &decoded{technologies: map[string]parsedTechnology{}, providers: map[string]registry.Provider{}}
 	for src, rs := range records {
 		for _, r := range rs {
-			if reason := unreadable(src, r); reason != "" {
+			if reason := unreadable(src, r, dec); reason != "" {
 				notRead = append(notRead, RecordNote{Source: src, Kind: r.Kind, Key: r.Key, Reason: reason})
 				continue
 			}
@@ -245,17 +283,21 @@ func readable(records map[string][]source.Record) (map[string][]source.Record, [
 	slices.SortFunc(notRead, func(a, b RecordNote) int {
 		return cmp.Or(strings.Compare(a.Source, b.Source), strings.Compare(a.Kind, b.Kind), strings.Compare(a.Key, b.Key))
 	})
-	return out, notRead
+	return out, notRead, dec
 }
 
 // unreadable gives the reason the merge cannot read a record, or "" when it can (or does
-// not read records of its kind).
-func unreadable(src string, r source.Record) string {
+// not read records of its kind). A readable Wappalyzer technology or registry provider is
+// kept in dec.
+func unreadable(src string, r source.Record, dec *decoded) string {
 	numeric := func() bool { _, err := strconv.Atoi(r.Key); return err == nil }
 	var err error
 	switch src + "/" + r.Kind {
 	case source.Wappalyzer + "/" + kindWappalyzerTechnology:
-		_, _, err = wappalyzer.Parse(r.Key, r.Document)
+		var t parsedTechnology
+		if t.tech, t.notUnderstood, err = wappalyzer.Parse(r.Key, r.Document); err == nil {
+			dec.technologies[r.Key] = t
+		}
 	case source.Wappalyzer + "/" + kindWappalyzerGroup:
 		var d struct {
 			Name string `json:"name"`
@@ -289,7 +331,10 @@ func unreadable(src string, r source.Record) string {
 	case source.PulsarProtect + "/" + pulsarprotect.KindHTMLPattern:
 		_, err = pulsarprotect.DecodePatterns(r.Document)
 	case source.Registry + "/" + kindRegistryProvider:
-		_, err = registry.Decode(r.Document)
+		var p registry.Provider
+		if p, err = registry.Decode(r.Document); err == nil {
+			dec.providers[r.Key] = p
+		}
 	}
 	if err != nil {
 		return reasonNotDecoded
@@ -304,7 +349,7 @@ func compareNotes(a, b KeyNote) int {
 // readNames applies step 1: it decodes the records that declare a product name or give a
 // service, and returns every declaration, every live registry service (one per service
 // key, sorted by service key) and the service keys listed more than once.
-func readNames(records map[string][]source.Record) ([]declared, []liveService, []ServiceDuplicate, error) {
+func readNames(records map[string][]source.Record, dec *decoded) ([]declared, []liveService, []ServiceDuplicate, error) {
 	var decls []declared
 	declare := func(src string, r source.Record, name string) {
 		if name != "" {
@@ -317,7 +362,7 @@ func readNames(records map[string][]source.Record) ([]declared, []liveService, [
 
 	for _, r := range records[source.Wappalyzer] {
 		if r.Kind == kindWappalyzerTechnology {
-			if _, _, err := wappalyzer.Parse(r.Key, r.Document); err != nil {
+			if _, err := dec.technology(r); err != nil {
 				return nil, nil, nil, fail(source.Wappalyzer, r, err)
 			}
 			declare(source.Wappalyzer, r, r.Key)
@@ -361,7 +406,7 @@ func readNames(records map[string][]source.Record) ([]declared, []liveService, [
 		if r.Kind != kindRegistryProvider {
 			continue
 		}
-		p, err := registry.Decode(r.Document)
+		p, err := dec.provider(r)
 		if err != nil {
 			return nil, nil, nil, fail(source.Registry, r, err)
 		}

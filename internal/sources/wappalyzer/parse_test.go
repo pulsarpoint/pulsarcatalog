@@ -121,6 +121,13 @@ func TestParseSkipsARuleInAnUnknownShapeAndSaysSo(t *testing.T) {
 	}
 }
 
+func TestParseSortsTheOddKindsOfRulesAndRelationsTogether(t *testing.T) {
+	_, odd, err := wappalyzer.Parse("T", json.RawMessage(`{"url":5,"implies":true,"html":"<x"}`))
+	if err != nil || !reflect.DeepEqual(odd, []string{"implies", "url"}) {
+		t.Fatalf("odd %v %v", odd, err)
+	}
+}
+
 func TestParseRelationsAndFields(t *testing.T) {
 	tech := parse(t, `{"cats":[1,2],"implies":"A\\;confidence:25\\;version:\\1","requires":["B"],"requiresCategory":[27,"28"],"excludes":"C",
 		"saas":true,"oss":false,"pricing":["low"],"icon":"i.svg","description":"d","website":"https://w","cpe":"cpe:2.3:a:v:p","unknown":{"x":"y"}}`)
