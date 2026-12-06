@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
@@ -39,17 +40,64 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		New:                    []KeyNote{},
 		Returned:               []KeyNote{},
 		DuplicateServiceKeys:   dups,
+
+		VendorsJoinedByName:         []Join{},
+		VendorDisagreements:         []Disagreement{},
+		FieldDisagreements:          []Disagreement{},
+		TechnologyOnTwoProviders:    []string{},
+		VendorLinesWithoutProduct:   []string{},
+		RegistryOnlyTechnologies:    []string{},
+		ProtocolMarksWithoutProduct: []string{},
+		UnknownVendorKeys:           []KeyNote{},
+		UnknownCategories:           []KeyNote{},
 	}
 	cands := buildCandidates(decls, services, &rep)
 	keys := assignKeys(cands, known.Products, &rep)
 
 	keyOfName := map[string]string{} // an exact declared name → the key of its product
+	candOfName := map[string]int{}   // an exact declared name → its candidate
+	candOfService := map[string]int{}
 	for ci, c := range cands {
 		for _, n := range c.spellings {
 			keyOfName[n] = keys[ci]
+			candOfName[n] = ci
+		}
+		if c.namedByService() {
+			candOfService[c.serviceKey] = ci
 		}
 	}
+	vs, err := buildVendors(records, &rep)
+	if err != nil {
+		return Result{}, err
+	}
+	f, err := readFacts(records, candOfName, &rep)
+	if err != nil {
+		return Result{}, err
+	}
+	cats, err := buildCategories(records, &rep)
+	if err != nil {
+		return Result{}, err
+	}
+	knownCats := map[int]bool{}
+	for _, c := range cats {
+		knownCats[c.ID] = true
+	}
+	providersOf := map[int][]string{} // candidate → the slugs of the providers whose services name it
+	for _, s := range services {
+		ci, ok := candOfName[s.technology]
+		if s.technology == "" {
+			ci, ok = candOfService[s.service.Key]
+		}
+		if ok {
+			if slug := vs.slugOfRecord[s.ref.Key]; !slices.Contains(providersOf[ci], slug) {
+				providersOf[ci] = append(providersOf[ci], slug)
+			}
+		}
+	}
+
 	var res Result
+	res.Vendors = vs.list
+	res.Categories = cats
 	for ci, c := range cands {
 		p := Product{
 			Key: keys[ci], IdentityKey: c.identity, Name: c.name, NameFrom: "product",
@@ -58,19 +106,58 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		if c.namedByService() {
 			p.NameFrom = "service"
 			rep.ServiceNamed = append(rep.ServiceNamed, ServiceNote{ServiceKey: c.serviceKey, Name: c.name, SameNameAs: keyOfName[c.name]})
+		} else if len(c.sources) == 1 && c.sources[0] == source.Registry {
+			rep.RegistryOnlyTechnologies = append(rep.RegistryOnlyTechnologies, c.name)
 		}
 		rep.Counts["services"] += len(c.services)
+
+		cpeSource := applyFields(&p, f.sources(ci), &rep)
+		for _, id := range p.Categories {
+			if !knownCats[id] {
+				rep.UnknownCategories = append(rep.UnknownCategories, KeyNote{Key: strconv.Itoa(id), Name: c.name})
+			}
+		}
+		pp, hasPP := f.pp[ci]
+		p.Aliases = aliasesOf(c, &pp, hasPP)
+		wt, hasWap := f.wap[ci]
+		p.Relations = relationsOf(wt, hasWap)
+		for _, l := range f.lines[ci] {
+			p.Records = addSorted(p.Records, l.ref, compareRefs)
+		}
+		for _, m := range f.marks[ci] {
+			p.Records = addSorted(p.Records, m, compareRefs)
+			p.Protocol = true
+		}
+		var line string
+		if i := slices.IndexFunc(f.lines[ci], func(l vendorLine) bool { return l.vendor != "" }); i >= 0 {
+			line = f.lines[ci][i].vendor
+		}
+		cpeVendor := p.CPEVendor
+		p.VendorKey = vs.vendorOfProduct(p.Key, c.name, providersOf[ci], line, strings.TrimSpace(f.cc[ci].Vendor), cpeVendor, cpeSource, &rep)
 		res.Products = append(res.Products, p)
 	}
 	slices.SortFunc(res.Products, func(a, b Product) int { return strings.Compare(a.Key, b.Key) })
 	rep.Counts["products"] = len(res.Products)
+	rep.Counts["vendors"] = len(res.Vendors)
 
 	slices.SortFunc(rep.JoinedByNormalisedName, func(a, b Join) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortFunc(rep.CollisionNames, slices.Compare[[]string])
 	slices.SortFunc(rep.ServiceNamed, func(a, b ServiceNote) int {
 		return cmp.Or(strings.Compare(a.ServiceKey, b.ServiceKey), strings.Compare(a.Name, b.Name))
 	})
-	for _, l := range [][]KeyNote{rep.NumberedKeys, rep.IdentityChanged, rep.Retired, rep.New, rep.Returned} {
+	slices.SortFunc(rep.VendorsJoinedByName, func(a, b Join) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Names[1].Name, b.Names[1].Name))
+	})
+	for _, l := range [][]Disagreement{rep.VendorDisagreements, rep.FieldDisagreements} {
+		slices.SortFunc(l, func(a, b Disagreement) int {
+			return cmp.Or(strings.Compare(a.Key, b.Key), strings.Compare(a.Field, b.Field))
+		})
+	}
+	for _, l := range []*[]string{&rep.TechnologyOnTwoProviders, &rep.VendorLinesWithoutProduct, &rep.RegistryOnlyTechnologies, &rep.ProtocolMarksWithoutProduct} {
+		slices.Sort(*l)
+		*l = slices.Compact(*l)
+	}
+	for _, l := range [][]KeyNote{rep.NumberedKeys, rep.IdentityChanged, rep.Retired, rep.New, rep.Returned, rep.UnknownVendorKeys, rep.UnknownCategories} {
 		slices.SortFunc(l, compareNotes)
 	}
 	res.Report = rep

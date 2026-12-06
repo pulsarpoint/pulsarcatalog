@@ -3,6 +3,7 @@ package merge_test
 import (
 	"encoding/json"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/merge"
@@ -164,4 +165,106 @@ func carry(prev merge.Known, r merge.Result) merge.Known {
 		}
 	}
 	return next
+}
+
+// raw gives one record of a source with a document built from v.
+func raw(src, kind, key string, v any) []rec {
+	doc, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return []rec{{src, source.Record{Kind: kind, Key: key, Document: doc}}}
+}
+
+// ccTech gives a companycollect technology record with the document fields given.
+func ccTech(name string, doc map[string]any) []rec {
+	return raw(source.CompanyCollect, "technology", name, doc)
+}
+
+// ccVendor gives a companycollect vendor record.
+func ccVendor(key string, doc map[string]any) []rec {
+	doc["vendor"] = key
+	return raw(source.CompanyCollect, "vendor", key, doc)
+}
+
+// ccLine gives a companycollect technology_vendor line.
+func ccLine(technology, vendor string) []rec {
+	return raw(source.CompanyCollect, "technology_vendor", technology, map[string]string{"vendor": vendor})
+}
+
+// ccCategory gives a companycollect category record.
+func ccCategory(id int, name string) []rec {
+	return raw(source.CompanyCollect, "category", strconv.Itoa(id), map[string]any{"name": name, "priority": 1})
+}
+
+// wapDoc gives a Wappalyzer technology record with the document given as JSON.
+func wapDoc(name, doc string) []rec {
+	return []rec{{source.Wappalyzer, source.Record{Kind: "technology", Key: name, Document: json.RawMessage(doc)}}}
+}
+
+// wapCategory and wapGroup give Wappalyzer category and group records.
+func wapCategory(id int, name string, groups ...int) []rec {
+	return raw(source.Wappalyzer, "category", strconv.Itoa(id), map[string]any{"groups": groups, "name": name, "priority": 2})
+}
+
+func wapGroup(id int, name string) []rec {
+	return raw(source.Wappalyzer, "group", strconv.Itoa(id), map[string]any{"name": name})
+}
+
+// ppFile gives a PulsarProtect product file record with the document fields given (name included).
+func ppFile(key string, doc map[string]any) []rec {
+	return raw(source.PulsarProtect, "product", key, doc)
+}
+
+// ppMark gives a PulsarProtect protocol mark.
+func ppMark(technology string) []rec {
+	return raw(source.PulsarProtect, "protocol_mark", technology, map[string]any{})
+}
+
+// provider gives a registry provider record with a display name, aliases and services.
+func provider(slug, display string, aliases []string, services ...registry.Service) []rec {
+	return raw(source.Registry, "provider", slug, registry.Provider{
+		Document: registry.Document{Slug: slug, DisplayName: display, Website: "https://" + slug + ".example", Country: "US",
+			Aliases: aliases, ProviderKeys: []string{slug + "-key"}, Services: services},
+		Ranges: map[string]registry.RangeSummary{},
+	})
+}
+
+// vendorOf gives the vendor with the key, failing when there is none.
+func vendorOf(t *testing.T, r merge.Result, key string) merge.Vendor {
+	t.Helper()
+	for _, v := range r.Vendors {
+		if v.Key == key {
+			return v
+		}
+	}
+	t.Fatalf("no vendor %q in %+v", key, r.Vendors)
+	return merge.Vendor{}
+}
+
+// productNamed gives the product with the name (by a product name or a service), failing when there is none.
+func productNamed(t *testing.T, r merge.Result, name string) merge.Product {
+	t.Helper()
+	for _, p := range r.Products {
+		if p.Name == name {
+			return p
+		}
+	}
+	t.Fatalf("no product %q", name)
+	return merge.Product{}
+}
+
+// fieldValues gives the product's values of one field as "source=value" (a "*" after the winner).
+func fieldValues(p merge.Product, field string) []string {
+	var out []string
+	for _, f := range p.Fields {
+		if f.Field == field {
+			s := f.Source + "=" + f.Value
+			if f.Wins {
+				s += "*"
+			}
+			out = append(out, s)
+		}
+	}
+	return out
 }

@@ -77,9 +77,19 @@ type Service struct {
 	RangeFeeds                []string
 }
 
+// FieldValue is the value one source gives a field, as text; Wins marks the one kept.
 type FieldValue struct {
-	Field, Source, Value string
-	Wins                 bool
+	Field  string `json:"field"`
+	Source string `json:"source"`
+	Value  string `json:"value"`
+	Wins   bool   `json:"wins"`
+}
+
+// Disagreement is a field (or a vendor rule) for which the sources give more than one value.
+type Disagreement struct {
+	Key    string       `json:"key"`
+	Field  string       `json:"field"`
+	Values []FieldValue `json:"values"`
 }
 
 type Category struct {
@@ -113,7 +123,17 @@ type Report struct {
 	New                    []KeyNote          `json:"new"`
 	Returned               []KeyNote          `json:"returned"`               // retired rows that came back
 	DuplicateServiceKeys   []ServiceDuplicate `json:"duplicate_service_keys"` // a service key listed twice
-	// the lists of Tasks 9 and 10 are added there
+
+	VendorsJoinedByName         []Join         `json:"vendors_joined_by_name"`
+	VendorDisagreements         []Disagreement `json:"vendor_disagreements"` // Key = product key
+	FieldDisagreements          []Disagreement `json:"field_disagreements"`  // Key = product key, or "category:<id>"
+	TechnologyOnTwoProviders    []string       `json:"technology_on_two_providers"`
+	VendorLinesWithoutProduct   []string       `json:"vendor_lines_without_product"`
+	RegistryOnlyTechnologies    []string       `json:"registry_only_technologies"`
+	ProtocolMarksWithoutProduct []string       `json:"protocol_marks_without_product"`
+	UnknownVendorKeys           []KeyNote      `json:"unknown_vendor_keys"` // Key = the vendor key a rule names, Name = the product
+	UnknownCategories           []KeyNote      `json:"unknown_categories"`  // Key = the category id, Name = the product
+	// the lists of Task 10 are added there
 }
 
 // Join is a product whose declared names differ in spelling and share a normalised form.
