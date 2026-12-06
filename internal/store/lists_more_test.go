@@ -1,0 +1,282 @@
+package store
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
+)
+
+func vendorKeys(t *testing.T, st *Store, f VendorFilter) []string {
+	t.Helper()
+	rows, _, err := st.Vendors(t.Context(), f, 1)
+	if err != nil {
+		t.Fatalf("%+v: %v", f, err)
+	}
+	out := []string{}
+	for _, r := range rows {
+		out = append(out, r.Key)
+	}
+	return out
+}
+
+func TestVendorsFilters(t *testing.T) {
+	st := catalogue(t)
+	for _, c := range []struct {
+		name string
+		f    VendorFilter
+		want []string
+	}{
+		{"living", VendorFilter{}, []string{"mailhost"}},
+		{"search name any case", VendorFilter{Search: "MAILHOST inc"}, []string{"mailhost"}},
+		{"search key", VendorFilter{Search: "ailho"}, []string{"mailhost"}},
+		{"search literal", VendorFilter{Search: "%"}, []string{}},
+		{"source registry", VendorFilter{Source: "registry"}, []string{"mailhost"}},
+		{"source wappalyzer", VendorFilter{Source: "wappalyzer"}, []string{}},
+		{"retired", VendorFilter{Retired: true}, []string{"oldhost"}},
+		{"retired and search", VendorFilter{Retired: true, Search: "mailhost"}, []string{}},
+		{"sort products", VendorFilter{Sort: "products"}, []string{"mailhost"}},
+	} {
+		if got := vendorKeys(t, st, c.f); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+		n, err := st.CountVendors(t.Context(), c.f)
+		if err != nil || int(n) != len(c.want) {
+			t.Errorf("%s: count %d (%v), want %d", c.name, n, err, len(c.want))
+		}
+	}
+	for _, f := range []VendorFilter{{Source: "nope"}, {Sort: "nope"}} {
+		if _, _, err := st.Vendors(t.Context(), f, 1); !errors.Is(err, ErrBadFilter) {
+			t.Errorf("%+v: %v", f, err)
+		}
+		if _, err := st.CountVendors(t.Context(), f); !errors.Is(err, ErrBadFilter) {
+			t.Errorf("count %+v: %v", f, err)
+		}
+	}
+}
+
+func TestVendorsRowsAndProductCount(t *testing.T) {
+	st := catalogue(t)
+	rows, _, err := st.Vendors(t.Context(), VendorFilter{}, 1)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("%v %v", rows, err)
+	}
+	r := rows[0]
+	if r.Name != "MailHost Inc" || r.ProductCount != 1 || r.Retired || r.Sources == nil || !slices.Contains(r.Sources, "registry") {
+		t.Errorf("%+v", r)
+	}
+	old, _, _ := st.Vendors(t.Context(), VendorFilter{Retired: true}, 1)
+	if len(old) != 1 || !old[0].Retired || old[0].ProductCount != 0 {
+		t.Errorf("%+v", old)
+	}
+}
+
+func TestVendorsSortProductsAndPaging(t *testing.T) {
+	st := newStore(t)
+	// 51 registry providers, one product each for the first (zz) so the products sort puts it first.
+	var recs []rec
+	for i := 0; i < 51; i++ {
+		slug := fmt.Sprintf("v%02d", i)
+		doc := registry.Document{Slug: slug, DisplayName: "Vendor " + slug}
+		if i == 50 {
+			doc.Services = []registry.Service{{Key: slug + ".mail", DisplayName: "Mail", Technology: "Vendor " + slug, ServiceTypes: []string{"mail"},
+				Traits: []string{}, Guidance: &registry.ServiceGuidance{}}}
+		}
+		recs = append(recs, mk(source.Registry, "provider", slug, registry.Provider{Document: doc, Ranges: map[string]registry.RangeSummary{}})...)
+	}
+	importAll(t, st, recs)
+	if _, err := st.Merge(t.Context(), 0, at); err != nil {
+		t.Fatal(err)
+	}
+	first, more, err := st.Vendors(t.Context(), VendorFilter{Sort: "products"}, 1)
+	if err != nil || len(first) != 50 || !more || first[0].Key != "v50" || first[0].ProductCount != 1 {
+		t.Fatalf("page 1: %d %v %v %+v", len(first), more, err, first[0])
+	}
+	seen := 0
+	for p := int64(1); ; p++ {
+		rows, more, err := st.Vendors(t.Context(), VendorFilter{}, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen += len(rows)
+		if !more {
+			break
+		}
+	}
+	n, err := st.CountVendors(t.Context(), VendorFilter{})
+	if err != nil || int(n) != seen || seen != 51 {
+		t.Errorf("count %d (%v), walked %d", n, err, seen)
+	}
+}
+
+func TestVendorDetail(t *testing.T) {
+	st := catalogue(t)
+	v, err := st.Vendor(t.Context(), "mailhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Name != "MailHost Inc" || v.Retired || v.RetiredAt != nil || v.CPEVendors == nil || v.ProviderKeys == nil || v.Aliases == nil {
+		t.Errorf("%+v", v)
+	}
+	if len(v.Fields) == 0 || v.Fields[0].Field != "name" || !v.Fields[0].Wins || v.Fields[0].Source != "registry" {
+		t.Errorf("fields: %+v", v.Fields)
+	}
+	if len(v.Products) != 1 || v.Products[0].Key != "mailhost" || v.Products[0].DetectionCount != 3 ||
+		v.Products[0].ServiceCount != 2 || v.Products[0].Retired {
+		t.Errorf("products: %+v", v.Products)
+	}
+	o, err := st.Vendor(t.Context(), "oldhost")
+	if err != nil || !o.Retired || o.RetiredAt == nil || o.Products == nil || len(o.Products) != 0 {
+		t.Errorf("retired: %+v %v", o, err)
+	}
+	if _, err := st.Vendor(t.Context(), "nope"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing: %v", err)
+	}
+}
+
+func detKeys(t *testing.T, st *Store, f DetectionFilter) []string {
+	t.Helper()
+	rows, _, err := st.Detections(t.Context(), f, 1)
+	if err != nil {
+		t.Fatalf("%+v: %v", f, err)
+	}
+	out := []string{}
+	for _, r := range rows {
+		out = append(out, r.Product.Key+"/"+r.Method)
+	}
+	return out
+}
+
+func TestDetectionsSearch(t *testing.T) {
+	st := catalogue(t)
+	yes, no := true, false
+	for _, c := range []struct {
+		name string
+		f    DetectionFilter
+		want []string
+	}{
+		{"all, in order", DetectionFilter{}, []string{"dnsonly/dns", "mailhost/dns_record", "mailhost/dns_record",
+			"solo/headers", "mailhost/headers", "aliased/html"}},
+		{"header whatever the case", DetectionFilter{Search: "X-MAILHOST"}, []string{"mailhost/headers"}},
+		{"header lower", DetectionFilter{Search: "x-mailhost"}, []string{"mailhost/headers"}},
+		{"in the pattern", DetectionFilter{Search: ".MAILHOST.example"}, []string{"mailhost/dns_record", "mailhost/dns_record"}},
+		{"literal", DetectionFilter{Search: "%"}, []string{}},
+		{"method", DetectionFilter{Method: "headers"}, []string{"solo/headers", "mailhost/headers"}},
+		{"source", DetectionFilter{Source: "registry"}, []string{"mailhost/dns_record", "mailhost/dns_record"}},
+		{"evaluated only", DetectionFilter{Evaluated: &yes}, []string{"mailhost/dns_record", "mailhost/dns_record",
+			"solo/headers", "mailhost/headers", "aliased/html"}},
+		{"not evaluated only", DetectionFilter{Evaluated: &no}, []string{"dnsonly/dns"}},
+		{"anded", DetectionFilter{Method: "headers", Search: "solo"}, []string{"solo/headers"}},
+	} {
+		if got := detKeys(t, st, c.f); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+		n, err := st.CountDetections(t.Context(), c.f)
+		if err != nil || int(n) != len(c.want) {
+			t.Errorf("%s: count %d (%v), want %d", c.name, n, err, len(c.want))
+		}
+	}
+}
+
+func TestDetectionsRowAndFilters(t *testing.T) {
+	st := catalogue(t)
+	rows, _, err := st.Detections(t.Context(), DetectionFilter{Method: "dns_record"}, 1)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("%v %v", rows, err)
+	}
+	r := rows[0]
+	if r.Fingerprint == "" || r.Product.Key != "mailhost" || r.Product.Name == "" || r.ServiceKey != "mailhost.mail" ||
+		r.Source != "registry" || r.Pattern != ".mailhost.example" || r.Confidence == nil || !r.Evaluated ||
+		r.Constraints == nil || r.Attributes == nil || rows[1].ServiceKey != "mailhost.relay" {
+		t.Errorf("%+v", r)
+	}
+	m, err := st.DetectionMethods(t.Context())
+	if err != nil || !slices.Equal(m, []string{"dns", "dns_record", "headers", "html"}) {
+		t.Errorf("methods %v %v", m, err)
+	}
+	for _, f := range []DetectionFilter{{Source: "nope"}, {Method: "a b"}, {Method: "x'--"}, {Method: "a-b"}} {
+		if _, _, err := st.Detections(t.Context(), f, 1); !errors.Is(err, ErrBadFilter) {
+			t.Errorf("%+v: %v", f, err)
+		}
+		if _, err := st.CountDetections(t.Context(), f); !errors.Is(err, ErrBadFilter) {
+			t.Errorf("count %+v: %v", f, err)
+		}
+	}
+}
+
+func TestDetectionsPagingTotal(t *testing.T) {
+	st := newStore(t)
+	var recs []rec
+	for i := 0; i < 55; i++ {
+		recs = append(recs, mk(source.Wappalyzer, "technology", fmt.Sprintf("Tech%02d", i), map[string]any{"html": fmt.Sprintf("<t%02d", i)})...)
+	}
+	importAll(t, st, recs)
+	if _, err := st.Merge(t.Context(), 0, at); err != nil {
+		t.Fatal(err)
+	}
+	seen, last := 0, ""
+	for p := int64(1); ; p++ {
+		rows, more, err := st.Detections(t.Context(), DetectionFilter{}, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rows {
+			if key := r.Subject + r.Pattern + r.Product.Key; key < last {
+				t.Errorf("not in order at %s", key)
+			} else {
+				last = key
+			}
+		}
+		seen += len(rows)
+		if !more {
+			break
+		}
+	}
+	n, err := st.CountDetections(t.Context(), DetectionFilter{})
+	if err != nil || int(n) != seen || seen != 55 {
+		t.Errorf("count %d (%v), walked %d", n, err, seen)
+	}
+}
+
+func TestImportsNewestAndCount(t *testing.T) {
+	st := catalogue(t)
+	m, err := st.NewestImports(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m) != 5 {
+		t.Fatalf("%d sources: %v", len(m), m)
+	}
+	for _, src := range append(slices.Clone(source.NameOrder), "merge") {
+		r, ok := m[src]
+		if !ok || r.Source != src {
+			t.Errorf("%s: %+v", src, r)
+			continue
+		}
+		var newest int64
+		if err := st.db.QueryRowContext(t.Context(), `SELECT max(id) FROM imports WHERE source = $1`, src).Scan(&newest); err != nil || newest != r.ID {
+			t.Errorf("%s: newest is %d, got %d (%v)", src, newest, r.ID, err)
+		}
+	}
+	n, err := st.CountImports(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for p := int64(1); ; p++ {
+		rows, more, err := st.Imports(t.Context(), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen += len(rows)
+		if !more {
+			break
+		}
+	}
+	if int(n) != seen || n != int64(count(t, st, `SELECT count(*) FROM imports`)) {
+		t.Errorf("count %d, walked %d", n, seen)
+	}
+}

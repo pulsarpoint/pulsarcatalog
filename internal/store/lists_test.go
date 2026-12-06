@@ -34,6 +34,7 @@ func mk(src, kind, key string, v any) []rec {
 //	Quarrel   two sources that disagree about its description
 //	Aliased   a PulsarProtect file with the alias "Nickname"
 //	Gone      (first import only)
+//	OldHost   a registry provider of the first import only: a vendor the second merge retires
 func catalogueRecords(withGone bool) [][]rec {
 	svc := func(key, display string) registry.Service {
 		return registry.Service{Key: key, DisplayName: display, Technology: "Mailhost", ServiceTypes: []string{"mail"},
@@ -63,6 +64,8 @@ func catalogueRecords(withGone bool) [][]rec {
 	}
 	if withGone {
 		groups = append(groups, mk(source.Wappalyzer, "technology", "Gone", map[string]any{}))
+		groups = append(groups, mk(source.Registry, "provider", "oldhost", registry.Provider{
+			Document: registry.Document{Slug: "oldhost", DisplayName: "OldHost"}, Ranges: map[string]registry.RangeSummary{}}))
 	}
 	return groups
 }

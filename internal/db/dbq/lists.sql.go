@@ -12,6 +12,35 @@ import (
 	"time"
 )
 
+const countDetections = `-- name: CountDetections :one
+
+SELECT count(*) FROM detections d JOIN products p ON p.key = d.product_key AND p.retired_at IS NULL
+WHERE ($1::text = '' OR strpos(lower(d.subject), lower($1::text)) > 0 OR strpos(lower(d.pattern), lower($1::text)) > 0)
+  AND ($2::text = '' OR d.method = $2::text)
+  AND ($3::text = '' OR d.source = $3::text)
+  AND ($4::text = '' OR d.evaluated = ($4::text = '1'))
+`
+
+type CountDetectionsParams struct {
+	Search    string
+	Method    string
+	Source    string
+	Evaluated string
+}
+
+// KEEP IN STEP with ListDetections: the two WHERE clauses must be edited together.
+func (q *Queries) CountDetections(ctx context.Context, arg CountDetectionsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countDetections,
+		arg.Search,
+		arg.Method,
+		arg.Source,
+		arg.Evaluated,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countEntries = `-- name: CountEntries :one
 SELECT count(*) FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key
 WHERE ($1::boolean = (p.retired_at IS NOT NULL))
@@ -43,6 +72,9 @@ type CountEntriesParams struct {
 	Protocol    bool
 }
 
+// KEEP IN STEP: the WHERE clause of CountEntries and of ListEntries must be edited together. sqlc cannot
+// share a SQL fragment between two queries, so the filters are written twice; if they differ, the
+// list's rows and its total disagree.
 func (q *Queries) CountEntries(ctx context.Context, arg CountEntriesParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countEntries,
 		arg.Retired,
@@ -60,6 +92,68 @@ func (q *Queries) CountEntries(ctx context.Context, arg CountEntriesParams) (int
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countImports = `-- name: CountImports :one
+SELECT count(*) FROM imports
+`
+
+func (q *Queries) CountImports(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countImports)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countVendors = `-- name: CountVendors :one
+
+SELECT count(*) FROM vendors v
+WHERE ($1::boolean = (v.retired_at IS NOT NULL))
+  AND ($2::text = '' OR strpos(lower(v.name), lower($2::text)) > 0 OR strpos(lower(v.key), lower($2::text)) > 0
+       OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS a WHERE strpos(lower(a), lower($2::text)) > 0))
+  AND ($3::text = '' OR $3::text = ANY (v.sources))
+`
+
+type CountVendorsParams struct {
+	Retired bool
+	Search  string
+	Source  string
+}
+
+// KEEP IN STEP with ListVendors: the two WHERE clauses must be edited together.
+func (q *Queries) CountVendors(ctx context.Context, arg CountVendorsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countVendors, arg.Retired, arg.Search, arg.Source)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const detectionMethods = `-- name: DetectionMethods :many
+SELECT d.method FROM detections d JOIN products p ON p.key = d.product_key AND p.retired_at IS NULL
+GROUP BY d.method ORDER BY d.method COLLATE "C"
+`
+
+func (q *Queries) DetectionMethods(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, detectionMethods)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var method string
+		if err := rows.Scan(&method); err != nil {
+			return nil, err
+		}
+		items = append(items, method)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const entryAliases = `-- name: EntryAliases :many
@@ -520,6 +614,93 @@ func (q *Queries) FilterMethods(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
+const listDetections = `-- name: ListDetections :many
+
+SELECT d.fingerprint, p.key AS product_key, p.name AS product_name, d.service_key, d.source, d.method, d.subject,
+    d.matcher_type, d.pattern, d.constraints, d.attributes, d.confidence, d.version_capture, d.evaluated
+FROM detections d JOIN products p ON p.key = d.product_key AND p.retired_at IS NULL
+WHERE ($1::text = '' OR strpos(lower(d.subject), lower($1::text)) > 0 OR strpos(lower(d.pattern), lower($1::text)) > 0)
+  AND ($2::text = '' OR d.method = $2::text)
+  AND ($3::text = '' OR d.source = $3::text)
+  AND ($4::text = '' OR d.evaluated = ($4::text = '1'))
+ORDER BY d.method COLLATE "C", d.subject COLLATE "C", d.pattern COLLATE "C", p.key COLLATE "C", d.fingerprint COLLATE "C"
+LIMIT $6::int OFFSET $5::int
+`
+
+type ListDetectionsParams struct {
+	Search     string
+	Method     string
+	Source     string
+	Evaluated  string
+	PageOffset int32
+	PageLimit  int32
+}
+
+type ListDetectionsRow struct {
+	Fingerprint    string
+	ProductKey     string
+	ProductName    string
+	ServiceKey     string
+	Source         string
+	Method         string
+	Subject        string
+	MatcherType    string
+	Pattern        string
+	Constraints    json.RawMessage
+	Attributes     json.RawMessage
+	Confidence     sql.NullFloat64
+	VersionCapture string
+	Evaluated      bool
+}
+
+// The detections search across all rules of living products. KEEP IN STEP: the WHERE clause of
+// ListDetections and of CountDetections must be edited together (sqlc cannot share a fragment).
+// @evaluated is ” (both), '1' or '0'.
+func (q *Queries) ListDetections(ctx context.Context, arg ListDetectionsParams) ([]ListDetectionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listDetections,
+		arg.Search,
+		arg.Method,
+		arg.Source,
+		arg.Evaluated,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDetectionsRow{}
+	for rows.Next() {
+		var i ListDetectionsRow
+		if err := rows.Scan(
+			&i.Fingerprint,
+			&i.ProductKey,
+			&i.ProductName,
+			&i.ServiceKey,
+			&i.Source,
+			&i.Method,
+			&i.Subject,
+			&i.MatcherType,
+			&i.Pattern,
+			&i.Constraints,
+			&i.Attributes,
+			&i.Confidence,
+			&i.VersionCapture,
+			&i.Evaluated,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEntries = `-- name: ListEntries :many
 
 SELECT p.key, p.name, p.name_from, p.vendor_key, v.name AS vendor_name, p.saas, p.oss, p.protocol, to_jsonb(p.sources) AS sources,
@@ -586,6 +767,9 @@ type ListEntriesRow struct {
 
 // The entries list. The filters are the same in the page query and the count; a parameter
 // left empty (empty text, false, 0 for a category) is off. The search is literal: strpos, never LIKE.
+// KEEP IN STEP: the WHERE clause of ListEntries and of CountEntries must be edited together. sqlc cannot
+// share a SQL fragment between two queries, so the filters are written twice; if they differ, the
+// list's rows and its total disagree.
 func (q *Queries) ListEntries(ctx context.Context, arg ListEntriesParams) ([]ListEntriesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listEntries,
 		arg.Retired,
@@ -627,6 +811,244 @@ func (q *Queries) ListEntries(ctx context.Context, arg ListEntriesParams) ([]Lis
 			&i.FirstSeen,
 			&i.RetiredAt,
 			&i.CategoryNames,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listVendors = `-- name: ListVendors :many
+
+SELECT v.key, v.name, v.website, v.country, to_jsonb(v.sources) AS sources, v.retired_at,
+    (SELECT count(*) FROM products p WHERE p.vendor_key = v.key AND p.retired_at IS NULL)::int AS product_count
+FROM vendors v
+WHERE ($1::boolean = (v.retired_at IS NOT NULL))
+  AND ($2::text = '' OR strpos(lower(v.name), lower($2::text)) > 0 OR strpos(lower(v.key), lower($2::text)) > 0
+       OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS a WHERE strpos(lower(a), lower($2::text)) > 0))
+  AND ($3::text = '' OR $3::text = ANY (v.sources))
+ORDER BY
+    CASE WHEN $4::text = 'products'
+        THEN (SELECT count(*) FROM products p WHERE p.vendor_key = v.key AND p.retired_at IS NULL) END DESC,
+    lower(v.name), v.key
+LIMIT $6::int OFFSET $5::int
+`
+
+type ListVendorsParams struct {
+	Retired    bool
+	Search     string
+	Source     string
+	Sort       string
+	PageOffset int32
+	PageLimit  int32
+}
+
+type ListVendorsRow struct {
+	Key          string
+	Name         string
+	Website      string
+	Country      string
+	Sources      json.RawMessage
+	RetiredAt    sql.NullTime
+	ProductCount int32
+}
+
+// The vendors list. KEEP IN STEP: the WHERE clause of ListVendors and of CountVendors must be
+// edited together (sqlc cannot share a fragment). An empty text or false is off.
+func (q *Queries) ListVendors(ctx context.Context, arg ListVendorsParams) ([]ListVendorsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listVendors,
+		arg.Retired,
+		arg.Search,
+		arg.Source,
+		arg.Sort,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListVendorsRow{}
+	for rows.Next() {
+		var i ListVendorsRow
+		if err := rows.Scan(
+			&i.Key,
+			&i.Name,
+			&i.Website,
+			&i.Country,
+			&i.Sources,
+			&i.RetiredAt,
+			&i.ProductCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const newestImports = `-- name: NewestImports :many
+
+SELECT DISTINCT ON (source) id, source, version, started_at, finished_at, imported_by, status, counts, report, error FROM imports ORDER BY source, id DESC
+`
+
+// The imports page: the newest import of each source and the total of the history. The history
+// itself is ListImports (imports.sql). The imports list has no filter, so no pair to keep in step.
+func (q *Queries) NewestImports(ctx context.Context) ([]Import, error) {
+	rows, err := q.db.QueryContext(ctx, newestImports)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Import{}
+	for rows.Next() {
+		var i Import
+		if err := rows.Scan(
+			&i.ID,
+			&i.Source,
+			&i.Version,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.ImportedBy,
+			&i.Status,
+			&i.Counts,
+			&i.Report,
+			&i.Error,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const vendorByKey = `-- name: VendorByKey :one
+SELECT key, name, description, website, country, icon, to_jsonb(cpe_vendors) AS cpe_vendors,
+    to_jsonb(provider_keys) AS provider_keys, to_jsonb(aliases) AS aliases, to_jsonb(sources) AS sources, retired_at
+FROM vendors WHERE key = $1
+`
+
+type VendorByKeyRow struct {
+	Key          string
+	Name         string
+	Description  string
+	Website      string
+	Country      string
+	Icon         string
+	CpeVendors   json.RawMessage
+	ProviderKeys json.RawMessage
+	Aliases      json.RawMessage
+	Sources      json.RawMessage
+	RetiredAt    sql.NullTime
+}
+
+func (q *Queries) VendorByKey(ctx context.Context, key string) (VendorByKeyRow, error) {
+	row := q.db.QueryRowContext(ctx, vendorByKey, key)
+	var i VendorByKeyRow
+	err := row.Scan(
+		&i.Key,
+		&i.Name,
+		&i.Description,
+		&i.Website,
+		&i.Country,
+		&i.Icon,
+		&i.CpeVendors,
+		&i.ProviderKeys,
+		&i.Aliases,
+		&i.Sources,
+		&i.RetiredAt,
+	)
+	return i, err
+}
+
+const vendorFields = `-- name: VendorFields :many
+SELECT field, source, value, wins FROM field_values WHERE owner_kind = 'vendor' AND owner_key = $1
+ORDER BY array_position(ARRAY['name','description','website','country','icon'], field),
+    array_position(ARRAY['companycollect','registry'], source), source COLLATE "C"
+`
+
+type VendorFieldsRow struct {
+	Field  string
+	Source string
+	Value  string
+	Wins   bool
+}
+
+func (q *Queries) VendorFields(ctx context.Context, ownerKey string) ([]VendorFieldsRow, error) {
+	rows, err := q.db.QueryContext(ctx, vendorFields, ownerKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []VendorFieldsRow{}
+	for rows.Next() {
+		var i VendorFieldsRow
+		if err := rows.Scan(
+			&i.Field,
+			&i.Source,
+			&i.Value,
+			&i.Wins,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const vendorProducts = `-- name: VendorProducts :many
+SELECT key, name, detection_count, service_count, retired_at FROM products WHERE vendor_key = $1
+ORDER BY (retired_at IS NOT NULL), lower(name), key
+`
+
+type VendorProductsRow struct {
+	Key            string
+	Name           string
+	DetectionCount int32
+	ServiceCount   int32
+	RetiredAt      sql.NullTime
+}
+
+func (q *Queries) VendorProducts(ctx context.Context, vendorKey sql.NullString) ([]VendorProductsRow, error) {
+	rows, err := q.db.QueryContext(ctx, vendorProducts, vendorKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []VendorProductsRow{}
+	for rows.Next() {
+		var i VendorProductsRow
+		if err := rows.Scan(
+			&i.Key,
+			&i.Name,
+			&i.DetectionCount,
+			&i.ServiceCount,
+			&i.RetiredAt,
 		); err != nil {
 			return nil, err
 		}

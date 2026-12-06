@@ -42,6 +42,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/me", s.authed(s.me))
 	mux.Handle("GET /api/entries", s.authed(s.entries))
 	mux.Handle("GET /api/entries/{key}", s.authed(s.entry))
+	mux.Handle("GET /api/vendors", s.authed(s.vendors))
+	mux.Handle("GET /api/vendors/{key}", s.authed(s.vendor))
+	mux.Handle("GET /api/detections", s.authed(s.detections))
+	mux.Handle("GET /api/imports", s.authed(s.imports))
+	mux.Handle("GET /api/imports/{id}", s.authed(s.importByID))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such API path")
 	})
