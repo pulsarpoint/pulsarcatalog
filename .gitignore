@@ -1,0 +1,7 @@
+web/node_modules
+web/.svelte-kit
+internal/webui/dist/*
+!internal/webui/dist/.keep
+/bin
+.env
+.superpowers/
