@@ -393,8 +393,9 @@ matcher_type, pattern, constraints)` (with empty `service_key`, `matcher_type`, 
 `constraints` where unused), so the same rule keeps its row across imports while rules on
 different services, different registry matcher types (`exact` vs `suffix`), or different
 `dns_label` target filters never collide. A source that writes the exact same rule twice in
-one technology gives one row (4 such repeats in Wappalyzer today, so 15,874 patterns are
-15,870 rows).
+one technology gives one row (4 such repeats in Wappalyzer today). The first count of
+15,874 patterns missed 2 DOM rules written as an empty object ("the selector exists"), so the
+real import of 2026-12-06 stored 15,872 rows: 15,668 evaluated and 204 not evaluated.
 
 **Not evaluated.** Some rules are in the sources and no scanner evaluates them today:
 
