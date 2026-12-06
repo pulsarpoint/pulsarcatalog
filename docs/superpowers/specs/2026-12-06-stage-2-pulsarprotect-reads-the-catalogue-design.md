@@ -1,0 +1,491 @@
+# Central catalogue, stage 2: PulsarProtect reads the published catalogue
+
+Date: 2026-12-06. Status: design, waits for the owner's approval.
+Builds on `2026-12-06-stage-1-central-catalogue-design.md` (stage 1, merged into local `main`
+6869b22). Words defined there (entry/product, vendor, service, detection, source) mean the same
+here.
+
+## Why
+
+Stage 1 put everything the sources know into one list, but nothing uses it: PulsarProtect still
+matches against its own copies (its sync of the Wappalyzer fork, its `catalogue/` folder, its
+copy of the DNS signal file, the browser's baked rules). A product named by a registry service
+("Microsoft Intune") is still stored as unknown software, and a name a person fixes in one place
+is still wrong in the others.
+
+Stage 2 makes PulsarCatalog the only place PulsarProtect learns products and rules from, and
+adds layer 2: every stored finding is mapped to a central entry, and mapped again whenever a new
+catalogue version comes out. The owner's reason for that (2026-12-06): "since we can add new
+aliases or mapping and on new sync with pulsarcatalog we automatically get new matches without
+needing to scan". With it the loop closes:
+
+1. PulsarProtect stores what it found, also what maps to nothing.
+2. The names that map to nothing go to PulsarCatalog.
+3. An agent researches each one through MCP: often a product we already have under another
+   spelling (it proposes an alias), sometimes a new product (it proposes an entry).
+4. A person accepts or rejects the proposal in PulsarCatalog's admin.
+5. The next published version carries it; PulsarProtect loads it and every domain with that
+   name is mapped at once, without a new scan.
+
+## The stages, as changed by this design
+
+The agreed order (stage 1 design) had editing and proposals in stage 3. The owner moved the
+software proposals forward (2026-12-06, "A"): they move into PulsarCatalog in this stage,
+because from stage 2 PulsarProtect's product table is replaced by every catalogue load, so an
+accept written there would be wiped out. So:
+
+1. Done: the store, the imports, the one list.
+2. **This document.** PulsarCatalog runs on a server, publishes versions, holds its own
+   definitions, the unknown-name queue and the software proposals (admin + MCP). PulsarProtect
+   loads the published versions, detects with their rules, maps its findings (layer 2) and
+   sends what it cannot map. Its Wappalyzer sync, `catalogue/` folder, proposals, DNS signal
+   copy and the browser's baked rules go away. Its registry sync stays, for address ranges
+   only.
+3. PulsarCatalog absorbs `provider-recon` in full (unchanged from the stage 1 design: curated
+   provider definitions and their editing, the IP-range and BGP collectors, the old-format
+   output for companycollect). PulsarProtect's registry sync ends.
+4. companycollect's readers and scanners (unchanged).
+5. Versions and security information (unchanged).
+
+## Words used here
+
+- **Finding**: one thing PulsarProtect saw at a customer's domain or service: a `Server`
+  header token, a mail greeting, a technology the browser reported, a DNS record that matched a
+  rule. In the code it is an inventory claim (`inventory_claims`).
+- **Layer 1**: detecting and storing a finding exactly as seen.
+- **Layer 2**: mapping a stored finding to a central entry, and adding what rules over several
+  findings tell ("run by the vendor").
+- **Catalogue version** (or version): one published state of PulsarCatalog, numbered 1, 2, 3, …
+- **Snapshot**: the file that carries one version.
+- **Own definitions**: what is defined in PulsarCatalog itself rather than imported: today's 15
+  product files of PulsarProtect's `catalogue/` folder, its local HTML pattern, its 12 plain
+  protocol marks, and every accepted proposal.
+- **Unknown name**: a finding's name that maps to no entry.
+
+## Goals
+
+- PulsarCatalog runs on the companycollect server beside `provider-recon`, imports on its own
+  (except the Wappalyzer fork), and publishes a new version whenever a merge changed something.
+- PulsarProtect detects with the rules of the version it has loaded, stores every finding as
+  seen, and maps all stored findings again on every new version.
+- A person's choice for an item is never overwritten by the mapping.
+- One fixed combined rule: a product and its own vendor's service on the same host give one
+  finding "run by the vendor".
+- The browser scan uses the page rules of the loaded version; no baked copy.
+- Unknown names reach PulsarCatalog without any customer's domain in them; agents propose,
+  a person accepts, the next version carries it.
+- PulsarProtect's existing findings and choices move to central keys once, with a dry run that
+  lists everything that does not move cleanly.
+
+## Not goals of stage 2
+
+- No editing of imported entries in PulsarCatalog beyond what an accepted proposal or a
+  replacement link (section 5) does. Provider definitions are still edited in `provider-recon`'s
+  back office.
+- No address ranges in the snapshot; no change to `provider-recon` or companycollect.
+- No combined rules other than the one fixed "run by the vendor" rule, and no "self-hosted"
+  claim when the vendor's service does not match.
+- No versions, end-of-life or CVE data (`eol_slug` is dropped, not moved).
+- No change to how a scan finds things (which headers are read, which pages are visited);
+  only where the rules and names come from.
+
+## What must never happen
+
+- A key, token, bucket name or endpoint, or database address in a log, an error text, an API
+  answer, the snapshot or a report.
+- A customer's domain, hostname or address sent to PulsarCatalog.
+- A person's choice for an item changed by a catalogue load.
+- A catalogue load that leaves PulsarProtect half on the old version and half on the new one:
+  loading is one transaction, and the mapping of a version runs only after its load committed.
+- A remapping that sends e-mail, opens issues or writes domain history: a catalogue change is
+  not a change at the customer's domain.
+- A deploy of PulsarCatalog that undoes an accepted proposal.
+- PulsarProtect falling back to its old product ids or its old catalogue after the switch.
+
+## Approaches considered
+
+Decided in the conversation, one question at a time:
+
+**How a vendor-run offering is told apart (the Grafana example).** (a) A separate entry
+"Grafana Cloud" with all of Grafana's rules plus the CNAME. (b) The offering is a service under
+its product, and one fixed rule says: the product and its vendor's service on the same host is
+"run by the vendor" (chosen). (a) copies every rule into a second entry and has to be repeated
+for every SaaS product; (b) reuses the registry's services, which already exist for this.
+
+**How PulsarProtect gets the catalogue.** (a) A versioned snapshot in a bucket (chosen, "A
+look best"). (b) PulsarProtect asks PulsarCatalog's API. (c) A database replica. (a) keeps
+PulsarCatalog out of every scan's path and works the way the registry sync already does; (b)
+makes PulsarCatalog's uptime PulsarProtect's; (c) couples their schemas.
+
+**Where PulsarCatalog runs.** On the companycollect server beside `provider-recon`, admin on
+the tailnet only, publishing to the same RustFS (chosen, "1"), because stage 3 absorbs
+`provider-recon` there.
+
+**When it publishes.** Automatically after every merge that changed something (chosen,
+"Automatically").
+
+**Where software proposals live.** (A) Move into PulsarCatalog now (chosen). (B) Stay in
+PulsarProtect until stage 3, an accept travelling through `catalog-pull-prod`, a commit and a
+push. B would need a person to pull, commit and push each accepted alias before it reaches any
+domain, and stage 3 would move the same thing again.
+
+**Where the browser scan gets its page rules.** (A) From the published version (chosen). (B)
+Keep the baked copy of the fork and map its names. B keeps two copies that drift: a rule fixed
+in PulsarCatalog would never reach a browser scan without `make browser-data` and a rebuild.
+
+## Design
+
+### 1. PulsarCatalog on the server
+
+- Runs with Docker Compose on the companycollect server, with its own Postgres there. The admin
+  and the API listen only on the tailnet; TLS comes from Tailscale. Nothing is public.
+- Server timeouts are set from measured request times (the largest import and the largest list
+  page), measured on the server before the first deploy, not guessed.
+- **Backups.** From stage 2 PulsarCatalog holds state that exists nowhere else: the keys it gave
+  (stage 1: the products table cannot be rebuilt from the raw records), accepted proposals not
+  yet pulled into git, the unknown-name queue and the decided proposals. Its database is dumped
+  daily into its own bucket; the restore is tried once before the stage is called done.
+- **Client and agent keys.** `pulsarcatalog key-add NAME -role client|agent` prints a key once;
+  the database holds its hash. A `client` key may send unknown names (PulsarProtect); an `agent`
+  key may use MCP. `key-remove NAME` ends one. Users of the admin stay as in stage 1.
+- **The sources and when they are imported:**
+
+| Source | When | How |
+|---|---|---|
+| `wappalyzer` | when a person starts it: a button on the Imports page, or the command | as in stage 1; the newest commit of the fork's main branch, or `-ref` |
+| `registry` | when `provider-recon` published a new run | checks the bucket's `changes/index.json` every 5 minutes, as companycollect's DNS scanners do; imports from the bucket |
+| `companycollect` | once a day | a read-only git checkout on the server, updated (`git pull --ff-only`) before the import; no import when the files' fingerprint is unchanged |
+| `local` (own definitions, section 2) | at start, and on every accept | from the folder in the image, then from the accepted proposals |
+
+  The `pulsarprotect` source of stage 1 ends: what it read becomes the `local` source. Its
+  records are moved, so no product changes key (a product's identity is its name, not its
+  source).
+- Every import is followed by the merge, as in stage 1. When the merge changed the joined
+  tables, a new version is published (section 3).
+
+### 2. Own definitions (`local`)
+
+The 15 files of PulsarProtect's `catalogue/products/`, the Apache Tomcat HTML pattern of
+`browser/extension/local-html-patterns.json` and the 12 `protocol: true` marks of PulsarProtect's
+`internal/provrecon/signals/dns_signals.yaml` move into this repository, in a folder
+`definitions/`, in the format of today's product files extended with HTML patterns and the
+protocol mark. Git history of the definitions is kept by the same mechanism PulsarProtect uses
+today, moved here:
+
+- At start the service applies the folder (the one built into its image) as the `local` source.
+- An accepted proposal writes the definition into the database's `local` records, merges, and
+  publishes. It does not wait for git.
+- `pulsarcatalog pull` (run from a checkout, against the server) writes the server's `local`
+  definitions into `definitions/`, for a commit.
+- The deploy runs a guard first: it stops when the server has `local` definitions the folder
+  being deployed does not have (an accept not yet pulled). The rule and its edit mark are
+  copied from PulsarProtect's `catalog-guard` and `catalog-apply`.
+
+In the merge, `local` takes the place `pulsarprotect` had: first in the order of fields.
+
+### 3. Publishing
+
+**Where.** Its own bucket on the companycollect server's RustFS; PulsarProtect gets a read-only
+key for it. The `provider-recon` bucket is not written in stage 2.
+
+**Layout.**
+
+- `v1/versions/<version>.json.gz`: one snapshot. Never changed after it is written.
+- `v1/latest.json`: `{version, sha256, bytes, created_at}` of the newest snapshot. Written after
+  the snapshot it names, so a reader never sees a pointer to a missing file.
+
+All versions are kept: one is 1.8 MB (measured, below), and a few a day are expected.
+
+**What a snapshot holds.** Everything PulsarProtect matches and shows with, nothing else:
+
+- `version`, `created_at`, and the version of every source it was merged from (the Wappalyzer
+  commit is the one the GPL-3.0 credit line names).
+- Vendors: key, name, website, icon name, aliases.
+- Products, living and retired: key, name, vendor, description, website, icon name, SaaS, open
+  source, plain protocol, categories, every name any source gives it, its aliases, and for a
+  retired product the key that replaced it, when one is known (section 5).
+- Services: key, product, display name, service types, traits, legacy keys, guidance.
+- Categories.
+- Detection rules that a scanner evaluates (the "not evaluated" ones stay out), with product,
+  service, method, subject, matcher type, pattern, constraints, attributes, confidence and
+  version capture.
+- **Page rules**: the rules of the page methods, written in the fork's own format
+  (`technologies` and `categories`) under the central products' names, with relations
+  (`implies`, `requires`, `excludes`) and their tags, so the browser extension's engine reads
+  them unchanged.
+
+**Measured (2026-12-06, the dev database after the real import of all four sources):** 7,836
+products, 16,226 evaluated rules; a JSON of vendors, products, names, aliases, services,
+categories, relations and evaluated rules is 10.1 MB, 1.78 MB gzipped. The browser's baked
+fork copy today is 3.2 MB of files.
+
+**When.** After a merge, the would-be snapshot (without `version` and `created_at`) is hashed;
+when the hash equals the last published one nothing is written.
+
+### 4. Combined rule: run by the vendor
+
+One fixed rule in stage 2, applied by PulsarProtect's layer 2:
+
+> A finding mapped to product P on a host, and a finding of a service of P's vendor on the same
+> host (in the same company and domain), make P's finding **run by the vendor**.
+
+Example: the browser reports Grafana on `dash.example.com`, and the host's CNAME matches the
+registry's Grafana Cloud service: Grafana there is run by Grafana Labs. Without the service
+match nothing is claimed: no "self-hosted". A finding that is itself a service's rule match is
+run by the vendor by definition.
+
+The rule is in PulsarProtect's code, not in the snapshot; a format for rules over several
+findings is a later stage's.
+
+### 5. Renamed and retired entries
+
+A product a source drops is retired (stage 1). When a person knows it was renamed (the fork
+renamed it, or two entries turned out to be one), they set **replaced by** on the retired
+product in PulsarCatalog's admin, or accept an agent's proposal that says so. The snapshot
+carries the link. PulsarProtect follows it in layer 2 and for choices (section 8). Stage 1's
+merge report already lists each retired product beside the products new in the same merge,
+which is where a person sees the candidates.
+
+### 6. Unknown names and proposals
+
+**What PulsarProtect sends.** After every layer 2 run, the whole current list of its unknown
+names, which replaces the list it sent before (`POST /api/v1/unknown-names`, client key). Per
+name:
+
+- the name as seen and its normalised form;
+- where it was seen: `Server` header, `X-Powered-By`, meta generator, mail greeting, DNS
+  record, browser page;
+- how many domains have it, first and last seen;
+- one evidence sample (500 characters at most, as stored), with every hostname and IP address
+  replaced by `<host>` and `<ip>`.
+
+No domain, company or account is sent.
+
+**In PulsarCatalog.** An **Unknown names** list (server-side search, filters by where seen,
+sort by number of domains) and a **Proposals** list with accept and reject (a reason is
+required to reject), both in the admin. PulsarProtect's proposal mechanism moves here as it is
+(PulsarProtect migration 0081): a proposal is one definition in the format of the own
+definitions, with the definition the product had when it was proposed; it is accepted only
+while the product is still that; a product has at most one open proposal; decided proposals
+are kept, the rejected ones with their reason, so an agent knows what not to send again. A
+proposal may also be a replacement link (section 5).
+
+**MCP** at `/api/mcp` with agent keys. The tools PulsarProtect has today, adapted:
+`list_unknown_names`, `get_unknown_name`, `search_entries`, `get_entry`, `propose_definition`,
+`list_proposals`. An agent only proposes; a person decides.
+
+### 7. PulsarProtect: loading a version
+
+- Every 5 minutes PulsarProtect reads `latest.json`. When it names a higher version than the
+  one loaded, it downloads the snapshot, checks the hash, and replaces its catalogue tables in
+  one transaction, recording the version in `catalogue_versions`. Postgres tables are the only
+  state; each process builds its in-memory catalogue from them and rebuilds it when it sees a
+  newer loaded version.
+- A version lower than or equal to the loaded one is never loaded. Going back means publishing
+  the old content again as a new version.
+- After a load commits, the layer 2 run starts as a task (the unified tasks).
+- A failed download or a bad hash is logged without any address or key, and the next check
+  tries again; the loaded version stays in use.
+- An empty database (a new deploy, tests) starts from a snapshot built into the binary for
+  tests only; production refuses to scan until a version is loaded.
+
+### 8. PulsarProtect: the two layers
+
+**Layer 1 (detect and store).** The detectors read the rules of the loaded version:
+
+| Detector | Rules from the version |
+|---|---|
+| `Server`, `X-Powered-By`, meta generator | the names of products; rules on these headers |
+| Mail greeting | `mail_banner` rules |
+| DNS, PTR, envelope from, HTTP probes | the registry's rules and the DNS name signals, by service |
+| Address ranges | unchanged: the registry sync's documents, by service key |
+| Browser page | page rules (section 9) |
+
+Every finding stores what was seen: the name, version text and evidence (the 500 characters as
+today), and for a rule match the rule's product and service. A finding without a name, which
+the schema allows today, is no longer written.
+
+The provider knowledge index (`internal/provrecon/knowledge`) is compiled from the version's
+services and rules plus the ranges of the registry sync's documents, joined by service key.
+
+**Layer 2 (map).** For each finding, the first that applies:
+
+1. a person's choice for the item (choose, reject), see below;
+2. a rule match: the rule's product (and service);
+3. the name: a product's own name, then any name a source gives it, then an alias, then the
+   normalised name when exactly one product has it;
+4. otherwise the finding is an unknown name.
+
+A product that is retired with a replacement maps to its replacement. Then the combined rule
+of section 4. The result (product key, service key, run by the vendor) is written on the finding
+beside what was seen.
+
+Layer 2 runs at detection time for new findings, and over **all** stored findings, ended ones
+included, after every newly loaded version. Mail greetings are matched again against the new
+version's `mail_banner` rules from their stored evidence, so a new greeting rule finds past
+greetings. Findings the browser made keep the name it reported, and are mapped again by name.
+
+A remapping writes no events, opens and closes no issues, sends nothing: only the mapped columns
+change. Its duration over production's findings is measured in the switch's dry run (section
+11) before it is called a task that may run every few hours.
+
+**Choices.** A choice is stored with the central key. When a load retires the chosen product,
+the choice follows its replacement; when there is none, the item shows "the chosen product is
+no longer in the catalogue" and asks a person again. Nothing is chosen silently.
+
+**Layer.** Stays in PulsarProtect. A product's layer is its first category's default layer, as
+today; a small PulsarProtect table holds the exceptions by central key, edited on one admin
+page. `provider_key` and `provider_layer` are replaced by the version's vendor and service.
+`eol_slug` is dropped.
+
+### 9. The browser scan
+
+- PulsarProtect hands the page rules of the loaded version to the browser service over the
+  signed channel it already uses for visits: when it loads a version, and whenever a visit
+  answer says the service holds an older one. The browser service never fetches anything itself
+  and holds no bucket key.
+- The browser service writes them into its runtime copy of the extension, which it already makes
+  at start, and reports with each visit which version it analysed with.
+- The extension's engine is unchanged; it reads the files it reads today.
+- The credit line names the Wappalyzer commit from the version.
+- `browser/extension/technologies`, `categories.json`, `DATA_COMMIT`,
+  `local-html-patterns.json`, `make browser-data` and `scripts/fetch_data.py` are removed.
+
+### 10. Readers that change in PulsarProtect
+
+Products are addressed by central key everywhere a numeric product id is used today:
+`/api/me/software` and the instances endpoint, the domain inventory and its choices (the
+product picker searches the loaded catalogue on the server), the web-scan detail. No old id is
+accepted. The Providers and Software views keep their layout and read the mapped result.
+
+The admin's catalogue pages are replaced by one page: the loaded version, when, its counts,
+the number of unknown names last sent, and the layer exceptions.
+
+### 11. The one-time switch
+
+A command `pulsarprotect catalogue-switch`, a dry run unless `-apply`, run in the production
+container on the owner's word, after the first version is loaded:
+
+1. **Products to central keys**, for each row of `software_products`, the first that applies:
+   the same name as a product's own name; a name any source gives a product; an alias (from
+   `software_aliases`) that is a central product's name or alias; the normalised name when
+   exactly one central product has it. Stage 1 noted that PulsarProtect's keys are not always
+   `Slug` of today's name, so keys are not used to join.
+2. **Findings**: a finding with a product but no name gets the old product's name; then
+   layer 2 maps every finding.
+3. **Choices**: product id to central key by step 1. A choice of a product with no central
+   key becomes a choice of its name, and the item shows it as not in the catalogue.
+4. **Proposals**: PulsarProtect's `software_proposals`, decided ones included, are sent to
+   PulsarCatalog once, with keys by step 1.
+5. **Then removed**: `software_products`, `software_aliases`, `software_categories`,
+   `software_product_facts`, `software_versions`, `software_catalog_imports`,
+   `software_proposals`, the product and version id columns of findings and choices.
+
+The dry run prints: products joined by each step, products not joined (each with the number of
+findings and choices that point at it), choices that would lose their product, and how long the
+layer 2 run over all findings took (it runs it in a transaction it rolls back). The owner reads
+it before `-apply`.
+
+### 12. What is removed from PulsarProtect
+
+- The Wappalyzer fork sync: `internal/software/bundle`, `internal/software/catsync`, the CLI
+  `catalog-sync`, the admin `/catalogue/sync` and its job.
+- The `catalogue/` folder, `applySoftwareDefinitions`, the CLI `catalog-export`,
+  `catalog-pull`, `catalog-guard`, `catalog-apply`, and their step in the Makefile's deploy.
+- The admin `/catalogue/*` pages, `software_proposals`, and the MCP tools
+  `list_unknown_software`, `get_unknown_software_places`, `list_catalogue_software`,
+  `get_catalogue_software`, `propose_software`, `list_proposals`. MCP's provider tools stay.
+- `internal/provrecon/signals/dns_signals.yaml` and the code that reads it.
+- The browser's baked rules (section 9).
+- The registry sync stays, for address ranges only.
+
+### 13. Tests
+
+PulsarCatalog:
+
+- Publishing: a merge that changes nothing writes nothing; a change writes the snapshot, then
+  the pointer; a pointer never names a missing snapshot (fail between the two writes).
+- The snapshot holds no not-evaluated rule, and every product's names and aliases.
+- Page rules in the fork's format: a small fork copy imported and written back gives the same
+  rules (patterns, tags, relations).
+- The `local` source: the folder applied at start; an accept writes, merges, publishes; the
+  guard stops on an accept not in the folder; `pull` writes it; stage 1's `pulsarprotect`
+  records moved to `local` keep every key.
+- Unknown names: a new list replaces the old; a sample with a hostname or address is masked; a
+  request without a client key, or with an agent key, is refused.
+- Proposals: accept while unchanged, refuse when the product changed, one open per product,
+  reject needs a reason; replacement links.
+- Keys: created, shown once, hash stored, removed.
+- Imports on a schedule: no registry import without a new run; no companycollect import with
+  an unchanged fingerprint.
+
+PulsarProtect:
+
+- Loading: a newer version replaces the tables in one transaction; an older or equal one is
+  not loaded; a bad hash leaves the loaded version.
+- Layer 2, one test per step of its order, the combined rule (with and without the vendor's
+  service on the same host; another vendor's service does not count), a retired product with
+  and without a replacement, a choice never overwritten.
+- Remapping: a new alias maps past findings; a new `mail_banner` rule finds a past greeting; no
+  event, issue or e-mail comes from it.
+- Detectors with rules from a version instead of the old catalogue tables.
+- The switch: each step of the product join, a product joined by nothing, a choice of such a
+  product, the dry run changing nothing.
+- The browser service with page rules handed to it, and the version it reports.
+
+Database tests follow PulsarProtect's rule: they skip themselves under `-short`.
+
+## Decided by the owner (2026-12-06)
+
+- A vendor-run offering is a service under its product; one fixed rule, product + its vendor's
+  service on the same host = run by the vendor; no self-hosted claim otherwise.
+- Delivery as a versioned snapshot in a bucket.
+- PulsarCatalog runs on the companycollect server beside `provider-recon`, admin on the tailnet,
+  publishing to RustFS.
+- A new version is published automatically after every merge that changed something.
+- Every newly loaded version maps all stored findings again, without a new scan.
+- Software proposals, unknown names and MCP move into PulsarCatalog in stage 2 (this moves
+  part of stage 3 forward; stage 3 is then taking over `provider-recon`).
+- The browser scan takes its page rules from the published version.
+- Address ranges stay with the registry sync until stage 3. PulsarProtect's own Wappalyzer sync
+  goes away.
+
+## My calls (correct any of them)
+
+- The Wappalyzer import is started by a person (button or command); the registry import runs
+  on a new `provider-recon` run, checked every 5 minutes; companycollect daily from a read-only
+  checkout.
+- PulsarCatalog's own definitions live in `definitions/` of this repository, with the apply,
+  pull and guard mechanism copied from PulsarProtect; the `pulsarprotect` source becomes
+  `local`.
+- Its own bucket, `v1/versions/<n>.json.gz` plus `v1/latest.json`, all versions kept; the page
+  rules are in the snapshot in the fork's format.
+- PulsarProtect checks for a new version every 5 minutes.
+- A person sets "replaced by" on a retired product; layer 2 and choices follow it.
+- A person's choice wins over layer 2; a choice of a product that is gone without a
+  replacement asks again.
+- Mail greetings are matched again from stored evidence on every new version; browser findings
+  are mapped again by name only (the page is not stored).
+- A remapping writes no events, issues or e-mail.
+- Unknown names are sent as a whole list after every layer 2 run, with hostnames and addresses
+  masked, and no domain.
+- Client and agent keys in PulsarCatalog, by command.
+- The browser service gets page rules from PulsarProtect, never from the bucket.
+- Layer stays in PulsarProtect: category default plus a table of exceptions; `provider_key` is
+  replaced by vendor and service; `eol_slug` is dropped.
+- The switch joins products by name (never by key), as a dry run first.
+- A daily dump of PulsarCatalog's database into its bucket, the restore tried once.
+- TLS from Tailscale; timeouts from measurements.
+- Icon files are not moved: the snapshot carries icon names, and PulsarProtect's current icon
+  copy serves them. Any name it has no file for is listed on the admin page.
+
+## Left to the builder
+
+- Exact table and column names on both sides, and the snapshot's field names.
+- The deploy of PulsarCatalog on the companycollect server (compose file, the read-only
+  checkout's location, how the guard is wired in).
+- How the browser service swaps its rules in a running Chromium (a new context or a restart of
+  the browser process), as long as each visit reports the version it used.
+- The order of the PulsarProtect deploy and the switch, as long as no scan runs between the
+  removal of the old tables and the first loaded version.
+- The batch size of the layer 2 run, from the measurement of the dry run.
