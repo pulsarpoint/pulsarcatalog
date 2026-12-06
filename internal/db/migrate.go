@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"time"
 
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5" // pgx/v5 database driver
@@ -35,7 +34,7 @@ func Migrate(ctx context.Context, dsn string) error {
 	if err != nil {
 		return fmt.Errorf("migrate: %w", CleanError(err))
 	}
-	defer l.release()
+	defer l.release(ctx)
 	src, err := iofs.New(migrationsFS, "migrations")
 	if err != nil {
 		return fmt.Errorf("migrations: %w", err)
@@ -92,10 +91,10 @@ func lockMigrations(ctx context.Context, dsn string) (*migrationLock, error) {
 
 func (l *migrationLock) close() { l.c.Close(); l.d.Close() }
 
-func (l *migrationLock) release() {
-	uctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := l.c.ExecContext(uctx, `SELECT pg_advisory_unlock($1)`, int64(migrateLockKey)); err != nil {
+// release unlocks even when ctx has ended (the unlock must not be cancelled with it) and has
+// no time bound of its own: closing the connection ends the session and the lock with it.
+func (l *migrationLock) release(ctx context.Context) {
+	if _, err := l.c.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, int64(migrateLockKey)); err != nil {
 		slog.Warn("migrate: releasing the migration lock: " + CleanError(err).Error())
 	}
 	l.close()

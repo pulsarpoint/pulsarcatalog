@@ -16,7 +16,7 @@ func TestLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.DatabaseURL != "postgres://x" || c.Listen != "127.0.0.1:9020" || c.RegistryS3.Bucket != "b" || c.RegistryS3.SecretKey != "s" {
-		t.Errorf("unexpected config %+v", c.RegistryS3)
+		t.Errorf("unexpected config: database set %v, listen %q, bucket %q, secret key set %v", c.DatabaseURL != "", c.Listen, c.RegistryS3.Bucket, c.RegistryS3.SecretKey != "")
 	}
 	t.Setenv("PC_LISTEN", "0.0.0.0:1")
 	if c, _ = config.Load(); c.Listen != "0.0.0.0:1" {

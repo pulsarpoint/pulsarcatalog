@@ -1,8 +1,10 @@
 package db_test
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
@@ -62,5 +64,43 @@ func TestMigrateTwiceIsNoChange(t *testing.T) {
 	dsn := dbtest.New(t)
 	if err := db.Migrate(t.Context(), dsn); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMigrateConcurrentStarts(t *testing.T) {
+	dsn := dbtest.NewEmpty(t)
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() { errs <- db.Migrate(t.Context(), dsn) }()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Errorf("Migrate: %v", err)
+		}
+	}
+	d, err := db.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var n int
+	if err := d.QueryRow(`SELECT count(*) FROM information_schema.tables WHERE table_name = 'imports'`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("imports tables: %d (%v)", n, err)
+	}
+}
+
+func TestMigrateCancelledContext(t *testing.T) {
+	dsn := dbtest.NewEmpty(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	done := make(chan error, 1)
+	go func() { done <- db.Migrate(ctx, dsn) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("expected an error")
+		}
+	case <-time.After(30 * time.Second): // only to fail instead of hanging the test run
+		t.Fatal("Migrate hangs on a cancelled context")
 	}
 }

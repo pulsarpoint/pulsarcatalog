@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -51,9 +52,8 @@ func admin(t testing.TB) *sql.DB {
 		t.Fatal("test database address cannot be parsed")
 	}
 	a.SetMaxOpenConns(1)
-	// every package's test binary creates databases at the same moment, and the server can
-	// take seconds to answer then: one slow answer is not "not running"
-	if err := ping(a); err != nil {
+	// no bound of our own: the wait ends with the test's context (the go test timeout)
+	if err := a.PingContext(t.Context()); err != nil {
 		a.Close()
 		t.Fatalf("Postgres for tests does not answer: make test-db (%v)", db.CleanError(err))
 	}
@@ -82,21 +82,6 @@ func buildTemplate(a *sql.DB) error {
 	return db.Migrate(ctx, dsnFor(serverDSN(), templateName))
 }
 
-// ping tries for up to 30 seconds and returns the last error.
-func ping(a *sql.DB) error {
-	var err error
-	for i := 0; i < 6; i++ {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		err = a.PingContext(ctx)
-		cancel()
-		if err == nil {
-			return nil
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	return err
-}
-
 func create(t testing.TB, template bool) string {
 	t.Helper()
 	a := admin(t)
@@ -113,14 +98,21 @@ func create(t testing.TB, template bool) string {
 	if template {
 		q += ` TEMPLATE ` + templateName
 	}
-	// a template can only be copied when nobody is connected to it, and another package's
-	// binary may be copying it right now: retry briefly
+	// a template can only be copied when nobody is connected to it (SQLSTATE 55006), and
+	// another package's binary may be copying it right now: poll until it is free or the
+	// test's context ends
 	var err error
-	for i := 0; i < 50; i++ {
-		if _, err = a.Exec(q); err == nil {
+	for {
+		if _, err = a.ExecContext(t.Context(), q); err == nil || !strings.Contains(err.Error(), "55006") {
 			break
 		}
-		time.Sleep(100 * time.Millisecond)
+		select {
+		case <-t.Context().Done():
+		case <-time.After(100 * time.Millisecond):
+		}
+		if t.Context().Err() != nil {
+			break
+		}
 	}
 	if err != nil {
 		t.Fatalf("create test database: %v", err)
