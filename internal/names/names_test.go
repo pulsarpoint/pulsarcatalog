@@ -8,7 +8,7 @@ import (
 
 func TestNormalize(t *testing.T) {
 	for in, want := range map[string]string{
-		"SendGrid": "sendgrid", "  Plain   PRODUCT ": "plain product", "Café": "café" /* e + combining accent becomes one letter */, "ＡＢＣ": "abc",
+		"SendGrid": "sendgrid", "  Plain   PRODUCT ": "plain product", "Cafe\u0301": "caf\u00e9" /* e + combining accent becomes one letter */, "\uFF21\uFF22\uFF23": "abc",
 	} {
 		if got := names.Normalize(in); got != want {
 			t.Errorf("Normalize(%q) = %q, want %q", in, got, want)
