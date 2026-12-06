@@ -17,8 +17,12 @@ import (
 // server, the database or the DSN says. No statement or lock timeout is set: an import or a
 // merge is one long transaction and no measured largest case justifies a limit.
 //
-// An error never carries the DSN, a host, a user or a password; see CleanError.
+// dsn must be a postgres:// or postgresql:// URL; anything else is refused before anything
+// is tried. An error never carries the DSN, a host, a user or a password; see CleanError.
 func Open(ctx context.Context, dsn string) (*sql.DB, error) {
+	if !isURL(dsn) {
+		return nil, errUnreadableAddress
+	}
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, CleanError(err)
@@ -37,9 +41,16 @@ func Open(ctx context.Context, dsn string) (*sql.DB, error) {
 	return d, nil
 }
 
-// errUnreadableAddress is the whole text of a database address pgx cannot parse: pgx's own
-// message quotes the address with only the password hidden.
+// errUnreadableAddress is the whole text of a database address that is not a postgres URL
+// or that pgx cannot parse: pgx's own message quotes the address with only the password
+// hidden, and golang-migrate's quotes a setting that is not a URL whole.
 var errUnreadableAddress = errors.New("postgres: the database address cannot be read")
+
+// isURL says whether the database setting is a postgres URL, the only form accepted (pgx
+// also reads key/value settings, but golang-migrate does not, and repeats them in its error).
+func isURL(dsn string) bool {
+	return strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://")
+}
 
 // CleanError turns a failure to reach the database, or to read its address, into an error
 // without the connection's host, port, user or database name (pgx puts them in its
@@ -47,6 +58,9 @@ var errUnreadableAddress = errors.New("postgres: the database address cannot be 
 func CleanError(err error) error {
 	if err == nil {
 		return nil
+	}
+	if errors.Is(err, errUnreadableAddress) {
+		return errUnreadableAddress
 	}
 	var pe *pgconn.ParseConfigError
 	if errors.As(err, &pe) {

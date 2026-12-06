@@ -14,6 +14,7 @@ import (
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5" // pgx/v5 database driver
 	"github.com/golang-migrate/migrate/v4/source/iofs"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 //go:embed migrations/*.sql
@@ -24,12 +25,15 @@ var migrationsFS embed.FS
 // never the same lock; the import and merge lock (a later task) must take another key.
 const migrateLockKey = 1<<40 + 7_050_112
 
-// Migrate applies all pending migrations. Nothing to do is success. A dirty database is an
+// Migrate applies all pending migrations. dsn must be a postgres:// or postgresql:// URL. Nothing to do is success. A dirty database is an
 // error. Several processes may start at once, so Migrate takes a lock of its own first and
 // holds it to the end: the second waits and then finds a finished database. The wait ends
 // with ctx, whose error is then returned with nothing changed. The lock is a session lock
 // on a connection of its own; a process that dies ends its session and so releases it.
 func Migrate(ctx context.Context, dsn string) error {
+	if !isURL(dsn) {
+		return fmt.Errorf("migrate: %w", errUnreadableAddress)
+	}
 	l, err := lockMigrations(ctx, dsn)
 	if err != nil {
 		return fmt.Errorf("migrate: %w", CleanError(err))
@@ -42,7 +46,13 @@ func Migrate(ctx context.Context, dsn string) error {
 	// the pgx/v5 driver registers under the "pgx5" scheme
 	m, err := migrate.NewWithSourceInstance("iofs", src, pgx5URL(dsn))
 	if err != nil {
-		return fmt.Errorf("migrate: %w", CleanError(err))
+		// golang-migrate's own text may quote the setting; only a connect error pgx gave is
+		// told apart (CleanError cleans it), anything else is one fixed phrase
+		var ce *pgconn.ConnectError
+		if errors.As(err, &ce) {
+			return fmt.Errorf("migrate: %w", CleanError(err))
+		}
+		return errors.New("migrate: the database could not be opened")
 	}
 	defer m.Close()
 	done := make(chan error, 1)

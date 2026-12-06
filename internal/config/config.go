@@ -14,7 +14,7 @@ type RegistryS3 struct {
 
 // Config holds the service's settings. Nothing in it is ever printed.
 type Config struct {
-	DatabaseURL string // PC_DATABASE_URL
+	DatabaseURL string // PC_DATABASE_URL: a postgres:// or postgresql:// URL (a key/value setting is refused)
 	Listen      string // PC_LISTEN, default 127.0.0.1:9020
 	RegistryS3  RegistryS3
 }

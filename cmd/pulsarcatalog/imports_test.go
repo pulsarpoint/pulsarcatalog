@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -295,17 +296,32 @@ func TestAUsageErrorTouchesNoDatabase(t *testing.T) {
 }
 
 func TestAnUnreadableDatabaseAddressIsNotPrinted(t *testing.T) {
-	newCLI(t)
-	t.Setenv("PC_DATABASE_URL", "postgres://secretuser:secretpw@secrethost:badport/secretdb")
-	for _, args := range [][]string{{"merge"}, {"import", "companycollect", "-dir", testdata.Path("companycollect")}} {
-		var out, errb bytes.Buffer
-		code := run(t.Context(), args, strings.NewReader(""), &out, &errb)
-		if code != 1 || errb.Len() == 0 {
-			t.Errorf("%v: exit %d, stderr %q", args, code, errb.String())
-		}
-		for _, s := range []string{"secretuser", "secretpw", "secrethost", "secretdb", "badport"} {
-			if strings.Contains(out.String()+errb.String(), s) {
-				t.Errorf("%v: the output names %q: %q %q", args, s, out.String(), errb.String())
+	c := newCLI(t)
+	u, err := url.Parse(c.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pw, _ := u.User.Password()
+	// the same key/value setting for the test server, which answers
+	live := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=disable application_name=secret:pw",
+		u.Hostname(), u.Port(), u.User.Username(), pw, strings.TrimPrefix(u.Path, "/"))
+	for _, dsn := range []string{
+		"postgres://secretuser:secretpw@secrethost:badport/secretdb",
+		"host=secrethost user=secretuser password=secret:pw dbname=secretdb",
+		live,
+	} {
+		t.Setenv("PC_DATABASE_URL", dsn)
+		for _, args := range [][]string{{"merge"}, {"import", "companycollect", "-dir", testdata.Path("companycollect")}} {
+			var out, errb bytes.Buffer
+			code := run(t.Context(), args, strings.NewReader(""), &out, &errb)
+			if code != 1 || errb.Len() == 0 {
+				t.Errorf("%v: exit %d, stderr %q", args, code, errb.String())
+			}
+			for _, s := range []string{"secrethost", "secretuser", "secret:pw", "secretpw", "secretdb", "badport", "password",
+				"secret", "host=", strings.TrimPrefix(u.Path, "/")} {
+				if strings.Contains(out.String()+errb.String(), s) {
+					t.Errorf("%v: the output names %q: %q %q", args, s, out.String(), errb.String())
+				}
 			}
 		}
 	}
