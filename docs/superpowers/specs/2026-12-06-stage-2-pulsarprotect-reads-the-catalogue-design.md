@@ -318,10 +318,26 @@ name:
   page (DNS findings are always rule matches; the DNS targets no rule knows are
   `provider-recon`'s to research and move with it in stage 3);
 - how many domains have it, first and last seen;
-- one evidence sample (500 characters at most, as stored), with every hostname and IP address
-  replaced by `<host>` and `<ip>`.
+- one evidence sample (500 characters at most, as stored), masked as below.
 
 No domain, company or account is sent.
+
+**Masking, done in PulsarProtect before sending.** A plain "word.word" pattern is not used: it
+would turn ASP.NET, Node.js, Socket.IO and Next.js into `<host>`. In this order:
+
+1. every domain PulsarProtect watches (of any company) and every host name it has stored under
+   them, matched exactly (case-insensitive, also as a suffix of a longer name): `<host>`;
+2. IPv4 and IPv6 addresses: `<ip>`; e-mail addresses: `<email>`;
+3. any other name that ends in a public suffix (the public suffix list PulsarProtect already
+   uses), unless it is the name or an alias of a product in the loaded version (ASP.NET and
+   Socket.IO end in `.net` and `.io` and stay): `<host>`.
+
+An unknown name that is itself one of the names of step 1 (a `Server` header that says
+`mail.customer.example`) is not sent at all.
+
+**Per client.** PulsarCatalog keeps one unknown-name list per client key: a list sent replaces
+only that client's, so companycollect (stage 4) can send its own without overwriting
+PulsarProtect's. The admin list shows which clients sent a name and their domain counts.
 
 **In PulsarCatalog.** An **Unknown names** list (server-side search, filters by where seen,
 sort by number of domains) and a **Proposals** list with accept and reject (a reason is
@@ -485,6 +501,21 @@ the number of unknown names last sent, and the layer exceptions.
 
 ### 11. The one-time switch
 
+**Before anything moves:** `make catalog-pull-prod` in PulsarProtect, and its result committed,
+so the product definitions edited in production (by hand or by an accepted proposal) are in
+`catalogue/products/` when those files are copied into PulsarCatalog's `definitions/`. The copy
+is made from that commit, and PulsarCatalog's first version is published from it.
+
+**Two deploys of PulsarProtect.**
+
+- **Deploy 1** adds the new tables and columns beside the old ones and ships the new code. The
+  app loads the first version at start; until the switch has been applied it starts no scan
+  (scheduled or by hand) and no browser visit, and says so on the admin page. Then, on the
+  owner's word, the dry run, its report read, and `-apply`. Scans start again after it.
+- **Deploy 2**, once the switched data has been looked at: a migration drops the old
+  `software_*` tables and the old id columns (step 5 below). No code of deploy 1 reads them
+  after the switch, so nothing can see a dropped table before the first version is loaded.
+
 A command `pulsarprotect catalogue-switch`, a dry run unless `-apply`, run in the production
 container on the owner's word, after the first version is loaded:
 
@@ -499,7 +530,7 @@ container on the owner's word, after the first version is loaded:
    key becomes a choice of its name, and the item shows it as not in the catalogue.
 4. **Proposals**: PulsarProtect's `software_proposals`, decided ones included, are sent to
    PulsarCatalog once, with keys by step 1.
-5. **Then removed**: `software_products`, `software_aliases`, `software_categories`,
+5. **Removed in deploy 2**: `software_products`, `software_aliases`, `software_categories`,
    `software_product_facts`, `software_versions`, `software_catalog_imports`,
    `software_proposals`, the product and version id columns of findings and choices.
 
@@ -540,8 +571,8 @@ PulsarCatalog:
 - Go patterns: a folder with a pattern Go cannot compile is not applied; a proposal with one is
   refused at proposing and at accepting; a registry regex rule Go cannot compile is left out of
   the snapshot and reported; Exim's `(?P<version>…)` pattern passes.
-- Unknown names: a new list replaces the old; a sample with a hostname or address is masked; a
-  request without a client key, or with an agent key, is refused.
+- Unknown names: a new list replaces only the same client's; a request without a client key,
+  or with an agent key, is refused.
 - Proposals: accept while unchanged, refuse when the product changed, one open per product,
   reject needs a reason; replacement links.
 - Keys: created, shown once, hash stored, removed.
@@ -569,7 +600,10 @@ PulsarProtect:
   event, issue or e-mail comes from it.
 - Detectors with rules from a version instead of the old catalogue tables.
 - The switch: each step of the product join, a product joined by nothing, a choice of such a
-  product, the dry run changing nothing.
+  product, the dry run changing nothing; before the switch is applied no scan or visit starts.
+- Masking: a watched domain and its host names (also inside a longer name), an IPv4, an IPv6
+  and an e-mail address are masked; ASP.NET, Node.js, Socket.IO and Next.js are not; an unknown
+  name that is a customer's host name is not sent.
 - The browser service with page rules handed to it, and the version it reports; the 27 letter
   files, empty ones included, read by the extension harness (`tests/test_extension_engine.py`);
   a visit to a service with no rules answers `needs_rules`, PulsarProtect hands the rules and
@@ -623,8 +657,11 @@ Database tests follow PulsarProtect's rule: they skip themselves under `-short`.
 - Mail greetings are matched again from stored evidence on every new version; browser findings
   are mapped again by name only (the page is not stored).
 - A remapping writes no events, issues or e-mail.
-- Unknown names are sent as a whole list after every layer 2 run, with hostnames and addresses
-  masked, and no domain.
+- Unknown names are sent as a whole list after every layer 2 run, kept per client key, with no
+  domain; samples masked by exact watched names first, then addresses and e-mail, then
+  public-suffix names that are not product names.
+- The switch: `make catalog-pull-prod` first; two deploys (new tables + switch, then the drop);
+  no scan before the switch is applied.
 - Client and agent keys in PulsarCatalog, by command.
 - The browser service gets page rules from PulsarProtect, never from the bucket; it writes them
   in today's 27-letter-file layout, `background.js` stops loading `local-html-patterns.json`
@@ -647,6 +684,4 @@ Database tests follow PulsarProtect's rule: they skip themselves under `-short`.
   checkout's location, how the guard is wired in).
 - How the browser service swaps its rules in a running Chromium (a new context or a restart of
   the browser process), as long as each visit reports the version it used.
-- The order of the PulsarProtect deploy and the switch, as long as no scan runs between the
-  removal of the old tables and the first loaded version.
 - The batch size of the layer 2 run, from the measurement of the dry run.
