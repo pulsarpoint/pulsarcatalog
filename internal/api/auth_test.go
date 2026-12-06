@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,6 +27,7 @@ type env struct {
 	t   *testing.T
 	d   *sql.DB
 	st  *store.Store
+	srv *api.Server
 	h   http.Handler
 	clk *fakeClock
 }
@@ -58,7 +60,8 @@ func newEnv(t *testing.T) *env {
 	if err := st.AddUser(t.Context(), "owner", hash, clk.now()); err != nil {
 		t.Fatal(err)
 	}
-	return &env{t: t, d: d, st: st, h: api.New(st, clk.now).Handler(), clk: clk}
+	srv := api.New(st, clk.now)
+	return &env{t: t, d: d, st: st, srv: srv, h: srv.Handler(), clk: clk}
 }
 
 func (e *env) do(method, path, body, remote string, cookie *http.Cookie, hdr ...string) *httptest.ResponseRecorder {
@@ -146,7 +149,42 @@ func TestWrongPasswordAndUnknownUserLookAlike(t *testing.T) {
 func TestLoginBadBody(t *testing.T) {
 	e := newEnv(t)
 	errCode(t, e.do("POST", "/api/login", "{not json", "", nil), 400, "bad_request")
-	errCode(t, e.do("POST", "/api/login", strings.Repeat("x", 2<<20), "", nil), 400, "bad_request")
+	// valid JSON larger than the 1 MiB limit: without MaxBytesReader it would decode and
+	// answer 401
+	big := `{"username":"owner","password":"` + strings.Repeat("x", 2<<20) + `"}`
+	errCode(t, e.do("POST", "/api/login", big, "", nil), 400, "bad_request")
+}
+
+func TestUsernameOutsideTheRuleIsRefusedWithoutLookup(t *testing.T) {
+	e := newEnv(t)
+	wrong := e.login("owner", "wrong password here", "")
+	errCode(t, wrong, 401, "unauthorized")
+	lookups := 0
+	e.srv.CountLookupsForTest(&lookups)
+	for i, name := range []string{strings.Repeat("a", 41), "Owner", "", "-owner", "a b", strings.Repeat("a", 1<<19)} {
+		w := e.login(name, goodPassword, fmt.Sprintf("198.51.100.%d:1", i+10)) // one address each: the limit is not the subject
+		errCode(t, w, 401, "unauthorized")
+		if w.Body.String() != wrong.Body.String() {
+			t.Errorf("name %.20q: body %q differs from a wrong password's %q", name, w.Body, wrong.Body)
+		}
+	}
+	if lookups != 0 {
+		t.Errorf("%d user lookups for names outside the rule", lookups)
+	}
+	if w := e.login("owner", goodPassword, ""); w.Code != 200 || lookups != 1 {
+		t.Errorf("a valid name: %d, lookups %d", w.Code, lookups)
+	}
+}
+
+func TestAuthedRefusals(t *testing.T) {
+	e := newEnv(t)
+	errCode(t, e.do("GET", "/api/me", "", "", &http.Cookie{Name: "pc_session", Value: ""}), 401, "unauthorized")
+	errCode(t, e.do("GET", "/api/me", "", "", &http.Cookie{Name: "pc_session", Value: "garbage!!"}), 401, "unauthorized")
+	c := sessionCookie(t, e.login("owner", goodPassword, ""))
+	if _, err := e.d.ExecContext(t.Context(), `DELETE FROM users WHERE username='owner'`); err != nil {
+		t.Fatal(err)
+	}
+	errCode(t, e.do("GET", "/api/me", "", "", c), 401, "unauthorized")
 }
 
 func TestMe(t *testing.T) {

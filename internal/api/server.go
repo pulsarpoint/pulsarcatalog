@@ -1,4 +1,8 @@
 // Package api is the HTTP API of PulsarCatalog: sign-in and, on top of it, the data API.
+//
+// Every error answers {"error": text, "code": code} with one of the codes: unauthorized
+// (401), forbidden (403, another Origin), bad_request (400), not_found (404), rate_limited
+// (429), internal (500) and unavailable (503, the sign-in limit's store failed).
 package api
 
 import (
@@ -11,19 +15,22 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
-// maxBody is the limit of a request body. The largest body this API takes is the sign-in's
-// two short fields; 1 MiB is PulsarProtect's limit for its admin API.
+// maxBody is the ceiling of a request body: 1 MiB, copied from PulsarProtect's admin API.
+// It is not a measured size. The largest body this API takes is the sign-in's two fields.
 const maxBody = 1 << 20
 
 // Server is the API. The clock is injected so tests need no sleeping.
 type Server struct {
 	st    *store.Store
 	clock func() time.Time
+
+	// userByName is the user lookup of the sign-in; tests replace it to count lookups.
+	userByName func(ctx context.Context, name string) (store.User, error)
 }
 
 // New returns the API on the store.
 func New(st *store.Store, clock func() time.Time) *Server {
-	return &Server{st: st, clock: clock}
+	return &Server{st: st, clock: clock, userByName: st.UserByName}
 }
 
 // Handler returns the API's routes. Every handler of a later task is registered here and

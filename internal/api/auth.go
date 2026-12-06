@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
@@ -27,6 +28,9 @@ const (
 	// password.
 	dummyHash = "$argon2id$v=19$m=65536,t=3,p=2$c2FsdHNhbHRzYWx0c2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 )
+
+// usernameRule is PulsarProtect's rule for a key name; no other name is a user.
+var usernameRule = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,39}$`)
 
 // clientAddress is the host part of the connection's address and nothing else. No
 // X-Forwarded-For or other header is trusted: in stage 1 the service is not behind a proxy.
@@ -88,7 +92,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hash := dummyHash
-	u, err := s.st.UserByName(r.Context(), req.Username)
+	var u store.User
+	if usernameRule.MatchString(req.Username) { // no lookup for a name that cannot exist
+		u, err = s.userByName(r.Context(), req.Username)
+	} else {
+		err = store.ErrNotFound
+	}
 	switch {
 	case err == nil:
 		hash = u.PasswordHash

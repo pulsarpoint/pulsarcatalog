@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"golang.org/x/term"
 
@@ -20,9 +19,6 @@ import (
 
 // usernameRule is PulsarProtect's rule for a key name.
 var usernameRule = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,39}$`)
-
-// minPassword is the least length of a password, in characters; there is no other rule.
-const minPassword = 12
 
 const (
 	userAddUsage      = "usage: pulsarcatalog user-add NAME"
@@ -125,8 +121,8 @@ func readNewPassword(stdin io.Reader, stderr io.Writer) (string, error) {
 	if first != second {
 		return "", errors.New("the passwords differ")
 	}
-	if utf8.RuneCountInString(first) < minPassword {
-		return "", fmt.Errorf("the password must be at least %d characters", minPassword)
+	if first == "" {
+		return "", errors.New("the password must not be empty")
 	}
 	return httpx.HashPassword(first)
 }

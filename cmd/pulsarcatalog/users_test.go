@@ -59,15 +59,23 @@ func TestUserAdd(t *testing.T) {
 	}
 }
 
+func TestUserAddShortPasswordIsAllowed(t *testing.T) {
+	c := newCLI(t)
+	code, out, errs := c.runIn("secret-one\nsecret-one\n", "user-add", "owner")
+	if code != 0 || out != "user owner created\n" || errs != "" {
+		t.Fatalf("user-add: %d %q %q", code, out, errs)
+	}
+}
+
 func TestUserAddRefusals(t *testing.T) {
 	c := newCLI(t)
 	code, _, errs := c.runIn("secret-password-one\nsecret-password-two\n", "user-add", "owner")
 	if code != 1 || errs != "pulsarcatalog: the passwords differ\n" {
 		t.Errorf("differing: %d %q", code, errs)
 	}
-	code, _, errs = c.runIn("short\nshort\n", "user-add", "owner")
-	if code != 1 || !strings.Contains(errs, "at least 12 characters") {
-		t.Errorf("short: %d %q", code, errs)
+	code, _, errs = c.runIn("\n\n", "user-add", "owner")
+	if code != 1 || errs != "pulsarcatalog: the password must not be empty\n" {
+		t.Errorf("empty: %d %q", code, errs)
 	}
 	code, _, errs = c.runIn("secret-password-one\n", "user-add", "owner")
 	if code != 1 || !strings.Contains(errs, "twice") {
