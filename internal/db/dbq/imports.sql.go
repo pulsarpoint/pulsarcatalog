@@ -52,18 +52,19 @@ func (q *Queries) AllRecords(ctx context.Context) ([]AllRecordsRow, error) {
 	return items, nil
 }
 
-const deleteRecord = `-- name: DeleteRecord :exec
-DELETE FROM source_records WHERE source = $1 AND kind = $2 AND key = $3
+const deleteRecords = `-- name: DeleteRecords :exec
+DELETE FROM source_records s
+USING jsonb_to_recordset($1::jsonb) AS r (kind text, key text)
+WHERE s.source = $2::text AND s.kind = r.kind AND s.key = r.key
 `
 
-type DeleteRecordParams struct {
+type DeleteRecordsParams struct {
+	Rows   json.RawMessage
 	Source string
-	Kind   string
-	Key    string
 }
 
-func (q *Queries) DeleteRecord(ctx context.Context, arg DeleteRecordParams) error {
-	_, err := q.db.ExecContext(ctx, deleteRecord, arg.Source, arg.Kind, arg.Key)
+func (q *Queries) DeleteRecords(ctx context.Context, arg DeleteRecordsParams) error {
+	_, err := q.db.ExecContext(ctx, deleteRecords, arg.Rows, arg.Source)
 	return err
 }
 
@@ -209,30 +210,24 @@ func (q *Queries) SourceHashes(ctx context.Context, source string) ([]SourceHash
 	return items, nil
 }
 
-const upsertRecord = `-- name: UpsertRecord :exec
+const upsertRecords = `-- name: UpsertRecords :exec
 INSERT INTO source_records (source, kind, key, document, content_hash, import_id)
-VALUES ($1, $2, $3, $4, $5, $6)
+SELECT $1::text, r.kind, r.key, COALESCE(r.document, 'null'::jsonb), r.content_hash, $2::bigint
+FROM jsonb_to_recordset($3::jsonb) AS r (kind text, key text, document jsonb, content_hash text)
 ON CONFLICT (source, kind, key)
 DO UPDATE SET document = EXCLUDED.document, content_hash = EXCLUDED.content_hash, import_id = EXCLUDED.import_id
 `
 
-type UpsertRecordParams struct {
-	Source      string
-	Kind        string
-	Key         string
-	Document    json.RawMessage
-	ContentHash string
-	ImportID    int64
+type UpsertRecordsParams struct {
+	Source   string
+	ImportID int64
+	Rows     json.RawMessage
 }
 
-func (q *Queries) UpsertRecord(ctx context.Context, arg UpsertRecordParams) error {
-	_, err := q.db.ExecContext(ctx, upsertRecord,
-		arg.Source,
-		arg.Kind,
-		arg.Key,
-		arg.Document,
-		arg.ContentHash,
-		arg.ImportID,
-	)
+// An import writes its added and changed records, and deletes its removed ones, in one
+// statement each: the rows are one JSON array (@rows) read with jsonb_to_recordset. That
+// reads a document that is JSON null as SQL NULL; COALESCE gives it back as the JSON null.
+func (q *Queries) UpsertRecords(ctx context.Context, arg UpsertRecordsParams) error {
+	_, err := q.db.ExecContext(ctx, upsertRecords, arg.Source, arg.ImportID, arg.Rows)
 	return err
 }

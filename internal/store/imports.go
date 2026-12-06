@@ -103,10 +103,18 @@ func (s *Store) Import(ctx context.Context, b source.Batch, warnings []string, b
 		old[[2]string{h.Kind, h.Key}] = h.ContentHash
 	}
 
+	// The added and changed records are written in one statement, the removed ones deleted in
+	// another (one JSON array each), not one round trip per record.
+	type recordRow struct {
+		Kind        string          `json:"kind"`
+		Key         string          `json:"key"`
+		Document    json.RawMessage `json:"document,omitempty"`
+		ContentHash string          `json:"content_hash,omitempty"`
+	}
+	var writes, removes []recordRow
 	res := ImportResult{ID: id}
 	for _, p := range recs {
-		k := [2]string{p.rec.Kind, p.rec.Key}
-		prev, had := old[k]
+		prev, had := old[[2]string{p.rec.Kind, p.rec.Key}]
 		switch {
 		case had && prev == p.hash:
 			res.Unchanged++
@@ -116,22 +124,36 @@ func (s *Store) Import(ctx context.Context, b source.Batch, warnings []string, b
 		default:
 			res.Added++
 		}
-		err := q.UpsertRecord(ctx, dbq.UpsertRecordParams{Source: b.Source, Kind: p.rec.Kind, Key: p.rec.Key,
-			Document: p.rec.Document, ContentHash: p.hash, ImportID: id})
-		if err != nil {
-			return ImportResult{}, fmt.Errorf("%s %s %q: %w", b.Source, p.rec.Kind, p.rec.Key, db.CleanError(err))
-		}
+		writes = append(writes, recordRow{Kind: p.rec.Kind, Key: p.rec.Key, Document: p.rec.Document, ContentHash: p.hash})
 	}
 	for k := range old {
-		if seen[k] {
-			continue
+		if !seen[k] {
+			removes = append(removes, recordRow{Kind: k[0], Key: k[1]})
 		}
-		if err := q.DeleteRecord(ctx, dbq.DeleteRecordParams{Source: b.Source, Kind: k[0], Key: k[1]}); err != nil {
-			return ImportResult{}, db.CleanError(err)
-		}
-		res.Removed++
 	}
-	counts, _ := json.Marshal(map[string]int{"added": res.Added, "changed": res.Changed, "removed": res.Removed, "unchanged": res.Unchanged})
+	res.Removed = len(removes)
+	if len(writes) > 0 {
+		rows, err := json.Marshal(writes)
+		if err != nil {
+			return ImportResult{}, fmt.Errorf("import %s: %w", b.Source, err)
+		}
+		if err := q.UpsertRecords(ctx, dbq.UpsertRecordsParams{Source: b.Source, ImportID: id, Rows: rows}); err != nil {
+			return ImportResult{}, fmt.Errorf("import %s: writing the records: %w", b.Source, db.CleanError(err))
+		}
+	}
+	if len(removes) > 0 {
+		rows, err := json.Marshal(removes)
+		if err != nil {
+			return ImportResult{}, fmt.Errorf("import %s: %w", b.Source, err)
+		}
+		if err := q.DeleteRecords(ctx, dbq.DeleteRecordsParams{Source: b.Source, Rows: rows}); err != nil {
+			return ImportResult{}, fmt.Errorf("import %s: deleting the removed records: %w", b.Source, db.CleanError(err))
+		}
+	}
+	counts, err := json.Marshal(map[string]int{"added": res.Added, "changed": res.Changed, "removed": res.Removed, "unchanged": res.Unchanged})
+	if err != nil {
+		return ImportResult{}, fmt.Errorf("import %s: %w", b.Source, err)
+	}
 	if err := q.FinishImport(ctx, dbq.FinishImportParams{ID: id, FinishedAt: sql.NullTime{Time: now, Valid: true}, Counts: counts}); err != nil {
 		return ImportResult{}, db.CleanError(err)
 	}

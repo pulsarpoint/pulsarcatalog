@@ -3,7 +3,9 @@ package store_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -52,6 +54,61 @@ func TestImportReplacesTheSourcesRecords(t *testing.T) {
 	w := all[source.Wappalyzer]
 	if w[0].Kind != "category" || w[1].Key != "New" || w[2].Key != "Nginx" {
 		t.Fatalf("order: %+v", w)
+	}
+}
+
+// Several records added, changed, removed and unchanged in one import: the stored records
+// are exactly the batch's, and importing the same batch again changes nothing.
+func TestImportWritesManyAddedChangedAndRemovedRecordsAtOnce(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	var first, second []source.Record
+	for i := range 6 {
+		first = append(first, rec("technology", fmt.Sprintf("T%d", i), fmt.Sprintf(`{"n":%d}`, i)))
+	}
+	first = append(first, rec("category", "1", `{"name":"One"}`), rec("category", "2", `{"name":"Two"}`))
+	if r, err := st.Import(ctx, source.Batch{Source: source.Wappalyzer, Version: "c1", Records: first}, nil, "cli", at); err != nil || r.Added != 8 {
+		t.Fatalf("first: %+v %v", r, err)
+	}
+	// T0-T2 change, T3 and category 1 stay, T4, T5 and category 2 go, N0-N3 are new
+	for i := range 3 {
+		second = append(second, rec("technology", fmt.Sprintf("T%d", i), fmt.Sprintf(`{"n":%d,"changed":"<&>"}`, i)))
+	}
+	second = append(second, rec("technology", "T3", `{ "n": 3 }`), rec("category", "1", `{"name":"One"}`))
+	for i := range 3 {
+		second = append(second, rec("technology", fmt.Sprintf("N%d", i), fmt.Sprintf(`{"new":[%d,"ü"]}`, i)))
+	}
+	second = append(second, rec("technology", "N3", `null`)) // a JSON null is a document like any other
+	r, err := st.Import(ctx, source.Batch{Source: source.Wappalyzer, Version: "c2", Records: second}, nil, "cli", at)
+	if err != nil || r.Added != 4 || r.Changed != 3 || r.Removed != 3 || r.Unchanged != 2 {
+		t.Fatalf("second: %+v %v", r, err)
+	}
+	all, err := st.Records(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]any{}
+	for _, g := range all[source.Wappalyzer] {
+		var v any
+		if err := json.Unmarshal(g.Document, &v); err != nil {
+			t.Fatal(err)
+		}
+		got[g.Kind+"/"+g.Key] = v
+	}
+	want := map[string]any{}
+	for _, w := range second {
+		var v any
+		if err := json.Unmarshal(w.Document, &v); err != nil {
+			t.Fatal(err)
+		}
+		want[w.Kind+"/"+w.Key] = v
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored %v\nwant %v", got, want)
+	}
+	again, err := st.Import(ctx, source.Batch{Source: source.Wappalyzer, Version: "c3", Records: second}, nil, "cli", at)
+	if err != nil || again.Unchanged != len(second) || again.Added+again.Changed+again.Removed != 0 {
+		t.Fatalf("again: %+v %v", again, err)
 	}
 }
 
