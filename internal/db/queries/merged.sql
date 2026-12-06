@@ -54,10 +54,10 @@ ON CONFLICT (key) DO UPDATE SET
     methods = EXCLUDED.methods, detection_count = EXCLUDED.detection_count, service_count = EXCLUDED.service_count,
     disagreement_count = EXCLUDED.disagreement_count, retired_at = NULL;
 
--- ClearRetiredCounts: a retired product has no detections and no services.
+-- ClearRetiredCounts: a retired product has no detections, no services and no field values.
 -- name: ClearRetiredCounts :exec
-UPDATE products SET detection_count = 0, service_count = 0, methods = '{}'
-WHERE retired_at IS NOT NULL AND (detection_count <> 0 OR service_count <> 0 OR methods <> '{}');
+UPDATE products SET detection_count = 0, service_count = 0, disagreement_count = 0, methods = '{}'
+WHERE retired_at IS NOT NULL AND (detection_count <> 0 OR service_count <> 0 OR disagreement_count <> 0 OR methods <> '{}');
 
 -- name: DeleteLivingProductNames :exec
 DELETE FROM product_names WHERE product_key IN (SELECT key FROM products WHERE retired_at IS NULL);

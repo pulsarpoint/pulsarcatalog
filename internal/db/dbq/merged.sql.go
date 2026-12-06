@@ -13,11 +13,11 @@ import (
 )
 
 const clearRetiredCounts = `-- name: ClearRetiredCounts :exec
-UPDATE products SET detection_count = 0, service_count = 0, methods = '{}'
-WHERE retired_at IS NOT NULL AND (detection_count <> 0 OR service_count <> 0 OR methods <> '{}')
+UPDATE products SET detection_count = 0, service_count = 0, disagreement_count = 0, methods = '{}'
+WHERE retired_at IS NOT NULL AND (detection_count <> 0 OR service_count <> 0 OR disagreement_count <> 0 OR methods <> '{}')
 `
 
-// ClearRetiredCounts: a retired product has no detections and no services.
+// ClearRetiredCounts: a retired product has no detections, no services and no field values.
 func (q *Queries) ClearRetiredCounts(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, clearRetiredCounts)
 	return err

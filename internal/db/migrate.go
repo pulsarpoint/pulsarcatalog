@@ -69,7 +69,7 @@ type migrationLock struct {
 func lockMigrations(ctx context.Context, dsn string) (*migrationLock, error) {
 	d, err := sql.Open("pgx", dsn)
 	if err != nil {
-		return nil, errors.New("the database URL cannot be parsed")
+		return nil, errUnreadableAddress
 	}
 	d.SetMaxOpenConns(1)
 	c, err := d.Conn(ctx)

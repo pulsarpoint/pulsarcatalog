@@ -259,6 +259,15 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 		}
 		productKeys = append(productKeys, p.Key)
 	}
+	isProduct := make(map[string]bool, len(productKeys))
+	for _, k := range productKeys {
+		isProduct[k] = true
+	}
+	for _, d := range res.Detections {
+		if !isProduct[d.ProductKey] {
+			return fmt.Errorf("merge: detection %s names product %q, which the merge did not give", d.Fingerprint(), d.ProductKey)
+		}
+	}
 
 	// what the detections say of each product
 	methods := map[string]map[string]int{}

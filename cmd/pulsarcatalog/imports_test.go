@@ -282,6 +282,35 @@ func TestImportUsageErrors(t *testing.T) {
 	}
 }
 
+func TestAUsageErrorTouchesNoDatabase(t *testing.T) {
+	c := newCLI(t)
+	for _, args := range [][]string{{"import", "registry"}, {"merge", "extra"}} {
+		if code, _, _ := c.run(args...); code != 2 {
+			t.Fatalf("%v: exit %d", args, code)
+		}
+	}
+	if n := c.count(`SELECT count(*) FROM information_schema.tables WHERE table_name = 'schema_migrations'`); n != 0 {
+		t.Fatal("a usage error migrated the database")
+	}
+}
+
+func TestAnUnreadableDatabaseAddressIsNotPrinted(t *testing.T) {
+	newCLI(t)
+	t.Setenv("PC_DATABASE_URL", "postgres://secretuser:secretpw@secrethost:badport/secretdb")
+	for _, args := range [][]string{{"merge"}, {"import", "companycollect", "-dir", testdata.Path("companycollect")}} {
+		var out, errb bytes.Buffer
+		code := run(t.Context(), args, strings.NewReader(""), &out, &errb)
+		if code != 1 || errb.Len() == 0 {
+			t.Errorf("%v: exit %d, stderr %q", args, code, errb.String())
+		}
+		for _, s := range []string{"secretuser", "secretpw", "secrethost", "secretdb", "badport"} {
+			if strings.Contains(out.String()+errb.String(), s) {
+				t.Errorf("%v: the output names %q: %q %q", args, s, out.String(), errb.String())
+			}
+		}
+	}
+}
+
 func TestImportRegistryBucketNotConfigured(t *testing.T) {
 	c := newCLI(t)
 	t.Setenv("PC_REGISTRY_S3_ENDPOINT", "https://s3-endpoint-value.example")

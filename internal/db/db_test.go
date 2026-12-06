@@ -104,3 +104,21 @@ func TestMigrateCancelledContext(t *testing.T) {
 		t.Fatal("Migrate hangs on a cancelled context")
 	}
 }
+
+// A database address pgx cannot parse is named by no part of it.
+func TestAnUnreadableAddressIsNotRepeated(t *testing.T) {
+	const dsn = "postgres://secretuser:secretpw@secrethost:badport/secretdb"
+	_, openErr := db.Open(t.Context(), dsn)
+	migrateErr := db.Migrate(t.Context(), dsn)
+	for name, err := range map[string]error{"Open": openErr, "Migrate": migrateErr} {
+		if err == nil {
+			t.Errorf("%s: no error", name)
+			continue
+		}
+		for _, s := range []string{"secretuser", "secretpw", "secrethost", "secretdb", "badport"} {
+			if strings.Contains(err.Error(), s) {
+				t.Errorf("%s: the error names %q: %v", name, s, err)
+			}
+		}
+	}
+}

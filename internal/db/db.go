@@ -21,7 +21,7 @@ import (
 func Open(ctx context.Context, dsn string) (*sql.DB, error) {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
-		return nil, errors.New("postgres: the database URL cannot be parsed")
+		return nil, CleanError(err)
 	}
 	cfg.RuntimeParams["TimeZone"] = "UTC"
 	for name := range cfg.RuntimeParams { // a DSN's timezone=... is another key for the same setting
@@ -37,12 +37,20 @@ func Open(ctx context.Context, dsn string) (*sql.DB, error) {
 	return d, nil
 }
 
-// CleanError turns a failure to reach the database into an error without the connection's
-// host, user or database name (pgx puts them in its message). Any other error is returned
-// as "postgres: " plus its own text.
+// errUnreadableAddress is the whole text of a database address pgx cannot parse: pgx's own
+// message quotes the address with only the password hidden.
+var errUnreadableAddress = errors.New("postgres: the database address cannot be read")
+
+// CleanError turns a failure to reach the database, or to read its address, into an error
+// without the connection's host, port, user or database name (pgx puts them in its
+// message). Any other error is returned as "postgres: " plus its own text.
 func CleanError(err error) error {
 	if err == nil {
 		return nil
+	}
+	var pe *pgconn.ParseConfigError
+	if errors.As(err, &pe) {
+		return errUnreadableAddress
 	}
 	var ce *pgconn.ConnectError
 	if errors.As(err, &ce) {

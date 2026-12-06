@@ -306,11 +306,14 @@ func TestMergeWritesTheDenormalisedColumns(t *testing.T) {
 		t.Fatalf("description %s", got)
 	}
 
-	importAll(t, st, wap("Other"))
+	importAll(t, st, wap("Other"), ccTech("Other", `{}`))
 	if _, err := st.Merge(ctx, 0, at); err != nil {
 		t.Fatal(err)
 	}
-	if got := text(t, st, `SELECT methods::text || detection_count || service_count FROM products WHERE key = 'nginx'`); got != "{}00" {
+	if retired(t, st, "nginx").IsZero() {
+		t.Fatal("nginx did not retire")
+	}
+	if got := text(t, st, `SELECT methods::text || detection_count || service_count || disagreement_count FROM products WHERE key = 'nginx'`); got != "{}000" {
 		t.Fatalf("a retired product keeps counts: %s", got)
 	}
 }
@@ -395,8 +398,11 @@ func TestAFailedMergeChangesNothing(t *testing.T) {
 		t.Fatalf("the failed merge changed the tables:\nbefore %v\nafter  %v", before, after)
 	}
 	row, _ := st.ImportByID(ctx, res.ID)
-	if row.Status != "merge_failed" || !strings.Contains(row.Error, "the test fails the write") {
-		t.Fatalf("%+v", row)
+	var counts map[string]int
+	json.Unmarshal(row.Counts, &counts)
+	if row.Status != "merge_failed" || !strings.Contains(row.Error, "the test fails the write") ||
+		counts["added"] != 1 || counts["changed"] != 1 || counts["removed"] != 1 || counts["unchanged"] != 0 || len(counts) != 4 {
+		t.Fatalf("%+v counts=%s", row, row.Counts)
 	}
 	if _, err := st.Merge(ctx, 0, at); err == nil {
 		t.Fatal("no error")
@@ -469,6 +475,18 @@ func TestAProductWithAnUnknownVendorFailsTheWrite(t *testing.T) {
 	err := writeOnce(t, st, merge.Result{Products: []merge.Product{p}})
 	if err == nil || !strings.Contains(err.Error(), `product "a"`) || !strings.Contains(err.Error(), `"nobody"`) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestADetectionOfNoProductFailsTheWrite(t *testing.T) {
+	st := newStore(t)
+	d := merge.Detection{ProductKey: "ghost", Source: source.Wappalyzer, Method: "html", Pattern: "<x", RecordKind: "technology", RecordKey: "Ghost"}
+	err := writeOnce(t, st, merge.Result{Products: []merge.Product{product("a", "norm:a")}, Detections: []merge.Detection{d}})
+	if err == nil || !strings.Contains(err.Error(), `product "ghost"`) || !strings.Contains(err.Error(), d.Fingerprint()) {
+		t.Fatalf("err = %v", err)
+	}
+	if n := count(t, st, `SELECT count(*) FROM products`); n != 0 {
+		t.Fatalf("%d products written", n)
 	}
 }
 
