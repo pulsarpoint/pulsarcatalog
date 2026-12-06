@@ -1,0 +1,14 @@
+[
+  "BIMI",
+  "CalDAV",
+  "CardDAV",
+  "DMARC",
+  "IMAP",
+  "MTA-STS",
+  "Matrix",
+  "POP3",
+  "SMTP Submission",
+  "SMTP TLS Reporting",
+  "STUN/TURN",
+  "XMPP"
+]

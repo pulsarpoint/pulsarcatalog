@@ -1,0 +1,7 @@
+{
+  "name": "IIS",
+  "aliases": [
+    "microsoft-iis"
+  ],
+  "upstream_fallback": true
+}

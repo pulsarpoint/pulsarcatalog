@@ -19,7 +19,6 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/pulsarprotect"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
 	"github.com/pulsarpoint/pulsarcatalog/testdata"
@@ -162,20 +161,6 @@ func TestImportRegistryFile(t *testing.T) {
 	checkOutput(t, out, fmt.Sprintf("imported registry %s: +%d ~0 -0 =0", b.Version, len(b.Records)))
 }
 
-func TestImportPulsarProtect(t *testing.T) {
-	c := newCLI(t)
-	dir := testdata.Path("pulsarprotect")
-	b, err := pulsarprotect.Read(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	code, out, errb := c.run("import", "pulsarprotect", "-dir", dir)
-	if code != 0 || errb != "" {
-		t.Fatalf("exit %d: %s", code, errb)
-	}
-	checkOutput(t, out, fmt.Sprintf("imported pulsarprotect %s: +%d ~0 -0 =0", b.Version, len(b.Records)))
-}
-
 const forkRef = "0123456789abcdef0123456789abcdef01234567"
 
 // forkTarball is testdata/fork-mini as GitHub's codeload serves a commit: a tar.gz with one
@@ -267,6 +252,7 @@ func TestImportUsageErrors(t *testing.T) {
 		{"import", "registry", "-file", "x.json", "extra"},
 		{"import", "companycollect"},
 		{"import", "pulsarprotect"},
+		{"import", "local"},
 		{"import", "wappalyzer", "-nope"},
 		{"merge", "extra"},
 	} {

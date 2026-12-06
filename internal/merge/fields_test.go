@@ -20,7 +20,7 @@ func TestFieldsComeFromTheFirstSourceThatSetsThem(t *testing.T) {
 		!slices.Equal(p.Pricing, []string{"free", "poa"}) || p.Icon != "tool.svg" || p.CPEVendor != "acme" || p.CPEProduct != "tool" {
 		t.Fatalf("%+v", p)
 	}
-	if got := fieldValues(p, "description"); !slices.Equal(got, []string{"pulsarprotect=from pp*", "companycollect=from cc", "wappalyzer=from wap"}) {
+	if got := fieldValues(p, "description"); !slices.Equal(got, []string{"local=from pp*", "companycollect=from cc", "wappalyzer=from wap"}) {
 		t.Errorf("description: %v", got)
 	}
 	if got := fieldValues(p, "website"); !slices.Equal(got, []string{"companycollect=https://cc.example*", "wappalyzer=https://wap.example"}) {
@@ -83,7 +83,7 @@ func TestProtocolIsSetByAMarkWithTheProductsName(t *testing.T) {
 	if !productNamed(t, r, "IMAP").Protocol || productNamed(t, r, "SMTP").Protocol {
 		t.Fatalf("%+v", r.Products)
 	}
-	if !slices.Contains(productNamed(t, r, "IMAP").Records, merge.SourceRef{Source: "pulsarprotect", Kind: "protocol_mark", Key: "IMAP"}) {
+	if !slices.Contains(productNamed(t, r, "IMAP").Records, merge.SourceRef{Source: "local", Kind: "protocol_mark", Key: "IMAP"}) {
 		t.Errorf("the mark is not a contributing record")
 	}
 	if len(r.Report.ProtocolMarksWithoutProduct) != 0 {
@@ -143,7 +143,7 @@ func TestAliasesAndRelations(t *testing.T) {
 	if p.Name != "Sendgrid" {
 		t.Fatalf("name %q", p.Name)
 	}
-	wantAliases := []merge.Alias{{Name: "SENDGRID", Source: "registry"}, {Name: "SG", Source: "pulsarprotect"}, {Name: "SendGrid", Source: "wappalyzer"}}
+	wantAliases := []merge.Alias{{Name: "SENDGRID", Source: "registry"}, {Name: "SG", Source: "local"}, {Name: "SendGrid", Source: "wappalyzer"}}
 	if !slices.Equal(p.Aliases, wantAliases) {
 		t.Errorf("aliases: %+v", p.Aliases)
 	}

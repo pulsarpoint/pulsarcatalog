@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/merge"
@@ -62,12 +63,12 @@ func regServices(provider string, services ...registry.Service) []rec {
 // pp gives a PulsarProtect product file record.
 func pp(key, name string) []rec {
 	doc, _ := json.Marshal(map[string]any{"name": name})
-	return []rec{{source.PulsarProtect, source.Record{Kind: "product", Key: key, Document: doc}}}
+	return []rec{{source.Local, source.Record{Kind: "product", Key: key, Document: doc}}}
 }
 
-// ppPattern gives a PulsarProtect HTML pattern record filed under a technology name.
+// ppPattern gives a local product record (key: the lowercase name and -html) with one HTML pattern.
 func ppPattern(name string) []rec {
-	return []rec{{source.PulsarProtect, source.Record{Kind: "html_pattern", Key: name, Document: json.RawMessage(`{"patterns":["<x-widget"]}`)}}}
+	return ppPatterns(name, "<x-widget")
 }
 
 // recs puts records by source, as Merge takes them.
@@ -261,12 +262,12 @@ func wapGroup(id int, name string) []rec {
 
 // ppFile gives a PulsarProtect product file record with the document fields given (name included).
 func ppFile(key string, doc map[string]any) []rec {
-	return raw(source.PulsarProtect, "product", key, doc)
+	return raw(source.Local, "product", key, doc)
 }
 
 // ppMark gives a PulsarProtect protocol mark.
 func ppMark(technology string) []rec {
-	return raw(source.PulsarProtect, "protocol_mark", technology, map[string]any{})
+	return raw(source.Local, "protocol_mark", technology, map[string]any{})
 }
 
 // provider gives a registry provider record with a display name, aliases and services.
@@ -394,9 +395,9 @@ func ccSignalDoc(key, doc string) []rec {
 	return []rec{{source.CompanyCollect, source.Record{Kind: "dns_signal", Key: key, Document: json.RawMessage(doc)}}}
 }
 
-// ppPatterns gives a PulsarProtect html_pattern record with the patterns given.
+// ppPatterns gives a local product record (key: the lowercase name and -html) with the HTML patterns given.
 func ppPatterns(name string, patterns ...string) []rec {
-	return raw(source.PulsarProtect, "html_pattern", name, map[string]any{"patterns": patterns})
+	return raw(source.Local, "product", strings.ToLower(name)+"-html", map[string]any{"name": name, "html_patterns": patterns})
 }
 
 // detectionsOf gives the rows of one method.

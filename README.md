@@ -2,7 +2,7 @@
 
 A central catalogue of vendors, products, services and detection rules. It reads four
 sources (the Wappalyzer fork, PulsarProtect's provider registry, companycollect and
-PulsarProtect's own detection data), merges them into one Postgres database and shows the
+its own definitions), merges them into one Postgres database and shows the
 result in a read-only admin: Entries, Vendors, Detections and Imports. Nothing in the admin
 changes an entry, a vendor or a rule.
 
@@ -18,15 +18,14 @@ of this stage is next to it in `docs/superpowers/plans/`.
     bin/pulsarcatalog user-add NAME      # asks for a password twice; the migrations run on first use
     bin/pulsarcatalog serve              # admin and API on PC_LISTEN (default 127.0.0.1:9020)
 
-Import the four sources, in any order. Each import is one transaction and is followed by one
+Import the three sources, in any order. Each import is one transaction and is followed by one
 merge (also one transaction). Run again, an unchanged source says `+0 ~0 -0`:
 
     bin/pulsarcatalog import wappalyzer                  # the fork's newest commit, downloaded from GitHub (`-ref COMMIT` for another)
     bin/pulsarcatalog import registry -file provider-recon-baseline.json.gz
     bin/pulsarcatalog import companycollect -dir ~/src/companycollect
-    bin/pulsarcatalog import pulsarprotect -dir ~/src/pulsarprotectmail
 
-The two directories and the registry file are only read. `bin/pulsarcatalog merge` merges the
+The directory and the registry file are only read. `bin/pulsarcatalog merge` merges the
 stored records again without importing.
 
 `import registry -bucket` reads the registry's newest published run from the object store. It

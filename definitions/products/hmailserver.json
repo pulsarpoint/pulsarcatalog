@@ -1,0 +1,7 @@
+{
+  "name": "hMailServer",
+  "layer": "mail_server",
+  "banner_patterns": [
+    "(?i)\\bhmailserver\\b"
+  ]
+}

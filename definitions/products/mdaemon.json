@@ -1,0 +1,7 @@
+{
+  "name": "MDaemon",
+  "layer": "mail_server",
+  "banner_patterns": [
+    "(?i)\\bmdaemon\\b"
+  ]
+}

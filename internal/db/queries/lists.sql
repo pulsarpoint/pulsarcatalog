@@ -88,7 +88,7 @@ ORDER BY c.id;
 -- name: EntryFields :many
 SELECT field, source, value, wins FROM field_values WHERE owner_kind = 'product' AND owner_key = $1
 ORDER BY array_position(ARRAY['description','website','saas','oss','pricing','cpe','icon','categories'], field),
-    array_position(ARRAY['pulsarprotect','companycollect','wappalyzer'], source), source COLLATE "C";
+    array_position(ARRAY['local','companycollect','wappalyzer'], source), source COLLATE "C";
 
 -- name: EntryServices :many
 SELECT key, display_name, to_jsonb(service_types) AS service_types, to_jsonb(traits) AS traits,

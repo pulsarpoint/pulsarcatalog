@@ -1,0 +1,7 @@
+{
+  "name": "Postfix",
+  "layer": "mail_server",
+  "banner_patterns": [
+    "(?i)\\bpostfix\\b"
+  ]
+}

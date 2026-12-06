@@ -9,6 +9,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -20,7 +21,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/merge"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/pulsarprotect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
 	"github.com/pulsarpoint/pulsarcatalog/testdata"
@@ -610,7 +611,7 @@ func TestTheFixturesMergeTwiceTheSame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := pulsarprotect.Read(testdata.Path("pulsarprotect"))
+	p, err := local.Read(os.DirFS(testdata.Path("local")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -641,5 +642,90 @@ func TestTheFixturesMergeTwiceTheSame(t *testing.T) {
 		count(t, st, `SELECT count(*) FROM detections`) != first.Counts["detections"]+first.Counts["not_evaluated"] ||
 		count(t, st, `SELECT count(*) FROM product_services`) != first.Counts["services"] {
 		t.Fatalf("counts %v", first.Counts)
+	}
+}
+
+// Migration 0005 renames the source pulsarprotect to local and folds the html_pattern
+// records into the product records: a database in the old state, merged after the
+// migration, has every product key it had.
+func TestTheLocalSourceKeepsEveryKey(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join("..", "db", "migrations", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := st.db.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l, err := local.Read(os.DirFS(testdata.Path("local")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _, err := wappalyzer.Read(os.DirFS(testdata.Path("fork-mini", "src")), strings.Repeat("a", 40))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []source.Batch{w, l} {
+		if _, err := st.Import(ctx, b, nil, "cli", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.Merge(ctx, 0, at); err != nil {
+		t.Fatal(err)
+	}
+	keys := func() string {
+		return text(t, st, `SELECT coalesce(string_agg(key, ',' ORDER BY key), '') FROM products`)
+	}
+	want := keys()
+	if !strings.Contains(want, "apache-tomcat") || count(t, st, `SELECT count(*) FROM detections WHERE method = 'html' AND source = 'local'`) == 0 {
+		t.Fatalf("fixture state: %s", want)
+	}
+
+	// back to stage 1's state: the old source name, the Tomcat patterns in an html_pattern record
+	exec(read("0005_local_source.down.sql"))
+	exec(`UPDATE source_records SET document = document - 'html_patterns' WHERE source = 'pulsarprotect' AND key = 'apache-tomcat'`)
+	exec(`INSERT INTO source_records (source, kind, key, document, content_hash, import_id)
+	      SELECT 'pulsarprotect', 'html_pattern', 'Apache Tomcat', jsonb_build_object('patterns', jsonb_build_array('<title>Tomcat\;version:\1')), 'x', import_id
+	      FROM source_records WHERE source = 'pulsarprotect' AND key = 'apache-tomcat'`)
+	exec(`DELETE FROM source_records WHERE source = 'pulsarprotect' AND key = 'apache-tomcat'`)
+	if count(t, st, `SELECT count(*) FROM imports WHERE source = 'local'`) != 0 || count(t, st, `SELECT count(*) FROM products WHERE 'pulsarprotect' = ANY (sources)`) == 0 {
+		t.Fatal("the down migration left the new name")
+	}
+
+	exec(read("0005_local_source.up.sql"))
+	for _, q := range []string{
+		`SELECT count(*) FROM imports WHERE source = 'pulsarprotect'`,
+		`SELECT count(*) FROM source_records WHERE source = 'pulsarprotect' OR kind = 'html_pattern'`,
+		`SELECT count(*) FROM product_names WHERE source = 'pulsarprotect'`,
+		`SELECT count(*) FROM product_aliases WHERE source = 'pulsarprotect'`,
+		`SELECT count(*) FROM product_source_records WHERE source = 'pulsarprotect' OR record_kind = 'html_pattern'`,
+		`SELECT count(*) FROM field_values WHERE source = 'pulsarprotect'`,
+		`SELECT count(*) FROM detections WHERE source = 'pulsarprotect' OR record_kind = 'html_pattern'`,
+		`SELECT count(*) FROM products WHERE 'pulsarprotect' = ANY (sources)`,
+		`SELECT count(*) FROM vendors WHERE 'pulsarprotect' = ANY (sources)`,
+	} {
+		if n := count(t, st, q); n != 0 {
+			t.Errorf("%d rows left: %s", n, q)
+		}
+	}
+	if count(t, st, `SELECT count(*) FROM source_records WHERE source = 'local' AND kind = 'product' AND key = 'apache-tomcat' AND document ? 'html_patterns'`) != 1 {
+		t.Fatal("the Tomcat patterns were not folded into its product record")
+	}
+
+	if _, err := st.Merge(ctx, 0, at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := keys(); got != want {
+		t.Fatalf("keys changed:\n%s\n%s", want, got)
+	}
+	if count(t, st, `SELECT count(*) FROM detections d JOIN products p ON p.key = d.product_key WHERE p.name = 'Apache Tomcat' AND d.method = 'html' AND d.source = 'local'`) != 1 {
+		t.Fatal("Apache Tomcat lost its html rule")
 	}
 }

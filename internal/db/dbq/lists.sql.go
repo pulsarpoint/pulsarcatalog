@@ -333,7 +333,7 @@ func (q *Queries) EntryDetections(ctx context.Context, productKey string) ([]Ent
 const entryFields = `-- name: EntryFields :many
 SELECT field, source, value, wins FROM field_values WHERE owner_kind = 'product' AND owner_key = $1
 ORDER BY array_position(ARRAY['description','website','saas','oss','pricing','cpe','icon','categories'], field),
-    array_position(ARRAY['pulsarprotect','companycollect','wappalyzer'], source), source COLLATE "C"
+    array_position(ARRAY['local','companycollect','wappalyzer'], source), source COLLATE "C"
 `
 
 type EntryFieldsRow struct {

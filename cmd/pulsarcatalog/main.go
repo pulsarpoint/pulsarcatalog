@@ -14,7 +14,7 @@ const usage = `usage: pulsarcatalog <command> [arguments]
 
 commands:
   serve          run the HTTP server (API and admin)
-  import         import one source (wappalyzer, registry, companycollect, pulsarprotect)
+  import         import one source (wappalyzer, registry, companycollect)
   merge          merge the stored source records into the catalogue
   user-add       add an admin user
   user-password  change an admin user's password

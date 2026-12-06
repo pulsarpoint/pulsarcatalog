@@ -1,0 +1,7 @@
+{
+  "name": "Exim",
+  "layer": "mail_server",
+  "banner_patterns": [
+    "(?i)\\bexim\\b(?:\\s+(?P<version>\\d+(?:\\.\\d+)+))?"
+  ]
+}

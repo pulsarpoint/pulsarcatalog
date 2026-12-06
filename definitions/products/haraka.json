@@ -1,0 +1,7 @@
+{
+  "name": "Haraka",
+  "layer": "mail_server",
+  "banner_patterns": [
+    "(?i)\\bharaka\\b(?:\\s+(?P<version>\\d+(?:\\.\\d+)+))?"
+  ]
+}

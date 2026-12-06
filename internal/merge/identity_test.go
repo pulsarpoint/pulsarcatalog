@@ -257,21 +257,21 @@ func TestADNSSignalsTechnologyNobodyElseNames(t *testing.T) {
 func TestAnHTMLPatternForANameNobodyElseNames(t *testing.T) {
 	r := merge1(t, recs(ppPattern("Widgetly")), merge.Known{})
 	p := only(t, r.Products)
-	if p.Key != "widgetly" || p.IdentityKey != "norm:widgetly" || p.Name != "Widgetly" || !slices.Equal(p.Sources, []string{"pulsarprotect"}) ||
-		!slices.Equal(p.Records, []merge.SourceRef{{Source: "pulsarprotect", Kind: "html_pattern", Key: "Widgetly"}}) {
+	if p.Key != "widgetly" || p.IdentityKey != "norm:widgetly" || p.Name != "Widgetly" || !slices.Equal(p.Sources, []string{"local"}) ||
+		!slices.Equal(p.Records, []merge.SourceRef{{Source: "local", Kind: "product", Key: "widgetly-html"}}) {
 		t.Fatalf("%+v", p)
 	}
 }
 
 func TestAnUpstreamFallbackFileJoinsTheWappalyzerProduct(t *testing.T) {
-	file := []rec{{source.PulsarProtect, source.Record{Kind: "product", Key: "apache-httpd",
+	file := []rec{{source.Local, source.Record{Kind: "product", Key: "apache-httpd",
 		Document: json.RawMessage(`{"name":"Apache HTTP Server","upstream_fallback":true}`)}}}
 	r := merge1(t, recs(wap("Apache HTTP Server"), file), merge.Known{})
 	p := only(t, r.Products)
 	if p.Key != "apache-http-server" || p.IdentityKey != "norm:apache http server" || p.Name != "Apache HTTP Server" ||
-		!slices.Equal(p.Sources, []string{"pulsarprotect", "wappalyzer"}) ||
-		!slices.Equal(p.Names, []merge.DeclaredName{{Name: "Apache HTTP Server", Source: "pulsarprotect"}, {Name: "Apache HTTP Server", Source: "wappalyzer"}}) ||
-		!slices.Equal(p.Records, []merge.SourceRef{{Source: "pulsarprotect", Kind: "product", Key: "apache-httpd"}, {Source: "wappalyzer", Kind: "technology", Key: "Apache HTTP Server"}}) ||
+		!slices.Equal(p.Sources, []string{"local", "wappalyzer"}) ||
+		!slices.Equal(p.Names, []merge.DeclaredName{{Name: "Apache HTTP Server", Source: "local"}, {Name: "Apache HTTP Server", Source: "wappalyzer"}}) ||
+		!slices.Equal(p.Records, []merge.SourceRef{{Source: "local", Kind: "product", Key: "apache-httpd"}, {Source: "wappalyzer", Kind: "technology", Key: "Apache HTTP Server"}}) ||
 		len(r.Report.JoinedByNormalisedName) != 0 {
 		t.Fatalf("%+v %+v", p, r.Report)
 	}
@@ -339,7 +339,7 @@ func TestARecordThatCannotBeReadIsSkippedAndReported(t *testing.T) {
 	in := recs(
 		wapDoc("Priced", `{"pricing":"low-secret-text"}`),
 		wapDoc("Catted", `{"cats":["web"]}`),
-		[]rec{{source.PulsarProtect, source.Record{Kind: "product", Key: "broken", Document: json.RawMessage(`["secret-text"]`)}}},
+		[]rec{{source.Local, source.Record{Kind: "product", Key: "broken", Document: json.RawMessage(`["secret-text"]`)}}},
 		[]rec{{source.Wappalyzer, source.Record{Kind: "category", Key: "x", Document: json.RawMessage(`{"name":"X"}`)}}},
 		[]rec{{source.Registry, source.Record{Kind: "provider", Key: "acme", Document: json.RawMessage(`{"document":"secret-text"}`)}}},
 		wap("Nginx"), ccTech("Apache", map[string]any{"description": "d"}), ppFile("pp", map[string]any{"name": "Postfix"}),
@@ -352,7 +352,7 @@ func TestARecordThatCannotBeReadIsSkippedAndReported(t *testing.T) {
 			t.Errorf("reason %q", n.Reason)
 		}
 	}
-	want := []string{"pulsarprotect product broken", "registry provider acme", "wappalyzer category x", "wappalyzer technology Catted", "wappalyzer technology Priced"}
+	want := []string{"local product broken", "registry provider acme", "wappalyzer category x", "wappalyzer technology Catted", "wappalyzer technology Priced"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("records_not_read %v, want %v", got, want)
 	}

@@ -40,7 +40,7 @@ type ImportRow struct {
 }
 
 var knownSources = map[string]bool{
-	source.Wappalyzer: true, source.Registry: true, source.CompanyCollect: true, source.PulsarProtect: true,
+	source.Wappalyzer: true, source.Registry: true, source.CompanyCollect: true, source.Local: true,
 }
 
 type prepared struct {

@@ -1,4 +1,4 @@
-// Package source holds the shared types of the four sources of raw records.
+// Package source holds the shared types of the five sources of raw records.
 package source
 
 import "encoding/json"
@@ -7,11 +7,11 @@ const (
 	Wappalyzer     = "wappalyzer"
 	Registry       = "registry"
 	CompanyCollect = "companycollect"
-	PulsarProtect  = "pulsarprotect"
+	Local          = "local"
 )
 
-var FieldOrder = []string{PulsarProtect, CompanyCollect, Wappalyzer}          // a product's fields
-var NameOrder = []string{PulsarProtect, CompanyCollect, Wappalyzer, Registry} // the spelling a joined product carries
+var FieldOrder = []string{Local, CompanyCollect, Wappalyzer}          // a product's fields
+var NameOrder = []string{Local, CompanyCollect, Wappalyzer, Registry} // the spelling a joined product carries
 
 type Record struct {
 	Kind, Key string

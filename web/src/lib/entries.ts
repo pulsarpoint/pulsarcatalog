@@ -77,7 +77,10 @@ const METHODS: Record<string, string> = {
 	certificate: 'Certificate',
 	envelope_from: 'Envelope sender',
 	mail_banner: 'Mail greeting',
-	dns_label: 'DNS name'
+	dns_label: 'DNS name',
+	server_regex: 'Server header (pattern)',
+	powered_by_regex: 'X-Powered-By header (pattern)',
+	generator_regex: 'Generator tag (pattern)'
 };
 
 export function methodLabel(method: string): string {
@@ -88,7 +91,7 @@ const SOURCES: Record<string, string> = {
 	wappalyzer: 'Wappalyzer',
 	registry: 'Provider registry',
 	companycollect: 'companycollect',
-	pulsarprotect: 'PulsarProtect'
+	local: 'Own definitions'
 };
 
 export function sourceLabel(source: string): string {

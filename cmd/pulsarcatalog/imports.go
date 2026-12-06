@@ -19,7 +19,6 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/merge"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/pulsarprotect"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
@@ -36,11 +35,10 @@ const importedBy = "cli"
 const reportItems = 5
 
 var importUsage = map[string]string{
-	"":                    "usage: pulsarcatalog import (wappalyzer | registry | companycollect | pulsarprotect) [flags]",
+	"":                    "usage: pulsarcatalog import (wappalyzer | registry | companycollect) [flags]",
 	source.Wappalyzer:     "usage: pulsarcatalog import wappalyzer [-ref COMMIT]",
 	source.Registry:       "usage: pulsarcatalog import registry (-bucket | -file FILE)",
 	source.CompanyCollect: "usage: pulsarcatalog import companycollect -dir DIR",
-	source.PulsarProtect:  "usage: pulsarcatalog import pulsarprotect -dir DIR",
 }
 
 const mergeUsage = "usage: pulsarcatalog merge"
@@ -140,15 +138,11 @@ func importReader(args []string) (reader, error) {
 			b, err := registry.ReadBucket(ctx, bk)
 			return b, nil, err
 		}
-	case source.CompanyCollect, source.PulsarProtect:
+	case source.CompanyCollect:
 		dir := fs.String("dir", "", "")
 		valid = func() bool { return *dir != "" }
 		r = func(context.Context, *config.Config) (source.Batch, []string, error) {
-			read := companycollect.Read
-			if src == source.PulsarProtect {
-				read = pulsarprotect.Read
-			}
-			b, err := read(*dir)
+			b, err := companycollect.Read(*dir)
 			return b, nil, err
 		}
 	}
