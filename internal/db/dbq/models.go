@@ -10,6 +10,42 @@ import (
 	"time"
 )
 
+type Category struct {
+	ID         int32
+	Name       string
+	GroupNames []string
+	Priority   int32
+	Source     string
+}
+
+type Detection struct {
+	Fingerprint    string
+	ProductKey     string
+	ServiceKey     string
+	Source         string
+	Method         string
+	Subject        string
+	MatcherType    string
+	Pattern        string
+	Constraints    json.RawMessage
+	Attributes     json.RawMessage
+	Confidence     sql.NullFloat64
+	VersionCapture string
+	Raw            string
+	Evaluated      bool
+	RecordKind     string
+	RecordKey      string
+}
+
+type FieldValue struct {
+	OwnerKind string
+	OwnerKey  string
+	Field     string
+	Source    string
+	Value     string
+	Wins      bool
+}
+
 type Import struct {
 	ID         int64
 	Source     string
@@ -21,6 +57,74 @@ type Import struct {
 	Counts     json.RawMessage
 	Report     json.RawMessage
 	Error      string
+}
+
+type Product struct {
+	Key               string
+	IdentityKey       string
+	VendorKey         sql.NullString
+	Name              string
+	NameFrom          string
+	Description       string
+	Website           string
+	Icon              string
+	Saas              sql.NullBool
+	Oss               sql.NullBool
+	Protocol          bool
+	Pricing           []string
+	CpeVendor         string
+	CpeProduct        string
+	Sources           []string
+	Methods           json.RawMessage
+	DetectionCount    int32
+	ServiceCount      int32
+	DisagreementCount int32
+	FirstSeen         time.Time
+	RetiredAt         sql.NullTime
+}
+
+type ProductAlias struct {
+	ProductKey string
+	Alias      string
+	Source     string
+}
+
+type ProductCategory struct {
+	ProductKey string
+	CategoryID int32
+}
+
+type ProductName struct {
+	ProductKey string
+	Name       string
+	Source     string
+}
+
+type ProductRelation struct {
+	ProductKey string
+	Kind       string
+	Target     string
+	Confidence sql.NullInt32
+	Version    string
+}
+
+type ProductService struct {
+	Key          string
+	ProductKey   string
+	DisplayName  string
+	ServiceTypes []string
+	Traits       []string
+	LegacyKeys   []string
+	Guidance     json.RawMessage
+	RangeCount   int32
+	RangeFeeds   []string
+}
+
+type ProductSourceRecord struct {
+	ProductKey string
+	Source     string
+	RecordKind string
+	RecordKey  string
 }
 
 type Session struct {
@@ -43,4 +147,18 @@ type User struct {
 	Username     string
 	PasswordHash string
 	CreatedAt    time.Time
+}
+
+type Vendor struct {
+	Key          string
+	Name         string
+	Description  string
+	Website      string
+	Country      string
+	Icon         string
+	CpeVendors   []string
+	ProviderKeys []string
+	Aliases      []string
+	Sources      []string
+	RetiredAt    sql.NullTime
 }

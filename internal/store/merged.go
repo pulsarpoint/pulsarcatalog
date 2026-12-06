@@ -1,0 +1,464 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/db"
+	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
+	"github.com/pulsarpoint/pulsarcatalog/internal/merge"
+)
+
+// Known returns what earlier merges left: every product row, living and retired, with the
+// names it carries in product_names (a retired row keeps the names of its last living
+// merge), and every vendor key.
+func (s *Store) Known(ctx context.Context) (merge.Known, error) {
+	return known(ctx, s.q)
+}
+
+func known(ctx context.Context, q *dbq.Queries) (merge.Known, error) {
+	rows, err := q.KnownProducts(ctx)
+	if err != nil {
+		return merge.Known{}, db.CleanError(err)
+	}
+	names, err := q.KnownProductNames(ctx)
+	if err != nil {
+		return merge.Known{}, db.CleanError(err)
+	}
+	vendors, err := q.VendorKeys(ctx)
+	if err != nil {
+		return merge.Known{}, db.CleanError(err)
+	}
+	namesOf := map[string][]string{}
+	for _, n := range names {
+		namesOf[n.ProductKey] = append(namesOf[n.ProductKey], n.Name)
+	}
+	k := merge.Known{Products: make([]merge.KnownProduct, 0, len(rows)), VendorKeys: vendors}
+	for _, r := range rows {
+		k.Products = append(k.Products, merge.KnownProduct{Key: r.Key, IdentityKey: r.IdentityKey, Name: r.Name,
+			Names: namesOf[r.Key], Retired: r.Retired})
+	}
+	return k, nil
+}
+
+// Merge merges the stored records into the joined tables in one transaction, under the lock
+// an import also takes, and returns the merge's report. The report and the counts go into
+// the imports row importID (an import that was just stored), or, when importID is 0, into a
+// new imports row of source "merge". When the merge fails nothing of it is written, and the
+// imports row (the given one or a new "merge" row) gets status merge_failed and the error.
+func (s *Store) Merge(ctx context.Context, importID int64, now time.Time) (merge.Report, error) {
+	now = now.UTC().Truncate(time.Millisecond)
+	rep, err := s.mergeTx(ctx, importID, now)
+	if err == nil {
+		return rep, nil
+	}
+	// Recorded even when ctx has ended (a cancelled merge is a failed merge); the one
+	// statement has no time bound of its own, as no largest case is measured.
+	if ferr := s.recordFailure(context.WithoutCancel(ctx), importID, now, err); ferr != nil {
+		return merge.Report{}, fmt.Errorf("%w (recording the failure: %v)", err, ferr)
+	}
+	return merge.Report{}, err
+}
+
+func (s *Store) mergeTx(ctx context.Context, importID int64, now time.Time) (merge.Report, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return merge.Report{}, db.CleanError(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockCatalogue); err != nil {
+		return merge.Report{}, db.CleanError(err)
+	}
+	q := s.q.WithTx(tx)
+	recs, err := records(ctx, q)
+	if err != nil {
+		return merge.Report{}, err
+	}
+	kn, err := known(ctx, q)
+	if err != nil {
+		return merge.Report{}, err
+	}
+	res, err := merge.Merge(recs, kn)
+	if err != nil {
+		return merge.Report{}, err
+	}
+	if err := s.writeResult(ctx, q, res, now); err != nil {
+		return merge.Report{}, err
+	}
+	counts := res.Report.Counts
+	if counts == nil {
+		counts = map[string]int{}
+	}
+	countsJSON, err := json.Marshal(counts)
+	if err != nil {
+		return merge.Report{}, fmt.Errorf("merge: %w", err)
+	}
+	report, err := json.Marshal(res.Report)
+	if err != nil {
+		return merge.Report{}, fmt.Errorf("merge: %w", err)
+	}
+	if importID == 0 {
+		if _, err := q.InsertMergeImport(ctx, dbq.InsertMergeImportParams{StartedAt: now, FinishedAt: finished(now),
+			Status: "merged", Counts: countsJSON, Report: report}); err != nil {
+			return merge.Report{}, fmt.Errorf("merge: writing the imports row: %w", db.CleanError(err))
+		}
+	} else {
+		n, err := q.FinishMerge(ctx, dbq.FinishMergeParams{ID: importID, Counts: countsJSON, Report: report})
+		if err != nil {
+			return merge.Report{}, fmt.Errorf("merge: writing the imports row: %w", db.CleanError(err))
+		}
+		if n == 0 {
+			return merge.Report{}, fmt.Errorf("merge: import %d does not exist", importID)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return merge.Report{}, db.CleanError(err)
+	}
+	return res.Report, nil
+}
+
+func finished(now time.Time) sql.NullTime { return sql.NullTime{Time: now, Valid: true} }
+
+// recordFailure marks the merge failed in a statement of its own, after the merge's
+// transaction was rolled back.
+func (s *Store) recordFailure(ctx context.Context, importID int64, now time.Time, failure error) error {
+	if importID == 0 {
+		_, err := s.q.InsertMergeImport(ctx, dbq.InsertMergeImportParams{StartedAt: now, FinishedAt: finished(now),
+			Status: "merge_failed", Counts: json.RawMessage(`{}`), Report: json.RawMessage(`{}`), Error: failure.Error()})
+		return db.CleanError(err)
+	}
+	return db.CleanError(s.q.FailMerge(ctx, dbq.FailMergeParams{ID: importID, Error: failure.Error()}))
+}
+
+// The rows the merge writes, as jsonb_to_recordset reads them: the JSON names are the
+// column names of the queries' record definitions.
+type (
+	vendorRow struct {
+		Key          string   `json:"key"`
+		Name         string   `json:"name"`
+		Description  string   `json:"description"`
+		Website      string   `json:"website"`
+		Country      string   `json:"country"`
+		Icon         string   `json:"icon"`
+		CPEVendors   []string `json:"cpe_vendors"`
+		ProviderKeys []string `json:"provider_keys"`
+		Aliases      []string `json:"aliases"`
+		Sources      []string `json:"sources"`
+	}
+	productRow struct {
+		Key               string         `json:"key"`
+		IdentityKey       string         `json:"identity_key"`
+		VendorKey         string         `json:"vendor_key"`
+		Name              string         `json:"name"`
+		NameFrom          string         `json:"name_from"`
+		Description       string         `json:"description"`
+		Website           string         `json:"website"`
+		Icon              string         `json:"icon"`
+		SaaS              *bool          `json:"saas"`
+		OSS               *bool          `json:"oss"`
+		Protocol          bool           `json:"protocol"`
+		Pricing           []string       `json:"pricing"`
+		CPEVendor         string         `json:"cpe_vendor"`
+		CPEProduct        string         `json:"cpe_product"`
+		Sources           []string       `json:"sources"`
+		Methods           map[string]int `json:"methods"`
+		DetectionCount    int            `json:"detection_count"`
+		ServiceCount      int            `json:"service_count"`
+		DisagreementCount int            `json:"disagreement_count"`
+	}
+	nameRow struct {
+		ProductKey string `json:"product_key"`
+		Name       string `json:"name"`
+		Source     string `json:"source"`
+	}
+	aliasRow struct {
+		ProductKey string `json:"product_key"`
+		Alias      string `json:"alias"`
+		Source     string `json:"source"`
+	}
+	serviceRow struct {
+		Key          string          `json:"key"`
+		ProductKey   string          `json:"product_key"`
+		DisplayName  string          `json:"display_name"`
+		ServiceTypes []string        `json:"service_types"`
+		Traits       []string        `json:"traits"`
+		LegacyKeys   []string        `json:"legacy_keys"`
+		Guidance     json.RawMessage `json:"guidance"`
+		RangeCount   int             `json:"range_count"`
+		RangeFeeds   []string        `json:"range_feeds"`
+	}
+	productCategoryRow struct {
+		ProductKey string `json:"product_key"`
+		CategoryID int    `json:"category_id"`
+	}
+	relationRow struct {
+		ProductKey string `json:"product_key"`
+		Kind       string `json:"kind"`
+		Target     string `json:"target"`
+		Confidence *int   `json:"confidence"`
+		Version    string `json:"version"`
+	}
+	sourceRecordRow struct {
+		ProductKey string `json:"product_key"`
+		Source     string `json:"source"`
+		RecordKind string `json:"record_kind"`
+		RecordKey  string `json:"record_key"`
+	}
+	fieldRow struct {
+		OwnerKind string `json:"owner_kind"`
+		OwnerKey  string `json:"owner_key"`
+		Field     string `json:"field"`
+		Source    string `json:"source"`
+		Value     string `json:"value"`
+		Wins      bool   `json:"wins"`
+	}
+	categoryRow struct {
+		ID         int      `json:"id"`
+		Name       string   `json:"name"`
+		GroupNames []string `json:"group_names"`
+		Priority   int      `json:"priority"`
+		Source     string   `json:"source"`
+	}
+	detectionRow struct {
+		Fingerprint    string          `json:"fingerprint"`
+		ProductKey     string          `json:"product_key"`
+		ServiceKey     string          `json:"service_key"`
+		Source         string          `json:"source"`
+		Method         string          `json:"method"`
+		Subject        string          `json:"subject"`
+		MatcherType    string          `json:"matcher_type"`
+		Pattern        string          `json:"pattern"`
+		Constraints    json.RawMessage `json:"constraints"`
+		Attributes     json.RawMessage `json:"attributes"`
+		Confidence     *float64        `json:"confidence"`
+		VersionCapture string          `json:"version_capture"`
+		Raw            string          `json:"raw"`
+		Evaluated      bool            `json:"evaluated"`
+		RecordKind     string          `json:"record_kind"`
+		RecordKey      string          `json:"record_key"`
+	}
+)
+
+// writeResult writes one merge's result into the joined tables with q, which works in the
+// merge's transaction. The order matters: retiring first frees identity keys, vendors come
+// before the products that name them, and products before the rows that name them.
+func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Result, now time.Time) error {
+	vendorKeys := make([]string, 0, len(res.Vendors))
+	isVendor := map[string]bool{}
+	for _, v := range res.Vendors {
+		vendorKeys = append(vendorKeys, v.Key)
+		isVendor[v.Key] = true
+	}
+	productKeys := make([]string, 0, len(res.Products))
+	for _, p := range res.Products {
+		if p.VendorKey != "" && !isVendor[p.VendorKey] {
+			return fmt.Errorf("merge: product %q names vendor %q, which the merge did not give", p.Key, p.VendorKey)
+		}
+		productKeys = append(productKeys, p.Key)
+	}
+
+	// what the detections say of each product
+	methods := map[string]map[string]int{}
+	evaluated := map[string]int{}
+	for _, d := range res.Detections {
+		if !d.Evaluated {
+			continue
+		}
+		if methods[d.ProductKey] == nil {
+			methods[d.ProductKey] = map[string]int{}
+		}
+		methods[d.ProductKey][d.Method]++
+		evaluated[d.ProductKey]++
+	}
+
+	var (
+		vendors       = make([]vendorRow, 0, len(res.Vendors))
+		products      = make([]productRow, 0, len(res.Products))
+		names         = []nameRow{}
+		aliases       = []aliasRow{}
+		services      = []serviceRow{}
+		productCats   = []productCategoryRow{}
+		relations     = []relationRow{}
+		sourceRecords = []sourceRecordRow{}
+		fields        = []fieldRow{}
+		categories    = make([]categoryRow, 0, len(res.Categories))
+		detections    = make([]detectionRow, 0, len(res.Detections))
+		fingerprints  = make([]string, 0, len(res.Detections))
+	)
+	for _, v := range res.Vendors {
+		vendors = append(vendors, vendorRow{Key: v.Key, Name: v.Name, Description: v.Description, Website: v.Website,
+			Country: v.Country, Icon: v.Icon, CPEVendors: list(v.CPEVendors), ProviderKeys: list(v.ProviderKeys),
+			Aliases: list(v.Aliases), Sources: list(v.Sources)})
+		for _, f := range v.Fields {
+			fields = append(fields, fieldRow{OwnerKind: "vendor", OwnerKey: v.Key, Field: f.Field, Source: f.Source, Value: f.Value, Wins: f.Wins})
+		}
+	}
+	for _, p := range res.Products {
+		m := methods[p.Key]
+		if m == nil {
+			m = map[string]int{}
+		}
+		products = append(products, productRow{Key: p.Key, IdentityKey: p.IdentityKey, VendorKey: p.VendorKey, Name: p.Name,
+			NameFrom: p.NameFrom, Description: p.Description, Website: p.Website, Icon: p.Icon, SaaS: p.SaaS, OSS: p.OSS,
+			Protocol: p.Protocol, Pricing: list(p.Pricing), CPEVendor: p.CPEVendor, CPEProduct: p.CPEProduct,
+			Sources: list(p.Sources), Methods: m, DetectionCount: evaluated[p.Key], ServiceCount: len(p.Services),
+			DisagreementCount: disagreements(p.Fields)})
+		for _, n := range p.Names {
+			names = append(names, nameRow{ProductKey: p.Key, Name: n.Name, Source: n.Source})
+		}
+		for _, a := range p.Aliases {
+			aliases = append(aliases, aliasRow{ProductKey: p.Key, Alias: a.Name, Source: a.Source})
+		}
+		for _, sv := range p.Services {
+			services = append(services, serviceRow{Key: sv.Key, ProductKey: p.Key, DisplayName: sv.DisplayName,
+				ServiceTypes: list(sv.Types), Traits: list(sv.Traits), LegacyKeys: list(sv.LegacyKeys),
+				Guidance: object(sv.Guidance), RangeCount: sv.RangeCount, RangeFeeds: list(sv.RangeFeeds)})
+		}
+		for _, c := range p.Categories {
+			productCats = append(productCats, productCategoryRow{ProductKey: p.Key, CategoryID: c})
+		}
+		for _, r := range p.Relations {
+			relations = append(relations, relationRow{ProductKey: p.Key, Kind: r.Kind, Target: r.Target, Confidence: r.Confidence, Version: r.Version})
+		}
+		for _, r := range p.Records {
+			sourceRecords = append(sourceRecords, sourceRecordRow{ProductKey: p.Key, Source: r.Source, RecordKind: r.Kind, RecordKey: r.Key})
+		}
+		for _, f := range p.Fields {
+			fields = append(fields, fieldRow{OwnerKind: "product", OwnerKey: p.Key, Field: f.Field, Source: f.Source, Value: f.Value, Wins: f.Wins})
+		}
+	}
+	for _, c := range res.Categories {
+		categories = append(categories, categoryRow{ID: c.ID, Name: c.Name, GroupNames: list(c.Groups), Priority: c.Priority, Source: c.Source})
+	}
+	for _, d := range res.Detections {
+		fp := d.Fingerprint()
+		fingerprints = append(fingerprints, fp)
+		detections = append(detections, detectionRow{Fingerprint: fp, ProductKey: d.ProductKey, ServiceKey: d.ServiceKey,
+			Source: d.Source, Method: d.Method, Subject: d.Subject, MatcherType: d.MatcherType, Pattern: d.Pattern,
+			Constraints: object(d.Constraints), Attributes: object(d.Attributes), Confidence: d.Confidence,
+			VersionCapture: d.VersionCapture, Raw: d.Raw, Evaluated: d.Evaluated, RecordKind: d.RecordKind, RecordKey: d.RecordKey})
+	}
+
+	var docs struct {
+		vendorKeys, productKeys, vendors, products, names, aliases, services, productCats, relations,
+		sourceRecords, fields, categories, detections, fingerprints json.RawMessage
+	}
+	for _, e := range []struct {
+		dst *json.RawMessage
+		v   any
+	}{
+		{&docs.vendorKeys, vendorKeys}, {&docs.productKeys, productKeys}, {&docs.vendors, vendors}, {&docs.products, products},
+		{&docs.names, names}, {&docs.aliases, aliases}, {&docs.services, services}, {&docs.productCats, productCats},
+		{&docs.relations, relations}, {&docs.sourceRecords, sourceRecords}, {&docs.fields, fields},
+		{&docs.categories, categories}, {&docs.detections, detections}, {&docs.fingerprints, fingerprints},
+	} {
+		b, err := json.Marshal(e.v)
+		if err != nil {
+			return fmt.Errorf("merge: %w", err)
+		}
+		*e.dst = b
+	}
+
+	steps := []struct {
+		what string
+		run  func() error
+	}{
+		// retire what the result does not have; this frees living identity keys
+		{"retired products", func() error {
+			return q.RetireProducts(ctx, dbq.RetireProductsParams{Now: now, Keys: docs.productKeys})
+		}},
+		{"retired vendors", func() error { return q.RetireVendors(ctx, dbq.RetireVendorsParams{Now: now, Keys: docs.vendorKeys}) }},
+		{"vendors", func() error { return q.UpsertVendors(ctx, docs.vendors) }},
+		{"products", func() error {
+			if err := q.ParkIdentityKeys(ctx, docs.products); err != nil {
+				return err
+			}
+			if err := q.UpsertProducts(ctx, dbq.UpsertProductsParams{Now: now, Rows: docs.products}); err != nil {
+				return err
+			}
+			return q.ClearRetiredCounts(ctx)
+		}},
+		// a retired row keeps its names, so a name that returns finds it again
+		{"product names", func() error {
+			if err := q.DeleteLivingProductNames(ctx); err != nil {
+				return err
+			}
+			return q.InsertProductNames(ctx, docs.names)
+		}},
+		{"product services", func() error { return replace(ctx, q.DeleteProductServices, q.InsertProductServices, docs.services) }},
+		{"product aliases", func() error { return replace(ctx, q.DeleteProductAliases, q.InsertProductAliases, docs.aliases) }},
+		{"product categories", func() error {
+			return replace(ctx, q.DeleteProductCategories, q.InsertProductCategories, docs.productCats)
+		}},
+		{"product relations", func() error {
+			return replace(ctx, q.DeleteProductRelations, q.InsertProductRelations, docs.relations)
+		}},
+		{"product source records", func() error {
+			return replace(ctx, q.DeleteProductSourceRecords, q.InsertProductSourceRecords, docs.sourceRecords)
+		}},
+		{"field values", func() error { return replace(ctx, q.DeleteFieldValues, q.InsertFieldValues, docs.fields) }},
+		{"categories", func() error { return replace(ctx, q.DeleteCategories, q.InsertCategories, docs.categories) }},
+	}
+	for _, st := range steps {
+		if err := st.run(); err != nil {
+			return fmt.Errorf("merge: writing %s: %w", st.what, db.CleanError(err))
+		}
+	}
+	if s.beforeDetections != nil {
+		if err := s.beforeDetections(); err != nil {
+			return fmt.Errorf("merge: writing detections: %w", err)
+		}
+	}
+	if err := q.DeleteDetectionsNotIn(ctx, docs.fingerprints); err != nil {
+		return fmt.Errorf("merge: writing detections: %w", db.CleanError(err))
+	}
+	if err := q.UpsertDetections(ctx, docs.detections); err != nil {
+		return fmt.Errorf("merge: writing detections: %w", db.CleanError(err))
+	}
+	return nil
+}
+
+// replace deletes every row of a table and inserts rows.
+func replace(ctx context.Context, del func(context.Context) error, ins func(context.Context, json.RawMessage) error, rows json.RawMessage) error {
+	if err := del(ctx); err != nil {
+		return err
+	}
+	return ins(ctx, rows)
+}
+
+// disagreements is the number of fields with more than one distinct value.
+func disagreements(fields []merge.FieldValue) int {
+	values := map[string]map[string]bool{}
+	for _, f := range fields {
+		if values[f.Field] == nil {
+			values[f.Field] = map[string]bool{}
+		}
+		values[f.Field][f.Value] = true
+	}
+	n := 0
+	for _, vs := range values {
+		if len(vs) > 1 {
+			n++
+		}
+	}
+	return n
+}
+
+// list gives an empty list for nil, as a NOT NULL array column wants.
+func list(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// object gives the empty object for a missing JSON value, as a NOT NULL jsonb column wants.
+func object(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 || string(raw) == "null" {
+		return json.RawMessage(`{}`)
+	}
+	return raw
+}

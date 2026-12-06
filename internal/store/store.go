@@ -23,6 +23,10 @@ const lockCatalogue = 7050201
 type Store struct {
 	db *sql.DB
 	q  *dbq.Queries
+
+	// beforeDetections, when set (only by tests), is called inside a merge's transaction
+	// before the detections are written; its error fails the merge.
+	beforeDetections func() error
 }
 
 // New returns a Store on the pool.

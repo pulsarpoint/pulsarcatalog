@@ -199,7 +199,11 @@ func checkValue(v any) error {
 
 // Records returns every stored record by source, sorted by kind and key.
 func (s *Store) Records(ctx context.Context) (map[string][]source.Record, error) {
-	rows, err := s.q.AllRecords(ctx)
+	return records(ctx, s.q)
+}
+
+func records(ctx context.Context, q *dbq.Queries) (map[string][]source.Record, error) {
+	rows, err := q.AllRecords(ctx)
 	if err != nil {
 		return nil, db.CleanError(err)
 	}
