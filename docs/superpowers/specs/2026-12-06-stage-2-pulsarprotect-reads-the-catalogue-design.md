@@ -210,9 +210,18 @@ All versions are kept: one is 1.8 MB (measured, below), and a few a day are expe
   service, method, subject, matcher type, pattern, constraints, attributes, confidence and
   version capture.
 - **Page rules**: the rules of the page methods, written in the fork's own format
-  (`technologies` and `categories`) under the central products' names, with relations
-  (`implies`, `requires`, `excludes`) and their tags, so the browser extension's engine reads
-  them unchanged.
+  (`technologies` and `categories`) under the central products' names, with all four relations
+  (`implies`, `requires`, `excludes`, `requiresCategory`) and their tags, so the browser
+  extension's engine reads them unchanged.
+  - **Relation targets are rewritten to central names.** Stage 1 stores a relation's target as
+    the text the source wrote (of 1,413 `implies`, 737 `requires` and 53 `excludes` in the dev
+    database, 8 targets happen to equal a key; none is resolved). The engine looks targets up by
+    exact name (`technologiesByName.get(name)`) and silently drops one it does not find, so an
+    `implies: "Sendgrid"` would be lost once the product is named "SendGrid". The writer
+    resolves each target through the products' names (as layer 2's name step does) and writes
+    the central name; a target that resolves to nothing is left out and counted in the merge
+    report.
+  - `requiresCategory` (90 in the dev database) targets category ids, which do not change.
 
 **Measured (2026-12-06, the dev database after the real import of all four sources):** 7,836
 products, 16,226 evaluated rules; a JSON of vendors, products, names, aliases, services,
@@ -424,7 +433,19 @@ page. `provider_key` and `provider_layer` are replaced by the version's vendor a
   and holds no bucket key.
 - The browser service writes them into its runtime copy of the extension, which it already makes
   at start, and reports with each visit which version it analysed with.
-- The extension's engine is unchanged; it reads the files it reads today.
+- **Files.** `background.js` (`loadTechnologyDefinitions`) fetches `categories.json`,
+  `local-html-patterns.json` and the 27 files `technologies/_.json`, `a.json` … `z.json`;
+  `wappalyzer.py` refuses to start without `DATA_COMMIT`. The browser service writes the page
+  rules in that layout: `categories.json` and all 27 letter files, split by the first letter of
+  the central name (`_` for anything else), an empty `{}` for a letter with none. Two small
+  code changes: `background.js` no longer loads `local-html-patterns.json` (its pattern is in
+  the page rules now), and `wappalyzer.py` reads a `catalogue-version.json` (`{version,
+  wappalyzer_commit}`) written with the rules instead of `DATA_COMMIT`. The engine
+  (`wappalyzer.js`) is unchanged.
+- **Cold start.** A browser service that holds no rules (a fresh container) answers a visit
+  with `needs_rules` and the version it holds (none), never with an empty list of
+  technologies. PulsarProtect then hands it the rules and sends the visit again once. The same
+  answer, with the older version, covers a service that holds an older version.
 - The credit line names the Wappalyzer commit from the version.
 - `browser/extension/technologies`, `categories.json`, `DATA_COMMIT`,
   `local-html-patterns.json`, `make browser-data` and `scripts/fetch_data.py` are removed.
@@ -485,7 +506,9 @@ PulsarCatalog:
   the pointer; a pointer never names a missing snapshot (fail between the two writes).
 - The snapshot holds no not-evaluated rule, and every product's names and aliases.
 - Page rules in the fork's format: a small fork copy imported and written back gives the same
-  rules (patterns, tags, relations).
+  rules (patterns, tags, all four relations); a relation whose target's spelling differs from
+  the central name ("Sendgrid" → "SendGrid") is written with the central name; a target that
+  resolves to nothing is left out and reported.
 - The `local` source: the folder applied at start; an accept writes, merges, publishes; the
   guard stops on an accept not in the folder; `pull` writes it; stage 1's `pulsarprotect`
   records moved to `local` keep every key.
@@ -519,7 +542,10 @@ PulsarProtect:
 - Detectors with rules from a version instead of the old catalogue tables.
 - The switch: each step of the product join, a product joined by nothing, a choice of such a
   product, the dry run changing nothing.
-- The browser service with page rules handed to it, and the version it reports.
+- The browser service with page rules handed to it, and the version it reports; the 27 letter
+  files, empty ones included, read by the extension harness (`tests/test_extension_engine.py`);
+  a visit to a service with no rules answers `needs_rules`, PulsarProtect hands the rules and
+  the visit is sent again once; an `implies` across two letter files still fires.
 
 Database tests follow PulsarProtect's rule: they skip themselves under `-short`.
 
@@ -570,7 +596,12 @@ Database tests follow PulsarProtect's rule: they skip themselves under `-short`.
 - Unknown names are sent as a whole list after every layer 2 run, with hostnames and addresses
   masked, and no domain.
 - Client and agent keys in PulsarCatalog, by command.
-- The browser service gets page rules from PulsarProtect, never from the bucket.
+- The browser service gets page rules from PulsarProtect, never from the bucket; it writes them
+  in today's 27-letter-file layout, `background.js` stops loading `local-html-patterns.json`
+  and `wappalyzer.py` reads `catalogue-version.json` instead of `DATA_COMMIT`; with no rules it
+  answers `needs_rules`.
+- Relation targets in the page rules are resolved to central names; an unresolved one is left
+  out and reported.
 - Layer stays in PulsarProtect: category default plus a table of exceptions; `provider_key` is
   replaced by vendor and service; `eol_slug` is dropped.
 - The switch joins products by name (never by key), as a dry run first.
