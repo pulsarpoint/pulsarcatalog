@@ -267,7 +267,9 @@ name gets a new row, the merge looks for the row it belongs to:
 
 1. a living or retired row that carried exactly this name at the last merge **as a declared
    product name** (its identity is `norm:` or `exact:`): the name stays with that row, and the
-   row's `identity_key` is rewritten to the kind that now applies;
+   row's `identity_key` is rewritten to the kind that now applies. When several rows carried
+   it, a living row comes before a retired one (a product that is in the list never moves to
+   an old key), then the row whose name it is, then the lowest key;
 2. else the row with the `identity_key` the name now has;
 3. else a new row.
 
