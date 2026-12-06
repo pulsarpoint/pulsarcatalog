@@ -1,0 +1,62 @@
+// Package db opens PulsarCatalog's Postgres pool and owns the schema migrations.
+package db
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib" // also registers the "pgx" database/sql driver
+)
+
+// Open returns the one pool of the service. Every connection works in UTC, whatever the
+// server, the database or the DSN says. No statement or lock timeout is set: an import or a
+// merge is one long transaction and no measured largest case justifies a limit.
+//
+// An error never carries the DSN, a host, a user or a password; see CleanError.
+func Open(ctx context.Context, dsn string) (*sql.DB, error) {
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return nil, errors.New("postgres: the database URL cannot be parsed")
+	}
+	cfg.RuntimeParams["TimeZone"] = "UTC"
+	for name := range cfg.RuntimeParams { // a DSN's timezone=... is another key for the same setting
+		if strings.EqualFold(name, "TimeZone") && name != "TimeZone" {
+			delete(cfg.RuntimeParams, name)
+		}
+	}
+	d := sql.OpenDB(stdlib.GetConnector(*cfg))
+	if err := d.PingContext(ctx); err != nil {
+		d.Close()
+		return nil, CleanError(err)
+	}
+	return d, nil
+}
+
+// CleanError turns a failure to reach the database into an error without the connection's
+// host, user or database name (pgx puts them in its message). Any other error is returned
+// as "postgres: " plus its own text.
+func CleanError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ce *pgconn.ConnectError
+	if errors.As(err, &ce) {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("postgres: connecting: %w", ctxErr(err))
+		}
+		return errors.New("postgres: cannot connect to the database")
+	}
+	return fmt.Errorf("postgres: %w", err)
+}
+
+func ctxErr(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	return context.DeadlineExceeded
+}

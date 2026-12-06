@@ -1,0 +1,42 @@
+// Command pulsarcatalog is the central catalogue of vendors, products and detection rules.
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+)
+
+const usage = `usage: pulsarcatalog <command> [arguments]
+
+commands:
+  serve          run the HTTP server (API and admin)
+  import         import one source (wappalyzer, registry, companycollect, pulsarprotect)
+  merge          merge the stored source records into the catalogue
+  user-add       add an admin user
+  user-password  change an admin user's password
+`
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
+}
+
+// run executes one command and returns the process's exit status: 0 on success, 1 on a
+// failure, 2 for a command line that is not understood.
+func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	switch args[0] {
+	default:
+		fmt.Fprintf(stderr, "pulsarcatalog: unknown command %q\n", args[0])
+		return 2
+	}
+}
