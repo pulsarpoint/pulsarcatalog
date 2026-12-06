@@ -1,7 +1,7 @@
 COMPOSE := docker compose -f compose.dev.yml -p pulsarcatalog-dev
 GO_TEST := go test -count=1 -p 2
 
-.PHONY: dev-db test-db gen sqlc-check fmt-check test check web web-dev
+.PHONY: dev-db test-db gen sqlc-check fmt-check test check web web-dev build up down logs
 
 # the development Postgres (compose.dev.yml, port 55443, database pc)
 dev-db:
@@ -31,6 +31,20 @@ web:
 # vite dev server on :5175, /api proxied to a running `pulsarcatalog serve` on 127.0.0.1:9020
 web-dev:
 	pnpm --dir web dev
+
+# the binary, with the admin embedded (native; bin/pulsarcatalog)
+build: web
+	go build -o bin/pulsarcatalog ./cmd/pulsarcatalog
+
+# the service in Docker (profile stack): builds the image, starts it and the development Postgres
+up:
+	$(COMPOSE) --profile stack up -d --build --wait
+
+down:
+	$(COMPOSE) --profile stack down
+
+logs:
+	$(COMPOSE) --profile stack logs -f app
 
 # Everything that must pass before a merge.
 check: fmt-check sqlc-check test-db

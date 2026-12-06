@@ -47,5 +47,22 @@ services:
       timeout: 3s
       retries: 30
 
+  # The service itself (make up): the profile `stack`, the admin on 127.0.0.1:9020 against the
+  # development Postgres above. Settings of the registry's bucket (PC_REGISTRY_S3_*) come from .env.
+  app:
+    profiles: ["stack"]
+    build: .
+    environment:
+      PC_DATABASE_URL: postgres://pc:pc@postgres:5432/pc?sslmode=disable
+      PC_LISTEN: 0.0.0.0:9020
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - "127.0.0.1:${PC_APP_PORT:-9020}:9020"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 volumes:
   pgdata18:
