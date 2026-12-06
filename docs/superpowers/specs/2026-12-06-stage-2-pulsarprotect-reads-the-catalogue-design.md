@@ -217,7 +217,7 @@ key for it. The `provider-recon` bucket is not written in stage 2.
 - `v1/latest.json`: `{version, sha256, bytes, created_at}` of the newest snapshot. Written after
   the snapshot it names, so a reader never sees a pointer to a missing file.
 
-All versions are kept: one is 1.8 MB (measured, below), and a few a day are expected.
+All versions are kept: one is about 2.5 MB (measured, below), and a few a day are expected.
 
 **What a snapshot holds.** Everything PulsarProtect matches and shows with, nothing else:
 
@@ -248,8 +248,11 @@ All versions are kept: one is 1.8 MB (measured, below), and a few a day are expe
 
 **Measured (2026-12-06, the dev database after the real import of all four sources):** 7,836
 products, 16,226 evaluated rules; a JSON of vendors, products, names, aliases, services,
-categories, relations and evaluated rules is 10.1 MB, 1.78 MB gzipped. The browser's baked
-fork copy today is 3.2 MB of files.
+categories, relations and evaluated rules is 10.1 MB, 1.78 MB gzipped. That does not yet hold
+the page rules, which repeat the Wappalyzer rules in the fork's format: the browser's baked
+fork copy today (`technologies/*.json` and `categories.json`) is 3.2 MB, 0.69 MB gzipped. A
+whole snapshot is so about 2.5 MB gzipped; the first real one is measured and the number
+written here.
 
 **When.** After a merge, the would-be snapshot (without `version` and `created_at`) is hashed;
 when the hash equals the last published one nothing is written.
@@ -439,6 +442,22 @@ included, after every newly loaded version. Mail greetings are matched again aga
 version's `mail_banner` rules from their stored evidence, so a new greeting rule finds past
 greetings. Findings the browser made keep the name it reported, and are mapped again by name.
 
+**The remap task** follows PulsarProtect's `providerDetectExec` (`internal/app/providerdetect.go`),
+which already rewrites stored providers when the registry catalogue changes:
+
+- every domain carries the catalogue version its findings were last mapped with (the stamp);
+- a run takes the domains whose stamp is not the loaded version, a batch at a time, mapping
+  with the catalogue it reads from the database, never from the memory of the server that runs
+  it;
+- the loaded version is read again when a batch comes back empty: when a newer version was
+  loaded meanwhile, the run goes on under it, so versions published in quick succession end in
+  one pass on the newest, and a domain mapped under an older one is simply stale again;
+- a run that used its time budget queues the rest under the other key, as that task does;
+- a domain whose mapping fails is logged and not tried again under the same version.
+
+Whether the provider rewrite and layer 2 become one task (both rewrite a domain under the loaded
+catalogue) is the builder's call.
+
 A remapping writes no events, opens and closes no issues, sends nothing: only the mapped columns
 change. Its duration over production's findings is measured in the switch's dry run (section
 11) before it is called a task that may run every few hours.
@@ -596,6 +615,9 @@ PulsarProtect:
   queue id or time changes keeps one claim; a greeting the new rules match to another product
   keeps its row and times.
 - Rejects: of a product (every version), of one version, of an unknown name that later maps.
+- The remap task: a version loaded between two batches is taken up by the same run, and a
+  domain mapped under the older one is mapped again; the budget queues the rest; a failing
+  domain is not retried under the same version.
 - Remapping: a new alias maps past findings; a new `mail_banner` rule finds a past greeting; no
   event, issue or e-mail comes from it.
 - Detectors with rules from a version instead of the old catalogue tables.
