@@ -1,0 +1,12 @@
+{
+  "name": "Postfix",
+  "vendor": "wietse-venema",
+  "layer": "mail_server",
+  "website": "https://www.postfix.org",
+  "banner_patterns": [
+    "(?i)\\bpostfix\\b"
+  ],
+  "aliases": [
+    "Postfix MTA"
+  ]
+}
