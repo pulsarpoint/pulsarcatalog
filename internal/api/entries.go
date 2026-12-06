@@ -1,0 +1,79 @@
+package api
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
+)
+
+// entryFilter reads the list's query. A flag is on only for the value 1. A category that is
+// not a number is a bad request, as the store judges an unknown source, method or sort.
+func entryFilter(r *http.Request) (store.EntryFilter, error) {
+	q := r.URL.Query()
+	flag := func(name string) bool { return q.Get(name) == "1" }
+	f := store.EntryFilter{Search: q.Get("q"), Source: q.Get("source"), Method: q.Get("method"), Vendor: q.Get("vendor"),
+		HasService: flag("has_service"), NoVendor: flag("no_vendor"), NoDetection: flag("no_detection"),
+		Disagree: flag("disagree"), Protocol: flag("protocol"), Retired: flag("retired"), Sort: q.Get("sort")}
+	if c := q.Get("category"); c != "" {
+		n, err := strconv.Atoi(c)
+		if err != nil {
+			return store.EntryFilter{}, store.ErrBadFilter
+		}
+		f.Category = n
+	}
+	return f, nil
+}
+
+// entries answers GET /api/entries: one page of the list, the number of entries that match
+// and the values the filter controls offer.
+func (s *Server) entries(w http.ResponseWriter, r *http.Request) {
+	f, err := entryFilter(r)
+	if err != nil {
+		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "a filter is not valid")
+		return
+	}
+	page, err := strconv.ParseInt(r.URL.Query().Get("page"), 10, 64)
+	if err != nil {
+		page = 1
+	}
+	page = store.Page(page)
+	rows, more, err := s.st.Entries(r.Context(), f, page)
+	var total int64
+	var filters store.Filters
+	if err == nil {
+		total, err = s.st.CountEntries(r.Context(), f)
+	}
+	if err == nil {
+		filters, err = s.st.EntryFilters(r.Context())
+	}
+	if errors.Is(err, store.ErrBadFilter) {
+		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "a filter is not valid")
+		return
+	}
+	if err != nil {
+		slog.Error("entries list failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the entries")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": rows, "page": page, "page_size": store.PageSize,
+		"has_more": more, "total": total, "filters": filters})
+}
+
+// entry answers GET /api/entries/{key}.
+func (s *Server) entry(w http.ResponseWriter, r *http.Request) {
+	d, err := s.st.Entry(r.Context(), r.PathValue("key"))
+	if errors.Is(err, store.ErrNotFound) {
+		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such entry")
+		return
+	}
+	if err != nil {
+		slog.Error("entry failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the entry")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, d)
+}

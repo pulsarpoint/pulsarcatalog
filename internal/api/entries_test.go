@@ -1,0 +1,141 @@
+package api_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+)
+
+// signedIn returns the cookie of a signed-in owner and a catalogue of a few entries.
+func (e *env) signedIn() *http.Cookie {
+	e.t.Helper()
+	ctx := e.t.Context()
+	recs := []source.Record{
+		{Kind: "category", Key: "1", Document: json.RawMessage(`{"groups":[1],"name":"Web servers","priority":2}`)},
+		{Kind: "technology", Key: "Nginx", Document: json.RawMessage(`{"cats":[1],"headers":{"Server":"nginx"}}`)},
+		{Kind: "technology", Key: "Apache", Document: json.RawMessage(`{}`)},
+	}
+	if _, err := e.st.Import(ctx, source.Batch{Source: source.Wappalyzer, Version: "v", Records: recs}, "cli", e.clk.now()); err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.st.Merge(ctx, 0, e.clk.now().Add(time.Second)); err != nil {
+		e.t.Fatal(err)
+	}
+	return sessionCookie(e.t, e.login("owner", goodPassword, ""))
+}
+
+func TestEntriesNeedASession(t *testing.T) {
+	e := newEnv(t)
+	for _, p := range []string{"/api/entries", "/api/entries/nginx"} {
+		errCode(t, e.do("GET", p, "", "", nil), 401, "unauthorized")
+	}
+}
+
+func TestEntriesListShape(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	w := e.do("GET", "/api/entries?q=NGI", "", "", c)
+	if w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var b struct {
+		Items    []map[string]any `json:"items"`
+		Page     int              `json:"page"`
+		PageSize int              `json:"page_size"`
+		HasMore  bool             `json:"has_more"`
+		Total    int              `json:"total"`
+		Filters  struct {
+			Sources    []string         `json:"sources"`
+			Methods    []string         `json:"methods"`
+			Categories []map[string]any `json:"categories"`
+		} `json:"filters"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil {
+		t.Fatal(err)
+	}
+	if b.Page != 1 || b.PageSize != 50 || b.HasMore || b.Total != 1 || len(b.Items) != 1 ||
+		len(b.Filters.Sources) != 4 || len(b.Filters.Methods) != 1 || b.Filters.Methods[0] != "headers" ||
+		len(b.Filters.Categories) != 1 || b.Filters.Categories[0]["name"] != "Web servers" {
+		t.Fatalf("%s", w.Body)
+	}
+	it := b.Items[0]
+	for _, k := range []string{"key", "name", "name_from", "vendor", "categories", "saas", "oss", "protocol", "sources", "methods",
+		"detection_count", "service_count", "disagreement_count", "first_seen", "retired", "retired_at"} {
+		if _, ok := it[k]; !ok {
+			t.Errorf("item has no %q: %v", k, it)
+		}
+	}
+	if it["key"] != "nginx" || it["vendor"] != nil || it["saas"] != nil || it["retired"] != false || it["retired_at"] != nil {
+		t.Errorf("%v", it)
+	}
+	// an empty list is [], not null
+	w = e.do("GET", "/api/entries?q=zzzz", "", "", c)
+	if !strings.Contains(w.Body.String(), `"items":[]`) || !strings.Contains(w.Body.String(), `"total":0`) {
+		t.Errorf("%s", w.Body)
+	}
+}
+
+func TestEntriesBadQueries(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	for _, q := range []string{"sort=nope", "source=nope", "category=abc", "method=a%20b", "method=x%27"} {
+		errCode(t, e.do("GET", "/api/entries?"+q, "", "", c), 400, "bad_request")
+	}
+	for _, q := range []string{"page=abc", "page=0", "page=-3", "page=99999999999999999999", "has_service=true", "retired=0"} {
+		w := e.do("GET", "/api/entries?"+q, "", "", c)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"page":1,`) {
+			t.Errorf("%s: %d %s", q, w.Code, w.Body)
+		}
+	}
+	if w := e.do("GET", "/api/entries?has_service=true", "", "", c); !strings.Contains(w.Body.String(), `"total":2`) {
+		t.Errorf("a flag other than 1 is off: %s", w.Body)
+	}
+	if w := e.do("GET", "/api/entries?has_service=1", "", "", c); !strings.Contains(w.Body.String(), `"total":0`) {
+		t.Errorf("has_service=1: %s", w.Body)
+	}
+}
+
+func TestEntryDetailAnswer(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	w := e.do("GET", "/api/entries/nginx", "", "", c)
+	if w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var b map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"key", "name", "vendor", "names", "aliases", "categories", "fields", "services", "relations", "detections", "records"} {
+		if _, ok := b[k]; !ok {
+			t.Errorf("no %q in %s", k, w.Body)
+		}
+	}
+	for _, k := range []string{"aliases", "services", "relations", "records"} {
+		if l, ok := b[k].([]any); !ok || l == nil {
+			t.Errorf("%s is not a list: %v", k, b[k])
+		}
+	}
+	d := b["detections"].(map[string]any)
+	if len(d["evaluated"].([]any)) != 1 || len(d["not_evaluated"].([]any)) != 0 || len(b["records"].([]any)) != 1 {
+		t.Errorf("%s", w.Body)
+	}
+	errCode(t, e.do("GET", "/api/entries/nope", "", "", c), 404, "not_found")
+}
+
+func TestNoAnswerHasASecret(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	for _, p := range []string{"/api/entries", "/api/entries/nginx", "/api/entries/nope", "/api/entries?sort=x"} {
+		body := e.do("GET", p, "", "", c).Body.String()
+		for _, f := range []string{"password_hash", "token_hash", "import_id"} {
+			if strings.Contains(body, f) {
+				t.Errorf("%s has %q", p, f)
+			}
+		}
+	}
+}
