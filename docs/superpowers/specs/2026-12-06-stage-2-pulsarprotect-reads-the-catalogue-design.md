@@ -337,12 +337,22 @@ the schema allows today, is no longer written; a rule match on DNS or a header (
 provider slug only) stores the service key it matched, and is shown by the service's name
 from the version.
 
-**A finding's identity is what was seen, never the mapping.** The claim's `value_key`, part of
-the open-claim unique index and of the periods and history, is built from what was seen (the
-normalised name, or the matched rule's service key and the evidence for a rule match), so it
-does not change when a version maps the finding differently. Two findings "Apache" and
-"httpd" stay two claims; the views group them by the mapped product. `p:`, `v:` and `pv:` keys
-are rewritten by the switch.
+**A finding's identity.** The claim's `value_key` is part of the open-claim unique index
+`(item_id, detector, ip, value_key)` and of the periods and history; a new version in it is
+what ends one period and starts the next (nginx 1.24 → 1.25), as today. It is:
+
+- for a named finding, what was seen: `raw:<normalised name>/<normalised version>` (no `/…`
+  without a version), today's `RawKey`. It does not change when a version maps the name
+  differently: "Apache" and "httpd" stay two claims, and the views group them by the mapped
+  product;
+- for a rule match (a mail greeting, a DNS or header rule): `rule:<service key or, without a
+  service, product key>/<normalised version>`. Never the evidence: a greeting with a queue id or
+  a time in it, or a TXT token that changes, would otherwise end and open a claim on every scan.
+  When a new version's rules match a stored greeting to another product, the claim's identity
+  is rewritten in place, keeping its times (and joined with an open claim of the same identity,
+  as for a move below); that is a correction, not a change at the domain.
+
+`p:`, `v:`, `pv:` and `prov:` keys are rewritten by the switch.
 
 The provider knowledge index (`internal/provrecon/knowledge`) is compiled from the version's
 services and rules plus the ranges of the registry sync's documents, joined by service key.
@@ -369,6 +379,13 @@ target item already has an open claim with the same identity, the two become one
 earliest `first_seen` and the latest `last_seen`. A move is a correction of where a finding was
 filed, not a change at the domain: it writes no event.
 
+Choices belong to an item (`inventory_choices.item_id`), so a move takes the **rejects** with
+it: every reject of the source item that applies to the moved claim (its seen name, its
+product, or that with its version) is copied to the target item with the same user, time and
+note, unless the target already has it. Otherwise a finding a person rejected would come back
+un-rejected on the new item. A "choose" stays on its item: it is what the person said that item
+is.
+
 Layer 2 runs at detection time for new findings, and over **all** stored findings, ended ones
 included, after every newly loaded version. Mail greetings are matched again against the new
 version's `mail_banner` rules from their stored evidence, so a new greeting rule finds past
@@ -379,10 +396,17 @@ change. Its duration over production's findings is measured in the switch's dry 
 11) before it is called a task that may run every few hours.
 
 **Choices.** Stay what they are today: checkpoints for a whole item, applied when the item is
-read, never written onto findings. Layer 2 neither writes nor changes them. A choice of a
-product is stored with the central key; a reject points at a finding's identity (what was
-seen), so a rejected "foo" stays rejected after "foo" maps to a product. A version choice
-stores the version text (`software_versions` is gone); `follow_version` keeps its meaning.
+read, never written onto findings. Layer 2 neither writes nor changes them (a move copies
+rejects, above). A choice or reject names, as today, either a product or a product's version:
+
+- a product: `p:<central key>`, applying to every finding mapped to it, whatever its version;
+- a product's version: `pv:<central key>/<normalised version>`, applying to that version only
+  (`v:` and `software_versions` are gone);
+- an unknown name: `raw:<normalised name>` (every version) or `raw:<name>/<version>`, applying
+  to findings with that seen name whatever they later map to, so a rejected "foo" stays
+  rejected after "foo" maps to a product.
+
+`follow_version` keeps its meaning.
 When a load retires the chosen product, the choice follows its replacement; when there is
 none, the item shows "the chosen product is no longer in the catalogue" and asks a person
 again. Nothing is chosen silently.
@@ -484,7 +508,12 @@ PulsarProtect:
   today's), a retired product with and without a replacement, a choice never overwritten, a
   reject of an unknown name that later maps.
 - A remap that changes a finding's layer or kind moves the claim and keeps its times; two
-  claims that land on one identity become one; no event is written.
+  claims that land on one identity become one; no event is written; a reject of the moved
+  finding on the source item is on the target item afterwards, a choose is not.
+- Identity: a new version of a seen name ends one period and opens the next; a greeting whose
+  queue id or time changes keeps one claim; a greeting the new rules match to another product
+  keeps its row and times.
+- Rejects: of a product (every version), of one version, of an unknown name that later maps.
 - Remapping: a new alias maps past findings; a new `mail_banner` rule finds a past greeting; no
   event, issue or e-mail comes from it.
 - Detectors with rules from a version instead of the old catalogue tables.
@@ -527,8 +556,12 @@ Database tests follow PulsarProtect's rule: they skip themselves under `-short`.
   P itself counts (not any service of P's vendor), matched by layer 2 from the host's stored
   DNS records and chain rows, current ones for an open finding and those of its time for an
   ended one; a domain-level service does not count for a host.
-- A finding's identity (`value_key`) is what was seen; a remap that changes a finding's kind or
-  layer moves the claim to the right item, without an event.
+- A finding's identity (`value_key`): the seen name with its version for a named finding; the
+  matched service or product with the version for a rule match, never the evidence. A remap
+  that changes a finding's kind or layer moves the claim to the right item without an event,
+  and copies the source item's rejects that apply to it.
+- Choices and rejects name a product, a product's version, or an unknown name (with or without
+  version), as today with central keys.
 - The Go header detectors do not evaluate Wappalyzer's header and meta rules; the browser does.
 - Unknown DNS targets are not sent in stage 2; they stay with `provider-recon` until stage 3.
 - Mail greetings are matched again from stored evidence on every new version; browser findings
