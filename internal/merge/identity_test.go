@@ -312,7 +312,7 @@ func TestTheReportsListsAreEmptyListsInJSON(t *testing.T) {
 	}
 	for _, field := range []string{"joined_by_normalised_name", "collision_names", "numbered_keys", "service_named", "identity_changed", "retired", "new",
 		"returned", "duplicate_service_keys", "vendors_joined_by_name", "vendor_disagreements", "field_disagreements", "technology_on_two_providers",
-		"vendor_lines_without_product", "registry_only_technologies", "protocol_marks_without_product", "unknown_vendor_keys", "unknown_categories", "vendors_joined_twice"} {
+		"vendor_lines_without_product", "registry_only_technologies", "protocol_marks_without_product", "unknown_vendor_keys", "unknown_categories", "vendors_joined_twice", "rules_not_understood"} {
 		if !strings.Contains(string(b), `"`+field+`":[]`) {
 			t.Errorf("%s is not an empty list in %s", field, b)
 		}
@@ -356,6 +356,10 @@ func TestMergeIsDeterministic(t *testing.T) {
 		wapDoc("TOOL", `{"description":"e","implies":["X","Y","X"],"cats":[1,99],"cpe":"cpe:2.3:a:acme:tool:*:*:*:*:*:*:*:*"}`),
 		wapCategory(1, "One", 5, 6), wapGroup(5, "G"), ccCategory(3, "Three"), ccCategory(1, "Uno"),
 		ccVendor("acme", map[string]any{"name": "Acme", "cpe_vendors": []string{"acme"}}), provider("acmeinc", "Acme Inc", []string{"Acme"}, registry.Service{Key: "acmeinc.x", DisplayName: "X", Technology: "Tool"}),
+		wapDoc("Rooter", `{"headers":{"X-Rooter":"a"},"html":["<tool>","<tool>"],"dns":{"TXT":"x"},"js":3}`),
+		ppFile("mta", map[string]any{"name": "Mta", "banner_patterns": []string{"^220 mta"}}), ppPatterns("Tool", `<t\;version:\1`),
+		ccSignalDoc("Tool#1", `{"technology":"Tool","record_types":["TXT","A"],"labels":["_b","_a"],"targets":["z"],"target_hosts":[],"service_type":"s","confidence":0.5}`),
+		regDoc("rr", svc("rr.s", "RR", dnsRule("MX", "target", "suffix", "rr.net"), probeRule("record", "p", "TXT"))),
 		ccVendor("acme2", map[string]any{"name": "acme inc"}), ccLine("Tool", "acme2"), ccLine("Nobody", "acme"), ccLine("Gone2", "nonesuch"),
 		provider("p1", "P1", nil, registry.Service{Key: "p1.s", DisplayName: "S", Technology: "Twice"}),
 		provider("p2", "P2", nil, registry.Service{Key: "p2.s", DisplayName: "S2", Technology: "Twice"})) {

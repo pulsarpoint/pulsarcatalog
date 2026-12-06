@@ -316,3 +316,96 @@ func fieldValues(p merge.Product, field string) []string {
 	}
 	return out
 }
+
+// regDoc gives a registry provider record (slug = key) with the services given.
+func regDoc(slug string, services ...registry.Service) []rec {
+	return raw(source.Registry, "provider", slug, registry.Provider{
+		Document: registry.Document{Slug: slug, DisplayName: slug, Services: services},
+		Ranges:   map[string]registry.RangeSummary{},
+	})
+}
+
+// svc gives a registry service named by its display name, with rules built by dnsRule, httpRule and so on.
+func svc(key, display string, rules ...any) registry.Service {
+	s := registry.Service{Key: key, DisplayName: display}
+	for _, r := range rules {
+		switch r := r.(type) {
+		case registry.DNSRule:
+			s.Evidence.DNSRules = append(s.Evidence.DNSRules, r)
+		case registry.HTTPRule:
+			s.Evidence.HTTPRules = append(s.Evidence.HTTPRules, r)
+		case registry.PTRRule:
+			s.Evidence.PTRRules = append(s.Evidence.PTRRules, r)
+		case registry.EnvFromRule:
+			s.Evidence.EnvFromRules = append(s.Evidence.EnvFromRules, r)
+		case registry.ASN:
+			s.Evidence.ASNs = append(s.Evidence.ASNs, r)
+		case registry.CertificateIdentity:
+			s.Evidence.CertificateIdentities = append(s.Evidence.CertificateIdentities, r)
+		case registry.BannerRule:
+			s.Evidence.BannerRules = append(s.Evidence.BannerRules, r)
+		case registry.ProbeRule:
+			s.Evidence.ProbeRules = append(s.Evidence.ProbeRules, r)
+		default:
+			panic("svc: not a rule")
+		}
+	}
+	return s
+}
+
+func dnsRule(recordType, field, matcher, pattern string) registry.DNSRule {
+	return registry.DNSRule{RecordType: recordType, MatchField: field, MatcherType: matcher, Pattern: pattern, Confidence: 0.9}
+}
+
+func httpRule(part, header, matcher, pattern string) registry.HTTPRule {
+	return registry.HTTPRule{HTTPPart: part, HeaderName: header, MatcherType: matcher, Pattern: pattern, Confidence: 0.8}
+}
+
+func probeRule(kind, label, recordType string) registry.ProbeRule {
+	return registry.ProbeRule{Kind: kind, Label: label, RecordType: recordType, Purpose: "find it", Confidence: 0.7}
+}
+
+// removed marks a rule of any registry kind removed.
+func removed[T any](rule T) T {
+	switch r := any(&rule).(type) {
+	case *registry.DNSRule:
+		r.Status = registry.Removed
+	case *registry.HTTPRule:
+		r.Status = registry.Removed
+	case *registry.ProbeRule:
+		r.Status = registry.Removed
+	case *registry.PTRRule:
+		r.Status = registry.Removed
+	case *registry.ASN:
+		r.Status = registry.Removed
+	default:
+		panic("removed: unknown rule")
+	}
+	return rule
+}
+
+// ccDoc gives a companycollect technology record with the document given as JSON.
+func ccDoc(name, doc string) []rec {
+	return []rec{{source.CompanyCollect, source.Record{Kind: "technology", Key: name, Document: json.RawMessage(doc)}}}
+}
+
+// ccSignalDoc gives a companycollect dns_signal record with the document given as JSON.
+func ccSignalDoc(key, doc string) []rec {
+	return []rec{{source.CompanyCollect, source.Record{Kind: "dns_signal", Key: key, Document: json.RawMessage(doc)}}}
+}
+
+// ppPatterns gives a PulsarProtect html_pattern record with the patterns given.
+func ppPatterns(name string, patterns ...string) []rec {
+	return raw(source.PulsarProtect, "html_pattern", name, map[string]any{"patterns": patterns})
+}
+
+// detectionsOf gives the rows of one method.
+func detectionsOf(r merge.Result, method string) []merge.Detection {
+	var out []merge.Detection
+	for _, d := range r.Detections {
+		if d.Method == method {
+			out = append(out, d)
+		}
+	}
+	return out
+}

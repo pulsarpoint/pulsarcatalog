@@ -305,3 +305,10 @@ func parseCPE(s string) (vendor, product string, ok bool) {
 	}
 	return clean(f[3]), clean(f[4]), true
 }
+
+// SplitTags cuts a pattern written with tags (`text\;version:\1\;confidence:50`) into the
+// pattern, its confidence tag as the number written (nil when there is none) and its
+// version capture. Other sources that write patterns the same way use it.
+func SplitTags(s string) (pattern string, confidence *int, version string) {
+	return splitTags(s)
+}

@@ -134,7 +134,7 @@ type Report struct {
 	UnknownVendorKeys           []KeyNote      `json:"unknown_vendor_keys"`  // Key = the vendor key a rule names, Name = the product
 	VendorsJoinedTwice          []KeyNote      `json:"vendors_joined_twice"` // Key = the vendor, Name = a companycollect vendor key whose values are not used
 	UnknownCategories           []KeyNote      `json:"unknown_categories"`   // Key = the category id, Name = the product
-	// the lists of Task 10 are added there
+	RulesNotUnderstood          []string       `json:"rules_not_understood"` // "<technology>: <kind>" of a Wappalyzer rule kind that was in a shape the parser does not know
 }
 
 // Join is a product whose declared names differ in spelling and share a normalised form.

@@ -221,3 +221,14 @@ func TestParseTagEdgeCases(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitTagsReadsTheConfidenceAndTheVersionCapture(t *testing.T) {
+	text, conf, version := wappalyzer.SplitTags(`<x-widget\;version:\1\;confidence:50\;other:1`)
+	if text != "<x-widget" || conf == nil || *conf != 50 || version != `\1` {
+		t.Fatalf("%q %v %q", text, conf, version)
+	}
+	text, conf, version = wappalyzer.SplitTags("plain")
+	if text != "plain" || conf != nil || version != "" {
+		t.Fatalf("%q %v %q", text, conf, version)
+	}
+}

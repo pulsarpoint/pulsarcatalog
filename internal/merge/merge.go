@@ -53,6 +53,7 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		UnknownVendorKeys:           []KeyNote{},
 		UnknownCategories:           []KeyNote{},
 		VendorsJoinedTwice:          []KeyNote{},
+		RulesNotUnderstood:          []string{},
 	}
 	cands := buildCandidates(decls, services, &rep)
 	keys := assignKeys(cands, known.Products, &rep)
@@ -140,6 +141,30 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		res.Products = append(res.Products, p)
 	}
 	slices.SortFunc(res.Products, func(a, b Product) int { return strings.Compare(a.Key, b.Key) })
+	keyOfService := map[string]string{}
+	for _, p := range res.Products {
+		for _, s := range p.Services {
+			keyOfService[s.Key] = p.Key
+		}
+	}
+	dets, odd, detRefs, err := buildDetections(detectionInput{records: records, keyOfName: keyOfName, keyOfService: keyOfService, liveServices: services})
+	if err != nil {
+		return Result{}, err
+	}
+	res.Detections = dets
+	rep.RulesNotUnderstood = append(rep.RulesNotUnderstood, odd...)
+	for i := range res.Products {
+		for _, ref := range detRefs[res.Products[i].Key] {
+			res.Products[i].Records = addSorted(res.Products[i].Records, ref, compareRefs)
+		}
+	}
+	for _, d := range dets {
+		if d.Evaluated {
+			rep.Counts["detections"]++
+		} else {
+			rep.Counts["not_evaluated"]++
+		}
+	}
 	rep.Counts["products"] = len(res.Products)
 	rep.Counts["vendors"] = len(res.Vendors)
 
