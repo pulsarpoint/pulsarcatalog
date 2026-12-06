@@ -1,0 +1,8 @@
+-- name: LocalMarks :many
+SELECT key, edit_mark FROM local_marks;
+
+-- name: LocalApplied :one
+SELECT EXISTS (SELECT 1 FROM local_applies WHERE fingerprint = $1);
+
+-- name: InsertLocalApply :exec
+INSERT INTO local_applies (fingerprint, applied_at) VALUES ($1, $2);

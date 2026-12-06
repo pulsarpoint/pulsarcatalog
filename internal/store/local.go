@@ -1,0 +1,149 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/db"
+	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
+	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
+)
+
+// LocalApply says what applying the definitions folder did.
+type LocalApply struct {
+	Applied   bool // false: this folder (its fingerprint) was applied before, nothing happened
+	ImportID  int64
+	Added     int
+	Changed   int
+	LeftAlone []string // product keys the folder names but whose edit here the folder has not pulled
+}
+
+// ApplyLocal applies the folder b (the source local) record by record, in one transaction
+// under the catalogue lock, so two starts apply once. It is not Import: a record the folder
+// does not name stays, and a product that was edited here (it has a local_marks row) whose
+// mark is not in pulled[key] is left as it is. The import row (source local, version =
+// fingerprint) is its own, and the records it writes carry its id.
+func (s *Store) ApplyLocal(ctx context.Context, b source.Batch, pulled map[string][]string, fingerprint string, now time.Time) (LocalApply, error) {
+	if b.Source != source.Local {
+		return LocalApply{}, fmt.Errorf("apply local: the batch is of source %q", b.Source)
+	}
+	if fingerprint == "" {
+		return LocalApply{}, fmt.Errorf("apply local: no fingerprint")
+	}
+	type prep struct {
+		rec  source.Record
+		hash string
+	}
+	recs := make([]prep, 0, len(b.Records))
+	seen := make(map[[2]string]bool, len(b.Records))
+	for _, r := range b.Records {
+		h, err := checkRecord(r)
+		if err != nil {
+			return LocalApply{}, fmt.Errorf("local %s %q: %w", r.Kind, r.Key, err)
+		}
+		id := [2]string{r.Kind, r.Key}
+		if seen[id] {
+			return LocalApply{}, fmt.Errorf("local %s %q: the batch has this record twice", r.Kind, r.Key)
+		}
+		seen[id] = true
+		recs = append(recs, prep{r, h})
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return LocalApply{}, db.CleanError(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockCatalogue); err != nil {
+		return LocalApply{}, db.CleanError(err)
+	}
+	q := s.q.WithTx(tx)
+	done, err := q.LocalApplied(ctx, fingerprint)
+	if err != nil {
+		return LocalApply{}, db.CleanError(err)
+	}
+	if done {
+		return LocalApply{}, nil
+	}
+	now = now.UTC().Truncate(time.Millisecond)
+	marks, err := q.LocalMarks(ctx)
+	if err != nil {
+		return LocalApply{}, db.CleanError(err)
+	}
+	markOf := make(map[string]string, len(marks))
+	for _, m := range marks {
+		markOf[m.Key] = m.EditMark
+	}
+	stored, err := q.SourceHashes(ctx, source.Local)
+	if err != nil {
+		return LocalApply{}, db.CleanError(err)
+	}
+	old := make(map[[2]string]string, len(stored))
+	for _, h := range stored {
+		old[[2]string{h.Kind, h.Key}] = h.ContentHash
+	}
+	id, err := q.InsertImport(ctx, dbq.InsertImportParams{Source: source.Local, Version: fingerprint, StartedAt: now,
+		ImportedBy: "start", Warnings: []byte("[]")})
+	if err != nil {
+		return LocalApply{}, db.CleanError(err)
+	}
+
+	type row struct {
+		Kind        string          `json:"kind"`
+		Key         string          `json:"key"`
+		Document    json.RawMessage `json:"document"`
+		ContentHash string          `json:"content_hash"`
+	}
+	res := LocalApply{Applied: true, ImportID: id}
+	var writes []row
+	unchanged := 0
+	for _, p := range recs {
+		if p.rec.Kind == local.KindProduct {
+			if mark, ok := markOf[p.rec.Key]; ok && !slices.Contains(pulled[p.rec.Key], mark) {
+				res.LeftAlone = append(res.LeftAlone, p.rec.Key)
+				continue
+			}
+		}
+		prev, had := old[[2]string{p.rec.Kind, p.rec.Key}]
+		switch {
+		case had && prev == p.hash:
+			unchanged++
+			continue
+		case had:
+			res.Changed++
+		default:
+			res.Added++
+		}
+		writes = append(writes, row{p.rec.Kind, p.rec.Key, p.rec.Document, p.hash})
+	}
+	slices.Sort(res.LeftAlone)
+	if len(writes) > 0 {
+		rows, err := json.Marshal(writes)
+		if err != nil {
+			return LocalApply{}, fmt.Errorf("apply local: %w", err)
+		}
+		if err := q.UpsertRecords(ctx, dbq.UpsertRecordsParams{Source: source.Local, ImportID: id, Rows: rows}); err != nil {
+			return LocalApply{}, fmt.Errorf("apply local: writing the records: %w", db.CleanError(err))
+		}
+	}
+	counts, err := json.Marshal(map[string]int{"added": res.Added, "changed": res.Changed, "unchanged": unchanged,
+		"left_alone": len(res.LeftAlone)})
+	if err != nil {
+		return LocalApply{}, fmt.Errorf("apply local: %w", err)
+	}
+	if err := q.FinishImport(ctx, dbq.FinishImportParams{ID: id, FinishedAt: sql.NullTime{Time: now, Valid: true}, Counts: counts}); err != nil {
+		return LocalApply{}, db.CleanError(err)
+	}
+	if err := q.InsertLocalApply(ctx, dbq.InsertLocalApplyParams{Fingerprint: fingerprint, AppliedAt: now}); err != nil {
+		return LocalApply{}, db.CleanError(err)
+	}
+	if err := tx.Commit(); err != nil {
+		return LocalApply{}, db.CleanError(err)
+	}
+	return res, nil
+}

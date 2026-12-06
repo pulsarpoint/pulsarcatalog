@@ -136,9 +136,18 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.buf = append(w.buf, p...)
-	if i := bytes.IndexByte(w.buf, '\n'); i >= 0 && !w.sent {
-		w.sent = true
-		w.line <- string(w.buf[:i])
+	// the first line that is the listen line; serve may log the applied definitions before it
+	for !w.sent {
+		i := bytes.IndexByte(w.buf, '\n')
+		if i < 0 {
+			break
+		}
+		line := string(w.buf[:i])
+		w.buf = w.buf[i+1:]
+		if strings.HasPrefix(line, "pulsarcatalog: listening on ") {
+			w.sent = true
+			w.line <- line
+		}
 	}
 	return len(p), nil
 }

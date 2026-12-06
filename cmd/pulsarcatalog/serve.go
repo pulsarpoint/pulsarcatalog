@@ -10,7 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pulsarpoint/pulsarcatalog/definitions"
 	"github.com/pulsarpoint/pulsarcatalog/internal/api"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 	"github.com/pulsarpoint/pulsarcatalog/internal/webui"
 )
 
@@ -27,6 +30,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return fail(stderr, err)
 	}
 	defer closeDB()
+	applyDefinitions(ctx, st, stderr)
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return fail(stderr, fmt.Errorf("cannot listen on %s: %w", cfg.Listen, err))
@@ -53,6 +57,37 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return fail(stderr, err)
 	}
 	return 0
+}
+
+// applyDefinitions applies the definitions/ folder built into the binary, once per folder
+// (its fingerprint), then merges. A folder at fault (unreadable, a pattern Go cannot compile)
+// or an apply that fails is logged and the service starts with what it has. Publishing is
+// wired later; for now only the merge follows an apply.
+func applyDefinitions(ctx context.Context, st *store.Store, stderr io.Writer) {
+	fsys := definitions.FS()
+	b, err := local.Read(fsys)
+	if err == nil {
+		var pulled map[string][]string
+		if pulled, err = local.ReadPulled(fsys); err == nil {
+			var res store.LocalApply
+			now := time.Now()
+			if res, err = st.ApplyLocal(ctx, b, pulled, b.Version, now); err == nil {
+				if len(res.LeftAlone) > 0 {
+					fmt.Fprintf(stderr, "pulsarcatalog: warning: definitions left as edited here, not in the folder yet: %s; run make pull-prod\n",
+						strings.Join(res.LeftAlone, ", "))
+				}
+				if res.Applied {
+					fmt.Fprintf(stderr, "pulsarcatalog: definitions applied: %d added, %d changed\n", res.Added, res.Changed)
+					if _, err = st.Merge(ctx, res.ImportID, now); err == nil {
+						return
+					}
+				} else {
+					return
+				}
+			}
+		}
+	}
+	fmt.Fprintf(stderr, "pulsarcatalog: definitions not applied, starting with what the database has: %v\n", err)
 }
 
 // siteHandler sends every request whose path starts with /api/ to the API and all others to

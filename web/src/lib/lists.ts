@@ -125,7 +125,7 @@ export const IMPORT_COMMANDS: Record<string, string> = {
 	wappalyzer: 'pulsarcatalog import wappalyzer',
 	registry: 'pulsarcatalog import registry -file FILE   (or -bucket, run by the owner)',
 	companycollect: 'pulsarcatalog import companycollect -dir DIR',
-	local: 'the definitions/ folder of the repository (built into the service)',
+	local: 'applied when the service starts, from the definitions/ folder built into it',
 	merge: 'pulsarcatalog merge'
 };
 

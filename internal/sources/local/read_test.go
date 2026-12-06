@@ -151,3 +151,16 @@ func TestFingerprintChangesWithAFile(t *testing.T) {
 		t.Error("fingerprint ignores file names")
 	}
 }
+
+func TestReadPulled(t *testing.T) {
+	got, err := local.ReadPulled(fstest.MapFS{"pulled.json": {Data: []byte(`{"exim":["m1","m2"]}`)}})
+	if err != nil || len(got["exim"]) != 2 {
+		t.Fatalf("%v %v", got, err)
+	}
+	if got, err := local.ReadPulled(fstest.MapFS{}); err != nil || len(got) != 0 {
+		t.Fatalf("missing: %v %v", got, err)
+	}
+	if _, err := local.ReadPulled(fstest.MapFS{"pulled.json": {Data: []byte(`[1]`)}}); err == nil {
+		t.Fatal("a list is not pulled.json")
+	}
+}

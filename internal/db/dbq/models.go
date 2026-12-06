@@ -60,6 +60,18 @@ type Import struct {
 	Warnings   json.RawMessage
 }
 
+type LocalApply struct {
+	Fingerprint string
+	AppliedAt   time.Time
+}
+
+type LocalMark struct {
+	Key      string
+	EditMark string
+	EditedBy string
+	EditedAt time.Time
+}
+
 type Product struct {
 	Key               string
 	IdentityKey       string
