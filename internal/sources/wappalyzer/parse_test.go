@@ -68,6 +68,18 @@ func TestParseDomInItsThreeShapes(t *testing.T) {
 	}
 }
 
+// A bare {} and {"exists": ""} have the same subject and pattern; the raw tells them apart.
+func TestParseDomKeepsABareObjectApart(t *testing.T) {
+	tech := parse(t, `{"dom":{"script.s":{},"div.x":{"exists":""}}}`)
+	want := []wappalyzer.Rule{
+		{Method: "dom", Subject: "div.x", Raw: ""},
+		{Method: "dom", Subject: "script.s", Raw: "{}"},
+	}
+	if !reflect.DeepEqual(tech.Rules, want) {
+		t.Fatalf("%+v\nwant\n%+v", tech.Rules, want)
+	}
+}
+
 func TestParseDnsGivesTheRecordTypeAsSubject(t *testing.T) {
 	tech := parse(t, `{"dns":{"TXT":["a=1","b=2"],"MX":"mail"}}`)
 	if got, want := subjects(tech.Rules), [][2]string{{"MX", "mail"}, {"TXT", "a=1"}, {"TXT", "b=2"}}; !reflect.DeepEqual(got, want) {
@@ -176,13 +188,6 @@ func TestParseRefusesNullAndOtherNonObjects(t *testing.T) {
 		if _, _, err := wappalyzer.Parse("T", json.RawMessage(doc)); err == nil {
 			t.Errorf("%s accepted", doc)
 		}
-	}
-}
-
-func TestParseDomSelectorWithAnEmptyObjectExists(t *testing.T) {
-	tech := parse(t, `{"dom":{"link#style-css":{}}}`)
-	if !reflect.DeepEqual(tech.Rules, []wappalyzer.Rule{{Method: "dom", Subject: "link#style-css"}}) {
-		t.Fatalf("%+v", tech.Rules)
 	}
 }
 

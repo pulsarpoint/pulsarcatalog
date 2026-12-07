@@ -162,6 +162,11 @@ func walk(method, subject string, raw json.RawMessage, named bool) (rules []Rule
 	return nil, false
 }
 
+// BareDOM is the raw of a dom selector written as an empty object ({"sel": {}}). The
+// engine detects nothing with it, unlike {"sel": {"exists": ""}}, whose raw is empty; both
+// have the subject "sel" and an empty pattern, so the raw is what tells them apart.
+const BareDOM = "{}"
+
 // domRules reads "dom": a selector, a list of selectors (an empty pattern means the
 // element exists) or an object selector -> {exists, text, properties, attributes}.
 func domRules(raw json.RawMessage) ([]Rule, bool) {
@@ -189,8 +194,8 @@ func domRules(raw json.RawMessage) ([]Rule, bool) {
 		}
 		var spec map[string]json.RawMessage
 		_ = json.Unmarshal(m[sel], &spec)
-		if len(spec) == 0 { // an empty object: the selector exists
-			rules = append(rules, Rule{Method: "dom", Subject: sel})
+		if len(spec) == 0 { // an empty object, kept as written: its raw "{}" tells it from {"exists": ""}
+			rules = append(rules, Rule{Method: "dom", Subject: sel, Raw: BareDOM})
 			continue
 		}
 		if v, ok := spec["exists"]; ok {

@@ -230,12 +230,6 @@ func TestDomRulesRoundTrip(t *testing.T) {
 		if err := json.Unmarshal([]byte(dom), &want); err != nil {
 			t.Fatal(err)
 		}
-		if name == "Bare" || name == "BareToo" {
-			// The one form that cannot come back: a bare {} and {"exists": ""} are the same
-			// row (subject "script.s", empty pattern and raw), so it comes back as an exists
-			// check.
-			want.(map[string]any)["script.s"] = map[string]any{"exists": ""}
-		}
 		if got := decoded(t, s, name)["dom"]; !reflect.DeepEqual(got, want) {
 			gj, _ := json.Marshal(got)
 			t.Errorf("%s: got %s, the fork has %s", name, gj, dom)

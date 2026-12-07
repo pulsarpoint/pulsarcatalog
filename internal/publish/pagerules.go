@@ -152,8 +152,8 @@ func methods(t Technology, rows []dbq.PublishPageRulesRow) {
 // (the element exists), "sel | text", "sel | prop:X" or "sel | attr:Y". When every row is
 // a selector of the fork's list form (its raw is the selector, tags included) the list
 // comes back; otherwise the object selector → {exists, text, properties, attributes}.
-// An exists check with an empty raw comes back as {"exists": ""}; the fork's bare {} is
-// the same row and so comes back as that too.
+// An exists check comes back as {"exists": raw}, but for the raw wappalyzer.BareDOM: the
+// fork's bare {}, which comes back as {} (the engine detects nothing with it).
 func dom(rows []dbq.PublishPageRulesRow) any {
 	type check struct{ sel, kind, name string }
 	parse := func(subject string) check {
@@ -201,6 +201,9 @@ func dom(rows []dbq.PublishPageRulesRow) any {
 		}
 		switch c.kind {
 		case "exists":
+			if r.Raw == wappalyzer.BareDOM { // the selector's spec stays {} unless other rows fill it
+				continue
+			}
 			v := r.Raw
 			if listed(c, r.Raw) { // a list form selector among object ones: its tags are the exists value
 				v = strings.TrimPrefix(r.Raw, c.sel)
