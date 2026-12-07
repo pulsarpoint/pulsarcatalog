@@ -238,22 +238,24 @@ func siteHandler(apiHandler, ui http.Handler) http.Handler {
 //   - the largest list page (GET /api/entries?sort=detections, no filter): 12.8 to 32.8 ms, the
 //     first run slowest; the largest entry page (mailchimp, 24 rules): 4.0 to 8.6 ms;
 //   - sign-in (password hash): 98 ms, the slowest request that is not a body upload;
-//   - a request's header, raw on a socket to the first answer byte: 0.06 to 0.14 ms;
+//   - a request's header, raw on a loopback socket to the first answer byte: 0.06 to 0.14 ms;
 //   - POST /api/v1/unknown-names with a generated list of 7,715 names (a 2.97 MB body, 200
 //     characters of sample each): 2.03 to 2.22 s. 7,715 is an upper proxy for PulsarProtect's
 //     largest list (ruling R3); the number is measured again after PulsarProtect's switch dry run;
 //   - an accept of a proposal (one transaction, one merge, publishing off): 1.02 s.
 //
-// readHeaderTimeout is 10 times the slowest request without a body (the first list page, 33 ms),
-// not of the raw header read (10 times 0.14 ms, 1.4 ms, is below a socket's own jitter).
 // readTimeout and writeTimeout are 10 times the slowest request that carries a body or an answer:
 // the 7,715-name POST, 2.22 s, which is read as a stream, so reading and answering overlap.
-// idleTimeout has no request of its own (an idle connection costs one reconnect); it is 10 times
-// the slowest request overall, like writeTimeout. The MCP endpoint (a few small store reads, no
-// streaming) and the Wappalyzer button (answers at once, the import runs in the background) are
-// faster than the list page and need no number of their own; they are bounded by these.
+// readHeaderTimeout is not a measurement: the arrival of a header from a tailnet client cannot
+// be measured here (on loopback it is 0.06 to 0.14 ms), and a header can never legitimately take
+// longer than the whole slowest request, so it is set equal to readTimeout.
+// idleTimeout is not a measurement either: an idle connection has no request of its own (it
+// costs one reconnect), so it borrows writeTimeout's basis. The MCP endpoint (a few small store
+// reads, no streaming) and the Wappalyzer button (answers at once, the import runs in the
+// background) are faster than the list page and need no number of their own; they are bounded
+// by these.
 const (
-	readHeaderTimeout = 330 * time.Millisecond
+	readHeaderTimeout = readTimeout
 	readTimeout       = 22 * time.Second
 	writeTimeout      = 22 * time.Second
 	idleTimeout       = 22 * time.Second

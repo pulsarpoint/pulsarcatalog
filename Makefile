@@ -68,8 +68,13 @@ guard-prod:
 
 # Build and start the committed HEAD on the production host (PROD from the environment; the
 # owner runs it, see deploy/README.md). guard-prod runs first: its failure stops the deploy,
-# nothing is copied. The source of HEAD (git archive) and deploy/compose.yml go to /opt/pulsarcatalog.
+# nothing is copied. The source of HEAD (git archive, extracted on the server into a fresh directory and swapped in only when complete) and deploy/compose.yml go to /opt/pulsarcatalog.
+DEPLOY_TAR := /tmp/pulsarcatalog-src.tar
+
 deploy: guard-prod
-	git archive HEAD | ssh $(PROD) 'mkdir -p /opt/pulsarcatalog/src && rm -rf /opt/pulsarcatalog/src/* && tar -x -C /opt/pulsarcatalog/src'
+	git archive HEAD > $(DEPLOY_TAR)
+	scp $(DEPLOY_TAR) $(PROD):/opt/pulsarcatalog/src.tar
+	rm -f $(DEPLOY_TAR)
+	ssh $(PROD) 'set -e; cd /opt/pulsarcatalog && rm -rf src.new && mkdir src.new && tar -x -C src.new -f src.tar && rm -rf src && mv src.new src && rm src.tar'
 	scp deploy/compose.yml $(PROD):/opt/pulsarcatalog/compose.yml
 	ssh $(PROD) 'cd /opt/pulsarcatalog && docker compose -f compose.yml up -d --build --wait'

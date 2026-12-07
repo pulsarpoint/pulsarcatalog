@@ -14,7 +14,7 @@ the image is built from) and `.env` (the settings, mode 600).
 ## Settings (`/opt/pulsarcatalog/.env`)
 
     PC_LISTEN=100.x.y.z:9020                  # the server's tailnet address (tailscale ip -4); loopback or tailnet, else serve warns
-    PC_POSTGRES_PASSWORD=...                  # a new random password
+    PC_POSTGRES_PASSWORD=...                  # a new random password; URL-safe (hex or base64url), it is put into PC_DATABASE_URL
     PC_COMPANYCOLLECT_HOST_DIR=/srv/companycollect   # the checkout the daily import pulls (git pull --ff-only)
     PC_REGISTRY_S3_ENDPOINT=...  PC_REGISTRY_S3_REGION=...  PC_REGISTRY_S3_BUCKET=...  PC_REGISTRY_S3_ACCESS_KEY=...  PC_REGISTRY_S3_SECRET_KEY=...
     PC_PUBLISH_S3_*=...                       # the bucket PulsarProtect reads (same five names)
