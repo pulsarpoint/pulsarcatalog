@@ -101,6 +101,7 @@ type Product struct {
 	DisagreementCount int32
 	FirstSeen         time.Time
 	RetiredAt         sql.NullTime
+	ReplacedBy        sql.NullString
 }
 
 type ProductAlias struct {

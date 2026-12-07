@@ -217,7 +217,7 @@ key for it. The `provider-recon` bucket is not written in stage 2.
 - `v1/latest.json`: `{version, sha256, bytes, created_at}` of the newest snapshot. Written after
   the snapshot it names, so a reader never sees a pointer to a missing file.
 
-All versions are kept: one is about 2.5 MB (measured, below), and a few a day are expected.
+All versions are kept: one is about 0.9 MB (measured, below), and a few a day are expected.
 
 **What a snapshot holds.** Everything PulsarProtect matches and shows with, nothing else:
 
@@ -249,9 +249,17 @@ All versions are kept: one is about 2.5 MB (measured, below), and a few a day ar
 products, 16,226 evaluated rules; a JSON of vendors, products, names, aliases, services,
 categories, relations and evaluated rules is 10.1 MB, 1.78 MB gzipped. That does not yet hold
 the page rules, which repeat the Wappalyzer rules in the fork's format: the browser's baked
-fork copy today (`technologies/*.json` and `categories.json`) is 3.2 MB, 0.69 MB gzipped. A
-whole snapshot is so about 2.5 MB gzipped; the first real one is measured and the number
-written here.
+fork copy today (`technologies/*.json` and `categories.json`) is 3.2 MB, 0.69 MB gzipped.
+
+**Measured (2026-12-07, the first real snapshot, format v1):** a copy of that dev database,
+migrated to 0008, `definitions/` applied and merged as a start does, built by `publish.Build`
+on the owner's Mac. 200 vendors, 7,836 products, 274 services, 115 categories, 557 rules (the
+evaluated rules of the Go methods; the page methods' rules are only in `page_rules`), 7,596
+page technologies; no rule left out, no relation left out. Build 107 ms (median of 5; 72–320
+ms); the JSON is 4,424,953 bytes (4.4 MB; `page_rules` 1.33 MB of it). gzip at level 6
+(`DefaultCompression`): 878,444 bytes in 73 ms; at level 9 (`BestCompression`): 874,732 bytes
+in 100 ms (medians of 5). So a version is about 0.9 MB, and level 9 is used: 0.4 % smaller for
+27 ms more, on a publish nobody waits for.
 
 **When.** After a merge, the would-be snapshot (without `version` and `created_at`) is hashed;
 when the hash equals the last published one nothing is written.
