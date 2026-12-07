@@ -14,6 +14,7 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
+	"github.com/pulsarpoint/pulsarcatalog/internal/mcp"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
@@ -36,11 +37,15 @@ type Server struct {
 
 	// userByName is the user lookup of the sign-in; tests replace it to count lookups.
 	userByName func(ctx context.Context, name string) (store.User, error)
+
+	// mcp is the agents' MCP server, behind the agent-key check.
+	mcp http.Handler
 }
 
 // New returns the API on the store; cat publishes what a request changed.
 func New(st *store.Store, cat *catalog.Service, clock func() time.Time) *Server {
-	return &Server{st: st, cat: cat, clock: clock, userByName: st.UserByName, bg: context.Background(), wappalyzer: downloadWappalyzer}
+	return &Server{st: st, cat: cat, clock: clock, userByName: st.UserByName, bg: context.Background(), wappalyzer: downloadWappalyzer,
+		mcp: mcp.Handler(mcp.Deps{Store: st, KeyName: KeyName})}
 }
 
 // Background sets the context the background imports run with: serve's, so that a stop
@@ -75,6 +80,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/proposals/{id}/accept", s.authed(s.acceptProposal))
 	mux.Handle("POST /api/proposals/{id}/reject", s.authed(s.rejectProposal))
 	mux.Handle("POST /api/v1/proposals/import", s.keyed("client", s.importProposals))
+	mux.Handle("/api/mcp", s.keyed("agent", s.mcp.ServeHTTP))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such API path")
 	})
