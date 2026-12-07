@@ -1,8 +1,11 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -163,4 +166,88 @@ func (s *Store) UnmergedLocalImport(ctx context.Context) (int64, error) {
 		return 0, nil
 	}
 	return row.ID, nil
+}
+
+// LocalExport is what ExportLocal returns (see local.LocalExport).
+type LocalExport = local.LocalExport
+
+// WriteLocalDefinition stores doc as the `local` product record of key, inside the caller's
+// transaction (q is bound to it). It inserts its own import row first (the record's
+// import_id is not null), writes the record with the content hash Import and ApplyLocal
+// give, and leaves a new edit mark for the key. The caller passes importID to Merge.
+func (s *Store) WriteLocalDefinition(ctx context.Context, q *dbq.Queries, key string, doc json.RawMessage, by string, now time.Time) (string, int64, error) {
+	p, err := local.DecodeProduct(doc)
+	if err != nil {
+		return "", 0, fmt.Errorf("write local definition %q: %w", key, err)
+	}
+	if p.Name == "" {
+		return "", 0, fmt.Errorf("write local definition %q: the product has no name", key)
+	}
+	if err := local.CheckGoPatterns(p); err != nil {
+		return "", 0, fmt.Errorf("write local definition %q: %w", key, err)
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, doc); err != nil {
+		return "", 0, fmt.Errorf("write local definition %q: the document is not valid JSON", key)
+	}
+	r := source.Record{Kind: local.KindProduct, Key: key, Document: compact.Bytes()}
+	hash, err := checkRecord(r)
+	if err != nil {
+		return "", 0, fmt.Errorf("write local definition %q: %w", key, err)
+	}
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		return "", 0, fmt.Errorf("write local definition: %w", err)
+	}
+	mark := hex.EncodeToString(raw)
+	now = now.UTC().Truncate(time.Millisecond)
+	id, err := q.InsertImport(ctx, dbq.InsertImportParams{Source: source.Local, Version: "accept " + mark, StartedAt: now,
+		ImportedBy: by, Warnings: []byte("[]")})
+	if err != nil {
+		return "", 0, db.CleanError(err)
+	}
+	rows, err := json.Marshal([]map[string]any{{"kind": r.Kind, "key": r.Key, "document": json.RawMessage(r.Document), "content_hash": hash}})
+	if err != nil {
+		return "", 0, fmt.Errorf("write local definition: %w", err)
+	}
+	if err := q.UpsertRecords(ctx, dbq.UpsertRecordsParams{Source: source.Local, ImportID: id, Rows: rows}); err != nil {
+		return "", 0, fmt.Errorf("write local definition: writing the record: %w", db.CleanError(err))
+	}
+	if err := q.UpsertLocalMark(ctx, dbq.UpsertLocalMarkParams{Key: key, EditMark: mark, EditedBy: by, EditedAt: now}); err != nil {
+		return "", 0, db.CleanError(err)
+	}
+	counts, err := json.Marshal(map[string]int{"added": 0, "changed": 1, "unchanged": 0})
+	if err != nil {
+		return "", 0, fmt.Errorf("write local definition: %w", err)
+	}
+	if err := q.FinishImport(ctx, dbq.FinishImportParams{ID: id, FinishedAt: sql.NullTime{Time: now, Valid: true}, Counts: counts}); err != nil {
+		return "", 0, db.CleanError(err)
+	}
+	return mark, id, nil
+}
+
+// ExportLocal returns the `local` product records, the protocol marks and the edit marks.
+func (s *Store) ExportLocal(ctx context.Context) (LocalExport, error) {
+	all, err := s.Records(ctx)
+	if err != nil {
+		return LocalExport{}, err
+	}
+	out := LocalExport{Definitions: map[string]json.RawMessage{}, Protocols: []string{}, Marks: map[string]string{}}
+	for _, r := range all[source.Local] {
+		switch r.Kind {
+		case local.KindProduct:
+			out.Definitions[r.Key] = r.Document
+		case local.KindProtocolMark:
+			out.Protocols = append(out.Protocols, r.Key)
+		}
+	}
+	slices.Sort(out.Protocols)
+	marks, err := s.q.LocalMarkList(ctx)
+	if err != nil {
+		return LocalExport{}, db.CleanError(err)
+	}
+	for _, m := range marks {
+		out.Marks[m.Key] = m.EditMark
+	}
+	return out, nil
 }

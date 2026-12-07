@@ -16,6 +16,9 @@ commands:
   serve          run the HTTP server (API and admin)
   import         import one source (wappalyzer, registry, companycollect)
   merge          merge the stored source records into the catalogue
+  export-local   print the definitions edited here as JSON
+  write-local    write an export (stdin) into a checkout (-dir)
+  guard          fail when an export (stdin) holds edits the checkout lacks (-dir)
   user-add       add an admin user
   user-password  change an admin user's password
 `
@@ -45,6 +48,12 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return runUserPassword(ctx, args[1:], stdin, stdout, stderr)
 	case "merge":
 		return runMerge(ctx, args[1:], stdout, stderr)
+	case "export-local":
+		return runExportLocal(ctx, args[1:], stdout, stderr)
+	case "write-local":
+		return runWriteLocal(args[1:], stdin, stdout, stderr)
+	case "guard":
+		return runGuard(args[1:], stdin, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "pulsarcatalog: unknown command %q\n", args[0])
 		return 2

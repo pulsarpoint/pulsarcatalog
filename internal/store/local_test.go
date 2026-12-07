@@ -2,11 +2,14 @@ package store_test
 
 import (
 	"database/sql"
+	"encoding/json"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
+	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
@@ -132,5 +135,73 @@ func TestTwoAppliesAtOnceApplyOnce(t *testing.T) {
 	wg.Wait()
 	if applied[0] == applied[1] || countLocalImports(t, d) != 1 {
 		t.Fatalf("applied %v, imports %d", applied, countLocalImports(t, d))
+	}
+}
+
+func TestWriteLocalDefinitionGivesANewMark(t *testing.T) {
+	st, d := localStore(t)
+	ctx := t.Context()
+	if _, err := st.ApplyLocal(ctx, folder(rec("product", "exim", `{"name":"Exim"}`), rec("protocol_mark", "SMTP", `{}`)), nil, "f1", at); err != nil {
+		t.Fatal(err)
+	}
+	write := func(doc string) (string, int64) {
+		t.Helper()
+		tx, err := d.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		mark, id, err := st.WriteLocalDefinition(ctx, dbq.New(tx), "exim", json.RawMessage(doc), "admin", at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		return mark, id
+	}
+	m1, id1 := write(`{"name":"Exim","website":"https://exim.org"}`)
+	m2, id2 := write(`{"name":"Exim","website":"https://exim.org/x"}`)
+	if m1 == m2 || len(m1) != 32 || id1 == id2 {
+		t.Fatalf("marks %q %q ids %d %d", m1, m2, id1, id2)
+	}
+	if n := countLocalImports(t, d); n != 3 {
+		t.Fatalf("imports rows: %d, want 3", n)
+	}
+	var importID int64
+	var hash string
+	if err := d.QueryRowContext(ctx, `SELECT import_id, content_hash FROM source_records WHERE source='local' AND key='exim'`).Scan(&importID, &hash); err != nil {
+		t.Fatal(err)
+	}
+	if importID != id2 || len(hash) != 64 {
+		t.Fatalf("import_id %d (want %d), hash %q", importID, id2, hash)
+	}
+	var version, by, status string
+	if err := d.QueryRowContext(ctx, `SELECT version, imported_by, status FROM imports WHERE id=$1`, id2).Scan(&version, &by, &status); err != nil || version != "accept "+m2 || by != "admin" || status != "imported" {
+		t.Fatalf("import row: %q %q %q %v", version, by, status, err)
+	}
+	e, err := st.ExportLocal(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Marks["exim"] != m2 || len(e.Marks) != 1 || !slices.Equal(e.Protocols, []string{"SMTP"}) || len(e.Definitions) != 1 {
+		t.Fatalf("export: %+v", e)
+	}
+	if !strings.Contains(string(e.Definitions["exim"]), "exim.org/x") {
+		t.Fatalf("definition: %s", e.Definitions["exim"])
+	}
+}
+
+func TestWriteLocalDefinitionRefusesABadPattern(t *testing.T) {
+	st, d := localStore(t)
+	ctx := t.Context()
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	_, _, err = st.WriteLocalDefinition(ctx, dbq.New(tx), "x", json.RawMessage(`{"name":"X","banner_patterns":["("]}`), "admin", at)
+	if err == nil {
+		t.Fatal("a pattern that does not compile was written")
 	}
 }

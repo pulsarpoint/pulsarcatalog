@@ -35,6 +35,38 @@ func (q *Queries) LocalApplied(ctx context.Context, fingerprint string) (bool, e
 	return exists, err
 }
 
+const localMarkList = `-- name: LocalMarkList :many
+SELECT key, edit_mark FROM local_marks ORDER BY key
+`
+
+type LocalMarkListRow struct {
+	Key      string
+	EditMark string
+}
+
+func (q *Queries) LocalMarkList(ctx context.Context) ([]LocalMarkListRow, error) {
+	rows, err := q.db.QueryContext(ctx, localMarkList)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LocalMarkListRow{}
+	for rows.Next() {
+		var i LocalMarkListRow
+		if err := rows.Scan(&i.Key, &i.EditMark); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const localMarks = `-- name: LocalMarks :many
 SELECT key, edit_mark FROM local_marks
 `
@@ -81,4 +113,26 @@ func (q *Queries) NewestLocalImport(ctx context.Context) (NewestLocalImportRow, 
 	var i NewestLocalImportRow
 	err := row.Scan(&i.ID, &i.Status)
 	return i, err
+}
+
+const upsertLocalMark = `-- name: UpsertLocalMark :exec
+INSERT INTO local_marks (key, edit_mark, edited_by, edited_at) VALUES ($1, $2, $3, $4)
+ON CONFLICT (key) DO UPDATE SET edit_mark = EXCLUDED.edit_mark, edited_by = EXCLUDED.edited_by, edited_at = EXCLUDED.edited_at
+`
+
+type UpsertLocalMarkParams struct {
+	Key      string
+	EditMark string
+	EditedBy string
+	EditedAt time.Time
+}
+
+func (q *Queries) UpsertLocalMark(ctx context.Context, arg UpsertLocalMarkParams) error {
+	_, err := q.db.ExecContext(ctx, upsertLocalMark,
+		arg.Key,
+		arg.EditMark,
+		arg.EditedBy,
+		arg.EditedAt,
+	)
+	return err
 }

@@ -1,7 +1,7 @@
 COMPOSE := docker compose -f compose.dev.yml -p pulsarcatalog-dev
 GO_TEST := go test -count=1 -p 2
 
-.PHONY: dev-db test-db gen sqlc-check fmt-check test check web web-dev build up down logs
+.PHONY: pull-prod guard-prod dev-db test-db gen sqlc-check fmt-check test check web web-dev build up down logs
 
 # the development Postgres (compose.dev.yml, port 55443, database pc)
 dev-db:
@@ -54,3 +54,14 @@ check: fmt-check sqlc-check test-db
 	pnpm --dir web check
 	pnpm --dir web test
 	@echo "check: all passed"
+
+# PROD (ssh target of the production host) comes from the environment.
+EXPORT_PROD := ssh $(PROD) 'docker compose -f /opt/pulsarcatalog/compose.yml exec -T pulsarcatalog pulsarcatalog export-local'
+
+# copy the definitions edited in production into this checkout
+pull-prod:
+	@out=$$($(EXPORT_PROD)) && printf '%s' "$$out" | go run ./cmd/pulsarcatalog write-local -dir .
+
+# stop when production holds an edit this checkout has not pulled (the deploy, Task 12, runs this first)
+guard-prod:
+	@out=$$($(EXPORT_PROD)) && printf '%s' "$$out" | go run ./cmd/pulsarcatalog guard -dir .
