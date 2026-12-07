@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -146,4 +147,20 @@ func (s *Store) ApplyLocal(ctx context.Context, b source.Batch, pulled map[strin
 		return LocalApply{}, db.CleanError(err)
 	}
 	return res, nil
+}
+
+// UnmergedLocalImport returns the id of the newest `local` import when it is not merged yet
+// (status imported or merge_failed), or 0 when it is merged or there is none.
+func (s *Store) UnmergedLocalImport(ctx context.Context) (int64, error) {
+	row, err := s.q.NewestLocalImport(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, db.CleanError(err)
+	}
+	if row.Status == "merged" {
+		return 0, nil
+	}
+	return row.ID, nil
 }

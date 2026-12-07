@@ -66,3 +66,19 @@ func (q *Queries) LocalMarks(ctx context.Context) ([]LocalMarksRow, error) {
 	}
 	return items, nil
 }
+
+const newestLocalImport = `-- name: NewestLocalImport :one
+SELECT id, status FROM imports WHERE source = 'local' ORDER BY id DESC LIMIT 1
+`
+
+type NewestLocalImportRow struct {
+	ID     int64
+	Status string
+}
+
+func (q *Queries) NewestLocalImport(ctx context.Context) (NewestLocalImportRow, error) {
+	row := q.db.QueryRowContext(ctx, newestLocalImport)
+	var i NewestLocalImportRow
+	err := row.Scan(&i.ID, &i.Status)
+	return i, err
+}

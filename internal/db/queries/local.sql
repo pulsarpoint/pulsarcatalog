@@ -6,3 +6,6 @@ SELECT EXISTS (SELECT 1 FROM local_applies WHERE fingerprint = $1);
 
 -- name: InsertLocalApply :exec
 INSERT INTO local_applies (fingerprint, applied_at) VALUES ($1, $2);
+
+-- name: NewestLocalImport :one
+SELECT id, status FROM imports WHERE source = 'local' ORDER BY id DESC LIMIT 1;

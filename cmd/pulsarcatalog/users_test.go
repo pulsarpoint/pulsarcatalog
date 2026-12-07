@@ -9,6 +9,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/definitions"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
 )
@@ -183,4 +187,36 @@ func TestServe(t *testing.T) {
 	if code := <-exit; code != 0 {
 		t.Errorf("serve exit %d after the signal", code)
 	}
+}
+
+// An apply whose merge did not happen (the import stays 'imported') is merged by the next start.
+func TestStartMergesAnUnmergedLocalImport(t *testing.T) {
+	c := newCLI(t)
+	ctx := t.Context()
+	cfg, st, closeDB, err := openStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDB()
+	_ = cfg
+	b, err := local.Read(definitions.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pulled, _ := local.ReadPulled(definitions.FS())
+	if _, err := st.ApplyLocal(ctx, b, pulled, b.Version, time.Now()); err != nil { // applied, never merged
+		t.Fatal(err)
+	}
+	if id, err := st.UnmergedLocalImport(ctx); err != nil || id == 0 {
+		t.Fatalf("before: %d %v", id, err)
+	}
+	var errb bytes.Buffer
+	applyDefinitions(ctx, st, definitions.FS(), &errb) // same fingerprint: nothing applied, merge runs
+	if id, err := st.UnmergedLocalImport(ctx); err != nil || id != 0 {
+		t.Fatalf("after: %d %v; log %q", id, err, errb.String())
+	}
+	if strings.Contains(errb.String(), "not applied") || strings.Contains(errb.String(), "merge failed") {
+		t.Fatalf("log %q", errb.String())
+	}
+	_ = c
 }

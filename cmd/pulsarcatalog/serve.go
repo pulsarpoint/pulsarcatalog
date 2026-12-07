@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"strings"
@@ -30,7 +31,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return fail(stderr, err)
 	}
 	defer closeDB()
-	applyDefinitions(ctx, st, stderr)
+	applyDefinitions(ctx, st, definitions.FS(), stderr)
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return fail(stderr, fmt.Errorf("cannot listen on %s: %w", cfg.Listen, err))
@@ -59,35 +60,46 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	return 0
 }
 
-// applyDefinitions applies the definitions/ folder built into the binary, once per folder
-// (its fingerprint), then merges. A folder at fault (unreadable, a pattern Go cannot compile)
-// or an apply that fails is logged and the service starts with what it has. Publishing is
-// wired later; for now only the merge follows an apply.
-func applyDefinitions(ctx context.Context, st *store.Store, stderr io.Writer) {
-	fsys := definitions.FS()
+// applyDefinitions applies the definitions/ folder in fsys (built into the binary), once per
+// folder (its fingerprint), then merges the newest local import when it is not merged yet:
+// that is the one this start applied, or one an earlier start applied and could not merge.
+// A failure is logged and the service starts with what it has. Publishing is wired later.
+func applyDefinitions(ctx context.Context, st *store.Store, fsys fs.FS, stderr io.Writer) {
+	logf := func(format string, args ...any) { fmt.Fprintf(stderr, "pulsarcatalog: "+format+"\n", args...) }
 	b, err := local.Read(fsys)
-	if err == nil {
-		var pulled map[string][]string
-		if pulled, err = local.ReadPulled(fsys); err == nil {
-			var res store.LocalApply
-			now := time.Now()
-			if res, err = st.ApplyLocal(ctx, b, pulled, b.Version, now); err == nil {
-				if len(res.LeftAlone) > 0 {
-					fmt.Fprintf(stderr, "pulsarcatalog: warning: definitions left as edited here, not in the folder yet: %s; run make pull-prod\n",
-						strings.Join(res.LeftAlone, ", "))
-				}
-				if res.Applied {
-					fmt.Fprintf(stderr, "pulsarcatalog: definitions applied: %d added, %d changed\n", res.Added, res.Changed)
-					if _, err = st.Merge(ctx, res.ImportID, now); err == nil {
-						return
-					}
-				} else {
-					return
-				}
-			}
-		}
+	if err != nil {
+		logf("definitions not applied, starting with what the database has: %v", err)
+		return
 	}
-	fmt.Fprintf(stderr, "pulsarcatalog: definitions not applied, starting with what the database has: %v\n", err)
+	pulled, err := local.ReadPulled(fsys)
+	if err != nil {
+		logf("definitions not applied, starting with what the database has: %v", err)
+		return
+	}
+	now := time.Now()
+	res, err := st.ApplyLocal(ctx, b, pulled, b.Version, now)
+	if err != nil {
+		logf("definitions not applied, starting with what the database has: %v", err)
+		return
+	}
+	if len(res.LeftAlone) > 0 {
+		logf("warning: definitions left as edited here, not in the folder yet: %s; run make pull-prod",
+			strings.Join(res.LeftAlone, ", "))
+	}
+	if res.Applied {
+		logf("definitions applied: %d added, %d changed", res.Added, res.Changed)
+	}
+	id, err := st.UnmergedLocalImport(ctx)
+	if err != nil {
+		logf("definitions applied, but the merge state could not be read; the next start tries again: %v", err)
+		return
+	}
+	if id == 0 {
+		return
+	}
+	if _, err := st.Merge(ctx, id, now); err != nil {
+		logf("definitions applied, merge failed; the next start tries again: %v", err)
+	}
 }
 
 // siteHandler sends every request whose path starts with /api/ to the API and all others to
