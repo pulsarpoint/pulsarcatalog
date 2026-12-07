@@ -21,6 +21,9 @@ commands:
   guard          fail when an export (stdin) holds edits the checkout lacks (-dir)
   user-add       add an admin user
   user-password  change an admin user's password
+  key-add        make a client or agent key (printed once)
+  key-remove     remove a key
+  key-list       list the keys (never the key itself)
 `
 
 func main() {
@@ -46,6 +49,12 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return runUserAdd(ctx, args[1:], stdin, stdout, stderr)
 	case "user-password":
 		return runUserPassword(ctx, args[1:], stdin, stdout, stderr)
+	case "key-add":
+		return runKeyAdd(ctx, args[1:], stdout, stderr)
+	case "key-remove":
+		return runKeyRemove(ctx, args[1:], stdout, stderr)
+	case "key-list":
+		return runKeyList(ctx, args[1:], stdout, stderr)
 	case "merge":
 		return runMerge(ctx, args[1:], stdout, stderr)
 	case "export-local":

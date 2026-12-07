@@ -26,7 +26,7 @@ func TestNoCommandPrintsUsage(t *testing.T) {
 	if code != 2 {
 		t.Errorf("exit %d, want 2", code)
 	}
-	for _, c := range []string{"serve", "import", "merge", "user-add", "user-password"} {
+	for _, c := range []string{"serve", "import", "merge", "user-add", "user-password", "key-add", "key-remove", "key-list"} {
 		if !strings.Contains(errb.String(), c) {
 			t.Errorf("usage does not name %q: %q", c, errb.String())
 		}

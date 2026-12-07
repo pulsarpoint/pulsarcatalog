@@ -10,6 +10,13 @@ import (
 	"time"
 )
 
+type ApiKey struct {
+	Name      string
+	Role      string
+	KeyHash   string
+	CreatedAt time.Time
+}
+
 type Category struct {
 	ID         int32
 	Name       string

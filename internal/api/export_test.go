@@ -17,3 +17,6 @@ func (s *Server) CountLookupsForTest(n *int) {
 		return s.st.UserByName(ctx, name)
 	}
 }
+
+// KeyedForTest exposes keyed to the external test package.
+func (s *Server) KeyedForTest(role string, h http.HandlerFunc) http.Handler { return s.keyed(role, h) }
