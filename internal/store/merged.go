@@ -384,6 +384,20 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 		}},
 		{"retired vendors", func() error { return q.RetireVendors(ctx, dbq.RetireVendorsParams{Now: now, Keys: docs.vendorKeys}) }},
 		{"vendors", func() error { return q.UpsertVendors(ctx, docs.vendors) }},
+		// a product that is living after this merge has no replaced_by (only a retired one has);
+		// one that was retired and came back loses its link, and the log says so
+		{"replaced by", func() error {
+			cleared, err := q.ClearReplacedByOfLiving(ctx, docs.productKeys)
+			if err != nil {
+				return err
+			}
+			for _, k := range cleared {
+				if err := q.InsertReplacedByLog(ctx, dbq.InsertReplacedByLogParams{Key: k, By: "merge", At: now}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}},
 		{"products", func() error {
 			if err := q.ParkIdentityKeys(ctx, docs.products); err != nil {
 				return err

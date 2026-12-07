@@ -79,6 +79,8 @@ export type Detections = { evaluated: RuleGroup[]; not_evaluated: RuleGroup[] };
 
 export type SourceRecord = { source: string; kind: string; key: string; document: unknown };
 
+export type ReplacedByEvent = { target: VendorRef | null; by: string; at: string };
+
 export type EntryDetail = {
 	key: string;
 	name: string;
@@ -101,6 +103,10 @@ export type EntryDetail = {
 	retired: boolean;
 	retired_at: string | null;
 	vendor: VendorRef | null;
+	/** the living product that replaced this retired one */
+	replaced_by: VendorRef | null;
+	/** every set and clear of it, oldest first */
+	replaced_by_log: ReplacedByEvent[];
 	names: NameSource[];
 	aliases: AliasSource[];
 	categories: Category[];

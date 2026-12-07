@@ -63,8 +63,8 @@ ORDER BY lower(c.name), c.id;
 -- name: EntryProduct :one
 SELECT p.key, p.name, p.name_from, p.description, p.website, p.icon, p.saas, p.oss, p.protocol, to_jsonb(p.pricing) AS pricing,
     p.cpe_vendor, p.cpe_product, to_jsonb(p.sources) AS sources, p.methods, p.detection_count, p.service_count, p.disagreement_count,
-    p.first_seen, p.retired_at, p.vendor_key, v.name AS vendor_name
-FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key WHERE p.key = $1;
+    p.first_seen, p.retired_at, p.vendor_key, v.name AS vendor_name, p.replaced_by, r.name AS replaced_by_name
+FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key LEFT JOIN products r ON r.key = p.replaced_by WHERE p.key = $1;
 
 -- name: EntryNames :many
 SELECT name, source FROM product_names WHERE product_key = $1 ORDER BY name COLLATE "C", source COLLATE "C";

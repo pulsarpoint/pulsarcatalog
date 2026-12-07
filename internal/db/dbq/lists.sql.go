@@ -407,8 +407,8 @@ const entryProduct = `-- name: EntryProduct :one
 
 SELECT p.key, p.name, p.name_from, p.description, p.website, p.icon, p.saas, p.oss, p.protocol, to_jsonb(p.pricing) AS pricing,
     p.cpe_vendor, p.cpe_product, to_jsonb(p.sources) AS sources, p.methods, p.detection_count, p.service_count, p.disagreement_count,
-    p.first_seen, p.retired_at, p.vendor_key, v.name AS vendor_name
-FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key WHERE p.key = $1
+    p.first_seen, p.retired_at, p.vendor_key, v.name AS vendor_name, p.replaced_by, r.name AS replaced_by_name
+FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key LEFT JOIN products r ON r.key = p.replaced_by WHERE p.key = $1
 `
 
 type EntryProductRow struct {
@@ -433,6 +433,8 @@ type EntryProductRow struct {
 	RetiredAt         sql.NullTime
 	VendorKey         sql.NullString
 	VendorName        sql.NullString
+	ReplacedBy        sql.NullString
+	ReplacedByName    sql.NullString
 }
 
 // The entry's detail: one query per part.
@@ -461,6 +463,8 @@ func (q *Queries) EntryProduct(ctx context.Context, key string) (EntryProductRow
 		&i.RetiredAt,
 		&i.VendorKey,
 		&i.VendorName,
+		&i.ReplacedBy,
+		&i.ReplacedByName,
 	)
 	return i, err
 }

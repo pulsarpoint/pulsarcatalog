@@ -48,6 +48,9 @@ export const api = {
 		return request<EntryList>('GET', '/api/entries' + (q ? '?' + q : ''));
 	},
 	entry: (key: string) => request<EntryDetail>('GET', '/api/entries/' + encodeURIComponent(key)),
+	/** target "" clears the replacement. */
+	setReplacedBy: (key: string, target: string) =>
+		request<{ ok: boolean }>('PUT', '/api/entries/' + encodeURIComponent(key) + '/replaced-by', { target }),
 	vendors: (params: URLSearchParams) => {
 		const q = params.toString();
 		return request<VendorList>('GET', '/api/vendors' + (q ? '?' + q : ''));

@@ -156,6 +156,14 @@ type RateLimit struct {
 	UpdatedAt time.Time
 }
 
+type ReplacedByLog struct {
+	ID     int64
+	Key    string
+	Target sql.NullString
+	By     string
+	At     time.Time
+}
+
 type Session struct {
 	TokenHash string
 	UserID    int64

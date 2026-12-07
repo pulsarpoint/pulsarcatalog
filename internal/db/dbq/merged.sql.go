@@ -12,6 +12,37 @@ import (
 	"time"
 )
 
+const clearReplacedByOfLiving = `-- name: ClearReplacedByOfLiving :many
+UPDATE products SET replaced_by = NULL
+WHERE replaced_by IS NOT NULL AND key IN (SELECT jsonb_array_elements_text($1::jsonb))
+RETURNING key
+`
+
+// A product that is living after the merge has no replaced_by: the merge clears it and says
+// which products it cleared, so the merge can log it.
+func (q *Queries) ClearReplacedByOfLiving(ctx context.Context, keys json.RawMessage) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, clearReplacedByOfLiving, keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		items = append(items, key)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const clearRetiredCounts = `-- name: ClearRetiredCounts :exec
 UPDATE products SET detection_count = 0, service_count = 0, disagreement_count = 0, methods = '{}'
 WHERE retired_at IS NOT NULL AND (detection_count <> 0 OR service_count <> 0 OR disagreement_count <> 0 OR methods <> '{}')

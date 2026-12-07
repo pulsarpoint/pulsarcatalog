@@ -36,6 +36,13 @@ type VendorRef struct {
 	Name string `json:"name"`
 }
 
+// ReplacedByEvent is one set (Target) or clear (Target nil) of a product's replaced_by.
+type ReplacedByEvent struct {
+	Target *ProductRef `json:"target"`
+	By     string      `json:"by"`
+	At     time.Time   `json:"at"`
+}
+
 // EntryRow is one item of the entries list.
 type EntryRow struct {
 	Key               string         `json:"key"`
@@ -277,6 +284,8 @@ type EntryDetail struct {
 	Retired           bool              `json:"retired"`
 	RetiredAt         *time.Time        `json:"retired_at"`
 	Vendor            *VendorRef        `json:"vendor"`
+	ReplacedBy        *ProductRef       `json:"replaced_by"`     // the living product that replaced this retired one
+	ReplacedByLog     []ReplacedByEvent `json:"replaced_by_log"` // every set and clear of it, oldest first
 	Names             []NameSource      `json:"names"`
 	Aliases           []AliasSource     `json:"aliases"`
 	Categories        []Category        `json:"categories"`
@@ -308,6 +317,20 @@ func (s *Store) Entry(ctx context.Context, key string) (EntryDetail, error) {
 		DetectionCount: int(p.DetectionCount), ServiceCount: int(p.ServiceCount), DisagreementCount: int(p.DisagreementCount),
 		FirstSeen: p.FirstSeen.UTC(), Retired: p.RetiredAt.Valid, RetiredAt: nullTime(p.RetiredAt),
 		Vendor: vendorRef(p.VendorKey, p.VendorName)}
+	if p.ReplacedBy.Valid {
+		d.ReplacedBy = &ProductRef{Key: p.ReplacedBy.String, Name: p.ReplacedByName.String}
+	}
+	log, err := s.q.EntryReplacedByLog(ctx, key)
+	if err != nil {
+		return EntryDetail{}, db.CleanError(err)
+	}
+	d.ReplacedByLog = make([]ReplacedByEvent, len(log))
+	for i, l := range log {
+		d.ReplacedByLog[i] = ReplacedByEvent{By: l.By, At: l.At.UTC()}
+		if l.Target.Valid {
+			d.ReplacedByLog[i].Target = &ProductRef{Key: l.Target.String, Name: l.TargetName.String}
+		}
+	}
 
 	names, err := s.q.EntryNames(ctx, key)
 	if err != nil {

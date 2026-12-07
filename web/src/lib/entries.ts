@@ -161,3 +161,14 @@ export function relationTarget(r: {
 	if (r.kind === 'requiresCategory') return { href: null, text: 'category: ' + name };
 	return { href: r.target_key ? '/entries/' + encodeURIComponent(r.target_key) : null, text: name };
 }
+
+/** The query that searches the living entries (the list's default) for a replacement; null for blank text. */
+export function replacementSearch(text: string): URLSearchParams | null {
+	const q = text.trim();
+	return q ? new URLSearchParams({ q }) : null;
+}
+
+/** The entries a retired one can be replaced by: the found ones without itself. */
+export function replacementChoices<T extends { key: string }>(rows: T[], self: string): T[] {
+	return rows.filter((r) => r.key !== self);
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -183,5 +184,58 @@ func TestNoAnswerHasASecret(t *testing.T) {
 				t.Errorf("%s has %q", p, f)
 			}
 		}
+	}
+}
+
+// retireGone retires "apache" by a merge that does not name it.
+func (e *env) retireApache() {
+	e.t.Helper()
+	recs := []source.Record{
+		{Kind: "category", Key: "1", Document: json.RawMessage(`{"groups":[1],"name":"Web servers","priority":2}`)},
+		{Kind: "technology", Key: "Nginx", Document: json.RawMessage(`{"cats":[1],"headers":{"Server":"nginx"}}`)},
+	}
+	if _, err := e.st.Import(e.t.Context(), source.Batch{Source: source.Wappalyzer, Version: "w", Records: recs}, nil, "cli", e.clk.now()); err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.st.Merge(e.t.Context(), 0, e.clk.now().Add(2*time.Second)); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func TestReplacedByRoute(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	e.retireApache()
+	put := func(key, body string, cookie *http.Cookie, hdr ...string) *httptest.ResponseRecorder {
+		return e.do("PUT", "/api/entries/"+key+"/replaced-by", body, "", cookie, hdr...)
+	}
+	errCode(t, put("apache", `{"target":"nginx"}`, nil), 401, "unauthorized")
+	errCode(t, put("apache", `{"target":"nginx"}`, c, "Origin", "http://evil.example"), 403, "forbidden")
+	errCode(t, put("apache", `not json`, c), 400, "bad_request")
+	errCode(t, put("apache", `{}`, c), 400, "bad_request")
+	errCode(t, put("nginx", `{"target":"apache"}`, c), 400, "bad_request")  // the living product is not retired
+	errCode(t, put("apache", `{"target":"apache"}`, c), 400, "bad_request") // itself
+	errCode(t, put("apache", `{"target":"nope"}`, c), 400, "bad_request")
+	errCode(t, put("nope", `{"target":"nginx"}`, c), 404, "not_found")
+
+	if w := put("apache", `{"target":"nginx"}`, c); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var d struct {
+		ReplacedBy *struct{ Key, Name string } `json:"replaced_by"`
+		Log        []struct {
+			By     string `json:"by"`
+			Target *struct{ Key string }
+		} `json:"replaced_by_log"`
+	}
+	get(t, e, c, "/api/entries/apache", &d)
+	if d.ReplacedBy == nil || d.ReplacedBy.Key != "nginx" || d.ReplacedBy.Name != "Nginx" || len(d.Log) != 1 || d.Log[0].By != "owner" {
+		t.Fatalf("%+v", d)
+	}
+	if w := put("apache", `{"target":""}`, c); w.Code != 200 {
+		t.Fatalf("clear: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("GET", "/api/entries/apache", "", "", c); !strings.Contains(w.Body.String(), `"replaced_by":null`) {
+		t.Fatalf("%s", w.Body)
 	}
 }

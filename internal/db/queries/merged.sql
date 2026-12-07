@@ -150,3 +150,10 @@ UPDATE imports SET status = 'merged', counts = counts || @counts::jsonb, report 
 
 -- name: FailMerge :exec
 UPDATE imports SET status = 'merge_failed', error = @error WHERE id = @id;
+
+-- A product that is living after the merge has no replaced_by: the merge clears it and says
+-- which products it cleared, so the merge can log it.
+-- name: ClearReplacedByOfLiving :many
+UPDATE products SET replaced_by = NULL
+WHERE replaced_by IS NOT NULL AND key IN (SELECT jsonb_array_elements_text(@keys::jsonb))
+RETURNING key;

@@ -42,6 +42,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/me", s.authed(s.me))
 	mux.Handle("GET /api/entries", s.authed(s.entries))
 	mux.Handle("GET /api/entries/{key}", s.authed(s.entry))
+	mux.Handle("PUT /api/entries/{key}/replaced-by", s.authed(s.setReplacedBy))
 	mux.Handle("GET /api/vendors", s.authed(s.vendors))
 	mux.Handle("GET /api/vendors/{key}", s.authed(s.vendor))
 	mux.Handle("GET /api/detections", s.authed(s.detections))

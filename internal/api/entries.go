@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -76,4 +77,29 @@ func (s *Server) entry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, d)
+}
+
+// setReplacedBy answers PUT /api/entries/{key}/replaced-by with {"target": "<key>"}: the
+// living product that replaced the retired entry; "" clears it. The store's refusals are
+// bad requests with its own words.
+func (s *Server) setReplacedBy(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Target *string `json:"target"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&b); err != nil || b.Target == nil {
+		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "the body must be {\"target\": \"<key>\"}")
+		return
+	}
+	err := s.st.ChangeReplacedBy(r.Context(), r.PathValue("key"), *b.Target, Username(r.Context()), s.clock())
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such entry")
+	case errors.Is(err, store.ErrNotRetired), errors.Is(err, store.ErrTargetNotLiving), errors.Is(err, store.ErrChain):
+		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", err.Error())
+	case err != nil:
+		slog.Error("replaced by failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not save the replacement")
+	default:
+		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	}
 }

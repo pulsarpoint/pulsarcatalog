@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { entriesHref, fieldLabel, fieldValueText, filtersFromURL, methodLabel, relationTarget, sourceLabel, ynLabel } from './entries';
+import { entriesHref, replacementChoices, replacementSearch, fieldLabel, fieldValueText, filtersFromURL, methodLabel, relationTarget, sourceLabel, ynLabel } from './entries';
 
 describe('entries helpers', () => {
 	it('builds the address of a filtered list and reads it back', () => {
@@ -66,5 +66,17 @@ describe('relationTarget', () => {
 	it('shows a category relation as text with its name', () => {
 		expect(relationTarget(rel('requiresCategory', '6', null, 'Blogs'))).toEqual({ href: null, text: 'category: Blogs' });
 		expect(relationTarget(rel('requiresCategory', '99', null, '99'))).toEqual({ href: null, text: 'category: 99' });
+	});
+});
+
+describe('replacement picker', () => {
+	it('searches the living entries only, by the typed text', () => {
+		expect(replacementSearch('  nginx ')?.toString()).toBe('q=nginx');
+		expect(replacementSearch('   ')).toBeNull();
+		expect(replacementSearch('a&b')?.has('retired')).toBe(false);
+	});
+	it('offers every found entry except the retired one itself', () => {
+		const rows = [{ key: 'a', name: 'A' }, { key: 'b', name: 'B' }];
+		expect(replacementChoices(rows, 'a')).toEqual([{ key: 'b', name: 'B' }]);
 	});
 });
