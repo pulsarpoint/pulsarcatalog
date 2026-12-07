@@ -23,15 +23,15 @@ func (s *Schedules) Backup(ctx context.Context) {
 		key := "backups/" + s.c.Clock().UTC().Format("2006-01-02") + ".dump"
 		wctx, cancel := context.WithCancel(ctx)
 		defer cancel()
+		env, err := pgEnv(s.c.DatabaseURL) // before the writer: a failure here has nothing to close
+		if err != nil {
+			return "", err
+		}
 		w, err := bk.NewWriter(wctx, key, nil)
 		if err != nil {
 			return "", fmt.Errorf("backup: the bucket does not take %s", key)
 		}
 		cmd := exec.CommandContext(wctx, s.c.PgDump, "--format=custom")
-		env, err := pgEnv(s.c.DatabaseURL)
-		if err != nil {
-			return "", err
-		}
 		cmd.Env = env
 		cmd.Stdout = w
 		if err := cmd.Run(); err != nil {

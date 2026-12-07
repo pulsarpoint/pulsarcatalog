@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"gocloud.dev/blob"
+	"gocloud.dev/blob/fileblob"
 	"gocloud.dev/blob/memblob"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
@@ -357,5 +358,34 @@ func TestBackupWritesADump(t *testing.T) {
 	run, _, _ := r.st.ScheduleRun(t.Context(), "backup")
 	if run.LastError != "" {
 		t.Errorf("last_error %q", run.LastError)
+	}
+}
+
+// A database address pg_dump cannot use fails the backup before the bucket's writer is opened:
+// the bucket holds nothing, not even a temporary file.
+func TestBackupWithABadDatabaseAddressLeavesTheBucketEmpty(t *testing.T) {
+	r := newRig(t)
+	dir := t.TempDir()
+	bk, err := fileblob.OpenBucket(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { bk.Close() })
+	cfg := r.config(r.st)
+	cfg.BackupBucket, cfg.DatabaseURL = bk, "host=x dbname=y password=secret"
+	schedule.New(cfg).Backup(t.Context())
+	run, ok, err := r.st.ScheduleRun(t.Context(), "backup")
+	if err != nil || !ok || run.LastError == "" || strings.Contains(run.LastError, "secret") {
+		t.Fatalf("the failure is not recorded: %+v %v %v", run, ok, err)
+	}
+	var left []string
+	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			left = append(left, p)
+		}
+		return nil
+	})
+	if len(left) != 0 {
+		t.Errorf("the bucket directory holds %v", left)
 	}
 }
