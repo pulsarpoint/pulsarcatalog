@@ -81,7 +81,7 @@ func (s *Server) entry(w http.ResponseWriter, r *http.Request) {
 
 // setReplacedBy answers PUT /api/entries/{key}/replaced-by with {"target": "<key>"}: the
 // living product that replaced the retired entry; "" clears it. The store's refusals are
-// bad requests with its own words.
+// bad requests with its own words. After the commit the catalogue is published at once.
 func (s *Server) setReplacedBy(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Target *string `json:"target"`
@@ -100,6 +100,19 @@ func (s *Server) setReplacedBy(w http.ResponseWriter, r *http.Request) {
 		slog.Error("replaced by failed", "err", err)
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not save the replacement")
 	default:
-		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		s.publishAfter(w, r, "replaced by")
 	}
+}
+
+// publishAfter publishes what a committed change did and answers 200 {"ok": true,
+// "published": N} (0: nothing new, or publishing is off). A failed publish does not undo the
+// change: it is logged, stays pending for serve's ticker, and the answer says so.
+func (s *Server) publishAfter(w http.ResponseWriter, r *http.Request, what string) {
+	v, err := s.cat.Publish(r.Context())
+	if err != nil {
+		slog.Error("publishing after a change failed; retried while pending", "change", what, "err", err)
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "published": 0, "note": "saved; publishing will be retried"})
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "published": v})
 }

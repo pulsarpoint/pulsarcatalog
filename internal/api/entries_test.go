@@ -1,6 +1,8 @@
 package api_test
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
+	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
 
@@ -252,5 +256,55 @@ func TestReplacedByRouteRefusesAChain(t *testing.T) {
 	errCode(t, w, 400, "bad_request")
 	if !strings.Contains(w.Body.String(), "itself replaced") {
 		t.Fatalf("%s", w.Body)
+	}
+}
+
+func TestReplacedByIsPublishedAtOnce(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	e.retireApache()
+	cat := catalog.New(e.st, e.bucket, e.clk.now)
+	before, err := cat.Publish(t.Context())
+	if err != nil || before == 0 {
+		t.Fatalf("published %d: %v", before, err)
+	}
+	w := e.do("PUT", "/api/entries/apache/replaced-by", `{"target":"nginx"}`, "", c)
+	if w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var b struct {
+		OK        bool  `json:"ok"`
+		Published int64 `json:"published"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil || !b.OK || b.Published <= before {
+		t.Fatalf("%s", w.Body)
+	}
+	raw, err := e.bucket.ReadAll(t.Context(), publish.LatestKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p publish.Pointer
+	if err := json.Unmarshal(raw, &p); err != nil || p.Version != b.Published {
+		t.Fatalf("latest.json %s", raw)
+	}
+	gz, err := e.bucket.ReadAll(t.Context(), publish.VersionKey(p.Version))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(gz))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s publish.Snapshot
+	if err := json.NewDecoder(zr).Decode(&s); err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(s.Products, func(p publish.Product) bool { return p.Key == "apache" })
+	if i < 0 || !s.Products[i].Retired || s.Products[i].ReplacedBy != "nginx" {
+		t.Fatalf("apache in the snapshot: %+v", s.Products)
+	}
+	var pending bool
+	if err := e.d.QueryRowContext(t.Context(), `SELECT pending FROM publish_state`).Scan(&pending); err != nil || pending {
+		t.Fatalf("pending %v: %v", pending, err)
 	}
 }

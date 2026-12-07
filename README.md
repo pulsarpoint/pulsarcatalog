@@ -63,8 +63,10 @@ no scanner evaluates.
 
 Settings come from the environment: `PC_DATABASE_URL` (a `postgres://` or `postgresql://`
 URL; a key/value setting is refused), `PC_LISTEN` (default `127.0.0.1:9020`),
-`PC_TEST_DATABASE_URL` (tests only) and `PC_REGISTRY_S3_*`. Nothing prints a database address,
-key or token.
+`PC_TEST_DATABASE_URL` (tests only), `PC_REGISTRY_S3_*` and `PC_PUBLISH_S3_*` (the bucket every
+merge that changed something is published to as `v1/versions/<n>.json.gz` plus `v1/latest.json`;
+all empty: publishing is off, and `serve` says so once at start). Nothing prints a database
+address, a bucket, an endpoint, a key or a token.
 
 Commands: `serve`, `import`, `merge`, `user-add`, `user-password`.
 

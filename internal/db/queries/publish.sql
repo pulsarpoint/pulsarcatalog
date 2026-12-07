@@ -48,3 +48,38 @@ ORDER BY d.product_key COLLATE "C", d.method COLLATE "C", d.subject COLLATE "C",
 SELECT r.product_key, r.kind, r.target, COALESCE(r.target_key, '')::text AS target_key, r.target_name, r.confidence, r.version
 FROM product_relations r
 ORDER BY r.product_key COLLATE "C", r.kind COLLATE "C", r.target COLLATE "C";
+
+-- The version of each source the merged tables hold: the newest import of the source whose
+-- merge succeeded.
+-- name: PublishSourceVersions :many
+SELECT DISTINCT ON (source) source, version FROM imports
+WHERE status = 'merged' AND source <> 'merge'
+ORDER BY source, id DESC;
+
+-- name: NewestPublishedVersion :one
+SELECT version, content_sha256 FROM published_versions ORDER BY version DESC LIMIT 1;
+
+-- name: NextPublishedVersion :one
+SELECT nextval('published_version_seq')::bigint AS version;
+
+-- name: InsertPublishedVersion :exec
+INSERT INTO published_versions (version, content_sha256, file_sha256, bytes, created_at, report)
+VALUES (@version, @content_sha256, @file_sha256, @bytes, @created_at::timestamptz, @report);
+
+-- Set in the same transaction as a merge and a change of replaced_by.
+-- name: SetPublishPending :exec
+UPDATE publish_state SET pending = true;
+
+-- A publish takes the flag before it reads the tables: a merge that commits after it sets
+-- the flag again, for the next publish.
+-- name: TakePublishPending :exec
+UPDATE publish_state SET pending = false;
+
+-- name: PublishFailed :exec
+UPDATE publish_state SET pending = true, last_error = @last_error;
+
+-- name: PublishSucceeded :exec
+UPDATE publish_state SET last_error = '';
+
+-- name: PublishState :one
+SELECT pending, last_error FROM publish_state;

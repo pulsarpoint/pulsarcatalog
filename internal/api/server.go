@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
@@ -22,15 +23,16 @@ const maxBody = 1 << 20
 // Server is the API. The clock is injected so tests need no sleeping.
 type Server struct {
 	st    *store.Store
+	cat   *catalog.Service
 	clock func() time.Time
 
 	// userByName is the user lookup of the sign-in; tests replace it to count lookups.
 	userByName func(ctx context.Context, name string) (store.User, error)
 }
 
-// New returns the API on the store.
-func New(st *store.Store, clock func() time.Time) *Server {
-	return &Server{st: st, clock: clock, userByName: st.UserByName}
+// New returns the API on the store; cat publishes what a request changed.
+func New(st *store.Store, cat *catalog.Service, clock func() time.Time) *Server {
+	return &Server{st: st, cat: cat, clock: clock, userByName: st.UserByName}
 }
 
 // Handler returns the API's routes. Every handler of a later task is registered here and

@@ -150,6 +150,21 @@ type ProductSourceRecord struct {
 	RecordKey  string
 }
 
+type PublishState struct {
+	Only      bool
+	Pending   bool
+	LastError string
+}
+
+type PublishedVersion struct {
+	Version       int64
+	ContentSha256 string
+	FileSha256    string
+	Bytes         int64
+	CreatedAt     time.Time
+	Report        json.RawMessage
+}
+
 type RateLimit struct {
 	Key       string
 	Tokens    float64

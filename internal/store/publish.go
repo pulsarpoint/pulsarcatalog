@@ -1,0 +1,134 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/db"
+	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
+	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
+)
+
+// lockPublish is the key of the session advisory lock a publish holds for its whole cycle,
+// so two publishes never interleave and latest.json never moves back. It is not
+// lockCatalogue (an import or a merge does not wait for a bucket) nor the migration lock.
+const lockPublish = 7050202
+
+// LockPublish waits for the publish lock and returns its release. The lock is a session
+// lock on a connection of its own (as db.Migrate holds its lock); a process that dies ends
+// its session and so releases it. The wait ends with ctx.
+func (s *Store) LockPublish(ctx context.Context) (release func(), err error) {
+	c, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, db.CleanError(err)
+	}
+	if _, err := c.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, int64(lockPublish)); err != nil {
+		discard(c)
+		return nil, db.CleanError(err)
+	}
+	return func() {
+		// unlocked even when ctx has ended; a connection that cannot unlock is closed, not
+		// given back to the pool with the lock still held
+		if _, err := c.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, int64(lockPublish)); err != nil {
+			slog.Warn("publish: releasing the publish lock: " + db.CleanError(err).Error())
+			discard(c)
+			return
+		}
+		c.Close()
+	}, nil
+}
+
+// discard closes c's session instead of returning it to the pool.
+func discard(c *sql.Conn) {
+	_ = c.Raw(func(any) error { return driver.ErrBadConn })
+	c.Close()
+}
+
+// TakePublishPending clears the pending flag before a publish reads the tables, so a merge
+// or a replaced_by change that commits while the publish runs sets it again.
+func (s *Store) TakePublishPending(ctx context.Context) error {
+	return db.CleanError(s.q.TakePublishPending(ctx))
+}
+
+// PublishFailed sets the pending flag again and keeps the failure's text, which never
+// holds a bucket name or an endpoint.
+func (s *Store) PublishFailed(ctx context.Context, lastError string) error {
+	return db.CleanError(s.q.PublishFailed(ctx, lastError))
+}
+
+// PublishSucceeded clears the last failure.
+func (s *Store) PublishSucceeded(ctx context.Context) error {
+	return db.CleanError(s.q.PublishSucceeded(ctx))
+}
+
+// PublishState says whether a publish is pending and what the last one failed with ("" when
+// it did not fail).
+func (s *Store) PublishState(ctx context.Context) (pending bool, lastError string, err error) {
+	r, err := s.q.PublishState(ctx)
+	if err != nil {
+		return false, "", db.CleanError(err)
+	}
+	return r.Pending, r.LastError, nil
+}
+
+// PublishSnapshot builds the snapshot in one read-only REPEATABLE READ transaction, so every
+// table is read at the same moment. Its sources are the version of the newest merged import
+// of each source.
+func (s *Store) PublishSnapshot(ctx context.Context) (publish.Snapshot, publish.Report, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return publish.Snapshot{}, publish.Report{}, db.CleanError(err)
+	}
+	defer tx.Rollback()
+	q := s.q.WithTx(tx)
+	rows, err := q.PublishSourceVersions(ctx)
+	if err != nil {
+		return publish.Snapshot{}, publish.Report{}, db.CleanError(err)
+	}
+	sources := make(map[string]string, len(rows))
+	for _, r := range rows {
+		sources[r.Source] = r.Version
+	}
+	return publish.Build(ctx, q, sources)
+}
+
+// NewestPublished returns the newest published version and its content hash; 0 and "" when
+// nothing was published yet.
+func (s *Store) NewestPublished(ctx context.Context) (int64, string, error) {
+	r, err := s.q.NewestPublishedVersion(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", nil
+	}
+	if err != nil {
+		return 0, "", db.CleanError(err)
+	}
+	return r.Version, r.ContentSha256, nil
+}
+
+// NextPublishedVersion takes the next version number. A number once taken is never given
+// again, even when the publish that took it fails.
+func (s *Store) NextPublishedVersion(ctx context.Context) (int64, error) {
+	v, err := s.q.NextPublishedVersion(ctx)
+	return v, db.CleanError(err)
+}
+
+// PublishedVersion is one row of published_versions.
+type PublishedVersion struct {
+	Version       int64
+	ContentSHA256 string
+	FileSHA256    string
+	Bytes         int64
+	CreatedAt     time.Time
+	Report        []byte // the build's report as JSON
+}
+
+// InsertPublished records a version whose snapshot and latest.json are written.
+func (s *Store) InsertPublished(ctx context.Context, v PublishedVersion) error {
+	return db.CleanError(s.q.InsertPublishedVersion(ctx, dbq.InsertPublishedVersionParams{Version: v.Version,
+		ContentSha256: v.ContentSHA256, FileSha256: v.FileSHA256, Bytes: v.Bytes,
+		CreatedAt: v.CreatedAt.UTC().Truncate(time.Millisecond), Report: v.Report}))
+}

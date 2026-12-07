@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestSiteHandlerRoutesAPIAndPages(t *testing.T) {
@@ -29,5 +31,21 @@ func TestLoopbackListen(t *testing.T) {
 		if got := loopbackListen(addr); got != want {
 			t.Errorf("loopbackListen(%q) = %v, want %v", addr, got, want)
 		}
+	}
+}
+
+func TestPeriodicRunsItsJobsOnEveryTickUntilTheContextEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var a, b int
+	periodic(ctx, time.Millisecond,
+		func(context.Context) { a++ },
+		func(context.Context) {
+			if b++; b == 3 {
+				cancel()
+			}
+		})
+	if a != 3 || b != 3 {
+		t.Fatalf("jobs ran %d and %d times, want 3 and 3", a, b)
 	}
 }

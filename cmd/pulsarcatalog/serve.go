@@ -31,17 +31,35 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return fail(stderr, err)
 	}
 	defer closeDB()
+	svc, closeBucket, err := openCatalog(cfg, st)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	defer closeBucket()
+	logf := func(format string, args ...any) { fmt.Fprintf(stderr, "pulsarcatalog: "+format+"\n", args...) }
+	if !svc.Publishing() {
+		logf("%s", publishingOff)
+	}
 	applyDefinitions(ctx, st, definitions.FS(), stderr)
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return fail(stderr, fmt.Errorf("cannot listen on %s: %w", cfg.Listen, err))
 	}
-	srv := &http.Server{Handler: siteHandler(api.New(st, time.Now).Handler(), webui.Handler())}
+	srv := &http.Server{Handler: siteHandler(api.New(st, svc, time.Now).Handler(), webui.Handler())}
 	fmt.Fprintf(stderr, "pulsarcatalog: listening on %s\n", ln.Addr())
 	if !loopbackListen(cfg.Listen) {
 		fmt.Fprintf(stderr, "pulsarcatalog: warning: %s\n", nonLoopbackWarning)
 	}
 
+	// Publishing runs beside the server, so a bucket that does not answer never keeps it from
+	// starting: once at start whatever the flag says (a publish cut off by a stop has taken
+	// it already), then on every tick while pending.
+	ticks := make(chan struct{})
+	go func() {
+		defer close(ticks)
+		publishLogged(ctx, svc.Publish, logf)
+		periodic(ctx, periodicEvery, func(ctx context.Context) { publishLogged(ctx, svc.PublishIfPending, logf) })
+	}()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
 	select {
@@ -49,6 +67,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return fail(stderr, err)
 	case <-ctx.Done():
 	}
+	<-ticks // ends with ctx
 	// Graceful stop: wait for the requests in flight. There is no timeout on purpose: no
 	// longest real request is measured, so the wait is not cut at an invented number.
 	if err := srv.Shutdown(context.WithoutCancel(ctx)); err != nil {
@@ -63,7 +82,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 // applyDefinitions applies the definitions/ folder in fsys (built into the binary), once per
 // folder (its fingerprint), then merges the newest local import when it is not merged yet:
 // that is the one this start applied, or one an earlier start applied and could not merge.
-// A failure is logged and the service starts with what it has. Publishing is wired later.
+// A failure is logged and the service starts with what it has. runServe publishes after it.
 func applyDefinitions(ctx context.Context, st *store.Store, fsys fs.FS, stderr io.Writer) {
 	logf := func(format string, args ...any) { fmt.Fprintf(stderr, "pulsarcatalog: "+format+"\n", args...) }
 	b, err := local.Read(fsys)
@@ -99,6 +118,44 @@ func applyDefinitions(ctx context.Context, st *store.Store, fsys fs.FS, stderr i
 	}
 	if _, err := st.Merge(ctx, id, now); err != nil {
 		logf("definitions applied, merge failed; the next start tries again: %v", err)
+	}
+}
+
+// periodicEvery is how often serve's periodic jobs run: the publish of a pending change (a
+// publish that failed in a bucket outage, or an accept or a "replaced by" whose own publish
+// failed) and, later, the registry poll. Five minutes is the spec's interval (PulsarProtect
+// reads latest.json every 5 minutes; the registry is polled every 5 minutes), not a limit.
+const periodicEvery = 5 * time.Minute
+
+// periodic runs the jobs one after another on every tick until ctx ends. A job logs its own
+// failure; the next tick runs it again.
+func periodic(ctx context.Context, every time.Duration, jobs ...func(context.Context)) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			for _, job := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				job(ctx)
+			}
+		}
+	}
+}
+
+// publishLogged runs one publish (Service.Publish or PublishIfPending) and logs a new version
+// or a failure; nothing to publish (or publishing off) is not logged.
+func publishLogged(ctx context.Context, run func(context.Context) (int64, error), logf func(string, ...any)) {
+	v, err := run(ctx)
+	switch {
+	case err != nil:
+		logf("publishing failed, retried every %s while pending: %v", periodicEvery, err)
+	case v != 0:
+		logf("published version %d", v)
 	}
 }
 

@@ -21,7 +21,7 @@ var (
 // it. It works with q, which belongs to the caller's transaction (the caller holds the
 // catalogue lock when a merge or an import could run at the same time). A set or a clear
 // that changes nothing writes nothing; one that does is kept in replaced_by_log with who
-// made it (by) and when.
+// made it (by) and when, and sets the publish pending flag (the snapshot carries replaced_by).
 func (s *Store) SetReplacedBy(ctx context.Context, q *dbq.Queries, key, target, by string, now time.Time) error {
 	now = now.UTC().Truncate(time.Millisecond)
 	cur, err := q.ProductForReplace(ctx, key)
@@ -60,7 +60,10 @@ func (s *Store) SetReplacedBy(ctx context.Context, q *dbq.Queries, key, target, 
 	if err := q.SetProductReplacedBy(ctx, dbq.SetProductReplacedByParams{Key: key, Target: nt}); err != nil {
 		return db.CleanError(err)
 	}
-	return db.CleanError(q.InsertReplacedByLog(ctx, dbq.InsertReplacedByLogParams{Key: key, Target: nt, By: by, At: now}))
+	if err := q.InsertReplacedByLog(ctx, dbq.InsertReplacedByLogParams{Key: key, Target: nt, By: by, At: now}); err != nil {
+		return db.CleanError(err)
+	}
+	return db.CleanError(q.SetPublishPending(ctx))
 }
 
 // ChangeReplacedBy is SetReplacedBy in a transaction of its own, under the lock an import

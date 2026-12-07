@@ -14,9 +14,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/config"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/merge"
+	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
@@ -51,7 +53,7 @@ func (u usageError) Error() string { return string(u) }
 // reader reads one source's batch; the warnings are printed, the batch is imported.
 type reader func(ctx context.Context, cfg *config.Config) (source.Batch, []string, error)
 
-// runImport is `import <source> [flags]`: read the source, store its records, merge.
+// runImport is `import <source> [flags]`: read the source, store its records, merge, publish.
 func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	read, err := importReader(args)
 	if err != nil {
@@ -62,6 +64,11 @@ func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return fail(stderr, err)
 	}
 	defer closeDB()
+	svc, closeBucket, err := openCatalog(cfg, st)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	defer closeBucket()
 	b, warnings, err := read(ctx, cfg)
 	if err != nil {
 		return fail(stderr, err)
@@ -69,35 +76,78 @@ func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	for _, w := range warnings {
 		fmt.Fprintf(stderr, "warning: %s\n", w)
 	}
-	res, err := st.Import(ctx, b, warnings, importedBy, time.Now())
-	if err != nil {
-		return fail(stderr, err)
+	res, rep, v, err := svc.Import(ctx, b, warnings, importedBy)
+	if res.ID != 0 { // the import is stored, whatever happened after it
+		fmt.Fprintf(stdout, "imported %s %s: +%d ~%d -%d =%d\n", b.Source, b.Version, res.Added, res.Changed, res.Removed, res.Unchanged)
 	}
-	fmt.Fprintf(stdout, "imported %s %s: +%d ~%d -%d =%d\n", b.Source, b.Version, res.Added, res.Changed, res.Removed, res.Unchanged)
-	rep, err := st.Merge(ctx, res.ID, time.Now())
-	if err != nil {
+	if err != nil && !errors.Is(err, catalog.ErrNotPublished) {
 		return fail(stderr, err)
 	}
 	printReport(stdout, rep)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	printPublished(stdout, svc, v)
 	return 0
 }
 
-// runMerge is `merge`: merge the stored records again.
+// runMerge is `merge`: merge the stored records again, then publish.
 func runMerge(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) != 0 {
 		return fail(stderr, usageError(mergeUsage))
 	}
-	_, st, closeDB, err := openStore(ctx)
+	cfg, st, closeDB, err := openStore(ctx)
 	if err != nil {
 		return fail(stderr, err)
 	}
 	defer closeDB()
+	svc, closeBucket, err := openCatalog(cfg, st)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	defer closeBucket()
 	rep, err := st.Merge(ctx, 0, time.Now())
 	if err != nil {
 		return fail(stderr, err)
 	}
 	printReport(stdout, rep)
+	v, err := svc.Publish(ctx)
+	if err != nil {
+		return fail(stderr, fmt.Errorf("%w: %w", errMergedNotPublished, err))
+	}
+	printPublished(stdout, svc, v)
 	return 0
+}
+
+// errMergedNotPublished is the merge command's error when only the publish failed.
+var errMergedNotPublished = errors.New("merged, not published (retried while pending)")
+
+// openCatalog opens the publish bucket (none when PC_PUBLISH_S3_* are all empty: publishing
+// is off) and returns the catalogue service on st and the bucket's close.
+func openCatalog(cfg *config.Config, st *store.Store) (*catalog.Service, func(), error) {
+	if !cfg.PublishS3.Set() {
+		return catalog.New(st, nil, time.Now), func() {}, nil
+	}
+	b, err := publish.OpenBucket(cfg.PublishS3)
+	if err != nil {
+		return nil, nil, err
+	}
+	return catalog.New(st, b, time.Now), func() { b.Close() }, nil
+}
+
+// publishingOff is the line printed when no publish bucket is configured.
+const publishingOff = "publishing is off (PC_PUBLISH_S3_* not set), nothing published"
+
+// printPublished prints what the publish after a merge did.
+func printPublished(w io.Writer, svc *catalog.Service, v int64) {
+	switch {
+	case !svc.Publishing():
+		fmt.Fprintln(w, publishingOff)
+	case v == 0:
+		fmt.Fprintln(w, "no change, nothing published")
+	default:
+		fmt.Fprintf(w, "published version %d\n", v)
+	}
 }
 
 // importReader parses `<source> [flags]` into the reader of that source.

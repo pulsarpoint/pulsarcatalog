@@ -122,6 +122,10 @@ func (s *Store) mergeTx(ctx context.Context, importID int64, now time.Time) (mer
 			return merge.Report{}, fmt.Errorf("merge: import %d does not exist", importID)
 		}
 	}
+	// a publish follows every merge (it finds out whether the content changed)
+	if err := q.SetPublishPending(ctx); err != nil {
+		return merge.Report{}, fmt.Errorf("merge: %w", db.CleanError(err))
+	}
 	if err := tx.Commit(); err != nil {
 		return merge.Report{}, db.CleanError(err)
 	}

@@ -9,7 +9,61 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"time"
 )
+
+const insertPublishedVersion = `-- name: InsertPublishedVersion :exec
+INSERT INTO published_versions (version, content_sha256, file_sha256, bytes, created_at, report)
+VALUES ($1, $2, $3, $4, $5::timestamptz, $6)
+`
+
+type InsertPublishedVersionParams struct {
+	Version       int64
+	ContentSha256 string
+	FileSha256    string
+	Bytes         int64
+	CreatedAt     time.Time
+	Report        json.RawMessage
+}
+
+func (q *Queries) InsertPublishedVersion(ctx context.Context, arg InsertPublishedVersionParams) error {
+	_, err := q.db.ExecContext(ctx, insertPublishedVersion,
+		arg.Version,
+		arg.ContentSha256,
+		arg.FileSha256,
+		arg.Bytes,
+		arg.CreatedAt,
+		arg.Report,
+	)
+	return err
+}
+
+const newestPublishedVersion = `-- name: NewestPublishedVersion :one
+SELECT version, content_sha256 FROM published_versions ORDER BY version DESC LIMIT 1
+`
+
+type NewestPublishedVersionRow struct {
+	Version       int64
+	ContentSha256 string
+}
+
+func (q *Queries) NewestPublishedVersion(ctx context.Context) (NewestPublishedVersionRow, error) {
+	row := q.db.QueryRowContext(ctx, newestPublishedVersion)
+	var i NewestPublishedVersionRow
+	err := row.Scan(&i.Version, &i.ContentSha256)
+	return i, err
+}
+
+const nextPublishedVersion = `-- name: NextPublishedVersion :one
+SELECT nextval('published_version_seq')::bigint AS version
+`
+
+func (q *Queries) NextPublishedVersion(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, nextPublishedVersion)
+	var version int64
+	err := row.Scan(&version)
+	return version, err
+}
 
 const publishCategories = `-- name: PublishCategories :many
 SELECT id, name, to_jsonb(group_names)::jsonb AS group_names, priority FROM categories ORDER BY id
@@ -48,6 +102,15 @@ func (q *Queries) PublishCategories(ctx context.Context) ([]PublishCategoriesRow
 		return nil, err
 	}
 	return items, nil
+}
+
+const publishFailed = `-- name: PublishFailed :exec
+UPDATE publish_state SET pending = true, last_error = $1
+`
+
+func (q *Queries) PublishFailed(ctx context.Context, lastError string) error {
+	_, err := q.db.ExecContext(ctx, publishFailed, lastError)
+	return err
 }
 
 const publishPageRules = `-- name: PublishPageRules :many
@@ -393,6 +456,67 @@ func (q *Queries) PublishServices(ctx context.Context) ([]PublishServicesRow, er
 	return items, nil
 }
 
+const publishSourceVersions = `-- name: PublishSourceVersions :many
+SELECT DISTINCT ON (source) source, version FROM imports
+WHERE status = 'merged' AND source <> 'merge'
+ORDER BY source, id DESC
+`
+
+type PublishSourceVersionsRow struct {
+	Source  string
+	Version string
+}
+
+// The version of each source the merged tables hold: the newest import of the source whose
+// merge succeeded.
+func (q *Queries) PublishSourceVersions(ctx context.Context) ([]PublishSourceVersionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, publishSourceVersions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PublishSourceVersionsRow{}
+	for rows.Next() {
+		var i PublishSourceVersionsRow
+		if err := rows.Scan(&i.Source, &i.Version); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const publishState = `-- name: PublishState :one
+SELECT pending, last_error FROM publish_state
+`
+
+type PublishStateRow struct {
+	Pending   bool
+	LastError string
+}
+
+func (q *Queries) PublishState(ctx context.Context) (PublishStateRow, error) {
+	row := q.db.QueryRowContext(ctx, publishState)
+	var i PublishStateRow
+	err := row.Scan(&i.Pending, &i.LastError)
+	return i, err
+}
+
+const publishSucceeded = `-- name: PublishSucceeded :exec
+UPDATE publish_state SET last_error = ''
+`
+
+func (q *Queries) PublishSucceeded(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, publishSucceeded)
+	return err
+}
+
 const publishVendors = `-- name: PublishVendors :many
 
 SELECT key, name, website, icon, to_jsonb(aliases)::jsonb AS aliases, to_jsonb(provider_keys)::jsonb AS provider_keys
@@ -438,4 +562,25 @@ func (q *Queries) PublishVendors(ctx context.Context) ([]PublishVendorsRow, erro
 		return nil, err
 	}
 	return items, nil
+}
+
+const setPublishPending = `-- name: SetPublishPending :exec
+UPDATE publish_state SET pending = true
+`
+
+// Set in the same transaction as a merge and a change of replaced_by.
+func (q *Queries) SetPublishPending(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, setPublishPending)
+	return err
+}
+
+const takePublishPending = `-- name: TakePublishPending :exec
+UPDATE publish_state SET pending = false
+`
+
+// A publish takes the flag before it reads the tables: a merge that commits after it sets
+// the flag again, for the next publish.
+func (q *Queries) TakePublishPending(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, takePublishPending)
+	return err
 }

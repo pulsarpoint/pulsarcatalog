@@ -30,3 +30,22 @@ func TestLoadNeedsDatabaseURL(t *testing.T) {
 		t.Fatal("expected an error")
 	}
 }
+
+func TestLoadPublishS3(t *testing.T) {
+	t.Setenv("PC_DATABASE_URL", "postgres://x")
+	for _, k := range []string{"ENDPOINT", "REGION", "BUCKET", "ACCESS_KEY", "SECRET_KEY"} {
+		t.Setenv("PC_PUBLISH_S3_"+k, "")
+	}
+	c, err := config.Load()
+	if err != nil || c.PublishS3.Set() {
+		t.Fatalf("nothing set: publishing on (%v)", err)
+	}
+	t.Setenv("PC_PUBLISH_S3_ENDPOINT", "e")
+	t.Setenv("PC_PUBLISH_S3_REGION", "r")
+	t.Setenv("PC_PUBLISH_S3_BUCKET", "b")
+	t.Setenv("PC_PUBLISH_S3_ACCESS_KEY", "a")
+	t.Setenv("PC_PUBLISH_S3_SECRET_KEY", "s")
+	if c, _ = config.Load(); !c.PublishS3.Set() || c.PublishS3 != (config.PublishS3{Endpoint: "e", Region: "r", Bucket: "b", AccessKey: "a", SecretKey: "s"}) {
+		t.Fatal("the publish settings are not read")
+	}
+}
