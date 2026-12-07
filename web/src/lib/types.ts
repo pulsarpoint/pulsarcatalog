@@ -229,3 +229,37 @@ export type UnknownClient = {
 	received_at: string;
 };
 export type UnknownDetail = { normalized: string; clients: UnknownClient[] };
+
+export type ProposalRow = {
+	id: number;
+	kind: 'definition' | 'replacement';
+	product_key: string; // "" for a new product
+	name: string; // a definition's product name
+	replaced_by: string; // a replacement's living entry
+	reason: string;
+	source_url: string;
+	proposed_by: string; // the agent key's name
+	created_at: string;
+	state: 'open' | 'accepted' | 'rejected';
+	decided_by: string;
+	decided_at: string | null;
+	reject_reason: string;
+	imported_from: string; // the client whose switch sent it; "" for one made here
+};
+export type ProposalList = {
+	items: ProposalRow[];
+	page: number;
+	page_size: number;
+	has_more: boolean;
+	total: number;
+};
+export type ProposalDetail = ProposalRow & {
+	normalized_name: string;
+	definition: string;
+	seen_definition: string; // the product's own definition when it was proposed; "" when it had none
+	seen_mark: string;
+	imported_id: number | null;
+	stale: boolean; // open, and the product changed since: an accept is refused
+};
+/** The answer of an accept: the new published version (0: none), and a note when publishing failed. */
+export type AcceptResult = { ok: boolean; published: number; note?: string };

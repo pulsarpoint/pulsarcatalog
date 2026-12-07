@@ -167,3 +167,23 @@ func (s *Service) publish(ctx context.Context, lock *store.PublishLock) (int64, 
 	}
 	return v, nil
 }
+
+// ErrAcceptedNotPublished is wrapped by Accept's error when the accept is committed and only
+// the publish failed.
+var ErrAcceptedNotPublished = errors.New("accepted; publishing will be retried")
+
+// Accept accepts the open proposal id for the person by (Store.AcceptProposal: the write,
+// the decision and the merge in one transaction) and then publishes, outside that
+// transaction. A bucket outage never rolls back a person's accept: a failed publish leaves
+// pending set for serve's ticker, and the error wraps ErrAcceptedNotPublished. It returns the
+// new published version (0: nothing new, or publishing is off).
+func (s *Service) Accept(ctx context.Context, id int64, by string) (int64, error) {
+	if err := s.st.AcceptProposal(ctx, id, by, s.clock()); err != nil {
+		return 0, err
+	}
+	v, err := s.Publish(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", ErrAcceptedNotPublished, err)
+	}
+	return v, nil
+}

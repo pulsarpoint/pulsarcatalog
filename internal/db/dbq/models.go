@@ -150,6 +150,28 @@ type ProductSourceRecord struct {
 	RecordKey  string
 }
 
+type Proposal struct {
+	ID             int64
+	Kind           string
+	ProductKey     string
+	Name           string
+	NormalizedName string
+	Definition     string
+	ReplacedBy     string
+	SeenDefinition string
+	SeenMark       string
+	Reason         string
+	SourceUrl      string
+	ProposedBy     string
+	CreatedAt      time.Time
+	State          string
+	DecidedBy      string
+	DecidedAt      sql.NullTime
+	RejectReason   string
+	ImportedFrom   string
+	ImportedID     sql.NullInt64
+}
+
 type PublishState struct {
 	Only      bool
 	Pending   bool

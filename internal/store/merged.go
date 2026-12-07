@@ -72,7 +72,20 @@ func (s *Store) mergeTx(ctx context.Context, importID int64, now time.Time) (mer
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockCatalogue); err != nil {
 		return merge.Report{}, db.CleanError(err)
 	}
-	q := s.q.WithTx(tx)
+	rep, err := s.mergeIn(ctx, s.q.WithTx(tx), importID, now)
+	if err != nil {
+		return merge.Report{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return merge.Report{}, db.CleanError(err)
+	}
+	return rep, nil
+}
+
+// mergeIn is the merge inside the caller's transaction (q is bound to it), which holds the
+// catalogue lock: an accept merges in its own transaction, so the accept and its merge are
+// committed together or not at all. It does not commit and records no failure.
+func (s *Store) mergeIn(ctx context.Context, q *dbq.Queries, importID int64, now time.Time) (merge.Report, error) {
 	recs, err := records(ctx, q)
 	if err != nil {
 		return merge.Report{}, err
@@ -125,9 +138,6 @@ func (s *Store) mergeTx(ctx context.Context, importID int64, now time.Time) (mer
 	// a publish follows every merge (it finds out whether the content changed)
 	if err := q.SetPublishPending(ctx); err != nil {
 		return merge.Report{}, fmt.Errorf("merge: %w", db.CleanError(err))
-	}
-	if err := tx.Commit(); err != nil {
-		return merge.Report{}, db.CleanError(err)
 	}
 	return res.Report, nil
 }

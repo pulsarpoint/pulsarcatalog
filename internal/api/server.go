@@ -70,6 +70,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/unknown-names", s.keyed("client", s.postUnknownNames))
 	mux.Handle("GET /api/unknown-names", s.authed(s.unknownNames))
 	mux.Handle("GET /api/unknown-names/{normalized}", s.authed(s.unknownName))
+	mux.Handle("GET /api/proposals", s.authed(s.proposals))
+	mux.Handle("GET /api/proposals/{id}", s.authed(s.proposal))
+	mux.Handle("POST /api/proposals/{id}/accept", s.authed(s.acceptProposal))
+	mux.Handle("POST /api/proposals/{id}/reject", s.authed(s.rejectProposal))
+	mux.Handle("POST /api/v1/proposals/import", s.keyed("client", s.importProposals))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such API path")
 	})

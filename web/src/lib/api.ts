@@ -1,4 +1,4 @@
-import type { DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, PublishedVersionList, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
+import type { AcceptResult, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
 
 /** An error answer of the API ({error, code}), or a failed connection (status 0, code "network"). */
 export class ApiError extends Error {
@@ -60,6 +60,14 @@ export const api = {
 		const q = params.toString();
 		return request<UnknownList>('GET', '/api/unknown-names' + (q ? '?' + q : ''));
 	},
+	proposals: (params: URLSearchParams) => {
+		const q = params.toString();
+		return request<ProposalList>('GET', '/api/proposals' + (q ? '?' + q : ''));
+	},
+	proposal: (id: string) => request<ProposalDetail>('GET', '/api/proposals/' + encodeURIComponent(id)),
+	acceptProposal: (id: number) => request<AcceptResult>('POST', '/api/proposals/' + id + '/accept'),
+	/** The reason is required; the agent reads it before it proposes again. */
+	rejectProposal: (id: number, reason: string) => request<{ ok: boolean }>('POST', '/api/proposals/' + id + '/reject', { reason }),
 	unknownName: (normalized: string) => request<UnknownDetail>('GET', '/api/unknown-names/' + encodeURIComponent(normalized)),
 	detections: (params: URLSearchParams) => {
 		const q = params.toString();
