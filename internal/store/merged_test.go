@@ -701,7 +701,7 @@ func TestTheLocalSourceKeepsEveryKey(t *testing.T) {
 
 	exec(read("0005_local_source.up.sql"))
 	fingerprints := func() string {
-		return text(t, st, `SELECT coalesce(string_agg(fingerprint, ',' ORDER BY fingerprint), '') FROM detections WHERE source = 'local' AND method <> 'html'`)
+		return text(t, st, `SELECT coalesce(string_agg(fingerprint, ',' ORDER BY fingerprint), '') FROM detections WHERE source = 'local' AND product_key <> 'apache-tomcat'`)
 	}
 	migrated := fingerprints()
 	if migrated == "" {
@@ -732,7 +732,7 @@ func TestTheLocalSourceKeepsEveryKey(t *testing.T) {
 	if got := keys(); got != want {
 		t.Fatalf("keys changed:\n%s\n%s", want, got)
 	}
-	// the migration's fingerprints are the code's (the Tomcat rule is rewritten by this test's own edit, so the html rules are left out): the merge (Go) leaves them as they are
+	// the migration's fingerprints are the code's (the Tomcat rule is rewritten by this test's own edit, so it is left out): the merge (Go) leaves them as they are
 	if got := fingerprints(); got != migrated {
 		t.Fatalf("the migration and the merge compute different fingerprints:\n%s\n%s", migrated, got)
 	}

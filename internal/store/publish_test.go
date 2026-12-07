@@ -84,7 +84,7 @@ func TestALostPublishLockIsNotHeld(t *testing.T) {
 func TestHeldMatchesA64BitKey(t *testing.T) {
 	ctx := t.Context()
 	st := newStore(t)
-	for _, key := range []int64{7050202, 1<<33 + 7} {
+	for _, key := range []int64{7050202, 1<<33 + 7, -(1<<33 + 7)} {
 		l, taken, err := st.lockSession(ctx, key, true)
 		if err != nil || !taken {
 			t.Fatalf("key %d: %v %v", key, taken, err)

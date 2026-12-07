@@ -113,7 +113,7 @@ func (s *Server) setReplacedBy(w http.ResponseWriter, r *http.Request) {
 func (s *Server) publishAfter(w http.ResponseWriter, r *http.Request, what string) {
 	v, err := s.cat.PublishNow(r.Context())
 	if errors.Is(err, catalog.ErrPublishBusy) {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "published": 0, "note": "saved; another publish is running and includes it"})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "published": 0, "busy": true, "note": "saved; another publish is running and includes it"})
 		return
 	}
 	if err != nil {

@@ -415,6 +415,63 @@ func TestAPublishDrainsAChangeMadeDuringIt(t *testing.T) {
 	}
 }
 
+// A change committed after the holder's last check of pending and before its unlock is
+// published by the holder after the unlock (the request that committed it was told the
+// running publish includes it).
+func TestAChangeBetweenTheLastCheckAndTheUnlockIsPublished(t *testing.T) {
+	for _, now := range []bool{false, true} {
+		t.Run(fmt.Sprintf("now=%v", now), func(t *testing.T) {
+			e := newEnv(t)
+			e.storeImport(batch("a", "Nginx"))
+			var once sync.Once
+			reset := catalog.SetBeforeRelease(func() {
+				once.Do(func() { e.storeImport(batch("b", "Nginx", "Caddy")) })
+			})
+			defer reset()
+			svc := catalog.New(e.st, e.mem, clock)
+			publish := svc.Publish
+			if now {
+				publish = svc.PublishNow
+			}
+			v, err := publish(t.Context())
+			if err != nil || v != 2 {
+				t.Fatalf("published %d: %v", v, err)
+			}
+			if p := pointer(t, e.mem); p.Version != 2 {
+				t.Fatalf("latest.json %+v", p)
+			}
+			if pending, _ := e.state(); pending {
+				t.Fatal("still pending")
+			}
+		})
+	}
+}
+
+// A cycle that fails after an earlier one published returns what was published: the callers
+// must not say "publishing will be retried" for a change that is out.
+func TestALaterFailedCycleKeepsTheVersionAlreadyPublished(t *testing.T) {
+	e := newEnv(t)
+	e.storeImport(batch("a", "Nginx"))
+	var once sync.Once
+	b := wrap(e.mem, func(key string) error {
+		if strings.HasPrefix(key, "v1/versions/") {
+			failing := true
+			once.Do(func() { failing = false; e.storeImport(batch("b", "Nginx", "Caddy")) })
+			if failing {
+				return errors.New("the bucket refuses")
+			}
+		}
+		return nil
+	})
+	v, err := catalog.New(e.st, b, clock).Publish(t.Context())
+	if err != nil || v != 1 {
+		t.Fatalf("published %d: %v", v, err)
+	}
+	if pending, last := e.state(); !pending || last == "" {
+		t.Fatalf("the failed cycle must stay pending with its error: %v %q", pending, last)
+	}
+}
+
 func TestPublishNowDoesNotWaitForTheLock(t *testing.T) {
 	e := newEnv(t)
 	e.storeImport(batch("a", "Nginx"))

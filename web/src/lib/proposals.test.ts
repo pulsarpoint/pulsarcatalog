@@ -45,7 +45,7 @@ describe('proposal texts', () => {
 		expect(acceptMessage({ ok: true, published: 0, note: 'accepted; publishing will be retried' })).toBe(
 			'Accepted; publishing failed and will be retried.'
 		);
-		expect(acceptMessage({ ok: true, published: 0, note: 'accepted; another publish is running and includes it' })).toBe(
+		expect(acceptMessage({ ok: true, published: 0, busy: true, note: 'accepted; another publish is running and includes it' })).toBe(
 			'Accepted; another publish is running and includes it.'
 		);
 	});

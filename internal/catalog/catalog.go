@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"gocloud.dev/blob"
@@ -20,6 +21,10 @@ import (
 // ErrNotPublished is wrapped by Import's error when the import and the merge are committed
 // and only the publish failed; the publish is retried while pending.
 var ErrNotPublished = errors.New("imported and merged, not published (retried while pending)")
+
+// beforeRelease is a test seam: called with the lock held, after the last check of pending and
+// before the unlock. Nil in production.
+var beforeRelease func()
 
 // ErrPublishBusy is returned by PublishNow and Accept when another publish holds the publish
 // lock: the change is committed and pending, and that publish includes it.
@@ -154,13 +159,14 @@ func (s *Service) Publish(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("publish: taking the publish lock: %w", err)
 	}
-	defer lock.Release()
-	return s.drain(ctx, lock)
+	return s.hold(ctx, lock)
 }
 
 // PublishNow is Publish for a request: it takes the publish lock without waiting. When
 // another publish holds it, nothing is published, the change's pending flag stays set, and
-// the error is ErrPublishBusy: the holder publishes what is pending before it lets go.
+// the error is ErrPublishBusy: the holder publishes what is pending before it lets go. A
+// request that wins the lock may run more than one cycle when a merge commits during its own
+// cycle; that is accepted (changes come at a person's pace).
 func (s *Service) PublishNow(ctx context.Context) (int64, error) {
 	if s.bucket == nil {
 		return 0, nil
@@ -172,8 +178,48 @@ func (s *Service) PublishNow(ctx context.Context) (int64, error) {
 	if !taken {
 		return 0, ErrPublishBusy
 	}
-	defer lock.Release()
-	return s.drain(ctx, lock)
+	return s.hold(ctx, lock)
+}
+
+// hold runs the cycles under the lock it is given and releases it. A change commits its
+// pending flag before the request that made it tries the lock, so after the unlock a read of
+// pending sees every change whose request found this lock held: when it is set, the lock is
+// taken again without waiting and drained (when another publish took it first, that one
+// drains). It returns the newest version published; a cycle that fails after one published
+// is logged, not returned: the callers' "will be retried" would be wrong for what is out.
+func (s *Service) hold(ctx context.Context, lock *store.PublishLock) (int64, error) {
+	var newest int64
+	for {
+		v, err := s.drain(ctx, lock)
+		if v != 0 {
+			newest = v
+		}
+		if err == nil && beforeRelease != nil {
+			beforeRelease()
+		}
+		lock.Release()
+		if err != nil {
+			if newest != 0 {
+				slog.Error("a publish cycle failed after a version was published; retried while pending", "version", newest, "err", err)
+				return newest, nil
+			}
+			return 0, err
+		}
+		pending, _, err := s.st.PublishState(ctx)
+		if err != nil {
+			return newest, fmt.Errorf("publish: %w", err)
+		}
+		if !pending {
+			return newest, nil
+		}
+		var taken bool
+		if lock, taken, err = s.st.TryLockPublish(ctx); err != nil {
+			return newest, fmt.Errorf("publish: taking the publish lock: %w", err)
+		}
+		if !taken {
+			return newest, nil // the holder drains it
+		}
+	}
 }
 
 // drain runs cycles under the held lock while pending is set after a successful one, and

@@ -82,7 +82,7 @@ var errLockLost = errors.New("the lock was lost")
 func (l *SessionLock) Held(ctx context.Context) error {
 	var held bool
 	err := l.c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()
-		AND granted AND classid::bigint = ($1::bigint >> 32) AND objid::bigint = ($1::bigint & 4294967295) AND objsubid = 1)`, l.key).Scan(&held)
+		AND granted AND classid::bigint = (($1::bigint >> 32) & 4294967295) AND objid::bigint = ($1::bigint & 4294967295) AND objsubid = 1)`, l.key).Scan(&held)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errLockLost, db.CleanError(err))
 	}

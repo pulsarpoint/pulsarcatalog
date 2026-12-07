@@ -262,5 +262,5 @@ export type ProposalDetail = ProposalRow & {
 	imported_id: number | null;
 	stale: boolean; // open, and the product changed since: an accept is refused
 };
-/** The answer of an accept: the new published version (0: none), and a note when publishing failed. */
-export type AcceptResult = { ok: boolean; published: number; note?: string };
+/** The answer of an accept: the new published version (0: none), a note when publishing failed, and busy when another publish is running and includes the accept. */
+export type AcceptResult = { ok: boolean; published: number; note?: string; busy?: boolean };

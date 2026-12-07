@@ -331,7 +331,7 @@ func TestReplacedByDoesNotWaitForThePublishLock(t *testing.T) {
 	r.AddCookie(c)
 	w := httptest.NewRecorder()
 	e.h.ServeHTTP(w, r)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"published":0`) ||
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"published":0`) || !strings.Contains(w.Body.String(), `"busy":true`) ||
 		!strings.Contains(w.Body.String(), "saved; another publish is running and includes it") {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}

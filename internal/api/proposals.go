@@ -87,7 +87,7 @@ func (s *Server) acceptProposal(w http.ResponseWriter, r *http.Request) {
 	v, err := s.cat.Accept(r.Context(), id, Username(r.Context()))
 	switch {
 	case errors.Is(err, catalog.ErrPublishBusy):
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "published": 0, "note": "accepted; another publish is running and includes it"})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "published": 0, "busy": true, "note": "accepted; another publish is running and includes it"})
 	case errors.Is(err, catalog.ErrAcceptedNotPublished):
 		slog.Error("publishing after an accept failed; retried while pending", "proposal", id, "err", err)
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "published": 0, "note": "accepted; publishing will be retried"})

@@ -61,7 +61,7 @@ type EntryRow struct {
 	FirstSeen         time.Time      `json:"first_seen"`
 	Retired           bool           `json:"retired"`
 	RetiredAt         *time.Time     `json:"retired_at"`
-	ReplacedBy        *ProductRef    `json:"replaced_by"` // the living product that replaced a retired one; null when none
+	ReplacedBy        *ProductRef    `json:"replaced_by" jsonschema:"for a retired entry: the living entry that replaced it, or null"`
 }
 
 // Category is a category as the lists name it.
