@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -16,4 +18,12 @@ func (s *Server) CountLookupsForTest(n *int) {
 		*n++
 		return s.st.UserByName(ctx, name)
 	}
+}
+
+// KeyedForTest exposes keyed to the external test package.
+func (s *Server) KeyedForTest(role string, h http.HandlerFunc) http.Handler { return s.keyed(role, h) }
+
+// WappalyzerForTest replaces the download of the fork.
+func (s *Server) WappalyzerForTest(f func(ctx context.Context, ref string) (source.Batch, []string, error)) {
+	s.wappalyzer = f
 }

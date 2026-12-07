@@ -13,24 +13,27 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/pulsarprotect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
 )
 
 // The detection methods the merge gives that are not Wappalyzer's own rule kinds.
 const (
-	methodDNSRecord    = "dns_record"
-	methodHTTP         = "http"
-	methodPTR          = "ptr"
-	methodEnvelopeFrom = "envelope_from"
-	methodASN          = "asn"
-	methodCertificate  = "certificate"
-	methodMailBanner   = "mail_banner"
-	methodProbe        = "probe"
-	methodDNSLabel     = "dns_label"
-	methodDNS          = "dns"
-	methodHTML         = "html"
+	methodDNSRecord      = "dns_record"
+	methodHTTP           = "http"
+	methodPTR            = "ptr"
+	methodEnvelopeFrom   = "envelope_from"
+	methodASN            = "asn"
+	methodCertificate    = "certificate"
+	methodMailBanner     = "mail_banner"
+	methodProbe          = "probe"
+	methodDNSLabel       = "dns_label"
+	methodDNS            = "dns"
+	methodHTML           = "html"
+	methodServerRegex    = "server_regex"
+	methodPoweredByRegex = "powered_by_regex"
+	methodGeneratorRegex = "generator_regex"
 )
 
 // Fingerprint identifies a row: the lowercase hex SHA-256 of the product key, service
@@ -192,42 +195,38 @@ func buildDetections(in detectionInput) ([]Detection, []string, []string, map[st
 		}
 	}
 
-	for _, r := range sortedRecords(in.records[source.PulsarProtect]) {
+	for _, r := range sortedRecords(in.records[source.Local]) {
 		switch r.Kind {
-		case pulsarprotect.KindProduct:
-			p, err := pulsarprotect.DecodeProduct(r.Document)
+		case local.KindProduct:
+			p, err := local.DecodeProduct(r.Document)
 			if err != nil {
-				return nil, nil, nil, nil, fail(source.PulsarProtect, r, err)
+				return nil, nil, nil, nil, fail(source.Local, r, err)
 			}
-			if len(p.BannerPatterns) == 0 {
-				continue
-			}
-			pk, ok := productOf(source.PulsarProtect, r, p.Name)
+			pk, ok := productOf(source.Local, r, p.Name)
 			if !ok {
 				continue
 			}
-			for _, pattern := range p.BannerPatterns {
-				rows = append(rows, Detection{
-					ProductKey: pk, Source: source.PulsarProtect, Method: methodMailBanner, Subject: "smtp", Pattern: pattern,
-					Constraints: object(nil), Attributes: object(nil), Raw: pattern, Evaluated: true, RecordKind: r.Kind, RecordKey: r.Key,
-				})
+			// the four lists Go evaluates: the same row for each, the subject and method differ
+			for _, l := range []struct {
+				method, subject string
+				patterns        []string
+			}{
+				{methodMailBanner, "smtp", p.BannerPatterns},
+				{methodServerRegex, "Server", p.ServerPatterns},
+				{methodPoweredByRegex, "X-Powered-By", p.PoweredByPatterns},
+				{methodGeneratorRegex, "generator", p.GeneratorPatterns},
+			} {
+				for _, pattern := range l.patterns {
+					rows = append(rows, Detection{
+						ProductKey: pk, Source: source.Local, Method: l.method, Subject: l.subject, Pattern: pattern,
+						Constraints: object(nil), Attributes: object(nil), Raw: pattern, Evaluated: true, RecordKind: r.Kind, RecordKey: r.Key,
+					})
+				}
 			}
-		case pulsarprotect.KindHTMLPattern:
-			patterns, err := pulsarprotect.DecodePatterns(r.Document)
-			if err != nil {
-				return nil, nil, nil, nil, fail(source.PulsarProtect, r, err)
-			}
-			if len(patterns) == 0 {
-				continue
-			}
-			pk, ok := productOf(source.PulsarProtect, r, r.Key)
-			if !ok {
-				continue
-			}
-			for _, raw := range patterns {
+			for _, raw := range p.HTMLPatterns {
 				text, conf, version := wappalyzer.SplitTags(raw)
 				rows = append(rows, Detection{
-					ProductKey: pk, Source: source.PulsarProtect, Method: methodHTML, Pattern: text, VersionCapture: version,
+					ProductKey: pk, Source: source.Local, Method: methodHTML, Pattern: text, VersionCapture: version,
 					Constraints: object(nil), Attributes: object(nil), Confidence: fraction(conf), Raw: raw, Evaluated: true,
 					RecordKind: r.Kind, RecordKey: r.Key,
 				})

@@ -14,7 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"gocloud.dev/blob"
+	"gocloud.dev/blob/memblob"
+
 	"github.com/pulsarpoint/pulsarcatalog/internal/api"
+	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
@@ -30,6 +34,8 @@ type env struct {
 	srv *api.Server
 	h   http.Handler
 	clk *fakeClock
+
+	bucket *blob.Bucket // what the catalogue publishes to
 }
 
 type fakeClock struct {
@@ -60,8 +66,10 @@ func newEnv(t *testing.T) *env {
 	if err := st.AddUser(t.Context(), "owner", hash, clk.now()); err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(st, clk.now)
-	return &env{t: t, d: d, st: st, srv: srv, h: srv.Handler(), clk: clk}
+	bucket := memblob.OpenBucket(nil)
+	t.Cleanup(func() { bucket.Close() })
+	srv := api.New(st, catalog.New(st, bucket, clk.now), clk.now)
+	return &env{t: t, d: d, st: st, srv: srv, h: srv.Handler(), clk: clk, bucket: bucket}
 }
 
 func (e *env) do(method, path, body, remote string, cookie *http.Cookie, hdr ...string) *httptest.ResponseRecorder {
@@ -290,7 +298,7 @@ func TestLimiterFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.Close() // every query on this store fails
-	h := api.New(store.New(d), e.clk.now).Handler()
+	h := api.New(store.New(d), catalog.New(store.New(d), nil, e.clk.now), e.clk.now).Handler()
 	r := httptest.NewRequest("POST", "/api/login", strings.NewReader(`{"username":"owner","password":"`+goodPassword+`"}`))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
@@ -331,7 +339,7 @@ func TestUnknownAPIPathIsJSON404(t *testing.T) {
 func TestUsernameInContext(t *testing.T) {
 	e := newEnv(t)
 	c := sessionCookie(t, e.login("owner", goodPassword, ""))
-	s := api.New(e.st, e.clk.now)
+	s := api.New(e.st, catalog.New(e.st, nil, e.clk.now), e.clk.now)
 	var got string
 	h := s.AuthedForTest(func(w http.ResponseWriter, r *http.Request) { got = api.Username(r.Context()) })
 	r := httptest.NewRequest("GET", "/x", nil)

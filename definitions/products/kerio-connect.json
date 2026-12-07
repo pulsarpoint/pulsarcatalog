@@ -1,0 +1,7 @@
+{
+  "name": "Kerio Connect",
+  "layer": "mail_server",
+  "banner_patterns": [
+    "(?i)\\bkerio\\b"
+  ]
+}

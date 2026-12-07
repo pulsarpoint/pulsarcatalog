@@ -1,14 +1,20 @@
 package api_test
 
 import (
+	"bytes"
+	"compress/gzip"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
+	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
 
@@ -183,5 +189,154 @@ func TestNoAnswerHasASecret(t *testing.T) {
 				t.Errorf("%s has %q", p, f)
 			}
 		}
+	}
+}
+
+// retireApache retires "apache" by a merge that does not name it.
+func (e *env) retireApache() {
+	e.t.Helper()
+	recs := []source.Record{
+		{Kind: "category", Key: "1", Document: json.RawMessage(`{"groups":[1],"name":"Web servers","priority":2}`)},
+		{Kind: "technology", Key: "Nginx", Document: json.RawMessage(`{"cats":[1],"headers":{"Server":"nginx"}}`)},
+	}
+	if _, err := e.st.Import(e.t.Context(), source.Batch{Source: source.Wappalyzer, Version: "w", Records: recs}, nil, "cli", e.clk.now()); err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.st.Merge(e.t.Context(), 0, e.clk.now().Add(2*time.Second)); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func TestReplacedByRoute(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	e.retireApache()
+	put := func(key, body string, cookie *http.Cookie, hdr ...string) *httptest.ResponseRecorder {
+		return e.do("PUT", "/api/entries/"+key+"/replaced-by", body, "", cookie, hdr...)
+	}
+	errCode(t, put("apache", `{"target":"nginx"}`, nil), 401, "unauthorized")
+	errCode(t, put("apache", `{"target":"nginx"}`, c, "Origin", "http://evil.example"), 403, "forbidden")
+	errCode(t, put("apache", `not json`, c), 400, "bad_request")
+	errCode(t, put("apache", `{}`, c), 400, "bad_request")
+	errCode(t, put("nginx", `{"target":"apache"}`, c), 400, "bad_request")  // the living product is not retired
+	errCode(t, put("apache", `{"target":"apache"}`, c), 400, "bad_request") // itself
+	errCode(t, put("apache", `{"target":"nope"}`, c), 400, "bad_request")
+	errCode(t, put("nope", `{"target":"nginx"}`, c), 404, "not_found")
+
+	if w := put("apache", `{"target":"nginx"}`, c); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var d struct {
+		ReplacedBy *struct{ Key, Name string } `json:"replaced_by"`
+		Log        []struct {
+			By     string `json:"by"`
+			Target *struct{ Key string }
+		} `json:"replaced_by_log"`
+	}
+	get(t, e, c, "/api/entries/apache", &d)
+	if d.ReplacedBy == nil || d.ReplacedBy.Key != "nginx" || d.ReplacedBy.Name != "Nginx" || len(d.Log) != 1 || d.Log[0].By != "owner" {
+		t.Fatalf("%+v", d)
+	}
+	if w := put("apache", `{"target":""}`, c); w.Code != 200 {
+		t.Fatalf("clear: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("GET", "/api/entries/apache", "", "", c); !strings.Contains(w.Body.String(), `"replaced_by":null`) {
+		t.Fatalf("%s", w.Body)
+	}
+}
+
+func TestReplacedByRouteRefusesAChain(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	e.retireApache()
+	// a state the table can hold: the living target has a replacement of its own
+	if _, err := e.d.ExecContext(t.Context(), `UPDATE products SET replaced_by = 'apache' WHERE key = 'nginx'`); err != nil {
+		t.Fatal(err)
+	}
+	w := e.do("PUT", "/api/entries/apache/replaced-by", `{"target":"nginx"}`, "", c)
+	errCode(t, w, 400, "bad_request")
+	if !strings.Contains(w.Body.String(), "itself replaced") {
+		t.Fatalf("%s", w.Body)
+	}
+}
+
+func TestReplacedByIsPublishedAtOnce(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	e.retireApache()
+	cat := catalog.New(e.st, e.bucket, e.clk.now)
+	before, err := cat.Publish(t.Context())
+	if err != nil || before == 0 {
+		t.Fatalf("published %d: %v", before, err)
+	}
+	w := e.do("PUT", "/api/entries/apache/replaced-by", `{"target":"nginx"}`, "", c)
+	if w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var b struct {
+		OK        bool  `json:"ok"`
+		Published int64 `json:"published"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil || !b.OK || b.Published <= before {
+		t.Fatalf("%s", w.Body)
+	}
+	raw, err := e.bucket.ReadAll(t.Context(), publish.LatestKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p publish.Pointer
+	if err := json.Unmarshal(raw, &p); err != nil || p.Version != b.Published {
+		t.Fatalf("latest.json %s", raw)
+	}
+	gz, err := e.bucket.ReadAll(t.Context(), publish.VersionKey(p.Version))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(gz))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s publish.Snapshot
+	if err := json.NewDecoder(zr).Decode(&s); err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(s.Products, func(p publish.Product) bool { return p.Key == "apache" })
+	if i < 0 || !s.Products[i].Retired || s.Products[i].ReplacedBy != "nginx" {
+		t.Fatalf("apache in the snapshot: %+v", s.Products)
+	}
+	var pending bool
+	if err := e.d.QueryRowContext(t.Context(), `SELECT pending FROM publish_state`).Scan(&pending); err != nil || pending {
+		t.Fatalf("pending %v: %v", pending, err)
+	}
+}
+
+func TestReplacedByDoesNotWaitForThePublishLock(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	e.retireApache()
+	cat := catalog.New(e.st, e.bucket, e.clk.now)
+	before, err := cat.Publish(t.Context())
+	if err != nil || before == 0 {
+		t.Fatalf("published %d: %v", before, err)
+	}
+	lock, err := e.st.LockPublish(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	// the deadline is the test's: a handler that waits for the lock ends with a context error
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	r := httptest.NewRequest("PUT", "/api/entries/apache/replaced-by", strings.NewReader(`{"target":"nginx"}`)).WithContext(ctx)
+	r.AddCookie(c)
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, r)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"published":0`) || !strings.Contains(w.Body.String(), `"busy":true`) ||
+		!strings.Contains(w.Body.String(), "saved; another publish is running and includes it") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var pending bool
+	if err := e.d.QueryRowContext(t.Context(), `SELECT pending FROM publish_state`).Scan(&pending); err != nil || !pending {
+		t.Fatalf("pending %v: %v", pending, err)
 	}
 }

@@ -11,7 +11,7 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/pulsarprotect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
 )
@@ -45,6 +45,8 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		New:                    []KeyNote{},
 		Returned:               []KeyNote{},
 		DuplicateServiceKeys:   dups,
+
+		ReplacedByRetiredTargets: []ReplacedLink{},
 
 		VendorsJoinedByName:         []Join{},
 		VendorDisagreements:         []Disagreement{},
@@ -326,10 +328,8 @@ func unreadable(src string, r source.Record, dec *decoded) string {
 			return reasonKeyNotANumber
 		}
 		_, _, err = companycollect.DecodeCategory(r.Document)
-	case source.PulsarProtect + "/" + pulsarprotect.KindProduct:
-		_, err = pulsarprotect.DecodeProduct(r.Document)
-	case source.PulsarProtect + "/" + pulsarprotect.KindHTMLPattern:
-		_, err = pulsarprotect.DecodePatterns(r.Document)
+	case source.Local + "/" + local.KindProduct:
+		_, err = local.DecodeProduct(r.Document)
 	case source.Registry + "/" + kindRegistryProvider:
 		var p registry.Provider
 		if p, err = registry.Decode(r.Document); err == nil {
@@ -385,19 +385,14 @@ func readNames(records map[string][]source.Record, dec *decoded) ([]declared, []
 		}
 	}
 
-	for _, r := range records[source.PulsarProtect] {
+	for _, r := range records[source.Local] {
 		switch r.Kind {
-		case pulsarprotect.KindProduct:
-			p, err := pulsarprotect.DecodeProduct(r.Document)
+		case local.KindProduct:
+			p, err := local.DecodeProduct(r.Document)
 			if err != nil {
-				return nil, nil, nil, fail(source.PulsarProtect, r, err)
+				return nil, nil, nil, fail(source.Local, r, err)
 			}
-			declare(source.PulsarProtect, r, p.Name)
-		case pulsarprotect.KindHTMLPattern:
-			if _, err := pulsarprotect.DecodePatterns(r.Document); err != nil {
-				return nil, nil, nil, fail(source.PulsarProtect, r, err)
-			}
-			declare(source.PulsarProtect, r, r.Key)
+			declare(source.Local, r, p.Name)
 		}
 	}
 

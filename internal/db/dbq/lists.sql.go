@@ -333,7 +333,7 @@ func (q *Queries) EntryDetections(ctx context.Context, productKey string) ([]Ent
 const entryFields = `-- name: EntryFields :many
 SELECT field, source, value, wins FROM field_values WHERE owner_kind = 'product' AND owner_key = $1
 ORDER BY array_position(ARRAY['description','website','saas','oss','pricing','cpe','icon','categories'], field),
-    array_position(ARRAY['pulsarprotect','companycollect','wappalyzer'], source), source COLLATE "C"
+    array_position(ARRAY['local','companycollect','wappalyzer'], source), source COLLATE "C"
 `
 
 type EntryFieldsRow struct {
@@ -407,8 +407,8 @@ const entryProduct = `-- name: EntryProduct :one
 
 SELECT p.key, p.name, p.name_from, p.description, p.website, p.icon, p.saas, p.oss, p.protocol, to_jsonb(p.pricing) AS pricing,
     p.cpe_vendor, p.cpe_product, to_jsonb(p.sources) AS sources, p.methods, p.detection_count, p.service_count, p.disagreement_count,
-    p.first_seen, p.retired_at, p.vendor_key, v.name AS vendor_name
-FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key WHERE p.key = $1
+    p.first_seen, p.retired_at, p.vendor_key, v.name AS vendor_name, p.replaced_by, r.name AS replaced_by_name
+FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key LEFT JOIN products r ON r.key = p.replaced_by WHERE p.key = $1
 `
 
 type EntryProductRow struct {
@@ -433,6 +433,8 @@ type EntryProductRow struct {
 	RetiredAt         sql.NullTime
 	VendorKey         sql.NullString
 	VendorName        sql.NullString
+	ReplacedBy        sql.NullString
+	ReplacedByName    sql.NullString
 }
 
 // The entry's detail: one query per part.
@@ -461,6 +463,8 @@ func (q *Queries) EntryProduct(ctx context.Context, key string) (EntryProductRow
 		&i.RetiredAt,
 		&i.VendorKey,
 		&i.VendorName,
+		&i.ReplacedBy,
+		&i.ReplacedByName,
 	)
 	return i, err
 }
@@ -754,9 +758,10 @@ const listEntries = `-- name: ListEntries :many
 
 SELECT p.key, p.name, p.name_from, p.vendor_key, v.name AS vendor_name, p.saas, p.oss, p.protocol, to_jsonb(p.sources) AS sources,
     p.methods, p.detection_count, p.service_count, p.disagreement_count, p.first_seen, p.retired_at,
+    p.replaced_by, r.name AS replaced_by_name,
     COALESCE((SELECT jsonb_agg(c.name ORDER BY lower(c.name), c.id) FROM product_categories pc
         JOIN categories c ON c.id = pc.category_id WHERE pc.product_key = p.key), '[]'::jsonb)::jsonb AS category_names
-FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key
+FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key LEFT JOIN products r ON r.key = p.replaced_by
 WHERE ($1::boolean = (p.retired_at IS NOT NULL))
   AND ($2::text = '' OR strpos(lower(p.name), lower($2::text)) > 0 OR strpos(lower(p.key), lower($2::text)) > 0
        OR EXISTS (SELECT 1 FROM product_aliases a WHERE a.product_key = p.key AND strpos(lower(a.alias), lower($2::text)) > 0)
@@ -811,6 +816,8 @@ type ListEntriesRow struct {
 	DisagreementCount int32
 	FirstSeen         time.Time
 	RetiredAt         sql.NullTime
+	ReplacedBy        sql.NullString
+	ReplacedByName    sql.NullString
 	CategoryNames     json.RawMessage
 }
 
@@ -859,6 +866,8 @@ func (q *Queries) ListEntries(ctx context.Context, arg ListEntriesParams) ([]Lis
 			&i.DisagreementCount,
 			&i.FirstSeen,
 			&i.RetiredAt,
+			&i.ReplacedBy,
+			&i.ReplacedByName,
 			&i.CategoryNames,
 		); err != nil {
 			return nil, err

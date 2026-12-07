@@ -72,7 +72,20 @@ func (s *Store) mergeTx(ctx context.Context, importID int64, now time.Time) (mer
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockCatalogue); err != nil {
 		return merge.Report{}, db.CleanError(err)
 	}
-	q := s.q.WithTx(tx)
+	rep, err := s.mergeIn(ctx, s.q.WithTx(tx), importID, now)
+	if err != nil {
+		return merge.Report{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return merge.Report{}, db.CleanError(err)
+	}
+	return rep, nil
+}
+
+// mergeIn is the merge inside the caller's transaction (q is bound to it), which holds the
+// catalogue lock: an accept merges in its own transaction, so the accept and its merge are
+// committed together or not at all. It does not commit and records no failure.
+func (s *Store) mergeIn(ctx context.Context, q *dbq.Queries, importID int64, now time.Time) (merge.Report, error) {
 	recs, err := records(ctx, q)
 	if err != nil {
 		return merge.Report{}, err
@@ -87,6 +100,14 @@ func (s *Store) mergeTx(ctx context.Context, importID int64, now time.Time) (mer
 	}
 	if err := s.writeResult(ctx, q, res, now); err != nil {
 		return merge.Report{}, err
+	}
+	links, err := q.ReplacedByRetiredTargets(ctx)
+	if err != nil {
+		return merge.Report{}, db.CleanError(err)
+	}
+	res.Report.ReplacedByRetiredTargets = make([]merge.ReplacedLink, len(links))
+	for i, l := range links {
+		res.Report.ReplacedByRetiredTargets[i] = merge.ReplacedLink{Key: l.Key, Target: l.Target}
 	}
 	counts := res.Report.Counts
 	if counts == nil {
@@ -114,8 +135,9 @@ func (s *Store) mergeTx(ctx context.Context, importID int64, now time.Time) (mer
 			return merge.Report{}, fmt.Errorf("merge: import %d does not exist", importID)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return merge.Report{}, db.CleanError(err)
+	// a publish follows every merge (it finds out whether the content changed)
+	if err := q.SetPublishPending(ctx); err != nil {
+		return merge.Report{}, fmt.Errorf("merge: %w", db.CleanError(err))
 	}
 	return res.Report, nil
 }
@@ -384,6 +406,20 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 		}},
 		{"retired vendors", func() error { return q.RetireVendors(ctx, dbq.RetireVendorsParams{Now: now, Keys: docs.vendorKeys}) }},
 		{"vendors", func() error { return q.UpsertVendors(ctx, docs.vendors) }},
+		// a product that is living after this merge has no replaced_by (only a retired one has);
+		// one that was retired and came back loses its link, and the log says so
+		{"replaced by", func() error {
+			cleared, err := q.ClearReplacedByOfLiving(ctx, docs.productKeys)
+			if err != nil {
+				return err
+			}
+			for _, k := range cleared {
+				if err := q.InsertReplacedByLog(ctx, dbq.InsertReplacedByLogParams{Key: k, By: "merge", At: now}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}},
 		{"products", func() error {
 			if err := q.ParkIdentityKeys(ctx, docs.products); err != nil {
 				return err

@@ -10,6 +10,13 @@ import (
 	"time"
 )
 
+type ApiKey struct {
+	Name      string
+	Role      string
+	KeyHash   string
+	CreatedAt time.Time
+}
+
 type Category struct {
 	ID         int32
 	Name       string
@@ -60,6 +67,18 @@ type Import struct {
 	Warnings   json.RawMessage
 }
 
+type LocalApply struct {
+	Fingerprint string
+	AppliedAt   time.Time
+}
+
+type LocalMark struct {
+	Key      string
+	EditMark string
+	EditedBy string
+	EditedAt time.Time
+}
+
 type Product struct {
 	Key               string
 	IdentityKey       string
@@ -82,6 +101,7 @@ type Product struct {
 	DisagreementCount int32
 	FirstSeen         time.Time
 	RetiredAt         sql.NullTime
+	ReplacedBy        sql.NullString
 }
 
 type ProductAlias struct {
@@ -130,10 +150,63 @@ type ProductSourceRecord struct {
 	RecordKey  string
 }
 
+type Proposal struct {
+	ID             int64
+	Kind           string
+	ProductKey     string
+	Name           string
+	NormalizedName string
+	Definition     string
+	ReplacedBy     string
+	SeenDefinition string
+	SeenMark       string
+	Reason         string
+	SourceUrl      string
+	ProposedBy     string
+	CreatedAt      time.Time
+	State          string
+	DecidedBy      string
+	DecidedAt      sql.NullTime
+	RejectReason   string
+	ImportedFrom   string
+	ImportedID     sql.NullInt64
+}
+
+type PublishState struct {
+	Only      bool
+	Pending   bool
+	LastError string
+}
+
+type PublishedVersion struct {
+	Version       int64
+	ContentSha256 string
+	FileSha256    string
+	Bytes         int64
+	CreatedAt     time.Time
+	Report        json.RawMessage
+}
+
 type RateLimit struct {
 	Key       string
 	Tokens    float64
 	UpdatedAt time.Time
+}
+
+type ReplacedByLog struct {
+	ID     int64
+	Key    string
+	Target sql.NullString
+	By     string
+	At     time.Time
+}
+
+type ScheduleRun struct {
+	Name         string
+	LastStarted  sql.NullTime
+	LastFinished sql.NullTime
+	LastResult   string
+	LastError    string
 }
 
 type Session struct {
@@ -149,6 +222,18 @@ type SourceRecord struct {
 	Document    json.RawMessage
 	ContentHash string
 	ImportID    int64
+}
+
+type UnknownName struct {
+	Client     string
+	Normalized string
+	Name       string
+	Places     []string
+	Domains    int32
+	FirstSeen  time.Time
+	LastSeen   time.Time
+	Sample     string
+	ReceivedAt time.Time
 }
 
 type User struct {

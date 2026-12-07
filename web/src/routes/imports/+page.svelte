@@ -4,10 +4,38 @@
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
 	import { sourceLabel } from '#lib/entries.js';
-	import { IMPORT_COMMANDS, importCounts, importStatusLabel } from '#lib/lists.js';
+	import { onMount } from 'svelte';
+	import { invalidateAll } from '$app/navigation';
+	import { api, ApiError } from '#lib/api.js';
+	import { IMPORT_COMMANDS, formatBytes, importCounts, importFailed, importStatusLabel, runningImport } from '#lib/lists.js';
 
 	let { data } = $props();
 	const list = $derived(data.list);
+	const versions = $derived(data.versions);
+	const running = $derived(runningImport(list.sources, 'wappalyzer'));
+
+	let starting = $state(false);
+	let startError = $state('');
+	async function startWappalyzer() {
+		starting = true;
+		startError = '';
+		try {
+			await api.startWappalyzer('');
+			await invalidateAll();
+		} catch (e) {
+			startError = e instanceof ApiError ? e.message : 'The import could not be started.';
+		} finally {
+			starting = false;
+		}
+	}
+
+	// while an import runs, the page looks again every few seconds
+	onMount(() => {
+		const t = setInterval(() => {
+			if (running) void invalidateAll();
+		}, 3000);
+		return () => clearInterval(t);
+	});
 
 	function sourceName(s: string): string {
 		return s === 'merge' ? 'Merge' : sourceLabel(s);
@@ -16,7 +44,14 @@
 		return t ? new Date(t).toLocaleString() : '—';
 	}
 	const wappalyzer = $derived(list.sources.find((s) => s.source === 'wappalyzer')?.import ?? null);
-	const page = (n: number) => (n > 1 ? '/imports?page=' + n : '/imports');
+	// the history and the published versions page on their own, each keeping the other's place
+	function href(page: number, vpage: number): string {
+		const q = new URLSearchParams();
+		if (page > 1) q.set('page', String(page));
+		if (vpage > 1) q.set('vpage', String(vpage));
+		const t = q.toString();
+		return '/imports' + (t ? '?' + t : '');
+	}
 </script>
 
 <svelte:head><title>Imports - PulsarCatalog</title></svelte:head>
@@ -28,6 +63,17 @@
 			The Wappalyzer rules shown are those of the imported commit{#if wappalyzer}:
 				<code class="font-mono">{wappalyzer.version}</code>{:else}; none is imported yet{/if}.
 		</p>
+		<div class="mt-3 flex flex-wrap items-center gap-3">
+			<Button onclick={startWappalyzer} disabled={starting || running !== null}>
+				{running ? 'Importing Wappalyzer...' : 'Import Wappalyzer (newest commit)'}
+			</Button>
+			{#if running}
+				<span class="text-sm text-muted-foreground">
+					<a class="text-primary hover:underline" href={'/imports/' + running.id}>Import {running.id}</a> is running since {when(running.started_at)}.
+				</span>
+			{/if}
+			{#if startError}<span class="text-sm text-destructive" role="alert">{startError}</span>{/if}
+		</div>
 	</div>
 
 	<div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -37,7 +83,7 @@
 				<CardContent class="space-y-2 text-sm">
 					{#if s.import}
 						<div class="flex flex-wrap items-center gap-2">
-							<Badge variant={s.import.status === 'merge_failed' ? 'destructive' : 'secondary'}>{importStatusLabel(s.import.status)}</Badge>
+							<Badge variant={importFailed(s.import.status) ? 'destructive' : 'secondary'}>{importStatusLabel(s.import.status)}</Badge>
 							<a class="text-primary hover:underline" href={'/imports/' + s.import.id}>Import {s.import.id}</a>
 						</div>
 						<div class="break-all">Version <code class="font-mono text-xs">{s.import.version}</code></div>
@@ -79,7 +125,7 @@
 								<Table.Cell class="max-w-xs whitespace-normal break-all font-mono text-xs">{i.version}</Table.Cell>
 								<Table.Cell>{when(i.started_at)}</Table.Cell>
 								<Table.Cell>
-									<Badge variant={i.status === 'merge_failed' ? 'destructive' : 'secondary'}>{importStatusLabel(i.status)}</Badge>
+									<Badge variant={importFailed(i.status) ? 'destructive' : 'secondary'}>{importStatusLabel(i.status)}</Badge>
 								</Table.Cell>
 								<Table.Cell>{i.imported_by}</Table.Cell>
 								<Table.Cell class="whitespace-normal">
@@ -95,8 +141,44 @@
 	</Card>
 
 	<div class="flex items-center justify-between text-sm">
-		<Button variant="outline" disabled={list.page <= 1} href={page(list.page - 1)}>Previous</Button>
+		<Button variant="outline" disabled={list.page <= 1} href={href(list.page - 1, versions.page)}>Previous</Button>
 		<span class="text-muted-foreground">Page {list.page}</span>
-		<Button variant="outline" disabled={!list.has_more} href={page(list.page + 1)}>Next</Button>
+		<Button variant="outline" disabled={!list.has_more} href={href(list.page + 1, versions.page)}>Next</Button>
+	</div>
+
+	<Card class="p-0">
+		<CardHeader><CardTitle>Published versions</CardTitle></CardHeader>
+		<CardContent class="p-0">
+			{#if versions.items.length === 0}
+				<p class="px-6 pb-6 text-sm text-muted-foreground">Nothing published yet.</p>
+			{:else}
+				<Table.Root>
+					<Table.Header>
+						<Table.Row>
+							<Table.Head>Version</Table.Head>
+							<Table.Head>Published</Table.Head>
+							<Table.Head>Size</Table.Head>
+							<Table.Head>Rules left out</Table.Head>
+						</Table.Row>
+					</Table.Header>
+					<Table.Body>
+						{#each versions.items as v (v.version)}
+							<Table.Row>
+								<Table.Cell class="tabular">{v.version}</Table.Cell>
+								<Table.Cell>{when(v.created_at)}</Table.Cell>
+								<Table.Cell class="tabular">{formatBytes(v.bytes)}</Table.Cell>
+								<Table.Cell class="tabular">{v.left_out || '—'}</Table.Cell>
+							</Table.Row>
+						{/each}
+					</Table.Body>
+				</Table.Root>
+			{/if}
+		</CardContent>
+	</Card>
+
+	<div class="flex items-center justify-between text-sm">
+		<Button variant="outline" disabled={versions.page <= 1} href={href(list.page, versions.page - 1)}>Previous</Button>
+		<span class="text-muted-foreground">Versions page {versions.page}</span>
+		<Button variant="outline" disabled={!versions.has_more} href={href(list.page, versions.page + 1)}>Next</Button>
 	</div>
 </div>

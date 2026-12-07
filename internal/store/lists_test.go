@@ -57,11 +57,11 @@ func catalogueRecords(withGone bool) [][]rec {
 		mk(source.Wappalyzer, "technology", "Bare", map[string]any{}),
 		mk(source.Wappalyzer, "technology", "Dnsonly", map[string]any{"dns": map[string]string{"TXT": "dnsonly"}}),
 		mk(source.Wappalyzer, "technology", "Proto", map[string]any{}),
-		mk(source.PulsarProtect, "protocol_mark", "Proto", map[string]any{}),
+		mk(source.Local, "protocol_mark", "Proto", map[string]any{}),
 		mk(source.Wappalyzer, "technology", "Quarrel", map[string]any{"description": "From Wappalyzer"}),
 		mk(source.CompanyCollect, "technology", "Quarrel", map[string]any{"description": "From companycollect"}),
 		mk(source.Wappalyzer, "technology", "Aliased", map[string]any{"html": "<aliased"}),
-		mk(source.PulsarProtect, "product", "aliased", map[string]any{"name": "Aliased", "aliases": []string{"Nickname"}, "oss": false}),
+		mk(source.Local, "product", "aliased", map[string]any{"name": "Aliased", "aliases": []string{"Nickname"}, "oss": false}),
 	}
 	if withGone {
 		groups = append(groups, mk(source.Wappalyzer, "technology", "Gone", map[string]any{}))
@@ -131,7 +131,7 @@ func TestEntriesFilters(t *testing.T) {
 		{"search alias", EntryFilter{Search: "nickNAME"}, []string{"aliased"}},
 		{"search vendor name", EntryFilter{Search: "mailhost inc"}, []string{"mailhost"}},
 		{"source registry", EntryFilter{Source: "registry"}, []string{"mailhost"}},
-		{"source pulsarprotect", EntryFilter{Source: "pulsarprotect"}, []string{"aliased"}},
+		{"source pulsarprotect", EntryFilter{Source: "local"}, []string{"aliased"}},
 		{"method dns_record", EntryFilter{Method: "dns_record"}, []string{"mailhost"}},
 		{"method html", EntryFilter{Method: "html"}, []string{"aliased"}},
 		{"method only evaluated", EntryFilter{Method: "dns"}, []string{}},
@@ -209,13 +209,38 @@ func TestEntriesRowShape(t *testing.T) {
 	}
 }
 
+func TestEntriesRetiredRowCarriesReplacedBy(t *testing.T) {
+	st := catalogue(t)
+	gone, _, err := st.Entries(t.Context(), EntryFilter{Retired: true}, 1)
+	if err != nil || len(gone) != 1 {
+		t.Fatalf("%v %v", gone, err)
+	}
+	if gone[0].ReplacedBy != nil {
+		t.Fatalf("a retired entry with no replacement: %+v", gone[0].ReplacedBy)
+	}
+	if _, err := st.db.ExecContext(t.Context(), `UPDATE products SET replaced_by = 'solo' WHERE key = $1`, gone[0].Key); err != nil {
+		t.Fatal(err)
+	}
+	gone, _, err = st.Entries(t.Context(), EntryFilter{Retired: true}, 1)
+	if err != nil || len(gone) != 1 {
+		t.Fatalf("%v %v", gone, err)
+	}
+	if r := gone[0].ReplacedBy; r == nil || r.Key != "solo" || r.Name != "Solo" {
+		t.Errorf("replaced_by %+v", r)
+	}
+	living, _, _ := st.Entries(t.Context(), EntryFilter{Search: "mailhost"}, 1)
+	if len(living) != 1 || living[0].ReplacedBy != nil {
+		t.Errorf("a living entry has no replaced_by: %+v", living)
+	}
+}
+
 func TestEntryFilters(t *testing.T) {
 	st := catalogue(t)
 	f, err := st.EntryFilters(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(f.Sources, []string{"pulsarprotect", "companycollect", "wappalyzer", "registry"}) ||
+	if !slices.Equal(f.Sources, []string{"local", "companycollect", "wappalyzer", "registry"}) ||
 		!slices.Equal(f.Methods, []string{"dns_record", "headers", "html"}) ||
 		len(f.Categories) != 2 || f.Categories[0] != (Category{2, "Mail"}) || f.Categories[1] != (Category{1, "Web servers"}) {
 		t.Errorf("%+v", f)
@@ -322,7 +347,7 @@ func TestEntryDetail(t *testing.T) {
 		t.Errorf("fields: %+v %v", q.Fields, err)
 	}
 	a, _ := st.Entry(t.Context(), "aliased")
-	if len(a.Aliases) != 1 || a.Aliases[0].Alias != "Nickname" || a.Aliases[0].Source != "pulsarprotect" || a.OSS == nil || *a.OSS {
+	if len(a.Aliases) != 1 || a.Aliases[0].Alias != "Nickname" || a.Aliases[0].Source != "local" || a.OSS == nil || *a.OSS {
 		t.Errorf("aliases: %+v", a.Aliases)
 	}
 	n, _ := st.Entry(t.Context(), "dnsonly")

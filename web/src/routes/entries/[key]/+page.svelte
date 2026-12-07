@@ -3,8 +3,14 @@
 	import { Badge } from '#lib/components/ui/badge';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
-	import { fieldLabel, fieldValueText, methodLabel, relationTarget, safeLink, sourceLabel } from '#lib/entries.js';
-	import type { FieldValue } from '#lib/types.js';
+	import { invalidateAll } from '$app/navigation';
+	import { api, ApiError } from '#lib/api.js';
+	import { Button } from '#lib/components/ui/button';
+	import { Input } from '#lib/components/ui/input';
+	import {
+		fieldLabel, fieldValueText, methodLabel, relationTarget, replacementChoices, replacementSearch, safeLink, sourceLabel
+	} from '#lib/entries.js';
+	import type { EntryRow, FieldValue } from '#lib/types.js';
 
 	let { data } = $props();
 	const e = $derived(data.entry);
@@ -19,6 +25,40 @@
 			return { field, win, others: values.filter((v) => v !== win && (!win || v.value !== win.value)) };
 		});
 	});
+
+	// The replacement control of a retired entry: a server-side search of the living entries.
+	let search = $state('');
+	let found = $state<EntryRow[]>([]);
+	let busy = $state(false);
+	let failure = $state('');
+
+	async function find() {
+		failure = '';
+		const params = replacementSearch(search);
+		if (!params) {
+			found = [];
+			return;
+		}
+		try {
+			found = replacementChoices((await api.entries(params)).items, e.key);
+		} catch (err) {
+			failure = err instanceof ApiError ? err.message : 'The search failed.';
+		}
+	}
+	async function replace(target: string) {
+		busy = true;
+		failure = '';
+		try {
+			await api.setReplacedBy(e.key, target);
+			search = '';
+			found = [];
+			await invalidateAll();
+		} catch (err) {
+			failure = err instanceof ApiError ? err.message : 'The change failed.';
+		} finally {
+			busy = false;
+		}
+	}
 
 	function helpURL(g: Record<string, unknown> | null): string {
 		const u = g?.help_url;
@@ -49,6 +89,53 @@
 			{#each e.sources as s (s)}<Badge variant="secondary">{sourceLabel(s)}</Badge>{/each}
 		</div>
 	</div>
+
+	{#if e.retired}
+		<Card>
+			<CardHeader><CardTitle>Replaced by</CardTitle></CardHeader>
+			<CardContent class="space-y-3">
+				{#if e.replaced_by}
+					<div class="flex flex-wrap items-center gap-2 text-sm">
+						<a class="text-primary hover:underline" href={'/entries/' + encodeURIComponent(e.replaced_by.key)}>{e.replaced_by.name}</a>
+						<Button variant="outline" size="sm" disabled={busy} onclick={() => replace('')}>Clear</Button>
+					</div>
+				{:else}
+					<p class="text-sm text-muted-foreground">No living product is named as its replacement.</p>
+				{/if}
+				<form
+					class="flex flex-wrap gap-2"
+					onsubmit={(ev) => {
+						ev.preventDefault();
+						void find();
+					}}
+				>
+					<Input class="max-w-sm" placeholder="Search the living entries" aria-label="Search a replacement" bind:value={search} />
+					<Button type="submit" variant="secondary">Search</Button>
+				</form>
+				{#if found.length}
+					<ul class="space-y-1 text-sm">
+						{#each found as r (r.key)}
+							<li class="flex items-center gap-2">
+								<span>{r.name}</span> <code class="font-mono text-xs text-muted-foreground">{r.key}</code>
+								<Button size="sm" disabled={busy} onclick={() => replace(r.key)}>Use</Button>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+				{#if failure}<p class="text-sm text-destructive" role="alert">{failure}</p>{/if}
+				{#if e.replaced_by_log.length}
+					<details class="text-sm">
+						<summary class="cursor-pointer text-muted-foreground">History ({e.replaced_by_log.length})</summary>
+						<ul class="mt-2 space-y-1">
+							{#each e.replaced_by_log as l (l.at + (l.target?.key ?? ''))}
+								<li>{l.at.slice(0, 16).replace('T', ' ')} {l.by}: {l.target ? 'replaced by ' + l.target.name : 'cleared'}</li>
+							{/each}
+						</ul>
+					</details>
+				{/if}
+			</CardContent>
+		</Card>
+	{/if}
 
 	<Card>
 		<CardHeader><CardTitle>Fields</CardTitle></CardHeader>

@@ -1,5 +1,0 @@
-{
-  "Apache Tomcat": [
-    "<title>\\s*Apache Tomcat(?:[/ ](\\d+\\.\\d+\\.\\d+))?\\s*</title>\\;version:\\1"
-  ]
-}

@@ -55,10 +55,30 @@ export function detectionFiltersFromURL(url: URL): DetectionFilters {
 }
 
 const STATUSES: Record<string, string> = {
+	running: 'Running',
+	failed: 'Failed',
 	imported: 'Imported',
 	merged: 'Merged',
 	merge_failed: 'Merge failed'
 };
+
+/** Whether a status is a failure the page shows in red. */
+export function importFailed(status: string): boolean {
+	return status === 'merge_failed' || status === 'failed';
+}
+
+/** The running import among the newest imports of the sources, or null. */
+export function runningImport<T extends { status: string }>(sources: { source: string; import: T | null }[], source: string): T | null {
+	const i = sources.find((s) => s.source === source)?.import ?? null;
+	return i && i.status === 'running' ? i : null;
+}
+
+/** A size in bytes as KB or MB with one decimal ("1.5 MB"); under 1 KB it is "N B". */
+export function formatBytes(n: number): string {
+	if (n < 1024) return n + ' B';
+	if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+	return (n / (1024 * 1024)).toFixed(1) + ' MB';
+}
 
 export function importStatusLabel(status: string): string {
 	return STATUSES[status] ?? status;
@@ -122,10 +142,10 @@ export function reportSections(report: Record<string, unknown>): ReportSection[]
 
 /** The commands that import each source (the README's), shown as text. */
 export const IMPORT_COMMANDS: Record<string, string> = {
-	wappalyzer: 'pulsarcatalog import wappalyzer',
-	registry: 'pulsarcatalog import registry -file FILE   (or -bucket, run by the owner)',
-	companycollect: 'pulsarcatalog import companycollect -dir DIR',
-	pulsarprotect: 'pulsarcatalog import pulsarprotect -dir DIR',
+	wappalyzer: 'pulsarcatalog import wappalyzer   (or the button above)',
+	registry: 'pulsarcatalog import registry -file FILE   (the service also polls the bucket every 5 minutes)',
+	companycollect: 'pulsarcatalog import companycollect -dir DIR   (the service also pulls PC_COMPANYCOLLECT_DIR daily)',
+	local: 'applied when the service starts, from the definitions/ folder built into it',
 	merge: 'pulsarcatalog merge'
 };
 
@@ -151,4 +171,47 @@ export function importCounts(counts: Record<string, number> | null | undefined):
 export function detectionsTotal(total: number, notEvaluated: number | undefined): string {
 	const line = `${num(total)} ${total === 1 ? 'rule' : 'rules'}`;
 	return notEvaluated && notEvaluated > 0 ? `${line}, ${num(notEvaluated)} of them not evaluated by a scanner` : line;
+}
+
+export type UnknownFilters = { q: string; place: string; sort: string };
+export const emptyUnknownFilters: UnknownFilters = { q: '', place: '', sort: '' };
+
+/** The places a client may name, as the API takes them, with the words the page shows. */
+export const UNKNOWN_PLACES: { value: string; label: string }[] = [
+	{ value: 'server_header', label: 'Server header' },
+	{ value: 'powered_by', label: 'X-Powered-By header' },
+	{ value: 'generator', label: 'Generator tag' },
+	{ value: 'mail_greeting', label: 'Mail greeting' },
+	{ value: 'browser_page', label: 'Browser page' }
+];
+export const UNKNOWN_SORTS: { value: string; label: string }[] = [
+	{ value: '', label: 'Number of domains' },
+	{ value: 'name', label: 'Name' },
+	{ value: 'last_seen', label: 'Last seen' }
+];
+
+export function placeLabel(place: string): string {
+	return UNKNOWN_PLACES.find((p) => p.value === place)?.label ?? place;
+}
+
+/** The query the unknown names API takes: the same names as the address. */
+export function unknownParams(f: UnknownFilters, page: number): URLSearchParams {
+	const p = new URLSearchParams();
+	if (f.q) p.set('q', f.q);
+	if (f.place) p.set('place', f.place);
+	if (f.sort) p.set('sort', f.sort);
+	if (page > 1) p.set('page', String(page));
+	return p;
+}
+
+export function unknownHref(f: UnknownFilters, page: number): string {
+	return finish('/unknown', unknownParams(f, 1), page);
+}
+
+/** A place or sort the page does not offer is dropped, so the address cannot name one. */
+export function unknownFiltersFromURL(url: URL): UnknownFilters {
+	const g = (k: string) => url.searchParams.get(k) ?? '';
+	const place = UNKNOWN_PLACES.some((p) => p.value === g('place')) ? g('place') : '';
+	const sort = g('sort') && UNKNOWN_SORTS.some((s) => s.value === g('sort')) ? g('sort') : '';
+	return { q: g('q'), place, sort };
 }

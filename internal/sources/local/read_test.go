@@ -1,0 +1,166 @@
+package local_test
+
+import (
+	"encoding/json"
+	"io/fs"
+	"slices"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/pulsarpoint/pulsarcatalog/definitions"
+	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
+)
+
+func keys(b source.Batch, kind string) []string {
+	var out []string
+	for _, r := range b.Records {
+		if r.Kind == kind {
+			out = append(out, r.Key)
+		}
+	}
+	return out
+}
+
+func product(t *testing.T, b source.Batch, key string) local.Product {
+	t.Helper()
+	for _, r := range b.Records {
+		if r.Kind == local.KindProduct && r.Key == key {
+			p, err := local.DecodeProduct(r.Document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}
+	}
+	t.Fatalf("no product record %q", key)
+	return local.Product{}
+}
+
+func TestReadTheDefinitions(t *testing.T) {
+	b, err := local.Read(definitions.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Source != source.Local || b.Version == "" {
+		t.Fatalf("batch %q %q", b.Source, b.Version)
+	}
+	if n := len(keys(b, local.KindProduct)); n != 16 {
+		t.Errorf("%d product records", n)
+	}
+	if n := len(keys(b, local.KindProtocolMark)); n != 12 {
+		t.Errorf("%d protocol_mark records", n)
+	}
+	raw, err := fs.ReadFile(definitions.FS(), "products/exim.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want local.Product
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatal(err)
+	}
+	if got := product(t, b, "exim"); len(got.BannerPatterns) == 0 || !slices.Equal(got.BannerPatterns, want.BannerPatterns) {
+		t.Errorf("exim banner patterns %v, file has %v", got.BannerPatterns, want.BannerPatterns)
+	}
+	if got := product(t, b, "apache-tomcat"); len(got.HTMLPatterns) != 1 || got.Name != "Apache Tomcat" {
+		t.Errorf("apache-tomcat %+v", got)
+	}
+	for i := 1; i < len(b.Records); i++ {
+		p, c := b.Records[i-1], b.Records[i]
+		if p.Kind > c.Kind || (p.Kind == c.Kind && p.Key >= c.Key) {
+			t.Errorf("not sorted at %d", i)
+		}
+	}
+}
+
+func defs(product string) fstest.MapFS {
+	return fstest.MapFS{
+		"products/x.json": {Data: []byte(product)},
+		"protocols.json":  {Data: []byte(`["IMAP"]`)},
+		"pulled.json":     {Data: []byte(`{}`)},
+	}
+}
+
+func TestReadRefusesAPatternGoCannotCompile(t *testing.T) {
+	const exim = `(?i)\bexim\b(?:\s+(?P<version>\d+(?:\.\d+)+))?`
+	good, _ := json.Marshal(map[string]any{"name": "X", "banner_patterns": []string{exim}})
+	if _, err := local.Read(defs(string(good))); err != nil {
+		t.Fatalf("exim pattern refused: %v", err)
+	}
+	for _, field := range []string{"banner_patterns", "server_patterns", "powered_by_patterns", "generator_patterns"} {
+		doc, _ := json.Marshal(map[string]any{"name": "X", field: []string{"(?=x)"}})
+		_, err := local.Read(defs(string(doc)))
+		if err == nil || !strings.Contains(err.Error(), "products/x.json") || !strings.Contains(err.Error(), "(?=x)") || !strings.Contains(err.Error(), field) {
+			t.Errorf("%s: error %v", field, err)
+		}
+	}
+	// html_patterns are JavaScript: Go does not compile them
+	doc, _ := json.Marshal(map[string]any{"name": "X", "html_patterns": []string{"(?=x)"}})
+	if _, err := local.Read(defs(string(doc))); err != nil {
+		t.Errorf("html pattern refused: %v", err)
+	}
+}
+
+func TestReadErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		fsys fstest.MapFS
+		want string
+	}{
+		{"no products", fstest.MapFS{"protocols.json": {Data: []byte(`[]`)}}, "products"},
+		{"not an object", defs(`[1]`), "x.json"},
+		{"empty name", defs(`{"name":""}`), "x.json"},
+		{"no protocols", fstest.MapFS{"products/x.json": {Data: []byte(`{"name":"X"}`)}}, "protocols.json"},
+		{"bad protocols", func() fstest.MapFS {
+			m := defs(`{"name":"X"}`)
+			m["protocols.json"] = &fstest.MapFile{Data: []byte(`{}`)}
+			return m
+		}(), "protocols.json"},
+	}
+	for _, c := range cases {
+		if _, err := local.Read(c.fsys); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: error %v, want it to name %q", c.name, err, c.want)
+		}
+	}
+}
+
+func TestFingerprintChangesWithAFile(t *testing.T) {
+	a := defs(`{"name":"X"}`)
+	fa, err := local.Fingerprint(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := defs(`{"name":"Y"}`)
+	if fb, _ := local.Fingerprint(b); fb == fa {
+		t.Error("fingerprint did not change with a byte")
+	}
+	// the same files built in another order give the same fingerprint
+	c := fstest.MapFS{}
+	for _, n := range []string{"pulled.json", "protocols.json", "products/x.json"} {
+		c[n] = a[n]
+	}
+	if fc, _ := local.Fingerprint(c); fc != fa {
+		t.Error("fingerprint depends on order")
+	}
+	// a file moved to another name changes it
+	d := defs(`{"name":"X"}`)
+	d["products/z.json"] = d["products/x.json"]
+	delete(d, "products/x.json")
+	if fd, _ := local.Fingerprint(d); fd == fa {
+		t.Error("fingerprint ignores file names")
+	}
+}
+
+func TestReadPulled(t *testing.T) {
+	got, err := local.ReadPulled(fstest.MapFS{"pulled.json": {Data: []byte(`{"exim":["m1","m2"]}`)}})
+	if err != nil || len(got["exim"]) != 2 {
+		t.Fatalf("%v %v", got, err)
+	}
+	if got, err := local.ReadPulled(fstest.MapFS{}); err != nil || len(got) != 0 {
+		t.Fatalf("missing: %v %v", got, err)
+	}
+	if _, err := local.ReadPulled(fstest.MapFS{"pulled.json": {Data: []byte(`[1]`)}}); err == nil {
+		t.Fatal("a list is not pulled.json")
+	}
+}

@@ -3,12 +3,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/definitions"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
 )
@@ -136,9 +141,18 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.buf = append(w.buf, p...)
-	if i := bytes.IndexByte(w.buf, '\n'); i >= 0 && !w.sent {
-		w.sent = true
-		w.line <- string(w.buf[:i])
+	// the first line that is the listen line; serve may log the applied definitions before it
+	for !w.sent {
+		i := bytes.IndexByte(w.buf, '\n')
+		if i < 0 {
+			break
+		}
+		line := string(w.buf[:i])
+		w.buf = w.buf[i+1:]
+		if strings.HasPrefix(line, "pulsarcatalog: listening on ") {
+			w.sent = true
+			w.line <- line
+		}
 	}
 	return len(p), nil
 }
@@ -173,5 +187,45 @@ func TestServe(t *testing.T) {
 	cancel()
 	if code := <-exit; code != 0 {
 		t.Errorf("serve exit %d after the signal", code)
+	}
+}
+
+// An apply whose merge did not happen (the import stays 'imported') is merged by the next
+// start: the apply skips the folder applied last, and the merge of the imports not merged
+// merges it.
+func TestStartMergesAnUnmergedLocalImport(t *testing.T) {
+	newCLI(t)
+	ctx := t.Context()
+	cfg, st, closeDB, err := openStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDB()
+	b, err := local.Read(definitions.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pulled, _ := local.ReadPulled(definitions.FS())
+	if _, err := st.ApplyLocal(ctx, b, pulled, b.Version, time.Now()); err != nil { // applied, never merged
+		t.Fatal(err)
+	}
+	if ids, err := st.UnmergedImports(ctx); err != nil || len(ids) != 1 {
+		t.Fatalf("before: %v %v", ids, err)
+	}
+	svc, closeBucket, err := openCatalog(cfg, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeBucket()
+	var errb bytes.Buffer
+	logf := func(f string, a ...any) { fmt.Fprintf(&errb, f+"\n", a...) }
+	applyDefinitions(ctx, st, definitions.FS(), &errb) // the same fingerprint: nothing applied
+	mergeUnmergedLogged(ctx, svc, logf)
+	if ids, err := st.UnmergedImports(ctx); err != nil || len(ids) != 0 {
+		t.Fatalf("after: %v %v; log %q", ids, err, errb.String())
+	}
+	if strings.Contains(errb.String(), "not applied") || strings.Contains(errb.String(), "merging an import") ||
+		!strings.Contains(errb.String(), "1 import(s) whose merge had failed or not run were merged") {
+		t.Fatalf("log %q", errb.String())
 	}
 }

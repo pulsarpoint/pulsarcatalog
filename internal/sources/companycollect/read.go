@@ -126,21 +126,37 @@ func DecodeCategory(doc json.RawMessage) (name string, priority int, err error) 
 	return d.Name, d.Priority, nil
 }
 
-// Read turns the files of the checkout at dir into one batch. It writes nothing.
-func Read(dir string) (source.Batch, error) {
+// readFiles reads the files Read uses and returns them with their fingerprint.
+func readFiles(dir string) (data map[string][]byte, fingerprint string, err error) {
 	h := sha256.New()
-	data := make(map[string][]byte, len(files))
+	data = make(map[string][]byte, len(files))
 	for _, rel := range files {
 		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
 		if err != nil {
-			return source.Batch{}, fmt.Errorf("companycollect: %s: %s", rel, reason(err))
+			return nil, "", fmt.Errorf("companycollect: %s: %s", rel, reason(err))
 		}
 		data[rel] = b
 		fmt.Fprintf(h, "%d:%s\n%d:", len(rel), rel, len(b))
 		h.Write(b)
 		h.Write([]byte{'\n'})
 	}
-	batch := source.Batch{Source: source.CompanyCollect, Version: hex.EncodeToString(h.Sum(nil))}
+	return data, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// Fingerprint is the hash of the files Read uses: the version of the batch Read would give,
+// without parsing them.
+func Fingerprint(dir string) (string, error) {
+	_, f, err := readFiles(dir)
+	return f, err
+}
+
+// Read turns the files of the checkout at dir into one batch. It writes nothing.
+func Read(dir string) (source.Batch, error) {
+	data, fingerprint, err := readFiles(dir)
+	if err != nil {
+		return source.Batch{}, err
+	}
+	batch := source.Batch{Source: source.CompanyCollect, Version: fingerprint}
 	fail := func(rel string, err error) (source.Batch, error) {
 		return source.Batch{}, fmt.Errorf("companycollect: %s: %w", rel, err)
 	}

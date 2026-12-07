@@ -248,3 +248,35 @@ func TestPage(t *testing.T) {
 		t.Errorf("largest page's offset %d overflows int32", o)
 	}
 }
+
+// Only the newest import of a source that read its source is merged again, and only when it is
+// not merged: an older failed one is held by a newer import, a running or a failed download
+// read nothing, and the merges' own rows are no source.
+func TestUnmergedImportsAreTheNewestOfEachSource(t *testing.T) {
+	st, d := localStore(t)
+	ctx := t.Context()
+	ins := func(source, status string) int64 {
+		t.Helper()
+		var id int64
+		if err := d.QueryRowContext(ctx, `INSERT INTO imports (source, version, started_at, imported_by, status)
+			VALUES ($1, 'v', now(), 'test', $2) RETURNING id`, source, status).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	ins("wappalyzer", "merge_failed")
+	ins("wappalyzer", "merged")
+	reg := ins("registry", "merge_failed")
+	ins("registry", "failed")
+	cc := ins("companycollect", "imported")
+	ins("merge", "merge_failed")
+	ins("local", "merged")
+	ids, err := st.UnmergedImports(ctx)
+	if err != nil || len(ids) != 2 || ids[0] != reg || ids[1] != cc {
+		t.Fatalf("unmerged %v (want [%d %d]): %v", ids, reg, cc, err)
+	}
+	last, ok, err := st.LastImport(ctx, "registry")
+	if err != nil || !ok || last.ID != reg || last.Merged {
+		t.Fatalf("last registry import %+v %v %v", last, ok, err)
+	}
+}

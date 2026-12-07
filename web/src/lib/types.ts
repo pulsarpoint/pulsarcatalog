@@ -20,6 +20,7 @@ export type EntryRow = {
 	first_seen: string;
 	retired: boolean;
 	retired_at: string | null;
+	replaced_by?: VendorRef | null; // a retired entry's replacement
 };
 
 export type EntryFilterValues = { sources: string[]; methods: string[]; categories: Category[] };
@@ -79,6 +80,8 @@ export type Detections = { evaluated: RuleGroup[]; not_evaluated: RuleGroup[] };
 
 export type SourceRecord = { source: string; kind: string; key: string; document: unknown };
 
+export type ReplacedByEvent = { target: VendorRef | null; by: string; at: string };
+
 export type EntryDetail = {
 	key: string;
 	name: string;
@@ -101,6 +104,10 @@ export type EntryDetail = {
 	retired: boolean;
 	retired_at: string | null;
 	vendor: VendorRef | null;
+	/** the living product that replaced this retired one */
+	replaced_by: VendorRef | null;
+	/** every set and clear of it, oldest first */
+	replaced_by_log: ReplacedByEvent[];
 	names: NameSource[];
 	aliases: AliasSource[];
 	categories: Category[];
@@ -192,3 +199,68 @@ export type ImportList = {
 	sources: { source: string; import: ImportView | null }[];
 };
 export type ImportDetail = ImportItem & { report: Record<string, unknown>; error: string; warnings: string[] };
+
+export type PublishedVersion = { version: number; created_at: string; bytes: number; left_out: number };
+export type PublishedVersionList = { items: PublishedVersion[]; page: number; page_size: number; has_more: boolean; total: number };
+
+export type UnknownRow = {
+	name: string;
+	normalized: string;
+	clients: string[];
+	places: string[];
+	domains: number;
+	first_seen: string;
+	last_seen: string;
+};
+export type UnknownList = {
+	items: UnknownRow[];
+	page: number;
+	page_size: number;
+	has_more: boolean;
+	total: number;
+};
+export type UnknownClient = {
+	client: string;
+	name: string;
+	places: string[];
+	domains: number;
+	first_seen: string;
+	last_seen: string;
+	sample: string;
+	received_at: string;
+};
+export type UnknownDetail = { normalized: string; clients: UnknownClient[] };
+
+export type ProposalRow = {
+	id: number;
+	kind: 'definition' | 'replacement';
+	product_key: string; // "" for a new product
+	name: string; // a definition's product name
+	replaced_by: string; // a replacement's living entry
+	reason: string;
+	source_url: string;
+	proposed_by: string; // the agent key's name
+	created_at: string;
+	state: 'open' | 'accepted' | 'rejected';
+	decided_by: string;
+	decided_at: string | null;
+	reject_reason: string;
+	imported_from: string; // the client whose switch sent it; "" for one made here
+};
+export type ProposalList = {
+	items: ProposalRow[];
+	page: number;
+	page_size: number;
+	has_more: boolean;
+	total: number;
+};
+export type ProposalDetail = ProposalRow & {
+	normalized_name: string;
+	definition: string;
+	seen_definition: string; // the product's own definition when it was proposed; "" when it had none
+	seen_mark: string;
+	imported_id: number | null;
+	stale: boolean; // open, and the product changed since: an accept is refused
+};
+/** The answer of an accept: the new published version (0: none), a note when publishing failed, and busy when another publish is running and includes the accept. */
+export type AcceptResult = { ok: boolean; published: number; note?: string; busy?: boolean };

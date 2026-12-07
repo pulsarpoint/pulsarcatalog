@@ -5,19 +5,29 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/pulsarpoint/pulsarcatalog/definitions"
 	"github.com/pulsarpoint/pulsarcatalog/internal/api"
+	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
+	"github.com/pulsarpoint/pulsarcatalog/internal/config"
+	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
+	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 	"github.com/pulsarpoint/pulsarcatalog/internal/webui"
 )
 
 // runServe is `serve`: migrate, then serve the API on PC_LISTEN until ctx ends.
 //
-// The http.Server has no ReadTimeout or WriteTimeout: no largest real request or answer is
-// measured yet, so no number is invented.
+// The http.Server's timeouts are the constants below, each from a measured request.
 func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) != 0 {
 		return fail(stderr, usageError("usage: pulsarcatalog serve"))
@@ -27,16 +37,57 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return fail(stderr, err)
 	}
 	defer closeDB()
+	svc, closeBucket, err := openCatalog(cfg, st)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	defer closeBucket()
+	logf := func(format string, args ...any) { fmt.Fprintf(stderr, "pulsarcatalog: "+format+"\n", args...) }
+	if !svc.Publishing() {
+		logf("%s", publishingOff)
+	}
+	applyDefinitions(ctx, st, definitions.FS(), stderr)
+	// no import runs yet: a row left running is one a stop or a crash cut off
+	if n, err := st.FailRunningImports(ctx, "interrupted by a stop of the service", time.Now()); err != nil {
+		logf("running imports not cleared: %v", err)
+	} else if n > 0 {
+		logf("%d import(s) left running by a stop were marked failed", n)
+	}
+	// the import of a source whose merge failed or did not run (this start's apply among them)
+	mergeUnmergedLogged(ctx, svc, logf)
+	sched, closeSchedules := openSchedules(cfg, st, svc, logf)
+	defer closeSchedules()
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return fail(stderr, fmt.Errorf("cannot listen on %s: %w", cfg.Listen, err))
 	}
-	srv := &http.Server{Handler: siteHandler(api.New(st, time.Now).Handler(), webui.Handler())}
+	apiServer := api.New(st, svc, time.Now)
+	apiServer.Background(ctx)
+	srv := newServer(siteHandler(apiServer.Handler(), webui.Handler()))
 	fmt.Fprintf(stderr, "pulsarcatalog: listening on %s\n", ln.Addr())
-	if !loopbackListen(cfg.Listen) {
+	if warnAboutListen(cfg.Listen) {
 		fmt.Fprintf(stderr, "pulsarcatalog: warning: %s\n", nonLoopbackWarning)
 	}
 
+	// Publishing runs beside the server, so a bucket that does not answer never keeps it from
+	// starting: once at start whatever the flag says (a publish cut off by a stop has taken
+	// it already), then on every tick, after the merge of any import not merged, while pending.
+	// The registry poll runs with it (an import publishes). The daily jobs have a goroutine of
+	// their own: a long git pull or pg_dump never holds back a publish.
+	var jobs sync.WaitGroup
+	jobs.Add(2)
+	go func() {
+		defer jobs.Done()
+		publishLogged(ctx, svc.Publish, logf)
+		sched.Registry(ctx)
+		periodic(ctx, periodicEvery, publishTick(svc, logf), sched.Registry)
+	}()
+	go func() {
+		defer jobs.Done()
+		sched.CompanyCollect(ctx)
+		sched.Backup(ctx)
+		periodic(ctx, periodicEvery, sched.CompanyCollect, sched.Backup)
+	}()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
 	select {
@@ -44,15 +95,148 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return fail(stderr, err)
 	case <-ctx.Done():
 	}
-	// Graceful stop: wait for the requests in flight. There is no timeout on purpose: no
-	// longest real request is measured, so the wait is not cut at an invented number.
+	jobs.Wait() // ends with ctx
+	// Graceful stop: wait for the requests in flight. There is no timeout of its own, as no
+	// longest handler is measured. writeTimeout does not stop a handler (it only makes the
+	// handler's writes fail after it), so the wait lasts as long as the slowest handler in
+	// flight takes to return.
 	if err := srv.Shutdown(context.WithoutCancel(ctx)); err != nil {
 		return fail(stderr, err)
 	}
 	if err := <-done; !errors.Is(err, http.ErrServerClosed) {
 		return fail(stderr, err)
 	}
+	apiServer.Wait() // the button's imports end with ctx
 	return 0
+}
+
+// openSchedules opens the buckets of the registry poll and the backup and returns the
+// schedules with the close of what it opened. A schedule whose setting is empty is off, and
+// the line saying so is logged once, here; one whose bucket cannot be opened is off with the
+// reason (never the setting's value).
+func openSchedules(cfg *config.Config, st *store.Store, svc *catalog.Service, logf func(string, ...any)) (*schedule.Schedules, func()) {
+	sc := schedule.Config{Store: st, Catalog: svc, Clock: time.Now, Logf: logf, CompanyCollectDir: cfg.CompanyCollectDir, DatabaseURL: cfg.DatabaseURL}
+	var closers []func()
+	if cfg.RegistryS3.Set() {
+		if b, err := registry.OpenBucket(cfg.RegistryS3); err != nil {
+			logf("the registry poll is off: %v", err)
+		} else {
+			sc.RegistryBucket = b
+			closers = append(closers, func() { b.Close() })
+		}
+	} else {
+		logf("the registry poll is off (PC_REGISTRY_S3_* not set)")
+	}
+	if cfg.CompanyCollectDir == "" {
+		logf("the daily companycollect import is off (PC_COMPANYCOLLECT_DIR not set)")
+	}
+	if cfg.BackupS3.Set() {
+		if b, err := publish.OpenBucket(config.PublishS3(cfg.BackupS3)); err != nil {
+			logf("the daily backup is off: the bucket needs PC_BACKUP_S3_ENDPOINT, _BUCKET, _ACCESS_KEY and _SECRET_KEY")
+		} else {
+			sc.BackupBucket = b
+			closers = append(closers, func() { b.Close() })
+		}
+	} else {
+		logf("the daily backup is off (PC_BACKUP_S3_* not set)")
+	}
+	return schedule.New(sc), func() {
+		for _, c := range closers {
+			c()
+		}
+	}
+}
+
+// applyDefinitions applies the definitions/ folder in fsys (built into the binary) unless it is
+// the folder applied last (its fingerprint). It does not merge: runServe's merge of the imports
+// not merged (mergeUnmergedLogged) merges this apply, or one an earlier start applied and
+// could not merge, and publishes after it. A failure is logged and the service starts with
+// what it has.
+func applyDefinitions(ctx context.Context, st *store.Store, fsys fs.FS, stderr io.Writer) {
+	logf := func(format string, args ...any) { fmt.Fprintf(stderr, "pulsarcatalog: "+format+"\n", args...) }
+	b, err := local.Read(fsys)
+	if err != nil {
+		logf("definitions not applied, starting with what the database has: %v", err)
+		return
+	}
+	pulled, err := local.ReadPulled(fsys)
+	if err != nil {
+		logf("definitions not applied, starting with what the database has: %v", err)
+		return
+	}
+	now := time.Now()
+	res, err := st.ApplyLocal(ctx, b, pulled, b.Version, now)
+	if err != nil {
+		logf("definitions not applied, starting with what the database has: %v", err)
+		return
+	}
+	if len(res.LeftAlone) > 0 {
+		logf("warning: definitions left as edited here, not in the folder yet: %s; run make pull-prod",
+			strings.Join(res.LeftAlone, ", "))
+	}
+	if res.Applied {
+		logf("definitions applied: %d added, %d changed", res.Added, res.Changed)
+	}
+}
+
+// periodicEvery is how often serve's periodic jobs run: the publish of a pending change (a
+// publish that failed in a bucket outage, or an accept or a "replaced by" whose own publish
+// failed) and the registry poll. Five minutes is the spec's interval (PulsarProtect
+// reads latest.json every 5 minutes; the registry is polled every 5 minutes), not a limit.
+const periodicEvery = 5 * time.Minute
+
+// periodic runs the jobs one after another on every tick until ctx ends. A job logs its own
+// failure; the next tick runs it again.
+func periodic(ctx context.Context, every time.Duration, jobs ...func(context.Context)) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			for _, job := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				job(ctx)
+			}
+		}
+	}
+}
+
+// publishTick is the publish job of every tick: first the merge of every source's newest
+// import that is not merged (its merge failed, Service.MergeUnmerged), so its version is the
+// one the snapshot names, then the publish while pending.
+func publishTick(svc *catalog.Service, logf func(string, ...any)) func(context.Context) {
+	return func(ctx context.Context) {
+		mergeUnmergedLogged(ctx, svc, logf)
+		publishLogged(ctx, svc.PublishIfPending, logf)
+	}
+}
+
+// mergeUnmergedLogged runs Service.MergeUnmerged and logs what it merged or why a merge
+// failed; the next tick tries a failed one again.
+func mergeUnmergedLogged(ctx context.Context, svc *catalog.Service, logf func(string, ...any)) {
+	n, err := svc.MergeUnmerged(ctx)
+	if n > 0 {
+		logf("%d import(s) whose merge had failed or not run were merged", n)
+	}
+	if err != nil {
+		logf("merging an import whose merge had failed or not run failed, tried again every %s: %v", periodicEvery, err)
+	}
+}
+
+// publishLogged runs one publish (Service.Publish or PublishIfPending) and logs a new version
+// or a failure; nothing to publish (or publishing off) is not logged.
+func publishLogged(ctx context.Context, run func(context.Context) (int64, error), logf func(string, ...any)) {
+	v, err := run(ctx)
+	switch {
+	case err != nil:
+		logf("publishing failed, retried every %s while pending: %v", periodicEvery, err)
+	case v != 0:
+		logf("published version %d", v)
+	}
 }
 
 // siteHandler sends every request whose path starts with /api/ to the API and all others to
@@ -64,9 +248,73 @@ func siteHandler(apiHandler, ui http.Handler) http.Handler {
 	return mux
 }
 
-// nonLoopbackWarning is the one line serve logs when it listens beyond the machine.
-const nonLoopbackWarning = "listening on a non-loopback address: this service has no TLS and no timeouts; " +
-	"put it behind a proxy or a private network"
+// The server's timeouts. Each is 10 times the slowest request of its kind, measured on
+// 2026-12-07 with `serve` on a loopback port against a copy of the development database (7,836
+// products, 16,476 detections; the Mac's Postgres 18 in Docker, five runs of each):
+//   - the largest list page (GET /api/entries?sort=detections, no filter): 12.8 to 32.8 ms, the
+//     first run slowest; the largest entry page (mailchimp, 24 rules): 4.0 to 8.6 ms;
+//   - sign-in (password hash): 98 ms, the slowest request that is not a body upload;
+//   - a request's header, raw on a loopback socket to the first answer byte: 0.06 to 0.14 ms;
+//   - POST /api/v1/unknown-names with a generated list of 7,715 names (a 2.97 MB body, 200
+//     characters of sample each): 2.03 to 2.22 s. 7,715 is an upper proxy for PulsarProtect's
+//     largest list (ruling R3); the number is measured again after PulsarProtect's switch dry run;
+//   - an accept of a proposal (one transaction, one merge, publishing off): 1.02 s.
+//
+// readTimeout and writeTimeout are 10 times the slowest request that carries a body or an answer:
+// the 7,715-name POST, 2.22 s, which is read as a stream, so reading and answering overlap.
+// readHeaderTimeout is not a measurement: the arrival of a header from a tailnet client cannot
+// be measured here (on loopback it is 0.06 to 0.14 ms), and a header can never legitimately take
+// longer than the whole slowest request, so it is set equal to readTimeout.
+// idleTimeout is not a measurement either: an idle connection has no request of its own (it
+// costs one reconnect), so it borrows writeTimeout's basis. The MCP endpoint (a few small store
+// reads, no streaming) and the Wappalyzer button (answers at once, the import runs in the
+// background) are faster than the list page and need no number of their own; they are bounded
+// by these.
+const (
+	readHeaderTimeout = readTimeout
+	readTimeout       = 22 * time.Second
+	writeTimeout      = 22 * time.Second
+	idleTimeout       = 22 * time.Second
+)
+
+// newServer is the http.Server with the measured timeouts.
+func newServer(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: readHeaderTimeout, ReadTimeout: readTimeout,
+		WriteTimeout: writeTimeout, IdleTimeout: idleTimeout}
+}
+
+// nonLoopbackWarning is the one line serve logs when it listens beyond the machine and beyond
+// the tailnet.
+const nonLoopbackWarning = "listening on an address that is neither loopback nor a tailnet address: " +
+	"this service has no TLS; put it behind a proxy or a private network"
+
+// tailnetPrefixes are Tailscale's address ranges: 100.64.0.0/10 and fd7a:115c:a1e0::/48.
+var tailnetPrefixes = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd7a:115c:a1e0::/48")}
+
+// tailnetListen says whether a listen address (host:port) is a Tailscale address.
+func tailnetListen(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap()
+	for _, p := range tailnetPrefixes {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// warnAboutListen says whether serve logs nonLoopbackWarning for a listen address: it does
+// unless the address is loopback or a tailnet address.
+func warnAboutListen(addr string) bool {
+	return !loopbackListen(addr) && !tailnetListen(addr)
+}
 
 // loopbackListen says whether a listen address (host:port) is on the loopback interface
 // only: 127.0.0.0/8, ::1 or the name localhost. An empty host (all interfaces), any other

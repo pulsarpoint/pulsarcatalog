@@ -1,0 +1,7 @@
+{
+  "name": "Zimbra mail server",
+  "layer": "mail_server",
+  "banner_patterns": [
+    "(?i)\\bzimbra\\b"
+  ]
+}

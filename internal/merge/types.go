@@ -129,6 +129,9 @@ type Report struct {
 	New                    []KeyNote          `json:"new"`
 	Returned               []KeyNote          `json:"returned"`               // retired rows that came back
 	DuplicateServiceKeys   []ServiceDuplicate `json:"duplicate_service_keys"` // a service key listed twice
+	// ReplacedByRetiredTargets: retired products whose replaced_by names a product that is retired
+	// too. The links are kept (they are history); a person can re-point them. Filled by the store.
+	ReplacedByRetiredTargets []ReplacedLink `json:"replaced_by_retired_targets"`
 
 	VendorsJoinedByName         []Join         `json:"vendors_joined_by_name"`
 	VendorDisagreements         []Disagreement `json:"vendor_disagreements"` // Key = product key
@@ -170,6 +173,12 @@ type Join struct {
 }
 
 // KeyNote names a product row by its key and name.
+// ReplacedLink is a retired product (Key) and the product it names as its replacement (Target).
+type ReplacedLink struct {
+	Key    string `json:"key"`
+	Target string `json:"target"`
+}
+
 type KeyNote struct {
 	Key  string `json:"key"`
 	Name string `json:"name"`

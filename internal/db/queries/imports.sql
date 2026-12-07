@@ -33,3 +33,41 @@ SELECT * FROM imports ORDER BY id DESC LIMIT $1 OFFSET $2;
 
 -- name: ImportByID :one
 SELECT * FROM imports WHERE id = $1;
+
+-- The Wappalyzer button's row: running until its download is imported or has failed. The
+-- unique index imports_one_running refuses a second one of the source.
+-- name: InsertRunningImport :one
+INSERT INTO imports (source, version, started_at, imported_by, status)
+VALUES ($1, '', $2, $3, 'running')
+RETURNING id;
+
+-- The import that uses a running row: its version, who started it and the reader's warnings
+-- are written, and the row becomes an ordinary 'imported' one. No row when it is not running.
+-- name: UseRunningImport :one
+UPDATE imports SET version = @version, imported_by = @imported_by, warnings = @warnings, status = 'imported'
+WHERE id = @id AND source = @source AND status = 'running'
+RETURNING id;
+
+-- name: FailRunningImport :exec
+UPDATE imports SET status = 'failed', error = @error, finished_at = @finished_at WHERE id = @id AND status = 'running';
+
+-- Imports a stop left running: nothing runs them any more.
+-- name: FailAllRunningImports :execrows
+UPDATE imports SET status = 'failed', error = @error, finished_at = @finished_at WHERE status = 'running';
+
+-- The newest import of a source that read its source (not one still running or one that
+-- failed), with its status: one whose merge failed is read but not merged.
+-- name: LastImport :one
+SELECT id, version, status FROM imports WHERE source = $1 AND status NOT IN ('running', 'failed') ORDER BY id DESC LIMIT 1;
+
+-- The newest import of each source that read its source (not running, not failed; the
+-- merges' own rows are no source) when it is not merged: stored and its merge not run, or
+-- its merge failed. An older one is not: a newer import of the source holds its records.
+-- name: UnmergedImports :many
+SELECT id FROM (
+    SELECT DISTINCT ON (source) id, status FROM imports
+    WHERE source <> 'merge' AND status NOT IN ('running', 'failed')
+    ORDER BY source, id DESC
+) newest
+WHERE status IN ('imported', 'merge_failed')
+ORDER BY id;

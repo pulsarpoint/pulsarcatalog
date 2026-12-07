@@ -1,0 +1,7 @@
+{
+  "name": "Joomla",
+  "aliases": [
+    "joomla!"
+  ],
+  "upstream_fallback": true
+}

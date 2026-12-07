@@ -1,0 +1,51 @@
+# PulsarCatalog on the companycollect server. Copied by `make deploy` to
+# /opt/pulsarcatalog/compose.yml (the path `make pull-prod` and `make guard-prod` use), next to
+# /opt/pulsarcatalog/.env (the settings, see README.md) and /opt/pulsarcatalog/src (the source
+# the image is built from).
+#
+# No port is published for the service: it uses the host's network and listens only on the
+# tailnet address in PC_LISTEN (TLS comes from `tailscale serve`, README.md). Postgres is
+# published on the loopback of the host only, for pg_restore and psql.
+name: pulsarcatalog
+
+services:
+  pulsarcatalog:
+    build: ./src
+    network_mode: host
+    restart: unless-stopped
+    env_file: .env # PC_LISTEN (tailnet address:9020), PC_REGISTRY_S3_*, PC_PUBLISH_S3_*, PC_BACKUP_S3_*
+    environment:
+      PC_DATABASE_URL: postgres://pc:${PC_POSTGRES_PASSWORD:?set PC_POSTGRES_PASSWORD in .env}@127.0.0.1:55453/pc?sslmode=disable
+      PC_COMPANYCOLLECT_DIR: /data/companycollect
+      # git runs as uid 10001 in the container; the mounted checkout belongs to someone else
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: /data/companycollect
+    volumes:
+      # the companycollect checkout; the daily import runs `git pull --ff-only` in it, so it is writable
+      - ${PC_COMPANYCOLLECT_HOST_DIR:?set PC_COMPANYCOLLECT_HOST_DIR in .env}:/data/companycollect
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pc
+      POSTGRES_PASSWORD: ${PC_POSTGRES_PASSWORD:?set PC_POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: pc
+      POSTGRES_INITDB_ARGS: "--locale=C --encoding=UTF8"
+    ports:
+      - "127.0.0.1:55453:5432"
+    volumes:
+      # 18+ image layout: the volume is on /var/lib/postgresql, never on .../data
+      - pgdata18:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pc -d pc"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata18:

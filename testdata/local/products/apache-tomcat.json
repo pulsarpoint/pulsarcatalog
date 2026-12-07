@@ -1,0 +1,7 @@
+{
+  "name": "Apache Tomcat",
+  "upstream_fallback": true,
+  "html_patterns": [
+    "<title>\\s*Apache Tomcat(?:[/ ](\\d+\\.\\d+\\.\\d+))?\\s*</title>\\;version:\\1"
+  ]
+}

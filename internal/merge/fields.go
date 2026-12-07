@@ -11,7 +11,7 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/pulsarprotect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
 )
 
@@ -22,7 +22,7 @@ var productFields = []string{"description", "website", "saas", "oss", "pricing",
 type facts struct {
 	wap   map[int]wappalyzer.Technology
 	cc    map[int]companycollect.Technology
-	pp    map[int]pulsarprotect.Product
+	pp    map[int]local.Product
 	lines map[int][]vendorLine // technology_vendor lines, in key order
 	marks map[int][]SourceRef  // protocol marks
 }
@@ -46,7 +46,7 @@ func sortedRecords(rs []source.Record) []source.Record {
 // name no product are reported. When a source has two records for one candidate, the first
 // by (kind, key) is the one read.
 func readFacts(records map[string][]source.Record, dec *decoded, candOfName map[string]int, rep *Report) (*facts, error) {
-	f := &facts{wap: map[int]wappalyzer.Technology{}, cc: map[int]companycollect.Technology{}, pp: map[int]pulsarprotect.Product{},
+	f := &facts{wap: map[int]wappalyzer.Technology{}, cc: map[int]companycollect.Technology{}, pp: map[int]local.Product{},
 		lines: map[int][]vendorLine{}, marks: map[int][]SourceRef{}}
 	fail := func(src string, r source.Record, err error) error {
 		return fmt.Errorf("merge: %s %s %q: %w", src, r.Kind, r.Key, err)
@@ -90,21 +90,21 @@ func readFacts(records map[string][]source.Record, dec *decoded, candOfName map[
 			}
 		}
 	}
-	for _, r := range sortedRecords(records[source.PulsarProtect]) {
+	for _, r := range sortedRecords(records[source.Local]) {
 		switch r.Kind {
-		case pulsarprotect.KindProduct:
-			p, err := pulsarprotect.DecodeProduct(r.Document)
+		case local.KindProduct:
+			p, err := local.DecodeProduct(r.Document)
 			if err != nil {
-				return nil, fail(source.PulsarProtect, r, err)
+				return nil, fail(source.Local, r, err)
 			}
 			if ci, ok := candOfName[p.Name]; ok {
 				if _, done := f.pp[ci]; !done {
 					f.pp[ci] = p
 				}
 			}
-		case pulsarprotect.KindProtocolMark:
+		case local.KindProtocolMark:
 			if ci, ok := candOfName[r.Key]; ok {
-				f.marks[ci] = append(f.marks[ci], SourceRef{Source: source.PulsarProtect, Kind: r.Kind, Key: r.Key})
+				f.marks[ci] = append(f.marks[ci], SourceRef{Source: source.Local, Kind: r.Kind, Key: r.Key})
 			} else {
 				rep.ProtocolMarksWithoutProduct = append(rep.ProtocolMarksWithoutProduct, r.Key)
 			}
@@ -177,7 +177,7 @@ func (f *facts) sources(ci int) []*srcFields {
 	for _, src := range source.FieldOrder {
 		s := newSrcFields(src)
 		switch src {
-		case source.PulsarProtect:
+		case source.Local:
 			p, ok := f.pp[ci]
 			if !ok {
 				continue
@@ -270,9 +270,9 @@ func applyFields(p *Product, srcs []*srcFields, rep *Report) {
 
 func boolPtr(b bool) *bool { return &b }
 
-// aliasesOf gives a product's aliases: a PulsarProtect file's, and the other spellings of
+// aliasesOf gives a product's aliases: a local product file's, and the other spellings of
 // the product's name that were joined to it. Never the name itself.
-func aliasesOf(c *candidate, pp *pulsarprotect.Product, hasPP bool) []Alias {
+func aliasesOf(c *candidate, pp *local.Product, hasPP bool) []Alias {
 	var out []Alias
 	add := func(a Alias) {
 		if a.Name != c.name && strings.TrimSpace(a.Name) != "" {
@@ -283,7 +283,7 @@ func aliasesOf(c *candidate, pp *pulsarprotect.Product, hasPP bool) []Alias {
 	}
 	if hasPP {
 		for _, a := range pp.Aliases {
-			add(Alias{Name: a, Source: source.PulsarProtect})
+			add(Alias{Name: a, Source: source.Local})
 		}
 	}
 	for _, d := range c.declared {

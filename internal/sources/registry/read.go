@@ -184,19 +184,17 @@ type bucketIndex struct {
 	Providers []string `json:"providers"`
 }
 
-// ReadBucket reads the index and the newest document of every provider it lists. Nothing
-// is returned unless every listed provider is there and valid.
-func ReadBucket(ctx context.Context, b *blob.Bucket) (source.Batch, error) {
+// readIndex reads the index and the version of its newest run.
+func readIndex(ctx context.Context, b *blob.Bucket) (idx bucketIndex, ver string, err error) {
 	raw, err := get(ctx, b, indexKey)
 	if err != nil {
-		return source.Batch{}, err
+		return idx, "", err
 	}
-	var idx bucketIndex
 	if err := json.Unmarshal(raw, &idx); err != nil {
-		return source.Batch{}, fmt.Errorf("registry bucket: %s: %w", indexKey, err)
+		return idx, "", fmt.Errorf("registry bucket: %s: %w", indexKey, err)
 	}
 	if len(idx.Providers) == 0 {
-		return source.Batch{}, fmt.Errorf("registry bucket: %s lists no provider", indexKey)
+		return idx, "", fmt.Errorf("registry bucket: %s lists no provider", indexKey)
 	}
 	// The newest run is the one with the greatest published_at; the first of equals.
 	best := -1
@@ -204,16 +202,33 @@ func ReadBucket(ctx context.Context, b *blob.Bucket) (source.Batch, error) {
 	for i, r := range idx.Runs {
 		at, err := time.Parse(time.RFC3339, r.PublishedAt)
 		if err != nil {
-			return source.Batch{}, fmt.Errorf("registry bucket: %s: run %d has no valid published_at", indexKey, i)
+			return idx, "", fmt.Errorf("registry bucket: %s: run %d has no valid published_at", indexKey, i)
 		}
 		if best < 0 || at.After(bestAt) {
 			best, bestAt = i, at
 		}
 	}
 	if best < 0 || idx.Runs[best].RunID == "" {
-		return source.Batch{}, fmt.Errorf("registry bucket: %s names no run", indexKey)
+		return idx, "", fmt.Errorf("registry bucket: %s names no run", indexKey)
 	}
-	out := source.Batch{Source: source.Registry, Version: version(idx.Runs[best].RunID, idx.Runs[best].PublishedAt)}
+	return idx, version(idx.Runs[best].RunID, idx.Runs[best].PublishedAt), nil
+}
+
+// BucketVersion reads only the index and returns the version of its newest run, the one
+// ReadBucket's batch would have.
+func BucketVersion(ctx context.Context, b *blob.Bucket) (string, error) {
+	_, v, err := readIndex(ctx, b)
+	return v, err
+}
+
+// ReadBucket reads the index and the newest document of every provider it lists. Nothing
+// is returned unless every listed provider is there and valid.
+func ReadBucket(ctx context.Context, b *blob.Bucket) (source.Batch, error) {
+	idx, v, err := readIndex(ctx, b)
+	if err != nil {
+		return source.Batch{}, err
+	}
+	out := source.Batch{Source: source.Registry, Version: v}
 	seen := map[string]bool{}
 	for _, slug := range idx.Providers {
 		if !plainName(slug) {

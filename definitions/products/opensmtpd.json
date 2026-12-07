@@ -1,0 +1,7 @@
+{
+  "name": "OpenSMTPD",
+  "layer": "mail_server",
+  "banner_patterns": [
+    "(?i)\\bopensmtpd\\b"
+  ]
+}

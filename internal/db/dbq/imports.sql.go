@@ -68,6 +68,39 @@ func (q *Queries) DeleteRecords(ctx context.Context, arg DeleteRecordsParams) er
 	return err
 }
 
+const failAllRunningImports = `-- name: FailAllRunningImports :execrows
+UPDATE imports SET status = 'failed', error = $1, finished_at = $2 WHERE status = 'running'
+`
+
+type FailAllRunningImportsParams struct {
+	Error      string
+	FinishedAt sql.NullTime
+}
+
+// Imports a stop left running: nothing runs them any more.
+func (q *Queries) FailAllRunningImports(ctx context.Context, arg FailAllRunningImportsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, failAllRunningImports, arg.Error, arg.FinishedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const failRunningImport = `-- name: FailRunningImport :exec
+UPDATE imports SET status = 'failed', error = $1, finished_at = $2 WHERE id = $3 AND status = 'running'
+`
+
+type FailRunningImportParams struct {
+	Error      string
+	FinishedAt sql.NullTime
+	ID         int64
+}
+
+func (q *Queries) FailRunningImport(ctx context.Context, arg FailRunningImportParams) error {
+	_, err := q.db.ExecContext(ctx, failRunningImport, arg.Error, arg.FinishedAt, arg.ID)
+	return err
+}
+
 const finishImport = `-- name: FinishImport :exec
 UPDATE imports SET finished_at = $2, counts = $3 WHERE id = $1
 `
@@ -131,6 +164,46 @@ func (q *Queries) InsertImport(ctx context.Context, arg InsertImportParams) (int
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const insertRunningImport = `-- name: InsertRunningImport :one
+INSERT INTO imports (source, version, started_at, imported_by, status)
+VALUES ($1, '', $2, $3, 'running')
+RETURNING id
+`
+
+type InsertRunningImportParams struct {
+	Source     string
+	StartedAt  time.Time
+	ImportedBy string
+}
+
+// The Wappalyzer button's row: running until its download is imported or has failed. The
+// unique index imports_one_running refuses a second one of the source.
+func (q *Queries) InsertRunningImport(ctx context.Context, arg InsertRunningImportParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, insertRunningImport, arg.Source, arg.StartedAt, arg.ImportedBy)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lastImport = `-- name: LastImport :one
+SELECT id, version, status FROM imports WHERE source = $1 AND status NOT IN ('running', 'failed') ORDER BY id DESC LIMIT 1
+`
+
+type LastImportRow struct {
+	ID      int64
+	Version string
+	Status  string
+}
+
+// The newest import of a source that read its source (not one still running or one that
+// failed), with its status: one whose merge failed is read but not merged.
+func (q *Queries) LastImport(ctx context.Context, source string) (LastImportRow, error) {
+	row := q.db.QueryRowContext(ctx, lastImport, source)
+	var i LastImportRow
+	err := row.Scan(&i.ID, &i.Version, &i.Status)
+	return i, err
 }
 
 const listImports = `-- name: ListImports :many
@@ -210,6 +283,42 @@ func (q *Queries) SourceHashes(ctx context.Context, source string) ([]SourceHash
 	return items, nil
 }
 
+const unmergedImports = `-- name: UnmergedImports :many
+SELECT id FROM (
+    SELECT DISTINCT ON (source) id, status FROM imports
+    WHERE source <> 'merge' AND status NOT IN ('running', 'failed')
+    ORDER BY source, id DESC
+) newest
+WHERE status IN ('imported', 'merge_failed')
+ORDER BY id
+`
+
+// The newest import of each source that read its source (not running, not failed; the
+// merges' own rows are no source) when it is not merged: stored and its merge not run, or
+// its merge failed. An older one is not: a newer import of the source holds its records.
+func (q *Queries) UnmergedImports(ctx context.Context) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, unmergedImports)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertRecords = `-- name: UpsertRecords :exec
 INSERT INTO source_records (source, kind, key, document, content_hash, import_id)
 SELECT $1::text, r.kind, r.key, COALESCE(r.document, 'null'::jsonb), r.content_hash, $2::bigint
@@ -230,4 +339,33 @@ type UpsertRecordsParams struct {
 func (q *Queries) UpsertRecords(ctx context.Context, arg UpsertRecordsParams) error {
 	_, err := q.db.ExecContext(ctx, upsertRecords, arg.Source, arg.ImportID, arg.Rows)
 	return err
+}
+
+const useRunningImport = `-- name: UseRunningImport :one
+UPDATE imports SET version = $1, imported_by = $2, warnings = $3, status = 'imported'
+WHERE id = $4 AND source = $5 AND status = 'running'
+RETURNING id
+`
+
+type UseRunningImportParams struct {
+	Version    string
+	ImportedBy string
+	Warnings   json.RawMessage
+	ID         int64
+	Source     string
+}
+
+// The import that uses a running row: its version, who started it and the reader's warnings
+// are written, and the row becomes an ordinary 'imported' one. No row when it is not running.
+func (q *Queries) UseRunningImport(ctx context.Context, arg UseRunningImportParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, useRunningImport,
+		arg.Version,
+		arg.ImportedBy,
+		arg.Warnings,
+		arg.ID,
+		arg.Source,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }

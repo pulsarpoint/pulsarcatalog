@@ -170,7 +170,7 @@ func TestARegistryRuleOfEachKindMapsAsTheTableSays(t *testing.T) {
 func TestAGreetingPatternIsOnItsFilesProductWithSubjectSMTP(t *testing.T) {
 	r := merge1(t, recs(ppFile("postfix-file", map[string]any{"name": "Postfix", "banner_patterns": []string{"^220 .* ESMTP Postfix"}})), merge.Known{})
 	d := oneRow(t, r.Detections)
-	if d.Method != "mail_banner" || d.Subject != "smtp" || d.Pattern != "^220 .* ESMTP Postfix" || d.Raw != d.Pattern || d.Source != "pulsarprotect" ||
+	if d.Method != "mail_banner" || d.Subject != "smtp" || d.Pattern != "^220 .* ESMTP Postfix" || d.Raw != d.Pattern || d.Source != "local" ||
 		d.ProductKey != "postfix" || d.RecordKind != "product" || d.RecordKey != "postfix-file" || !d.Evaluated {
 		t.Fatalf("%+v", d)
 	}
@@ -189,7 +189,7 @@ func TestAnHTMLPatternHasItsVersionCaptureSplitOff(t *testing.T) {
 		}
 	}
 	if d.Pattern != `<x-widget v([\d.]+)` || d.VersionCapture != `\1` || d.Confidence == nil || *d.Confidence != 0.5 ||
-		d.Raw != `<x-widget v([\d.]+)\;version:\1\;confidence:50` || d.Source != "pulsarprotect" || d.RecordKind != "html_pattern" || d.RecordKey != "Widget" {
+		d.Raw != `<x-widget v([\d.]+)\;version:\1\;confidence:50` || d.Source != "local" || d.RecordKind != "product" || d.RecordKey != "widget-html" {
 		t.Fatalf("%+v", d)
 	}
 }
@@ -298,5 +298,21 @@ func TestANullConstraintCountsAsEmpty(t *testing.T) {
 	e.Constraints = json.RawMessage("null")
 	if d.Fingerprint() != e.Fingerprint() {
 		t.Error("null and nil differ")
+	}
+}
+
+func TestTheHeaderAndGeneratorPatternsAreEvaluatedRowsOfTheirOwnMethods(t *testing.T) {
+	r := merge1(t, recs(ppFile("cms", map[string]any{"name": "Cms",
+		"server_patterns":     []string{"^Cms/"},
+		"powered_by_patterns": []string{"Cms"},
+		"generator_patterns":  []string{"^Cms ([\\d.]+)"}})), merge.Known{})
+	want := map[string]string{"server_regex": "Server", "powered_by_regex": "X-Powered-By", "generator_regex": "generator"}
+	if len(r.Detections) != 3 {
+		t.Fatalf("%d rows", len(r.Detections))
+	}
+	for _, d := range r.Detections {
+		if s, ok := want[d.Method]; !ok || d.Subject != s || !d.Evaluated || d.Source != "local" || d.Raw != d.Pattern || d.RecordKey != "cms" {
+			t.Errorf("%+v", d)
+		}
 	}
 }

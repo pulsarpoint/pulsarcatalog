@@ -23,4 +23,14 @@ describe('api client', () => {
 		expect(url).toBe('/api/login');
 		expect(init).toMatchObject({ method: 'POST', credentials: 'same-origin', body: JSON.stringify({ username: 'a', password: 'b' }) });
 	});
+	it('sends the replacement as a PUT with the target, an empty target to clear', async () => {
+		const f = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+		vi.stubGlobal('fetch', f);
+		await api.setReplacedBy('old key', 'new');
+		await api.setReplacedBy('old key', '');
+		const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe('/api/entries/old%20key/replaced-by');
+		expect(init).toMatchObject({ method: 'PUT', body: JSON.stringify({ target: 'new' }) });
+		expect((f.mock.calls[1] as unknown as [string, RequestInit])[1].body).toBe(JSON.stringify({ target: '' }));
+	});
 });

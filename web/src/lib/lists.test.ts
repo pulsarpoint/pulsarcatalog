@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-	detectionFiltersFromURL, detectionsHref, detectionsTotal, importCounts, importStatusLabel, reportLine, reportSections, vendorFiltersFromURL,
-	vendorsHref
+	detectionFiltersFromURL, detectionsHref, detectionsTotal, formatBytes, importCounts, importFailed, importStatusLabel, runningImport, reportLine, reportSections, vendorFiltersFromURL,
+	vendorsHref, unknownFiltersFromURL, unknownHref, unknownParams, placeLabel
 } from './lists';
 
 describe('list addresses', () => {
@@ -19,6 +19,33 @@ describe('list addresses', () => {
 		expect(detectionFiltersFromURL(new URL('http://x' + href))).toEqual(f);
 		expect(detectionsHref({ q: '', source: '', method: '', evaluated: '' }, 1)).toBe('/detections');
 		expect(detectionFiltersFromURL(new URL('http://x/detections?evaluated=7')).evaluated).toBe('');
+	});
+});
+
+describe('running imports and sizes', () => {
+	it('labels the new statuses and tells failures', () => {
+		expect(importStatusLabel('running')).toBe('Running');
+		expect(importStatusLabel('failed')).toBe('Failed');
+		expect(importFailed('failed')).toBe(true);
+		expect(importFailed('merge_failed')).toBe(true);
+		expect(importFailed('merged')).toBe(false);
+	});
+	it('finds the running import of one source', () => {
+		const sources = [
+			{ source: 'wappalyzer', import: { status: 'running', id: 4 } },
+			{ source: 'registry', import: { status: 'merged', id: 3 } },
+			{ source: 'local', import: null }
+		];
+		expect(runningImport(sources, 'wappalyzer')?.id).toBe(4);
+		expect(runningImport(sources, 'registry')).toBeNull();
+		expect(runningImport(sources, 'local')).toBeNull();
+		expect(runningImport(sources, 'nope')).toBeNull();
+	});
+	it('writes sizes', () => {
+		expect(formatBytes(0)).toBe('0 B');
+		expect(formatBytes(1023)).toBe('1023 B');
+		expect(formatBytes(1536)).toBe('1.5 KB');
+		expect(formatBytes(5 * 1024 * 1024)).toBe('5.0 MB');
 	});
 });
 
@@ -86,5 +113,24 @@ describe('detectionsTotal', () => {
 		expect(detectionsTotal(0, 0)).toBe('0 rules');
 		expect(detectionsTotal(1, 1)).toBe('1 rule, 1 of them not evaluated by a scanner');
 		expect(detectionsTotal(5, undefined)).toBe('5 rules');
+	});
+});
+
+describe('unknown names addresses', () => {
+	it('builds the address and reads it back', () => {
+		const f = { q: 'foo bar&x', place: 'server_header', sort: 'last_seen' };
+		const href = unknownHref(f, 2);
+		expect(href).toBe('/unknown?q=foo+bar%26x&place=server_header&sort=last_seen&page=2');
+		expect(unknownFiltersFromURL(new URL('http://x' + href))).toEqual(f);
+		expect(unknownHref({ q: '', place: '', sort: '' }, 1)).toBe('/unknown');
+		expect(unknownParams(f, 1).toString()).toBe('q=foo+bar%26x&place=server_header&sort=last_seen');
+	});
+	it('keeps only the places and sorts it knows', () => {
+		expect(unknownFiltersFromURL(new URL('http://x/unknown?place=cookie&sort=odd'))).toEqual({ q: '', place: '', sort: '' });
+	});
+	it('labels places', () => {
+		expect(placeLabel('server_header')).toBe('Server header');
+		expect(placeLabel('mail_greeting')).toBe('Mail greeting');
+		expect(placeLabel('other')).toBe('other');
 	});
 });

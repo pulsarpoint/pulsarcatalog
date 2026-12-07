@@ -15,18 +15,22 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"gocloud.dev/blob/memblob"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/pulsarprotect"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
 	"github.com/pulsarpoint/pulsarcatalog/testdata"
 )
 
 var s3Settings = []string{"PC_REGISTRY_S3_ENDPOINT", "PC_REGISTRY_S3_REGION", "PC_REGISTRY_S3_BUCKET",
-	"PC_REGISTRY_S3_ACCESS_KEY", "PC_REGISTRY_S3_SECRET_KEY"}
+	"PC_REGISTRY_S3_ACCESS_KEY", "PC_REGISTRY_S3_SECRET_KEY",
+	"PC_PUBLISH_S3_ENDPOINT", "PC_PUBLISH_S3_REGION", "PC_PUBLISH_S3_BUCKET", "PC_PUBLISH_S3_ACCESS_KEY", "PC_PUBLISH_S3_SECRET_KEY"}
 
 // cli is a fresh database the commands use through PC_DATABASE_URL.
 type cli struct {
@@ -87,10 +91,15 @@ var (
 )
 
 // checkOutput checks an import's output: the imported line, the merged line, then report
-// lists, each a "<name>: <count>" line and at most 5 indented compact JSON items.
+// lists, each a "<name>: <count>" line and at most 5 indented compact JSON items, and last
+// the publishing line (the tests' publishing is off).
 func checkOutput(t *testing.T, out, imported string) {
 	t.Helper()
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if last := lines[len(lines)-1]; last != publishingOff {
+		t.Fatalf("last line %q, want %q\n%s", last, publishingOff, out)
+	}
+	lines = lines[:len(lines)-1]
 	if imported != "" {
 		if lines[0] != imported {
 			t.Fatalf("first line %q, want %q\n%s", lines[0], imported, out)
@@ -160,20 +169,6 @@ func TestImportRegistryFile(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, errb)
 	}
 	checkOutput(t, out, fmt.Sprintf("imported registry %s: +%d ~0 -0 =0", b.Version, len(b.Records)))
-}
-
-func TestImportPulsarProtect(t *testing.T) {
-	c := newCLI(t)
-	dir := testdata.Path("pulsarprotect")
-	b, err := pulsarprotect.Read(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	code, out, errb := c.run("import", "pulsarprotect", "-dir", dir)
-	if code != 0 || errb != "" {
-		t.Fatalf("exit %d: %s", code, errb)
-	}
-	checkOutput(t, out, fmt.Sprintf("imported pulsarprotect %s: +%d ~0 -0 =0", b.Version, len(b.Records)))
 }
 
 const forkRef = "0123456789abcdef0123456789abcdef01234567"
@@ -267,6 +262,7 @@ func TestImportUsageErrors(t *testing.T) {
 		{"import", "registry", "-file", "x.json", "extra"},
 		{"import", "companycollect"},
 		{"import", "pulsarprotect"},
+		{"import", "local"},
 		{"import", "wappalyzer", "-nope"},
 		{"merge", "extra"},
 	} {
@@ -365,5 +361,38 @@ func TestAMergeSkipsARecordItCannotRead(t *testing.T) {
 	}
 	if c.count(`SELECT count(*) FROM imports WHERE source = 'merge' AND status = 'merged'`) != 1 {
 		t.Fatal("the merge is not recorded as merged")
+	}
+}
+
+func TestAPublishBucketNotFullyConfiguredStopsTheImport(t *testing.T) {
+	c := newCLI(t)
+	t.Setenv("PC_PUBLISH_S3_ENDPOINT", "https://s3-endpoint-value.example")
+	t.Setenv("PC_PUBLISH_S3_BUCKET", "bucket-name-value")
+	code, out, errb := c.run("import", "companycollect", "-dir", testdata.Path("companycollect"))
+	if code != 1 || out != "" || !strings.Contains(errb, "publish bucket: not configured") ||
+		strings.Contains(errb, "s3-endpoint-value") || strings.Contains(errb, "bucket-name-value") {
+		t.Fatalf("exit %d: %q %q", code, out, errb)
+	}
+	if c.count(`SELECT count(*) FROM imports`) != 0 {
+		t.Fatal("imported without a usable publish bucket")
+	}
+}
+
+func TestPrintPublished(t *testing.T) {
+	on := catalog.New(nil, memblob.OpenBucket(nil), time.Now)
+	for _, c := range []struct {
+		svc  *catalog.Service
+		v    int64
+		want string
+	}{
+		{catalog.New(nil, nil, time.Now), 0, publishingOff + "\n"},
+		{on, 0, "no change, nothing published\n"},
+		{on, 12, "published version 12\n"},
+	} {
+		var b bytes.Buffer
+		printPublished(&b, c.svc, c.v)
+		if b.String() != c.want {
+			t.Errorf("%q, want %q", b.String(), c.want)
+		}
 	}
 }
