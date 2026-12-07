@@ -75,6 +75,46 @@ func (s *Service) Import(ctx context.Context, b source.Batch, warnings []string,
 	return res, rep, v, nil
 }
 
+// Merge merges the stored import id again (one whose merge failed, or did not run) and then
+// publishes, as Import does after its store: a failed publish wraps ErrNotPublished.
+func (s *Service) Merge(ctx context.Context, id int64) (merge.Report, int64, error) {
+	rep, err := s.st.Merge(ctx, id, s.clock())
+	if err != nil {
+		return merge.Report{}, 0, err
+	}
+	v, err := s.Publish(ctx)
+	if err != nil {
+		return rep, 0, fmt.Errorf("%w: %w", ErrNotPublished, err)
+	}
+	return rep, v, nil
+}
+
+// MergeUnmerged merges the newest import of every source that is not merged (its merge
+// failed, or a stop came between the store and the merge; Store.UnmergedImports), each in a
+// merge of its own, and returns how many were merged. A failed merge is recorded on its row
+// (Store.Merge) and the others still run; the errors are returned joined. It does not
+// publish: a merge sets pending, and serve's start and tick publish after it.
+func (s *Service) MergeUnmerged(ctx context.Context) (int, error) {
+	ids, err := s.st.UnmergedImports(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("reading the imports not merged: %w", err)
+	}
+	merged := 0
+	var errs []error
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			errs = append(errs, ctx.Err())
+			break
+		}
+		if _, err := s.st.Merge(ctx, id, s.clock()); err != nil {
+			errs = append(errs, fmt.Errorf("import %d: %w", id, err))
+			continue
+		}
+		merged++
+	}
+	return merged, errors.Join(errs...)
+}
+
 // PublishIfPending publishes when a merge or a change set pending since the last publish
 // (serve's ticker); otherwise it does nothing and returns 0.
 func (s *Service) PublishIfPending(ctx context.Context) (int64, error) {
@@ -91,9 +131,11 @@ func (s *Service) PublishIfPending(ctx context.Context) (int64, error) {
 // Publish publishes the catalogue when its content differs from the newest published
 // version, and returns the new version (0: nothing changed, or publishing is off). The whole
 // cycle holds the publish lock, so two publishes never interleave and latest.json never
-// moves back: take pending, build the snapshot, compare its content hash with the newest
-// published version's, and when it differs take a new number, write the snapshot, then
-// latest.json, then the published_versions row. pending is taken before the build, so a
+// moves back: take pending, build the snapshot, read latest.json, compare the content hash
+// with the newest published version's (the same only when latest.json names that version),
+// and when it differs take a new number above both latest.json's and the newest row's (a
+// restored database's sequence is moved past them), write the snapshot (never over an
+// existing file), then latest.json, then the published_versions row. pending is taken before the build, so a
 // change committed while the build runs leaves it set for the next publish. A failure sets
 // pending again and keeps the error (without bucket or endpoint) in last_error.
 func (s *Service) Publish(ctx context.Context) (int64, error) {
@@ -128,11 +170,19 @@ func (s *Service) publish(ctx context.Context, lock *store.PublishLock) (int64, 
 		return 0, err
 	}
 	hash := snap.ContentHash()
-	_, newest, err := s.st.NewestPublished(ctx)
+	// What the bucket names now, read under the lock: after a restore of an older backup (or a
+	// published_versions row whose insert failed) latest.json is ahead of the newest row.
+	ptr, havePtr, err := publish.ReadPointer(ctx, s.bucket)
+	if err != nil {
+		return 0, err
+	}
+	newestVersion, newest, err := s.st.NewestPublished(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("publish: %w", err)
 	}
-	if hash == newest {
+	// Unchanged only when latest.json names the newest recorded version and the content is
+	// that version's; otherwise what latest.json names is not known to be this content.
+	if havePtr && ptr.Version == newestVersion && hash == newest {
 		return 0, nil
 	}
 	if rep.LeftOut == nil {
@@ -142,7 +192,7 @@ func (s *Service) publish(ctx context.Context, lock *store.PublishLock) (int64, 
 	if err != nil {
 		return 0, fmt.Errorf("publish: %w", err)
 	}
-	v, err := s.st.NextPublishedVersion(ctx)
+	v, err := s.st.NextPublishedVersion(ctx, max(ptr.Version, newestVersion))
 	if err != nil {
 		return 0, fmt.Errorf("publish: %w", err)
 	}

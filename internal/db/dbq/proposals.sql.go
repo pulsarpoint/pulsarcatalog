@@ -58,6 +58,38 @@ func (q *Queries) DecideProposal(ctx context.Context, arg DecideProposalParams) 
 	return result.RowsAffected()
 }
 
+const entryAllNames = `-- name: EntryAllNames :many
+SELECT name::text AS name FROM products WHERE key = $1
+UNION ALL
+SELECT name FROM product_names WHERE product_key = $1
+UNION ALL
+SELECT alias FROM product_aliases WHERE product_key = $1
+`
+
+// Every name and alias of the entry @key, living or retired (Go normalises and compares them).
+func (q *Queries) EntryAllNames(ctx context.Context, key string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, entryAllNames, key)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const importProposal = `-- name: ImportProposal :execrows
 INSERT INTO proposals (kind, product_key, name, normalized_name, definition, replaced_by, seen_definition, seen_mark,
     reason, source_url, proposed_by, created_at, state, decided_by, decided_at, reject_reason, imported_from, imported_id)

@@ -59,8 +59,13 @@ ORDER BY source, id DESC;
 -- name: NewestPublishedVersion :one
 SELECT version, content_sha256 FROM published_versions ORDER BY version DESC LIMIT 1;
 
+-- The next version number, above the floor: when the sequence is not past it (a restored
+-- database, whose sequence is behind the bucket's latest.json), it is moved to floor + 1.
 -- name: NextPublishedVersion :one
-SELECT nextval('published_version_seq')::bigint AS version;
+WITH f AS (SELECT sqlc.arg(floor)::bigint AS floor),
+n AS MATERIALIZED (SELECT nextval('published_version_seq') AS v)
+SELECT (CASE WHEN n.v > f.floor THEN n.v ELSE setval('published_version_seq', f.floor + 1) END)::bigint AS version
+FROM n, f;
 
 -- name: InsertPublishedVersion :exec
 INSERT INTO published_versions (version, content_sha256, file_sha256, bytes, created_at, report)

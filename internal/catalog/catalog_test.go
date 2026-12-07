@@ -176,8 +176,8 @@ func (h *hookBucket) NewRangeReader(ctx context.Context, key string, off, n int6
 	}
 	return hookReader{r}, nil
 }
-func (h *hookBucket) NewTypedWriter(ctx context.Context, key, contentType string, _ *driver.WriterOptions) (driver.Writer, error) {
-	return &hookWriter{h: h, ctx: ctx, key: key, ct: contentType}, nil
+func (h *hookBucket) NewTypedWriter(ctx context.Context, key, contentType string, opts *driver.WriterOptions) (driver.Writer, error) {
+	return &hookWriter{h: h, ctx: ctx, key: key, ct: contentType, ifNotExist: opts != nil && opts.IfNotExist}, nil
 }
 func (h *hookBucket) Copy(context.Context, string, string, *driver.CopyOptions) error {
 	return errors.New("hookBucket: no copy")
@@ -200,10 +200,11 @@ func (r hookReader) Attributes() *driver.ReaderAttributes {
 }
 
 type hookWriter struct {
-	h       *hookBucket
-	ctx     context.Context
-	key, ct string
-	buf     bytes.Buffer
+	h          *hookBucket
+	ctx        context.Context
+	key, ct    string
+	ifNotExist bool
+	buf        bytes.Buffer
 }
 
 func (w *hookWriter) Write(p []byte) (int, error) { return w.buf.Write(p) }
@@ -213,7 +214,7 @@ func (w *hookWriter) Close() error {
 			return err
 		}
 	}
-	return w.h.inner.WriteAll(w.ctx, w.key, w.buf.Bytes(), &blob.WriterOptions{ContentType: w.ct})
+	return w.h.inner.WriteAll(w.ctx, w.key, w.buf.Bytes(), &blob.WriterOptions{ContentType: w.ct, IfNotExist: w.ifNotExist})
 }
 
 func TestAMergeThatChangesNothingWritesNothing(t *testing.T) {
@@ -550,5 +551,120 @@ func TestALostPublishLockLeavesThePointer(t *testing.T) {
 	kill = false
 	if v, err := svc.PublishIfPending(t.Context()); err != nil || v != 3 {
 		t.Fatalf("the retry published %d: %v", v, err)
+	}
+}
+
+// restore stands for a restore of an older backup: the published_versions rows and the
+// sequence go back to before the bucket's newest versions, the bucket keeps them.
+func (e *env) restore() {
+	e.t.Helper()
+	if _, err := e.d.ExecContext(e.t.Context(), `DELETE FROM published_versions;
+		SELECT setval('published_version_seq', 1, false)`); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func TestARestoredDatabaseNeverReusesAVersionOrMovesThePointerBack(t *testing.T) {
+	e := newEnv(t)
+	svc := catalog.New(e.st, e.mem, clock)
+	for i, b := range []source.Batch{batch("a", "Nginx"), batch("b", "Nginx", "Caddy"), batch("c", "Nginx", "Caddy", "Lighttpd")} {
+		if _, _, v, err := svc.Import(t.Context(), b, nil, "test"); err != nil || v != int64(i+1) {
+			t.Fatalf("import %d published %d: %v", i, v, err)
+		}
+	}
+	files := map[int64][]byte{}
+	for v := int64(1); v <= 3; v++ {
+		f, err := e.mem.ReadAll(t.Context(), publish.VersionKey(v))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[v] = f
+	}
+	e.restore()
+	// the content is the bucket's newest (the restored rows know none): still a new version
+	v, err := svc.Publish(t.Context())
+	if err != nil || v != 4 {
+		t.Fatalf("published %d after the restore, want 4: %v", v, err)
+	}
+	if p := pointer(t, e.mem); p.Version != 4 {
+		t.Fatalf("latest.json names %d", p.Version)
+	}
+	for n, f := range files {
+		if again, _ := e.mem.ReadAll(t.Context(), publish.VersionKey(n)); !bytes.Equal(again, f) {
+			t.Fatalf("version %d's file was written again", n)
+		}
+	}
+	if _, _, v, err := svc.Import(t.Context(), batch("d", "Nginx"), nil, "test"); err != nil || v != 5 {
+		t.Fatalf("the next change published %d, want 5: %v", v, err)
+	}
+}
+
+func TestAVersionFileThatExistsIsNeverOverwritten(t *testing.T) {
+	e := newEnv(t)
+	e.storeImport(batch("a", "Nginx"))
+	// version 1's file is there, latest.json is not (its write failed before a restore)
+	stray := []byte("written by an earlier publish")
+	if err := e.mem.WriteAll(t.Context(), publish.VersionKey(1), stray, nil); err != nil {
+		t.Fatal(err)
+	}
+	svc := catalog.New(e.st, e.mem, clock)
+	if v, err := svc.Publish(t.Context()); err == nil || v != 0 {
+		t.Fatalf("published %d over an existing file: %v", v, err)
+	}
+	if f, _ := e.mem.ReadAll(t.Context(), publish.VersionKey(1)); !bytes.Equal(f, stray) {
+		t.Fatal("version 1's file was overwritten")
+	}
+	if ok, _ := e.mem.Exists(t.Context(), publish.LatestKey); ok {
+		t.Fatal("latest.json was written")
+	}
+	if p, l := e.state(); !p || !strings.Contains(l, "already") {
+		t.Fatalf("pending %v, last error %q", p, l)
+	}
+	if v, err := svc.PublishIfPending(t.Context()); err != nil || v != 2 {
+		t.Fatalf("the retry published %d, want 2: %v", v, err)
+	}
+}
+
+// The row of version 2 was not written (its insert failed after latest.json named it), and
+// the content then went back to version 1's exactly (a replacement set and cleared again):
+// latest.json is ahead of the newest row, so the content is published as a new version instead
+// of being taken as unchanged.
+func TestARevertAfterAnUnrecordedVersionIsPublished(t *testing.T) {
+	e := newEnv(t)
+	svc := catalog.New(e.st, e.mem, clock)
+	e.storeImport(batch("a", "Nginx", "Caddy"))
+	e.storeImport(batch("b", "Nginx")) // Caddy is retired
+	if v, err := svc.Publish(t.Context()); err != nil || v != 1 {
+		t.Fatalf("published %d: %v", v, err)
+	}
+	if _, err := e.d.ExecContext(t.Context(), `
+		CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+		CREATE TRIGGER refuse BEFORE INSERT ON published_versions FOR EACH ROW EXECUTE FUNCTION refuse();`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.ChangeReplacedBy(t.Context(), "caddy", "nginx", "owner", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Publish(t.Context()); err == nil {
+		t.Fatal("the insert was not refused")
+	}
+	if p := pointer(t, e.mem); p.Version != 2 {
+		t.Fatalf("latest.json names %d", p.Version)
+	}
+	if _, err := e.d.ExecContext(t.Context(), `DROP TRIGGER refuse ON published_versions`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.ChangeReplacedBy(t.Context(), "caddy", "", "owner", now); err != nil { // back to version 1's content
+		t.Fatal(err)
+	}
+	v, err := svc.PublishIfPending(t.Context())
+	if err != nil || v != 3 {
+		t.Fatalf("the revert published %d, want 3: %v", v, err)
+	}
+	p := pointer(t, e.mem)
+	s, _, _ := snapshot(t, e.mem, p.Version)
+	one, _, _ := snapshot(t, e.mem, 1)
+	if p.Version != 3 || s.ContentSHA256 != one.ContentSHA256 {
+		t.Fatalf("latest.json names %d, content %s, version 1's %s", p.Version, s.ContentSHA256, one.ContentSHA256)
 	}
 }

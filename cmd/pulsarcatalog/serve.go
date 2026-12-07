@@ -53,6 +53,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	} else if n > 0 {
 		logf("%d import(s) left running by a stop were marked failed", n)
 	}
+	// the import of a source whose merge failed or did not run (this start's apply among them)
+	mergeUnmergedLogged(ctx, svc, logf)
 	sched, closeSchedules := openSchedules(cfg, st, svc, logf)
 	defer closeSchedules()
 	ln, err := net.Listen("tcp", cfg.Listen)
@@ -69,7 +71,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 
 	// Publishing runs beside the server, so a bucket that does not answer never keeps it from
 	// starting: once at start whatever the flag says (a publish cut off by a stop has taken
-	// it already), then on every tick while pending.
+	// it already), then on every tick, after the merge of any import not merged, while pending.
 	// The registry poll runs with it (an import publishes). The daily jobs have a goroutine of
 	// their own: a long git pull or pg_dump never holds back a publish.
 	var jobs sync.WaitGroup
@@ -78,7 +80,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		defer jobs.Done()
 		publishLogged(ctx, svc.Publish, logf)
 		sched.Registry(ctx)
-		periodic(ctx, periodicEvery, func(ctx context.Context) { publishLogged(ctx, svc.PublishIfPending, logf) }, sched.Registry)
+		periodic(ctx, periodicEvery, publishTick(svc, logf), sched.Registry)
 	}()
 	go func() {
 		defer jobs.Done()
@@ -94,8 +96,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	case <-ctx.Done():
 	}
 	jobs.Wait() // ends with ctx
-	// Graceful stop: wait for the requests in flight. There is no timeout of its own on
-	// purpose: no request lives longer than writeTimeout, so the wait ends by itself.
+	// Graceful stop: wait for the requests in flight. There is no timeout of its own, as no
+	// longest handler is measured. writeTimeout does not stop a handler (it only makes the
+	// handler's writes fail after it), so the wait lasts as long as the slowest handler in
+	// flight takes to return.
 	if err := srv.Shutdown(context.WithoutCancel(ctx)); err != nil {
 		return fail(stderr, err)
 	}
@@ -143,10 +147,11 @@ func openSchedules(cfg *config.Config, st *store.Store, svc *catalog.Service, lo
 	}
 }
 
-// applyDefinitions applies the definitions/ folder in fsys (built into the binary), once per
-// folder (its fingerprint), then merges the newest local import when it is not merged yet:
-// that is the one this start applied, or one an earlier start applied and could not merge.
-// A failure is logged and the service starts with what it has. runServe publishes after it.
+// applyDefinitions applies the definitions/ folder in fsys (built into the binary) unless it is
+// the folder applied last (its fingerprint). It does not merge: runServe's merge of the imports
+// not merged (mergeUnmergedLogged) merges this apply, or one an earlier start applied and
+// could not merge, and publishes after it. A failure is logged and the service starts with
+// what it has.
 func applyDefinitions(ctx context.Context, st *store.Store, fsys fs.FS, stderr io.Writer) {
 	logf := func(format string, args ...any) { fmt.Fprintf(stderr, "pulsarcatalog: "+format+"\n", args...) }
 	b, err := local.Read(fsys)
@@ -171,17 +176,6 @@ func applyDefinitions(ctx context.Context, st *store.Store, fsys fs.FS, stderr i
 	}
 	if res.Applied {
 		logf("definitions applied: %d added, %d changed", res.Added, res.Changed)
-	}
-	id, err := st.UnmergedLocalImport(ctx)
-	if err != nil {
-		logf("definitions applied, but the merge state could not be read; the next start tries again: %v", err)
-		return
-	}
-	if id == 0 {
-		return
-	}
-	if _, err := st.Merge(ctx, id, now); err != nil {
-		logf("definitions applied, merge failed; the next start tries again: %v", err)
 	}
 }
 
@@ -208,6 +202,28 @@ func periodic(ctx context.Context, every time.Duration, jobs ...func(context.Con
 				job(ctx)
 			}
 		}
+	}
+}
+
+// publishTick is the publish job of every tick: first the merge of every source's newest
+// import that is not merged (its merge failed, Service.MergeUnmerged), so its version is the
+// one the snapshot names, then the publish while pending.
+func publishTick(svc *catalog.Service, logf func(string, ...any)) func(context.Context) {
+	return func(ctx context.Context) {
+		mergeUnmergedLogged(ctx, svc, logf)
+		publishLogged(ctx, svc.PublishIfPending, logf)
+	}
+}
+
+// mergeUnmergedLogged runs Service.MergeUnmerged and logs what it merged or why a merge
+// failed; the next tick tries a failed one again.
+func mergeUnmergedLogged(ctx context.Context, svc *catalog.Service, logf func(string, ...any)) {
+	n, err := svc.MergeUnmerged(ctx)
+	if n > 0 {
+		logf("%d import(s) whose merge had failed or not run were merged", n)
+	}
+	if err != nil {
+		logf("merging an import whose merge had failed or not run failed, tried again every %s: %v", periodicEvery, err)
 	}
 }
 

@@ -77,6 +77,14 @@ SELECT u.product_key::text AS product_key, u.name::text AS name FROM (
 ) u
 ORDER BY u.product_key COLLATE "C";
 
+-- Every name and alias of the entry @key, living or retired (Go normalises and compares them).
+-- name: EntryAllNames :many
+SELECT name::text AS name FROM products WHERE key = @key
+UNION ALL
+SELECT name FROM product_names WHERE product_key = @key
+UNION ALL
+SELECT alias FROM product_aliases WHERE product_key = @key;
+
 -- name: ProposalImported :one
 SELECT EXISTS (SELECT 1 FROM proposals WHERE imported_from = @imported_from AND imported_id = @imported_id);
 

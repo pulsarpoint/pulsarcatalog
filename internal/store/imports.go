@@ -342,12 +342,31 @@ func (s *Store) FailRunningImports(ctx context.Context, reason string, now time.
 	return n, db.CleanError(err)
 }
 
-// LastImportVersion is the version of the newest import of src that read its source (not a
-// running or a failed one); ok is false when there is none.
-func (s *Store) LastImportVersion(ctx context.Context, src string) (version string, ok bool, err error) {
-	v, err := s.q.LastImportVersion(ctx, src)
+// LastImport is the newest import of a source that read its source.
+type LastImport struct {
+	ID      int64
+	Version string
+	Merged  bool // false: stored, and its merge not run yet or failed
+}
+
+// LastImport is the newest import of src that read its source (not a running or a failed
+// one); ok is false when there is none. One whose merge failed is not merged: a schedule
+// merges it again (it is read already) instead of taking its version as done.
+func (s *Store) LastImport(ctx context.Context, src string) (last LastImport, ok bool, err error) {
+	r, err := s.q.LastImport(ctx, src)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
+		return LastImport{}, false, nil
 	}
-	return v, err == nil, db.CleanError(err)
+	if err != nil {
+		return LastImport{}, false, db.CleanError(err)
+	}
+	return LastImport{ID: r.ID, Version: r.Version, Merged: r.Status == "merged"}, true, nil
+}
+
+// UnmergedImports returns the ids, oldest first, of the newest import of each source when it
+// is not merged: stored and its merge not run (a stop came between), or its merge failed. An
+// older import of a source is not returned: a newer one holds the source's records.
+func (s *Store) UnmergedImports(ctx context.Context) ([]int64, error) {
+	ids, err := s.q.UnmergedImports(ctx)
+	return ids, db.CleanError(err)
 }

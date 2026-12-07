@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"os"
+	"strings"
 )
 
 // RegistryS3 is the bucket the PulsarProtect registry snapshot is read from. It is empty
@@ -83,5 +84,23 @@ func Load() (*Config, error) {
 	if c.DatabaseURL == "" {
 		return nil, errors.New("PC_DATABASE_URL is not set")
 	}
+	if sameBucket(c.BackupS3.Endpoint, c.BackupS3.Bucket, c.PublishS3.Endpoint, c.PublishS3.Bucket) {
+		return nil, errBackupInPublishBucket
+	}
 	return c, nil
+}
+
+// errBackupInPublishBucket refuses a backup bucket that is the publish bucket: PulsarProtect
+// reads the publish bucket with its read-only key, and the dumps hold password and key hashes.
+// It names neither the endpoint nor the bucket.
+var errBackupInPublishBucket = errors.New("PC_BACKUP_S3_* and PC_PUBLISH_S3_* name the same bucket: the publish bucket is " +
+	"read by PulsarProtect, and the database dumps hold password and key hashes; give the backup a bucket of its own")
+
+// sameBucket says whether two settings name the same bucket: the same bucket name at the same
+// endpoint (scheme and host compared without case, a trailing slash ignored). An empty
+// endpoint or bucket names none.
+func sameBucket(endpointA, bucketA, endpointB, bucketB string) bool {
+	norm := func(e string) string { return strings.ToLower(strings.TrimRight(strings.TrimSpace(e), "/")) }
+	a, b := norm(endpointA), norm(endpointB)
+	return a != "" && bucketA != "" && a == b && strings.TrimSpace(bucketA) == strings.TrimSpace(bucketB)
 }

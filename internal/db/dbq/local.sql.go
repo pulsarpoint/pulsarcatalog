@@ -10,29 +10,16 @@ import (
 	"time"
 )
 
-const insertLocalApply = `-- name: InsertLocalApply :exec
-INSERT INTO local_applies (fingerprint, applied_at) VALUES ($1, $2)
+const lastLocalApply = `-- name: LastLocalApply :one
+SELECT fingerprint, applied_at FROM local_applies ORDER BY applied_at DESC LIMIT 1
 `
 
-type InsertLocalApplyParams struct {
-	Fingerprint string
-	AppliedAt   time.Time
-}
-
-func (q *Queries) InsertLocalApply(ctx context.Context, arg InsertLocalApplyParams) error {
-	_, err := q.db.ExecContext(ctx, insertLocalApply, arg.Fingerprint, arg.AppliedAt)
-	return err
-}
-
-const localApplied = `-- name: LocalApplied :one
-SELECT EXISTS (SELECT 1 FROM local_applies WHERE fingerprint = $1)
-`
-
-func (q *Queries) LocalApplied(ctx context.Context, fingerprint string) (bool, error) {
-	row := q.db.QueryRowContext(ctx, localApplied, fingerprint)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+// The folder applied last: the newest applied_at (a re-applied folder's row is moved up).
+func (q *Queries) LastLocalApply(ctx context.Context) (LocalApply, error) {
+	row := q.db.QueryRowContext(ctx, lastLocalApply)
+	var i LocalApply
+	err := row.Scan(&i.Fingerprint, &i.AppliedAt)
+	return i, err
 }
 
 const localMarkList = `-- name: LocalMarkList :many
@@ -99,20 +86,19 @@ func (q *Queries) LocalMarks(ctx context.Context) ([]LocalMarksRow, error) {
 	return items, nil
 }
 
-const newestLocalImport = `-- name: NewestLocalImport :one
-SELECT id, status FROM imports WHERE source = 'local' ORDER BY id DESC LIMIT 1
+const upsertLocalApply = `-- name: UpsertLocalApply :exec
+INSERT INTO local_applies (fingerprint, applied_at) VALUES ($1, $2)
+ON CONFLICT (fingerprint) DO UPDATE SET applied_at = EXCLUDED.applied_at
 `
 
-type NewestLocalImportRow struct {
-	ID     int64
-	Status string
+type UpsertLocalApplyParams struct {
+	Fingerprint string
+	AppliedAt   time.Time
 }
 
-func (q *Queries) NewestLocalImport(ctx context.Context) (NewestLocalImportRow, error) {
-	row := q.db.QueryRowContext(ctx, newestLocalImport)
-	var i NewestLocalImportRow
-	err := row.Scan(&i.ID, &i.Status)
-	return i, err
+func (q *Queries) UpsertLocalApply(ctx context.Context, arg UpsertLocalApplyParams) error {
+	_, err := q.db.ExecContext(ctx, upsertLocalApply, arg.Fingerprint, arg.AppliedAt)
+	return err
 }
 
 const upsertLocalMark = `-- name: UpsertLocalMark :exec

@@ -301,6 +301,37 @@ func TestRegistryImportsOnlyANewRun(t *testing.T) {
 	}
 }
 
+// A run whose import was stored but whose merge failed is merged by the next tick, not
+// imported again and not taken as done; the schedule's run says so.
+func TestRegistryMergesARunWhoseMergeFailed(t *testing.T) {
+	r := newRig(t)
+	bk := memblob.OpenBucket(nil)
+	t.Cleanup(func() { bk.Close() })
+	put(t, bk, "changes/index.json", `{"runs":[{"run_id":"r1","published_at":"2026-12-02T00:00:00Z"}],"providers":["acme"]}`)
+	put(t, bk, "providers/acme/latest.json", providerDoc("acme"))
+	cfg := r.config(r.st)
+	cfg.RegistryBucket = bk
+	s := schedule.New(cfg)
+	s.Registry(t.Context())
+	if _, err := r.d.ExecContext(t.Context(), `UPDATE imports SET status = 'merge_failed', error = 'x' WHERE source = 'registry'`); err != nil {
+		t.Fatal(err)
+	}
+	s.Registry(t.Context()) // the same run
+	if n := r.count(`SELECT count(*) FROM imports WHERE source = 'registry'`); n != 1 {
+		t.Fatalf("the run was imported again (%d imports)", n)
+	}
+	if n := r.count(`SELECT count(*) FROM imports WHERE source = 'registry' AND status = 'merged' AND error = ''`); n != 1 {
+		t.Fatalf("the run was not merged; log: %s", r.log.String())
+	}
+	if n := r.count(`SELECT count(*) FROM schedule_runs WHERE name = 'registry' AND last_result LIKE 'merged r1%'`); n != 1 {
+		t.Fatalf("the run's result does not say it merged r1; log: %s", r.log.String())
+	}
+	s.Registry(t.Context())
+	if n := r.count(`SELECT count(*) FROM schedule_runs WHERE name = 'registry' AND last_result = 'no new run'`); n != 1 {
+		t.Fatal("a merged run is not taken as done")
+	}
+}
+
 func TestBackupWritesADump(t *testing.T) {
 	path, err := exec.LookPath("pg_dump")
 	if err != nil {

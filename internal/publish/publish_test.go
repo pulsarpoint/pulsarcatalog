@@ -114,3 +114,39 @@ func TestWriteRefusesASnapshotWithoutVersionTimeOrHash(t *testing.T) {
 		t.Error("a refused snapshot wrote latest.json")
 	}
 }
+
+func TestWriteSnapshotNeverOverwritesAVersionFile(t *testing.T) {
+	ctx := t.Context()
+	b := memblob.OpenBucket(nil)
+	defer b.Close()
+	if err := b.WriteAll(ctx, publish.VersionKey(7), []byte("there"), nil); err != nil {
+		t.Fatal(err)
+	}
+	_, err := publish.WriteSnapshot(ctx, b, smallSnapshot())
+	if err == nil {
+		t.Fatal("version 7 was written over")
+	}
+	if got, _ := b.ReadAll(ctx, publish.VersionKey(7)); string(got) != "there" {
+		t.Fatalf("version 7 holds %q", got)
+	}
+}
+func TestReadPointer(t *testing.T) {
+	ctx := t.Context()
+	b := memblob.OpenBucket(nil)
+	defer b.Close()
+	if _, ok, err := publish.ReadPointer(ctx, b); ok || err != nil {
+		t.Fatalf("an empty bucket: %v %v", ok, err)
+	}
+	if _, _, err := publish.Write(ctx, b, smallSnapshot()); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok, err := publish.ReadPointer(ctx, b); !ok || err != nil || p.Version != 7 {
+		t.Fatalf("%+v %v %v", p, ok, err)
+	}
+	if err := b.WriteAll(ctx, publish.LatestKey, []byte("{"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := publish.ReadPointer(ctx, b); err == nil {
+		t.Fatal("a latest.json that is not JSON was read")
+	}
+}

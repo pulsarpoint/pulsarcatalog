@@ -55,7 +55,19 @@ UPDATE imports SET status = 'failed', error = @error, finished_at = @finished_at
 -- name: FailAllRunningImports :execrows
 UPDATE imports SET status = 'failed', error = @error, finished_at = @finished_at WHERE status = 'running';
 
--- The version of the newest import of a source that read its source: not one still running
--- or one that failed.
--- name: LastImportVersion :one
-SELECT version FROM imports WHERE source = $1 AND status NOT IN ('running', 'failed') ORDER BY id DESC LIMIT 1;
+-- The newest import of a source that read its source (not one still running or one that
+-- failed), with its status: one whose merge failed is read but not merged.
+-- name: LastImport :one
+SELECT id, version, status FROM imports WHERE source = $1 AND status NOT IN ('running', 'failed') ORDER BY id DESC LIMIT 1;
+
+-- The newest import of each source that read its source (not running, not failed; the
+-- merges' own rows are no source) when it is not merged: stored and its merge not run, or
+-- its merge failed. An older one is not: a newer import of the source holds its records.
+-- name: UnmergedImports :many
+SELECT id FROM (
+    SELECT DISTINCT ON (source) id, status FROM imports
+    WHERE source <> 'merge' AND status NOT IN ('running', 'failed')
+    ORDER BY source, id DESC
+) newest
+WHERE status IN ('imported', 'merge_failed')
+ORDER BY id;

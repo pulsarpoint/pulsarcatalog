@@ -1,14 +1,13 @@
 -- name: LocalMarks :many
 SELECT key, edit_mark FROM local_marks;
 
--- name: LocalApplied :one
-SELECT EXISTS (SELECT 1 FROM local_applies WHERE fingerprint = $1);
+-- The folder applied last: the newest applied_at (a re-applied folder's row is moved up).
+-- name: LastLocalApply :one
+SELECT fingerprint, applied_at FROM local_applies ORDER BY applied_at DESC LIMIT 1;
 
--- name: InsertLocalApply :exec
-INSERT INTO local_applies (fingerprint, applied_at) VALUES ($1, $2);
-
--- name: NewestLocalImport :one
-SELECT id, status FROM imports WHERE source = 'local' ORDER BY id DESC LIMIT 1;
+-- name: UpsertLocalApply :exec
+INSERT INTO local_applies (fingerprint, applied_at) VALUES ($1, $2)
+ON CONFLICT (fingerprint) DO UPDATE SET applied_at = EXCLUDED.applied_at;
 
 -- name: UpsertLocalMark :exec
 INSERT INTO local_marks (key, edit_mark, edited_by, edited_at) VALUES ($1, $2, $3, $4)

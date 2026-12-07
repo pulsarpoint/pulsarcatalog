@@ -11,7 +11,8 @@ import (
 
 // CompanyCollect is the daily companycollect import: `git pull --ff-only` in the checkout,
 // then, when the fingerprint of its files is not the version of the last companycollect
-// import, read and import. Off without PC_COMPANYCOLLECT_DIR.
+// import, read and import; when it is, and that import's merge failed, merge it again. Off
+// without PC_COMPANYCOLLECT_DIR.
 func (s *Schedules) CompanyCollect(ctx context.Context) {
 	dir := s.c.CompanyCollectDir
 	if dir == "" {
@@ -28,11 +29,14 @@ func (s *Schedules) CompanyCollect(ctx context.Context) {
 		if err != nil {
 			return "", err
 		}
-		last, ok, err := s.c.Store.LastImportVersion(ctx, source.CompanyCollect)
+		last, ok, err := s.c.Store.LastImport(ctx, source.CompanyCollect)
 		if err != nil {
 			return "", err
 		}
-		if ok && last == fp {
+		if ok && last.Version == fp {
+			if !last.Merged {
+				return s.mergeAgain(ctx, last)
+			}
 			return "unchanged", nil
 		}
 		b, err := companycollect.Read(dir)

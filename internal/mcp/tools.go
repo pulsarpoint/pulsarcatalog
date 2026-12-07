@@ -71,7 +71,7 @@ type entryIn struct {
 }
 
 type proposeDefinitionIn struct {
-	ProductKey string         `json:"product_key,omitempty" jsonschema:"the key of the entry the definition changes; leave it out for a new product"`
+	ProductKey string         `json:"product_key,omitempty" jsonschema:"the key of the entry the definition changes (the definition's name must be one of the entry's names or aliases); leave it out for a new product"`
 	Name       string         `json:"name,omitempty" jsonschema:"a new product's name (without product_key); it must be the definition's name, which is set from it when the definition has none"`
 	Definition map[string]any `json:"definition" jsonschema:"the product document, in the format of definitions/products/<key>.json"`
 	Reason     string         `json:"reason" jsonschema:"why this is proposed: what was found and how you know"`

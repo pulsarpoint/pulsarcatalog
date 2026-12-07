@@ -566,3 +566,40 @@ func TestImportedProposalIDsAreChecked(t *testing.T) {
 		t.Fatalf("clash: %v", err)
 	}
 }
+
+// The merge joins a `local` record to an entry by its name: a definition for product_key under
+// a name that is none of the entry's names or aliases would make or join another product.
+func TestADefinitionUnderAnotherNameThanItsEntrysIsRefused(t *testing.T) {
+	st, _ := proposalCatalogue(t, rec("product", "exim", `{"name":"Exim","aliases":["Exim4"]}`))
+	var refused *store.ProposalRefused
+	if _, err := st.Propose(t.Context(), definition("exim", `{"name":"Postfix"}`), "agent1", at); !errors.As(err, &refused) ||
+		!strings.Contains(err.Error(), `"Postfix"`) || !strings.Contains(err.Error(), `"exim"`) {
+		t.Fatalf("another name: %v", err)
+	}
+	id := propose(t, st, definition("exim", `{"name":" EXIM4","website":"https://exim.org"}`)) // an alias, normalised
+	if err := st.Reject(t.Context(), id, "owner", "r", at); err != nil {
+		t.Fatal(err)
+	}
+	propose(t, st, definition("exim", `{"name":"exim"}`))
+}
+
+func TestADefinitionUnderAnotherNameIsRefusedAtAccept(t *testing.T) {
+	st, _ := proposalCatalogue(t)
+	svc := catalog.New(st, memBucket(t), proposalClock)
+	// an imported proposal is stored as its client sent it; the accept checks the name
+	if _, err := st.ImportProposals(t.Context(), "pulsarprotect", []store.ImportedProposal{{ID: 1, ProductKey: "exim",
+		Definition: json.RawMessage(`{"name":"Postfix"}`), Reason: "r", SourceURL: "https://example.org", ProposedBy: "agent-pp",
+		CreatedAt: at, State: store.ProposalOpen}}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := st.Proposals(t.Context(), store.ProposalFilter{State: store.ProposalOpen}, 1)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("%d open: %v", len(rows), err)
+	}
+	if _, err := svc.Accept(t.Context(), rows[0].ID, "owner"); !errors.Is(err, store.ErrProposalCannotApply) || !strings.Contains(err.Error(), `"Postfix"`) {
+		t.Fatalf("accept: %v", err)
+	}
+	if got := localDoc(t, st, "exim"); got != `{"name": "Exim"}` {
+		t.Fatalf("exim was written: %s", got)
+	}
+}

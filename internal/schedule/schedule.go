@@ -117,6 +117,19 @@ func (s *Schedules) importBatch(ctx context.Context, b source.Batch) (string, er
 	return fmt.Sprintf("imported %s: +%d ~%d -%d =%d", b.Version, res.Added, res.Changed, res.Removed, res.Unchanged), err
 }
 
+// mergeAgain merges (and publishes) the source's last import, which was read but whose merge
+// failed or did not run: its version is not imported again, and not taken as done either.
+// The error of a merge that fails again is the run's error, so it stays visible.
+func (s *Schedules) mergeAgain(ctx context.Context, last store.LastImport) (string, error) {
+	if _, _, err := s.c.Catalog.Merge(ctx, last.ID); err != nil {
+		if errors.Is(err, catalog.ErrNotPublished) {
+			return fmt.Sprintf("merged %s (its earlier merge had not run or had failed)", last.Version), err
+		}
+		return "", fmt.Errorf("merging %s again: %w", last.Version, err)
+	}
+	return fmt.Sprintf("merged %s (its earlier merge had not run or had failed)", last.Version), nil
+}
+
 // exitText says how a command ended without its output: the output of git and pg_dump can
 // hold addresses, tokens and keys.
 func exitText(what string, err error) error {

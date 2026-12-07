@@ -9,7 +9,8 @@ import (
 
 // Registry polls the registry bucket (every tick of serve): when the newest run of
 // changes/index.json is not the version of the last registry import, it reads the bucket
-// and imports it. Off without a registry bucket.
+// and imports it; when it is, and that import's merge failed, it merges it again. Off
+// without a registry bucket.
 func (s *Schedules) Registry(ctx context.Context) {
 	bk := s.c.RegistryBucket
 	if bk == nil {
@@ -20,11 +21,14 @@ func (s *Schedules) Registry(ctx context.Context) {
 		if err != nil {
 			return "", err
 		}
-		last, ok, err := s.c.Store.LastImportVersion(ctx, source.Registry)
+		last, ok, err := s.c.Store.LastImport(ctx, source.Registry)
 		if err != nil {
 			return "", err
 		}
-		if ok && last == v {
+		if ok && last.Version == v {
+			if !last.Merged {
+				return s.mergeAgain(ctx, last)
+			}
 			return "no new run", nil
 		}
 		b, err := registry.ReadBucket(ctx, bk)

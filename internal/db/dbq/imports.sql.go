@@ -187,17 +187,23 @@ func (q *Queries) InsertRunningImport(ctx context.Context, arg InsertRunningImpo
 	return id, err
 }
 
-const lastImportVersion = `-- name: LastImportVersion :one
-SELECT version FROM imports WHERE source = $1 AND status NOT IN ('running', 'failed') ORDER BY id DESC LIMIT 1
+const lastImport = `-- name: LastImport :one
+SELECT id, version, status FROM imports WHERE source = $1 AND status NOT IN ('running', 'failed') ORDER BY id DESC LIMIT 1
 `
 
-// The version of the newest import of a source that read its source: not one still running
-// or one that failed.
-func (q *Queries) LastImportVersion(ctx context.Context, source string) (string, error) {
-	row := q.db.QueryRowContext(ctx, lastImportVersion, source)
-	var version string
-	err := row.Scan(&version)
-	return version, err
+type LastImportRow struct {
+	ID      int64
+	Version string
+	Status  string
+}
+
+// The newest import of a source that read its source (not one still running or one that
+// failed), with its status: one whose merge failed is read but not merged.
+func (q *Queries) LastImport(ctx context.Context, source string) (LastImportRow, error) {
+	row := q.db.QueryRowContext(ctx, lastImport, source)
+	var i LastImportRow
+	err := row.Scan(&i.ID, &i.Version, &i.Status)
+	return i, err
 }
 
 const listImports = `-- name: ListImports :many
@@ -267,6 +273,42 @@ func (q *Queries) SourceHashes(ctx context.Context, source string) ([]SourceHash
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const unmergedImports = `-- name: UnmergedImports :many
+SELECT id FROM (
+    SELECT DISTINCT ON (source) id, status FROM imports
+    WHERE source <> 'merge' AND status NOT IN ('running', 'failed')
+    ORDER BY source, id DESC
+) newest
+WHERE status IN ('imported', 'merge_failed')
+ORDER BY id
+`
+
+// The newest import of each source that read its source (not running, not failed; the
+// merges' own rows are no source) when it is not merged: stored and its merge not run, or
+// its merge failed. An older one is not: a newer import of the source holds its records.
+func (q *Queries) UnmergedImports(ctx context.Context) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, unmergedImports)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

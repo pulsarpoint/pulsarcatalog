@@ -68,6 +68,34 @@ func TestTheFolderIsAppliedOnce(t *testing.T) {
 	}
 }
 
+// A folder applied before is applied again when another one was applied after it (a git
+// revert, a rollback deploy): only the last applied folder is skipped.
+func TestAnEarlierFolderIsAppliedAgainAfterAnother(t *testing.T) {
+	st, d := localStore(t)
+	ctx := t.Context()
+	f1 := folder(rec("product", "exim", `{"name":"Exim"}`))
+	f2 := folder(rec("product", "exim", `{"name":"Exim","website":"https://exim.org"}`))
+	if res, err := st.ApplyLocal(ctx, f1, nil, "f1", at); err != nil || !res.Applied {
+		t.Fatalf("f1: %+v %v", res, err)
+	}
+	if res, err := st.ApplyLocal(ctx, f2, nil, "f2", at); err != nil || !res.Applied {
+		t.Fatalf("f2: %+v %v", res, err)
+	}
+	res, err := st.ApplyLocal(ctx, f1, nil, "f1", at)
+	if err != nil || !res.Applied || res.Changed != 1 {
+		t.Fatalf("f1 again (the rollback): %+v %v", res, err)
+	}
+	if got := localDoc(t, st, "exim"); got != `{"name": "Exim"}` {
+		t.Fatalf("exim after the rollback: %s", got)
+	}
+	if res, err := st.ApplyLocal(ctx, f1, nil, "f1", at); err != nil || res.Applied {
+		t.Fatalf("f1 a fourth time (it is the last one): %+v %v", res, err)
+	}
+	if n := countLocalImports(t, d); n != 3 {
+		t.Fatalf("imports rows: %d", n)
+	}
+}
+
 func TestARestartKeepsAnUnpulledAccept(t *testing.T) {
 	st, d := localStore(t)
 	ctx := t.Context()

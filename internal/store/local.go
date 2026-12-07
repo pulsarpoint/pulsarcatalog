@@ -20,7 +20,7 @@ import (
 
 // LocalApply says what applying the definitions folder did.
 type LocalApply struct {
-	Applied   bool // false: this folder (its fingerprint) was applied before, nothing happened
+	Applied   bool // false: this folder (its fingerprint) is the one applied last, nothing happened
 	ImportID  int64
 	Added     int
 	Changed   int
@@ -28,7 +28,8 @@ type LocalApply struct {
 }
 
 // ApplyLocal applies the folder b (the source local) record by record, in one transaction
-// under the catalogue lock, so two starts apply once. It is not Import: a record the folder
+// under the catalogue lock, so two starts apply once; a folder is skipped only when its
+// fingerprint is the one applied last (an earlier folder is applied again). It is not Import: a record the folder
 // does not name stays, and a product that was edited here (it has a local_marks row) whose
 // mark is not in pulled[key] is left as it is. The import row (source local, version =
 // fingerprint) is its own, and the records it writes carry its id.
@@ -67,14 +68,22 @@ func (s *Store) ApplyLocal(ctx context.Context, b source.Batch, pulled map[strin
 		return LocalApply{}, db.CleanError(err)
 	}
 	q := s.q.WithTx(tx)
-	done, err := q.LocalApplied(ctx, fingerprint)
-	if err != nil {
-		return LocalApply{}, db.CleanError(err)
-	}
-	if done {
-		return LocalApply{}, nil
-	}
 	now = now.UTC().Truncate(time.Millisecond)
+	// Only the folder applied last is skipped: an earlier one comes back with a git revert or
+	// a rollback deploy and is applied again. Its row's applied_at is moved past the last one,
+	// so the newest row is the folder applied last even when the clock gives the same time or
+	// goes back.
+	appliedAt := now
+	last, err := q.LastLocalApply(ctx)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return LocalApply{}, db.CleanError(err)
+	case last.Fingerprint == fingerprint:
+		return LocalApply{}, nil
+	case !appliedAt.After(last.AppliedAt):
+		appliedAt = last.AppliedAt.UTC().Add(time.Millisecond)
+	}
 	marks, err := q.LocalMarks(ctx)
 	if err != nil {
 		return LocalApply{}, db.CleanError(err)
@@ -143,29 +152,13 @@ func (s *Store) ApplyLocal(ctx context.Context, b source.Batch, pulled map[strin
 	if err := q.FinishImport(ctx, dbq.FinishImportParams{ID: id, FinishedAt: sql.NullTime{Time: now, Valid: true}, Counts: counts}); err != nil {
 		return LocalApply{}, db.CleanError(err)
 	}
-	if err := q.InsertLocalApply(ctx, dbq.InsertLocalApplyParams{Fingerprint: fingerprint, AppliedAt: now}); err != nil {
+	if err := q.UpsertLocalApply(ctx, dbq.UpsertLocalApplyParams{Fingerprint: fingerprint, AppliedAt: appliedAt}); err != nil {
 		return LocalApply{}, db.CleanError(err)
 	}
 	if err := tx.Commit(); err != nil {
 		return LocalApply{}, db.CleanError(err)
 	}
 	return res, nil
-}
-
-// UnmergedLocalImport returns the id of the newest `local` import when it is not merged yet
-// (status imported or merge_failed), or 0 when it is merged or there is none.
-func (s *Store) UnmergedLocalImport(ctx context.Context) (int64, error) {
-	row, err := s.q.NewestLocalImport(ctx)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, db.CleanError(err)
-	}
-	if row.Status == "merged" {
-		return 0, nil
-	}
-	return row.ID, nil
 }
 
 // LocalExport is what ExportLocal returns (see local.LocalExport).

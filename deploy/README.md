@@ -18,10 +18,12 @@ the image is built from) and `.env` (the settings, mode 600).
     PC_COMPANYCOLLECT_HOST_DIR=/srv/companycollect   # the checkout the daily import pulls (git pull --ff-only)
     PC_REGISTRY_S3_ENDPOINT=...  PC_REGISTRY_S3_REGION=...  PC_REGISTRY_S3_BUCKET=...  PC_REGISTRY_S3_ACCESS_KEY=...  PC_REGISTRY_S3_SECRET_KEY=...
     PC_PUBLISH_S3_*=...                       # the bucket PulsarProtect reads (same five names)
-    PC_BACKUP_S3_*=...                        # the bucket of the daily dump (same five names)
+    PC_BACKUP_S3_*=...                        # the bucket of the daily dump (same five names); never the publish bucket
 
 A group left empty switches its job off (the registry poll, publishing, the backup); `serve`
-says so once at start. Nothing prints a setting.
+says so once at start. Nothing prints a setting. A backup bucket that is the publish bucket (the
+same endpoint and bucket) is refused at start: PulsarProtect reads the publish bucket, and the
+dumps hold password and key hashes.
 
 ## First deploy, in this order
 
@@ -56,8 +58,11 @@ says so once at start. Nothing prints a setting.
 
     PROD=user@host make deploy
 
-`make deploy` runs `make guard-prod` first. The guard fails, and nothing is copied, when
-production holds a definition edited in the admin that this checkout does not have. Pull it
+`make deploy` runs `make guard-committed` and `make guard-prod` first. `guard-committed` fails
+when `definitions/` differs from `HEAD` (a change not committed, or a file git does not track):
+the deploy ships `HEAD`, and the guard below reads the working tree, so they must be the same.
+`guard-prod` fails, and nothing is copied, when production holds a definition edited in the
+admin that this checkout does not have. Pull it
 first, commit, and deploy again:
 
     PROD=user@host make pull-prod     # writes the definitions edited in production into this checkout
@@ -88,3 +93,13 @@ it with your S3 client, then restore into a scratch database first:
 To restore for real: `docker compose stop pulsarcatalog`, drop and create `pc`, `pg_restore -U pc
 -d pc --no-owner` the same way, `docker compose start pulsarcatalog`. The service migrates
 forward on start if the dump is older than the code.
+
+A restored dump is older than the publish bucket: its `published_versions` rows and its version
+sequence end before the versions published after the dump. Nothing has to be done about it by
+hand. Every publish reads `v1/latest.json` first and takes a number above the version it names
+(and above the newest row), so a number already in the bucket is never given again and
+`latest.json` never moves back; the first publish after the restore writes a new version even
+when the content is the one `latest.json` names. A version file is only written when it does
+not exist yet: a publish that would write over one fails, leaves the publish pending, and the
+next tick takes the next number. Leave the bucket's files as they are (do not delete
+`latest.json` or versions to "match" the restored database).

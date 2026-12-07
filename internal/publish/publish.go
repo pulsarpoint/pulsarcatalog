@@ -25,7 +25,7 @@ import (
 const LatestKey = "v1/latest.json"
 
 // VersionKey is where the snapshot of version v is written. It is never written twice:
-// version numbers are never reused.
+// version numbers are never reused, and WriteSnapshot writes only a key that does not exist.
 func VersionKey(v int64) string { return fmt.Sprintf("v1/versions/%d.json.gz", v) }
 
 // TimeFormat is how CreatedAt is written: RFC 3339 in UTC with milliseconds.
@@ -56,8 +56,10 @@ func Write(ctx context.Context, b *blob.Bucket, s Snapshot) (fileSHA256 string, 
 }
 
 // WriteSnapshot writes the numbered snapshot s to VersionKey(s.Version), gzipped at
-// GzipLevel, and returns the pointer that names it. An error never carries the bucket's
-// name, its endpoint or a key: only the object written and the failure's kind.
+// GzipLevel, and returns the pointer that names it. The write is conditional (the store's
+// if-none-match; memblob, fileblob and s3blob support it): a file that exists is never written
+// over, and the error then wraps ErrVersionExists. An error never carries the bucket's name,
+// its endpoint or a key: only the object written and the failure's kind.
 func WriteSnapshot(ctx context.Context, b *blob.Bucket, s Snapshot) (Pointer, error) {
 	if s.Version < 1 || s.CreatedAt == "" || s.ContentSHA256 != s.ContentHash() {
 		return Pointer{}, errors.New("publish: the snapshot has no version, no time or not its content hash")
@@ -66,7 +68,7 @@ func WriteSnapshot(ctx context.Context, b *blob.Bucket, s Snapshot) (Pointer, er
 	if err != nil {
 		return Pointer{}, err
 	}
-	if err := put(ctx, b, VersionKey(s.Version), "application/gzip", file); err != nil {
+	if err := put(ctx, b, VersionKey(s.Version), "application/gzip", file, true); err != nil {
 		return Pointer{}, err
 	}
 	sum := sha256.Sum256(file)
@@ -79,7 +81,30 @@ func WritePointer(ctx context.Context, b *blob.Bucket, p Pointer) error {
 	if err != nil {
 		return fmt.Errorf("publish: %w", err)
 	}
-	return put(ctx, b, LatestKey, "application/json", ptr)
+	return put(ctx, b, LatestKey, "application/json", ptr, false)
+}
+
+// ErrVersionExists is wrapped by WriteSnapshot's error when the version's file is in the
+// bucket already: it was written by an earlier publish, and it is not written over.
+var ErrVersionExists = errors.New("the version's file exists already; it is not written over")
+
+// ReadPointer reads latest.json; ok is false when the bucket has none. A latest.json that is
+// not a pointer to a version is an error. An error never carries the bucket's name or its
+// endpoint.
+func ReadPointer(ctx context.Context, b *blob.Bucket) (p Pointer, ok bool, err error) {
+	raw, err := b.ReadAll(ctx, LatestKey)
+	switch {
+	case gcerrors.Code(err) == gcerrors.NotFound:
+		return Pointer{}, false, nil
+	case err != nil && ctx.Err() != nil:
+		return Pointer{}, false, fmt.Errorf("publish: reading %s: %w", LatestKey, ctx.Err())
+	case err != nil:
+		return Pointer{}, false, fmt.Errorf("publish: reading %s failed (%s)", LatestKey, gcerrors.Code(err))
+	}
+	if err := json.Unmarshal(raw, &p); err != nil || p.Version < 1 {
+		return Pointer{}, false, fmt.Errorf("publish: %s names no version", LatestKey)
+	}
+	return p, true, nil
 }
 
 func compress(s Snapshot) ([]byte, error) {
@@ -101,15 +126,18 @@ func compress(s Snapshot) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// put writes one object. The store's error text is dropped: an S3 client's quotes the
+// put writes one object; ifNotExist writes it only when the key does not exist (an existing
+// one is ErrVersionExists). The store's error text is dropped: an S3 client's quotes the
 // request's address (endpoint and bucket).
-func put(ctx context.Context, b *blob.Bucket, key, contentType string, data []byte) error {
-	err := b.WriteAll(ctx, key, data, &blob.WriterOptions{ContentType: contentType})
-	if err == nil {
+func put(ctx context.Context, b *blob.Bucket, key, contentType string, data []byte, ifNotExist bool) error {
+	err := b.WriteAll(ctx, key, data, &blob.WriterOptions{ContentType: contentType, IfNotExist: ifNotExist})
+	switch {
+	case err == nil:
 		return nil
-	}
-	if ctx.Err() != nil {
+	case ctx.Err() != nil:
 		return fmt.Errorf("publish: writing %s: %w", key, ctx.Err())
+	case ifNotExist && gcerrors.Code(err) == gcerrors.FailedPrecondition:
+		return fmt.Errorf("publish: writing %s: %w", key, ErrVersionExists)
 	}
 	return fmt.Errorf("publish: writing %s failed (%s)", key, gcerrors.Code(err))
 }

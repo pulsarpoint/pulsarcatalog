@@ -113,11 +113,16 @@ func (q *Queries) NewestPublishedVersion(ctx context.Context) (NewestPublishedVe
 }
 
 const nextPublishedVersion = `-- name: NextPublishedVersion :one
-SELECT nextval('published_version_seq')::bigint AS version
+WITH f AS (SELECT $1::bigint AS floor),
+n AS MATERIALIZED (SELECT nextval('published_version_seq') AS v)
+SELECT (CASE WHEN n.v > f.floor THEN n.v ELSE setval('published_version_seq', f.floor + 1) END)::bigint AS version
+FROM n, f
 `
 
-func (q *Queries) NextPublishedVersion(ctx context.Context) (int64, error) {
-	row := q.db.QueryRowContext(ctx, nextPublishedVersion)
+// The next version number, above the floor: when the sequence is not past it (a restored
+// database, whose sequence is behind the bucket's latest.json), it is moved to floor + 1.
+func (q *Queries) NextPublishedVersion(ctx context.Context, floor int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, nextPublishedVersion, floor)
 	var version int64
 	err := row.Scan(&version)
 	return version, err

@@ -182,7 +182,8 @@ func isUniqueOn(err error, indexes ...string) bool {
 // Propose checks a proposal and stores it open, made by the agent key by. It writes nothing to
 // the catalogue. A proposal is refused (ProposalRefused) without a reason or a source, for a
 // kind not known, for a definition that is no product document with a name or has a pattern
-// Go cannot compile, for an entry that does not exist, and for a replacement the rules of
+// Go cannot compile, for an entry that does not exist, for a definition of an entry whose name
+// is none of the entry's names or aliases (normalised), and for a replacement the rules of
 // replaced_by refuse. A product (or a new product's normalised name) with an open proposal
 // takes no second one (ErrProposalOpen). The product's `local` record and edit mark now are
 // kept as what the agent saw.
@@ -214,6 +215,11 @@ func (s *Store) Propose(ctx context.Context, p NewProposal, by string, now time.
 				return 0, refused("no entry has the key %q; a new product's proposal names no product_key", p.ProductKey)
 			} else if err != nil {
 				return 0, db.CleanError(err)
+			}
+			if ok, err := entryHasName(ctx, s.q, p.ProductKey, row.NormalizedName); err != nil {
+				return 0, err
+			} else if !ok {
+				return 0, refused("%s", otherName(prod.Name, p.ProductKey))
 			}
 		} else if key, err := entryNamed(ctx, s.q, row.NormalizedName); err != nil {
 			return 0, err
@@ -374,6 +380,15 @@ func (s *Store) AcceptProposal(ctx context.Context, id int64, by string, now tim
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrProposalCannotApply, err)
 		}
+		if row.ProductKey != "" { // an imported proposal was not checked, and the entry's names change with merges
+			ok, err := entryHasName(ctx, q, row.ProductKey, namerules.Normalize(prod.Name))
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return fmt.Errorf("%w: %s", ErrProposalCannotApply, otherName(prod.Name, row.ProductKey))
+			}
+		}
 		if row.ProductKey == "" { // an entry may have got the name since the proposal was made
 			entry, err := entryNamed(ctx, q, namerules.Normalize(prod.Name))
 			if err != nil {
@@ -433,6 +448,28 @@ func entryNamed(ctx context.Context, q *dbq.Queries, normalized string) (string,
 		}
 	}
 	return "", nil
+}
+
+// entryHasName says whether one of the names or aliases of the entry key has the normalised
+// form normalized. The merge joins a `local` record to an entry by its name, so a definition
+// for the entry under another name would make or join another product.
+func entryHasName(ctx context.Context, q *dbq.Queries, key, normalized string) (bool, error) {
+	names, err := q.EntryAllNames(ctx, key)
+	if err != nil {
+		return false, db.CleanError(err)
+	}
+	for _, n := range names {
+		if namerules.Normalize(n) == normalized {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// otherName is the refusal of a definition for the entry key whose name is none of the entry's.
+func otherName(name, key string) string {
+	return fmt.Sprintf("the name %q is none of the names or aliases of the entry %q: a definition for an entry keeps one of "+
+		"its names (the merge joins by name); a new product is proposed without product_key", name, key)
 }
 
 // freeLocalKey is the first of base, base-2, base-3, … that no `local` product record has.

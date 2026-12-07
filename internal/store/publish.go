@@ -163,10 +163,12 @@ func (s *Store) NewestPublished(ctx context.Context) (int64, string, error) {
 	return r.Version, r.ContentSha256, nil
 }
 
-// NextPublishedVersion takes the next version number. A number once taken is never given
-// again, even when the publish that took it fails.
-func (s *Store) NextPublishedVersion(ctx context.Context) (int64, error) {
-	v, err := s.q.NextPublishedVersion(ctx)
+// NextPublishedVersion takes the next version number, which is above floor (the highest
+// version the caller knows of: the bucket's latest.json and the newest published_versions
+// row); a sequence that is not past floor (a restored database) is moved past it. A number
+// once taken is never given again, even when the publish that took it fails.
+func (s *Store) NextPublishedVersion(ctx context.Context, floor int64) (int64, error) {
+	v, err := s.q.NextPublishedVersion(ctx, floor)
 	return v, db.CleanError(err)
 }
 

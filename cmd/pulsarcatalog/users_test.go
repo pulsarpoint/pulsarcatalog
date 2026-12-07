@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -189,16 +190,17 @@ func TestServe(t *testing.T) {
 	}
 }
 
-// An apply whose merge did not happen (the import stays 'imported') is merged by the next start.
+// An apply whose merge did not happen (the import stays 'imported') is merged by the next
+// start: the apply skips the folder applied last, and the merge of the imports not merged
+// merges it.
 func TestStartMergesAnUnmergedLocalImport(t *testing.T) {
-	c := newCLI(t)
+	newCLI(t)
 	ctx := t.Context()
 	cfg, st, closeDB, err := openStore(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeDB()
-	_ = cfg
 	b, err := local.Read(definitions.FS())
 	if err != nil {
 		t.Fatal(err)
@@ -207,16 +209,23 @@ func TestStartMergesAnUnmergedLocalImport(t *testing.T) {
 	if _, err := st.ApplyLocal(ctx, b, pulled, b.Version, time.Now()); err != nil { // applied, never merged
 		t.Fatal(err)
 	}
-	if id, err := st.UnmergedLocalImport(ctx); err != nil || id == 0 {
-		t.Fatalf("before: %d %v", id, err)
+	if ids, err := st.UnmergedImports(ctx); err != nil || len(ids) != 1 {
+		t.Fatalf("before: %v %v", ids, err)
 	}
+	svc, closeBucket, err := openCatalog(cfg, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeBucket()
 	var errb bytes.Buffer
-	applyDefinitions(ctx, st, definitions.FS(), &errb) // same fingerprint: nothing applied, merge runs
-	if id, err := st.UnmergedLocalImport(ctx); err != nil || id != 0 {
-		t.Fatalf("after: %d %v; log %q", id, err, errb.String())
+	logf := func(f string, a ...any) { fmt.Fprintf(&errb, f+"\n", a...) }
+	applyDefinitions(ctx, st, definitions.FS(), &errb) // the same fingerprint: nothing applied
+	mergeUnmergedLogged(ctx, svc, logf)
+	if ids, err := st.UnmergedImports(ctx); err != nil || len(ids) != 0 {
+		t.Fatalf("after: %v %v; log %q", ids, err, errb.String())
 	}
-	if strings.Contains(errb.String(), "not applied") || strings.Contains(errb.String(), "merge failed") {
+	if strings.Contains(errb.String(), "not applied") || strings.Contains(errb.String(), "merging an import") ||
+		!strings.Contains(errb.String(), "1 import(s) whose merge had failed or not run were merged") {
 		t.Fatalf("log %q", errb.String())
 	}
-	_ = c
 }
