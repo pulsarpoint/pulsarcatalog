@@ -1,7 +1,7 @@
 COMPOSE := docker compose -f compose.dev.yml -p pulsarcatalog-dev
 GO_TEST := go test -count=1 -p 2
 
-.PHONY: pull-prod guard-prod guard-committed deploy dev-db test-db gen sqlc-check fmt-check test check web web-dev build up down logs
+.PHONY: pull-prod guard-prod guard-committed deploy dev-db test-db fixtures gen sqlc-check fmt-check test check web web-dev build up down logs
 
 # the development Postgres (compose.dev.yml, port 55443, database pc)
 dev-db:
@@ -10,6 +10,13 @@ dev-db:
 # the tests' Postgres (in memory, port 55444)
 test-db:
 	$(COMPOSE) up -d --wait postgres-test
+
+# rebuild testdata/published/ (internal/catalog/fixtures_build_test.go) in throwaway databases
+# of the tests' Postgres; BASELINE is the path of PulsarProtect's
+# internal/provrecon/baseline/provider-recon-baseline.json.gz
+fixtures: test-db
+	@test -n "$(BASELINE)" || { echo "BASELINE=<path of PulsarProtect's provider-recon-baseline.json.gz> is required"; exit 1; }
+	PC_FIXTURE_BASELINE="$(BASELINE)" $(GO_TEST) -tags fixtures -run '^TestBuildPublishedFixtures$$' ./internal/catalog/
 
 gen:
 	cd internal/db && sqlc generate
