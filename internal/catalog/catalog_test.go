@@ -472,6 +472,25 @@ func TestALaterFailedCycleKeepsTheVersionAlreadyPublished(t *testing.T) {
 	}
 }
 
+// A panic inside a round (net/http recovers it in a request) must not leave the session lock
+// held: it has no timeouts and every later publish would wait for it.
+func TestAPanickingRoundReleasesThePublishLock(t *testing.T) {
+	e := newEnv(t)
+	e.storeImport(batch("a", "Nginx"))
+	reset := catalog.SetBeforeRelease(func() { panic("boom") })
+	svc := catalog.New(e.st, e.mem, clock)
+	func() {
+		defer func() { _ = recover() }()
+		svc.Publish(t.Context())
+	}()
+	reset()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if _, err := svc.PublishNow(ctx); errors.Is(err, catalog.ErrPublishBusy) {
+		t.Fatal("the lock is still held after a panic")
+	}
+}
+
 func TestPublishNowDoesNotWaitForTheLock(t *testing.T) {
 	e := newEnv(t)
 	e.storeImport(batch("a", "Nginx"))

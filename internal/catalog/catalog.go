@@ -190,14 +190,17 @@ func (s *Service) PublishNow(ctx context.Context) (int64, error) {
 func (s *Service) hold(ctx context.Context, lock *store.PublishLock) (int64, error) {
 	var newest int64
 	for {
-		v, err := s.drain(ctx, lock)
+		v, err := func() (int64, error) { // a round: the lock is released even when it panics
+			defer lock.Release()
+			v, err := s.drain(ctx, lock)
+			if err == nil && beforeRelease != nil {
+				beforeRelease()
+			}
+			return v, err
+		}()
 		if v != 0 {
 			newest = v
 		}
-		if err == nil && beforeRelease != nil {
-			beforeRelease()
-		}
-		lock.Release()
 		if err != nil {
 			if newest != 0 {
 				slog.Error("a publish cycle failed after a version was published; retried while pending", "version", newest, "err", err)
