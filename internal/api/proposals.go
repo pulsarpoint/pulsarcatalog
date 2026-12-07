@@ -76,7 +76,9 @@ func (s *Server) proposal(w http.ResponseWriter, r *http.Request) {
 
 // acceptProposal answers POST /api/proposals/{id}/accept: the proposal is written, marked
 // accepted and merged in one transaction, then published. A publish that fails does not undo
-// the accept: the answer is 200 with a note, and serve's ticker publishes it.
+// the accept: the answer is 200 with a note, and serve's ticker publishes it. The request
+// never waits for the publish lock: while another publish holds it the answer is 200 with a note
+// that the running publish includes the accept.
 func (s *Server) acceptProposal(w http.ResponseWriter, r *http.Request) {
 	id, ok := proposalID(w, r)
 	if !ok {
@@ -84,6 +86,8 @@ func (s *Server) acceptProposal(w http.ResponseWriter, r *http.Request) {
 	}
 	v, err := s.cat.Accept(r.Context(), id, Username(r.Context()))
 	switch {
+	case errors.Is(err, catalog.ErrPublishBusy):
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "published": 0, "note": "accepted; another publish is running and includes it"})
 	case errors.Is(err, catalog.ErrAcceptedNotPublished):
 		slog.Error("publishing after an accept failed; retried while pending", "proposal", id, "err", err)
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "published": 0, "note": "accepted; publishing will be retried"})

@@ -25,8 +25,10 @@ const Format = "pulsarcatalog/v1"
 
 // GzipLevel is the level a snapshot file is compressed at. Measured 2026-12-07 on the first
 // real snapshot (the dev database, 4,424,953 bytes of JSON; medians of 5 on the owner's Mac):
-// level 6 gives 878,444 bytes in 73 ms, level 9 gives 874,732 bytes in 100 ms. Nobody waits for
-// a publish (an accept waits for the merge only), so the smaller file wins.
+// level 6 gives 878,444 bytes in 73 ms, level 9 gives 874,732 bytes in 100 ms. A request
+// publishes inline when the lock is free (an accept, a replaced-by change), so the 27 ms
+// difference is inside a request; it is still negligible against the upload, and the smaller
+// file wins.
 const GzipLevel = gzip.BestCompression
 
 // Snapshot is one published version of the catalogue. Every list is sorted and is an empty

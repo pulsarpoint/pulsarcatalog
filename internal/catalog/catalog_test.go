@@ -377,13 +377,63 @@ func TestTwoPublishesAtOnceNeverMoveThePointerBack(t *testing.T) {
 	})
 	close(release)
 	r1, r2 := <-first, <-second
-	if r1.err != nil || r2.err != nil || r1.v != 1 || r2.v != 2 {
+	// the change made during the first upload is published by the first call (it drains), so
+	// the second finds nothing new
+	if r1.err != nil || r2.err != nil || r1.v != 2 || r2.v != 0 {
 		t.Fatalf("first %+v, second %+v", r1, r2)
 	}
 	p := pointer(t, e.mem)
 	s, sum, _ := snapshot(t, e.mem, p.Version)
 	if p.Version != 2 || sum != p.SHA256 || len(s.Products) != 2 {
 		t.Fatalf("latest.json %+v, its file has %d products", p, len(s.Products))
+	}
+}
+
+// A change committed while a cycle runs is published by the same Publish call (the holder of
+// the lock drains what is pending), not left for the next tick.
+func TestAPublishDrainsAChangeMadeDuringIt(t *testing.T) {
+	e := newEnv(t)
+	e.storeImport(batch("a", "Nginx"))
+	var once sync.Once
+	b := wrap(e.mem, func(key string) error {
+		if strings.HasPrefix(key, "v1/versions/") { // the first upload: the snapshot is already built
+			once.Do(func() { e.storeImport(batch("b", "Nginx", "Caddy")) })
+		}
+		return nil
+	})
+	v, err := catalog.New(e.st, b, clock).Publish(t.Context())
+	if err != nil || v != 2 {
+		t.Fatalf("published %d: %v", v, err)
+	}
+	p := pointer(t, e.mem)
+	s, _, _ := snapshot(t, e.mem, p.Version)
+	if p.Version != 2 || len(s.Products) != 2 {
+		t.Fatalf("latest.json %+v, %d products", p, len(s.Products))
+	}
+	if pending, _ := e.state(); pending {
+		t.Fatal("still pending")
+	}
+}
+
+func TestPublishNowDoesNotWaitForTheLock(t *testing.T) {
+	e := newEnv(t)
+	e.storeImport(batch("a", "Nginx"))
+	svc := catalog.New(e.st, e.mem, clock)
+	lock, err := e.st.LockPublish(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if v, err := svc.PublishNow(ctx); !errors.Is(err, catalog.ErrPublishBusy) || v != 0 {
+		t.Fatalf("with the lock held: %d %v", v, err)
+	}
+	if pending, _ := e.state(); !pending {
+		t.Fatal("pending was cleared")
+	}
+	lock.Release()
+	if v, err := svc.PublishNow(t.Context()); err != nil || v != 1 {
+		t.Fatalf("with the lock free: %d %v", v, err)
 	}
 }
 

@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -601,5 +602,48 @@ func TestADefinitionUnderAnotherNameIsRefusedAtAccept(t *testing.T) {
 	}
 	if got := localDoc(t, st, "exim"); got != `{"name": "Exim"}` {
 		t.Fatalf("exim was written: %s", got)
+	}
+}
+
+// A request never waits for the publish lock: with it held, the accept is committed, nothing
+// is published, pending stays set, and the holder (or the next publish) publishes it.
+func TestAnAcceptNeverWaitsForThePublishLock(t *testing.T) {
+	st, _ := proposalCatalogue(t)
+	svc := catalog.New(st, memBucket(t), proposalClock)
+	before, err := svc.Publish(t.Context())
+	if err != nil || before == 0 {
+		t.Fatalf("published %d: %v", before, err)
+	}
+	id := propose(t, st, definition("exim", `{"name":"Exim","website":"https://exim.org"}`))
+	lock, err := st.LockPublish(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	defer func() {
+		if !released {
+			lock.Release()
+		}
+	}()
+	// the deadline is the test's: today's Accept waits, and the RED shows as a context error
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	v, err := svc.Accept(ctx, id, "owner")
+	if !errors.Is(err, catalog.ErrPublishBusy) || v != 0 {
+		t.Fatalf("accept with the publish lock held: %d %v", v, err)
+	}
+	if p := proposal(t, st, id); p.State != store.ProposalAccepted {
+		t.Fatalf("state %s", p.State)
+	}
+	if !pendingNow(t, st) {
+		t.Fatal("pending was cleared although nothing was published")
+	}
+	lock.Release()
+	released = true
+	if v, err := svc.PublishIfPending(t.Context()); err != nil || v <= before {
+		t.Fatalf("the pending accept published %d (before %d): %v", v, before, err)
+	}
+	if pendingNow(t, st) {
+		t.Fatal("still pending after the publish")
 	}
 }

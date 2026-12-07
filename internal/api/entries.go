@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
@@ -105,10 +106,16 @@ func (s *Server) setReplacedBy(w http.ResponseWriter, r *http.Request) {
 }
 
 // publishAfter publishes what a committed change did and answers 200 {"ok": true,
-// "published": N} (0: nothing new, or publishing is off). A failed publish does not undo the
-// change: it is logged, stays pending for serve's ticker, and the answer says so.
+// "published": N} (0: nothing new, or publishing is off). It never waits for the publish lock:
+// when another publish holds it, the change stays pending, that publish includes it, and the
+// answer says so. A failed publish does not undo the change: it is logged, stays pending for
+// serve's ticker, and the answer says so.
 func (s *Server) publishAfter(w http.ResponseWriter, r *http.Request, what string) {
-	v, err := s.cat.Publish(r.Context())
+	v, err := s.cat.PublishNow(r.Context())
+	if errors.Is(err, catalog.ErrPublishBusy) {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "published": 0, "note": "saved; another publish is running and includes it"})
+		return
+	}
 	if err != nil {
 		slog.Error("publishing after a change failed; retried while pending", "change", what, "err", err)
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "published": 0, "note": "saved; publishing will be retried"})

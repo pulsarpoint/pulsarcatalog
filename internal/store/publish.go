@@ -36,6 +36,12 @@ func (s *Store) LockPublish(ctx context.Context) (*PublishLock, error) {
 	return l, err
 }
 
+// TryLockPublish takes the publish lock without waiting: taken is false (and the lock nil)
+// when another publish holds it.
+func (s *Store) TryLockPublish(ctx context.Context) (l *PublishLock, taken bool, err error) {
+	return s.lockSession(ctx, lockPublish, true)
+}
+
 // lockSession takes the session lock of key, waiting for it (try false: the wait ends with
 // ctx) or giving up at once (try true: the lock is nil and taken is false when another
 // session holds it). The lock is a session lock on a connection of its own, as db.Migrate

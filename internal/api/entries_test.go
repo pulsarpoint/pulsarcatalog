@@ -3,6 +3,7 @@ package api_test
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -305,6 +306,37 @@ func TestReplacedByIsPublishedAtOnce(t *testing.T) {
 	}
 	var pending bool
 	if err := e.d.QueryRowContext(t.Context(), `SELECT pending FROM publish_state`).Scan(&pending); err != nil || pending {
+		t.Fatalf("pending %v: %v", pending, err)
+	}
+}
+
+func TestReplacedByDoesNotWaitForThePublishLock(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	e.retireApache()
+	cat := catalog.New(e.st, e.bucket, e.clk.now)
+	before, err := cat.Publish(t.Context())
+	if err != nil || before == 0 {
+		t.Fatalf("published %d: %v", before, err)
+	}
+	lock, err := e.st.LockPublish(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	// the deadline is the test's: a handler that waits for the lock ends with a context error
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	r := httptest.NewRequest("PUT", "/api/entries/apache/replaced-by", strings.NewReader(`{"target":"nginx"}`)).WithContext(ctx)
+	r.AddCookie(c)
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, r)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"published":0`) ||
+		!strings.Contains(w.Body.String(), "saved; another publish is running and includes it") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var pending bool
+	if err := e.d.QueryRowContext(t.Context(), `SELECT pending FROM publish_state`).Scan(&pending); err != nil || !pending {
 		t.Fatalf("pending %v: %v", pending, err)
 	}
 }

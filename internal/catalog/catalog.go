@@ -21,6 +21,10 @@ import (
 // and only the publish failed; the publish is retried while pending.
 var ErrNotPublished = errors.New("imported and merged, not published (retried while pending)")
 
+// ErrPublishBusy is returned by PublishNow and Accept when another publish holds the publish
+// lock: the change is committed and pending, and that publish includes it.
+var ErrPublishBusy = errors.New("another publish is running")
+
 // Service publishes the catalogue to bucket; a nil bucket is publishing off.
 type Service struct {
 	st     *store.Store
@@ -129,15 +133,19 @@ func (s *Service) PublishIfPending(ctx context.Context) (int64, error) {
 }
 
 // Publish publishes the catalogue when its content differs from the newest published
-// version, and returns the new version (0: nothing changed, or publishing is off). The whole
-// cycle holds the publish lock, so two publishes never interleave and latest.json never
-// moves back: take pending, build the snapshot, read latest.json, compare the content hash
-// with the newest published version's (the same only when latest.json names that version),
-// and when it differs take a new number above both latest.json's and the newest row's (a
-// restored database's sequence is moved past them), write the snapshot (never over an
-// existing file), then latest.json, then the published_versions row. pending is taken before the build, so a
-// change committed while the build runs leaves it set for the next publish. A failure sets
-// pending again and keeps the error (without bucket or endpoint) in last_error.
+// version, and returns the newest version it published (0: nothing changed, or publishing is
+// off). It waits for the publish lock: it is for serve's ticker and the CLI, never for a
+// request (PublishNow). The whole cycle holds the lock, so two publishes never interleave and
+// latest.json never moves back: take pending, build the snapshot, read latest.json, compare
+// the content hash with the newest published version's (the same only when latest.json names
+// that version), and when it differs take a new number above both latest.json's and the
+// newest row's (a restored database's sequence is moved past them), write the snapshot (never
+// over an existing file), then latest.json, then the published_versions row. pending is taken
+// before the build, so a change committed while the build runs leaves it set; the holder of
+// the lock then runs another cycle (a cycle with nothing new publishes nothing), so a change
+// made by a request that found the lock held is published before the lock is released. A
+// failure sets pending again and keeps the error (without bucket or endpoint) in last_error;
+// a failed cycle is not repeated here, the ticker retries.
 func (s *Service) Publish(ctx context.Context) (int64, error) {
 	if s.bucket == nil {
 		return 0, nil
@@ -147,6 +155,51 @@ func (s *Service) Publish(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("publish: taking the publish lock: %w", err)
 	}
 	defer lock.Release()
+	return s.drain(ctx, lock)
+}
+
+// PublishNow is Publish for a request: it takes the publish lock without waiting. When
+// another publish holds it, nothing is published, the change's pending flag stays set, and
+// the error is ErrPublishBusy: the holder publishes what is pending before it lets go.
+func (s *Service) PublishNow(ctx context.Context) (int64, error) {
+	if s.bucket == nil {
+		return 0, nil
+	}
+	lock, taken, err := s.st.TryLockPublish(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("publish: taking the publish lock: %w", err)
+	}
+	if !taken {
+		return 0, ErrPublishBusy
+	}
+	defer lock.Release()
+	return s.drain(ctx, lock)
+}
+
+// drain runs cycles under the held lock while pending is set after a successful one, and
+// returns the newest version published.
+func (s *Service) drain(ctx context.Context, lock *store.PublishLock) (int64, error) {
+	var newest int64
+	for {
+		v, err := s.cycle(ctx, lock)
+		if v != 0 {
+			newest = v
+		}
+		if err != nil {
+			return newest, err
+		}
+		pending, _, err := s.st.PublishState(ctx)
+		if err != nil {
+			return newest, fmt.Errorf("publish: %w", err)
+		}
+		if !pending {
+			return newest, nil
+		}
+	}
+}
+
+// cycle is one publish under the held lock.
+func (s *Service) cycle(ctx context.Context, lock *store.PublishLock) (int64, error) {
 	if err := s.st.TakePublishPending(ctx); err != nil {
 		return 0, fmt.Errorf("publish: %w", err)
 	}
@@ -225,13 +278,19 @@ var ErrAcceptedNotPublished = errors.New("accepted; publishing will be retried")
 // Accept accepts the open proposal id for the person by (Store.AcceptProposal: the write,
 // the decision and the merge in one transaction) and then publishes, outside that
 // transaction. A bucket outage never rolls back a person's accept: a failed publish leaves
-// pending set for serve's ticker, and the error wraps ErrAcceptedNotPublished. It returns the
-// new published version (0: nothing new, or publishing is off).
+// pending set for serve's ticker, and the error wraps ErrAcceptedNotPublished. It never waits
+// for the publish lock: when another publish holds it the accept is committed, pending stays
+// set, the error is ErrPublishBusy (the accept is not lost: the holder publishes it before it
+// lets go), and the version is 0. It returns the new published version (0: nothing new, or
+// publishing is off).
 func (s *Service) Accept(ctx context.Context, id int64, by string) (int64, error) {
 	if err := s.st.AcceptProposal(ctx, id, by, s.clock()); err != nil {
 		return 0, err
 	}
-	v, err := s.Publish(ctx)
+	v, err := s.PublishNow(ctx)
+	if errors.Is(err, ErrPublishBusy) {
+		return 0, err
+	}
 	if err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrAcceptedNotPublished, err)
 	}
