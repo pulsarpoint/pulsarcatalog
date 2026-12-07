@@ -54,7 +54,7 @@ func TestThePublishLockSessionHasNoTimeouts(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if n := count(t, st, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = $1`, lockPublish); n != 0 {
+	if n := count(t, st, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = $1 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`, lockPublish); n != 0 {
 		t.Fatal("the lock is still held")
 	}
 }
@@ -76,5 +76,22 @@ func TestALostPublishLockIsNotHeld(t *testing.T) {
 	}
 	if err := l.Held(ctx); err == nil {
 		t.Fatal("a lock whose session ended is held")
+	}
+}
+
+// Postgres stores a bigint advisory key as classid (high 32 bits) and objid (low 32 bits):
+// Held must match both halves.
+func TestHeldMatchesA64BitKey(t *testing.T) {
+	ctx := t.Context()
+	st := newStore(t)
+	for _, key := range []int64{7050202, 1<<33 + 7} {
+		l, taken, err := st.lockSession(ctx, key, true)
+		if err != nil || !taken {
+			t.Fatalf("key %d: %v %v", key, taken, err)
+		}
+		if err := l.Held(ctx); err != nil {
+			t.Errorf("key %d: held: %v", key, err)
+		}
+		l.Release()
 	}
 }

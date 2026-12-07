@@ -77,12 +77,12 @@ func (s *Store) lockSession(ctx context.Context, key int64, try bool) (l *Sessio
 // errLockLost is Held's answer when the lock's session still answers but no longer holds it.
 var errLockLost = errors.New("the lock was lost")
 
-// Held checks, on the lock's own session, that the lock is still held: a session that ended
+// Held checks, on the lock's own session (a bigint key is stored as classid, its high 32 bits, and objid, its low 32 bits), that the lock is still held: a session that ended
 // (killed, or its connection lost) took the lock with it, and another publisher may hold it.
 func (l *SessionLock) Held(ctx context.Context) error {
 	var held bool
 	err := l.c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()
-		AND granted AND classid = 0 AND objid = $1 AND objsubid = 1)`, l.key).Scan(&held)
+		AND granted AND classid::bigint = ($1::bigint >> 32) AND objid::bigint = ($1::bigint & 4294967295) AND objsubid = 1)`, l.key).Scan(&held)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errLockLost, db.CleanError(err))
 	}
