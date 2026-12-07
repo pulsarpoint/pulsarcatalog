@@ -72,6 +72,9 @@ database backup (`pg_dump` 18 to `backups/<date>.dump` in the `PC_BACKUP_S3_*` b
 off, and says so once at start, when its setting is empty. Nothing prints a database
 address, a bucket, an endpoint, a key or a token.
 
+The HTTP server's timeouts are measured values (see `cmd/pulsarcatalog/serve.go`). `serve` warns when `PC_LISTEN` is neither
+loopback nor a tailnet address. The deployment on the companycollect server is in `deploy/README.md` (`make deploy`).
+
 Commands: `serve`, `import`, `merge`, `user-add`, `user-password`.
 
 The admin (`web/`, SvelteKit) is built to `internal/webui/dist` and embedded by the binary.

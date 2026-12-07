@@ -49,3 +49,34 @@ func TestPeriodicRunsItsJobsOnEveryTickUntilTheContextEnds(t *testing.T) {
 		t.Fatalf("jobs ran %d and %d times, want 3 and 3", a, b)
 	}
 }
+
+func TestServerHasItsTimeouts(t *testing.T) {
+	srv := newServer(http.NotFoundHandler())
+	for name, c := range map[string][2]time.Duration{
+		"ReadHeaderTimeout": {srv.ReadHeaderTimeout, readHeaderTimeout},
+		"ReadTimeout":       {srv.ReadTimeout, readTimeout},
+		"WriteTimeout":      {srv.WriteTimeout, writeTimeout},
+		"IdleTimeout":       {srv.IdleTimeout, idleTimeout},
+	} {
+		if c[0] == 0 || c[0] != c[1] {
+			t.Errorf("%s = %v, want the constant %v and not zero", name, c[0], c[1])
+		}
+	}
+	if srv.ReadHeaderTimeout > srv.ReadTimeout {
+		t.Errorf("the header timeout %v is longer than the whole read %v", srv.ReadHeaderTimeout, srv.ReadTimeout)
+	}
+}
+
+func TestATailnetAddressIsNotWarnedAbout(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"100.64.0.1:9020": false, "100.127.255.254:9020": false, "[fd7a:115c:a1e0::1]:9020": false,
+		"[fd7a:115c:a1e0:ab12:4843:cd96:6200:1]:9020": false,
+		"127.0.0.1:9020": false, "[::1]:9020": false,
+		"100.63.255.255:9020": true, "100.128.0.1:9020": true, "[fd7a:115c:a1e1::1]:9020": true,
+		"0.0.0.0:9020": true, ":9020": true, "192.168.1.10:9020": true, "example.com:9020": true, "100.64.0.1": true,
+	} {
+		if got := warnAboutListen(addr); got != want {
+			t.Errorf("warnAboutListen(%q) = %v, want %v", addr, got, want)
+		}
+	}
+}

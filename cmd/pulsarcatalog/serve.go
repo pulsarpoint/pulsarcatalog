@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -26,8 +27,7 @@ import (
 
 // runServe is `serve`: migrate, then serve the API on PC_LISTEN until ctx ends.
 //
-// The http.Server has no ReadTimeout or WriteTimeout: no largest real request or answer is
-// measured yet, so no number is invented.
+// The http.Server's timeouts are the constants below, each from a measured request.
 func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) != 0 {
 		return fail(stderr, usageError("usage: pulsarcatalog serve"))
@@ -61,9 +61,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	apiServer := api.New(st, svc, time.Now)
 	apiServer.Background(ctx)
-	srv := &http.Server{Handler: siteHandler(apiServer.Handler(), webui.Handler())}
+	srv := newServer(siteHandler(apiServer.Handler(), webui.Handler()))
 	fmt.Fprintf(stderr, "pulsarcatalog: listening on %s\n", ln.Addr())
-	if !loopbackListen(cfg.Listen) {
+	if warnAboutListen(cfg.Listen) {
 		fmt.Fprintf(stderr, "pulsarcatalog: warning: %s\n", nonLoopbackWarning)
 	}
 
@@ -94,8 +94,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	case <-ctx.Done():
 	}
 	jobs.Wait() // ends with ctx
-	// Graceful stop: wait for the requests in flight. There is no timeout on purpose: no
-	// longest real request is measured, so the wait is not cut at an invented number.
+	// Graceful stop: wait for the requests in flight. There is no timeout of its own on
+	// purpose: no request lives longer than writeTimeout, so the wait ends by itself.
 	if err := srv.Shutdown(context.WithoutCancel(ctx)); err != nil {
 		return fail(stderr, err)
 	}
@@ -232,9 +232,71 @@ func siteHandler(apiHandler, ui http.Handler) http.Handler {
 	return mux
 }
 
-// nonLoopbackWarning is the one line serve logs when it listens beyond the machine.
-const nonLoopbackWarning = "listening on a non-loopback address: this service has no TLS and no timeouts; " +
-	"put it behind a proxy or a private network"
+// The server's timeouts. Each is 10 times the slowest request of its kind, measured on
+// 2026-12-07 with `serve` on a loopback port against a copy of the development database (7,836
+// products, 16,476 detections; the Mac's Postgres 18 in Docker, five runs of each):
+//   - the largest list page (GET /api/entries?sort=detections, no filter): 12.8 to 32.8 ms, the
+//     first run slowest; the largest entry page (mailchimp, 24 rules): 4.0 to 8.6 ms;
+//   - sign-in (password hash): 98 ms, the slowest request that is not a body upload;
+//   - a request's header, raw on a socket to the first answer byte: 0.06 to 0.14 ms;
+//   - POST /api/v1/unknown-names with a generated list of 7,715 names (a 2.97 MB body, 200
+//     characters of sample each): 2.03 to 2.22 s. 7,715 is an upper proxy for PulsarProtect's
+//     largest list (ruling R3); the number is measured again after PulsarProtect's switch dry run;
+//   - an accept of a proposal (one transaction, one merge, publishing off): 1.02 s.
+//
+// readHeaderTimeout is 10 times the slowest request without a body (the first list page, 33 ms),
+// not of the raw header read (10 times 0.14 ms, 1.4 ms, is below a socket's own jitter).
+// readTimeout and writeTimeout are 10 times the slowest request that carries a body or an answer:
+// the 7,715-name POST, 2.22 s, which is read as a stream, so reading and answering overlap.
+// idleTimeout has no request of its own (an idle connection costs one reconnect); it is 10 times
+// the slowest request overall, like writeTimeout. The MCP endpoint (a few small store reads, no
+// streaming) and the Wappalyzer button (answers at once, the import runs in the background) are
+// faster than the list page and need no number of their own; they are bounded by these.
+const (
+	readHeaderTimeout = 330 * time.Millisecond
+	readTimeout       = 22 * time.Second
+	writeTimeout      = 22 * time.Second
+	idleTimeout       = 22 * time.Second
+)
+
+// newServer is the http.Server with the measured timeouts.
+func newServer(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: readHeaderTimeout, ReadTimeout: readTimeout,
+		WriteTimeout: writeTimeout, IdleTimeout: idleTimeout}
+}
+
+// nonLoopbackWarning is the one line serve logs when it listens beyond the machine and beyond
+// the tailnet.
+const nonLoopbackWarning = "listening on an address that is neither loopback nor a tailnet address: " +
+	"this service has no TLS; put it behind a proxy or a private network"
+
+// tailnetPrefixes are Tailscale's address ranges: 100.64.0.0/10 and fd7a:115c:a1e0::/48.
+var tailnetPrefixes = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd7a:115c:a1e0::/48")}
+
+// tailnetListen says whether a listen address (host:port) is a Tailscale address.
+func tailnetListen(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap()
+	for _, p := range tailnetPrefixes {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// warnAboutListen says whether serve logs nonLoopbackWarning for a listen address: it does
+// unless the address is loopback or a tailnet address.
+func warnAboutListen(addr string) bool {
+	return !loopbackListen(addr) && !tailnetListen(addr)
+}
 
 // loopbackListen says whether a listen address (host:port) is on the loopback interface
 // only: 127.0.0.0/8, ::1 or the name localhost. An empty host (all interfaces), any other

@@ -1,7 +1,7 @@
 COMPOSE := docker compose -f compose.dev.yml -p pulsarcatalog-dev
 GO_TEST := go test -count=1 -p 2
 
-.PHONY: pull-prod guard-prod dev-db test-db gen sqlc-check fmt-check test check web web-dev build up down logs
+.PHONY: pull-prod guard-prod deploy dev-db test-db gen sqlc-check fmt-check test check web web-dev build up down logs
 
 # the development Postgres (compose.dev.yml, port 55443, database pc)
 dev-db:
@@ -62,6 +62,14 @@ EXPORT_PROD := ssh $(PROD) 'docker compose -f /opt/pulsarcatalog/compose.yml exe
 pull-prod:
 	@out=$$($(EXPORT_PROD)) && printf '%s' "$$out" | go run ./cmd/pulsarcatalog write-local -dir .
 
-# stop when production holds an edit this checkout has not pulled (the deploy, Task 12, runs this first)
+# stop when production holds an edit this checkout has not pulled (deploy runs this first)
 guard-prod:
 	@out=$$($(EXPORT_PROD)) && printf '%s' "$$out" | go run ./cmd/pulsarcatalog guard -dir .
+
+# Build and start the committed HEAD on the production host (PROD from the environment; the
+# owner runs it, see deploy/README.md). guard-prod runs first: its failure stops the deploy,
+# nothing is copied. The source of HEAD (git archive) and deploy/compose.yml go to /opt/pulsarcatalog.
+deploy: guard-prod
+	git archive HEAD | ssh $(PROD) 'mkdir -p /opt/pulsarcatalog/src && rm -rf /opt/pulsarcatalog/src/* && tar -x -C /opt/pulsarcatalog/src'
+	scp deploy/compose.yml $(PROD):/opt/pulsarcatalog/compose.yml
+	ssh $(PROD) 'cd /opt/pulsarcatalog && docker compose -f compose.yml up -d --build --wait'
