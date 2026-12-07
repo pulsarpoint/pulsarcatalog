@@ -61,11 +61,6 @@ type searchIn struct {
 	Page    int64  `json:"page,omitempty" jsonschema:"the page to read, from 1 (the default)"`
 }
 
-type entryRowOut struct {
-	store.EntryRow
-	ReplacedBy *store.ProductRef `json:"replaced_by" jsonschema:"for a retired entry: the living entry that replaced it, or null"`
-}
-
 type entryIn struct {
 	Key string `json:"key" jsonschema:"the entry's key, as search_entries gives it"`
 }
@@ -215,17 +210,7 @@ func (d Deps) search(ctx context.Context, _ *mcp.CallToolRequest, in searchIn) (
 	if err != nil {
 		return failed("search_entries", err)
 	}
-	out := pageOut[entryRowOut]{Items: make([]entryRowOut, len(rows)), Page: store.Page(in.Page), PageSize: store.PageSize, HasMore: more, Total: total}
-	for i, r := range rows {
-		out.Items[i] = entryRowOut{EntryRow: r}
-		if r.Retired { // the list's row has no replaced_by: the detail has
-			e, err := d.Store.Entry(ctx, r.Key)
-			if err != nil {
-				return failed("search_entries", err)
-			}
-			out.Items[i].ReplacedBy = e.ReplacedBy
-		}
-	}
+	out := pageOut[store.EntryRow]{Items: rows, Page: store.Page(in.Page), PageSize: store.PageSize, HasMore: more, Total: total}
 	return nil, out, nil
 }
 

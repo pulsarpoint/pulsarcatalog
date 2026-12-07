@@ -209,6 +209,31 @@ func TestEntriesRowShape(t *testing.T) {
 	}
 }
 
+func TestEntriesRetiredRowCarriesReplacedBy(t *testing.T) {
+	st := catalogue(t)
+	gone, _, err := st.Entries(t.Context(), EntryFilter{Retired: true}, 1)
+	if err != nil || len(gone) != 1 {
+		t.Fatalf("%v %v", gone, err)
+	}
+	if gone[0].ReplacedBy != nil {
+		t.Fatalf("a retired entry with no replacement: %+v", gone[0].ReplacedBy)
+	}
+	if _, err := st.db.ExecContext(t.Context(), `UPDATE products SET replaced_by = 'solo' WHERE key = $1`, gone[0].Key); err != nil {
+		t.Fatal(err)
+	}
+	gone, _, err = st.Entries(t.Context(), EntryFilter{Retired: true}, 1)
+	if err != nil || len(gone) != 1 {
+		t.Fatalf("%v %v", gone, err)
+	}
+	if r := gone[0].ReplacedBy; r == nil || r.Key != "solo" || r.Name != "Solo" {
+		t.Errorf("replaced_by %+v", r)
+	}
+	living, _, _ := st.Entries(t.Context(), EntryFilter{Search: "mailhost"}, 1)
+	if len(living) != 1 || living[0].ReplacedBy != nil {
+		t.Errorf("a living entry has no replaced_by: %+v", living)
+	}
+}
+
 func TestEntryFilters(t *testing.T) {
 	st := catalogue(t)
 	f, err := st.EntryFilters(t.Context())

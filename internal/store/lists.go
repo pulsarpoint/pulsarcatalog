@@ -61,6 +61,7 @@ type EntryRow struct {
 	FirstSeen         time.Time      `json:"first_seen"`
 	Retired           bool           `json:"retired"`
 	RetiredAt         *time.Time     `json:"retired_at"`
+	ReplacedBy        *ProductRef    `json:"replaced_by"` // the living product that replaced a retired one; null when none
 }
 
 // Category is a category as the lists name it.
@@ -125,6 +126,9 @@ func (s *Store) Entries(ctx context.Context, f EntryFilter, page int64) ([]Entry
 			Sources: strs(r.Sources), Methods: m, DetectionCount: int(r.DetectionCount), ServiceCount: int(r.ServiceCount),
 			DisagreementCount: int(r.DisagreementCount), FirstSeen: r.FirstSeen.UTC(), Retired: r.RetiredAt.Valid,
 			RetiredAt: nullTime(r.RetiredAt)}
+		if r.ReplacedBy.Valid {
+			out[i].ReplacedBy = &ProductRef{Key: r.ReplacedBy.String, Name: r.ReplacedByName.String}
+		}
 	}
 	return out, more, nil
 }

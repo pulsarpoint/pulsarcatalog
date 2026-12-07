@@ -20,6 +20,7 @@ export type EntryRow = {
 	first_seen: string;
 	retired: boolean;
 	retired_at: string | null;
+	replaced_by?: VendorRef | null; // a retired entry's replacement
 };
 
 export type EntryFilterValues = { sources: string[]; methods: string[]; categories: Category[] };
