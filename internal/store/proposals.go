@@ -215,6 +215,10 @@ func (s *Store) Propose(ctx context.Context, p NewProposal, by string, now time.
 			} else if err != nil {
 				return 0, db.CleanError(err)
 			}
+		} else if key, err := entryNamed(ctx, s.q, row.NormalizedName); err != nil {
+			return 0, err
+		} else if key != "" {
+			return 0, refused("the name %q belongs to the entry %q: propose the definition with product_key %q", prod.Name, key, key)
 		}
 	case ProposalReplacement:
 		if len(p.Definition) > 0 {
@@ -370,6 +374,16 @@ func (s *Store) AcceptProposal(ctx context.Context, id int64, by string, now tim
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrProposalCannotApply, err)
 		}
+		if row.ProductKey == "" { // an entry may have got the name since the proposal was made
+			entry, err := entryNamed(ctx, q, namerules.Normalize(prod.Name))
+			if err != nil {
+				return err
+			}
+			if entry != "" {
+				return fmt.Errorf("%w: the name %q belongs to the entry %q now; the agent proposes it again with that product_key",
+					ErrProposalCannotApply, prod.Name, entry)
+			}
+		}
 		key := cur.RecordKey
 		if key == "" {
 			base := row.ProductKey
@@ -403,6 +417,22 @@ func (s *Store) AcceptProposal(ctx context.Context, id int64, by string, now tim
 		}
 	}
 	return db.CleanError(tx.Commit())
+}
+
+// entryNamed is the key of a living entry one of whose names or aliases has the normalised
+// form normalized, or "" (the lowest key when several have it). Every name is read and
+// normalised here: names.Normalize (NFKC, case folding) has no equal in SQL.
+func entryNamed(ctx context.Context, q *dbq.Queries, normalized string) (string, error) {
+	rows, err := q.LivingProductNames(ctx)
+	if err != nil {
+		return "", db.CleanError(err)
+	}
+	for _, r := range rows {
+		if namerules.Normalize(r.Name) == normalized {
+			return r.ProductKey, nil
+		}
+	}
+	return "", nil
 }
 
 // freeLocalKey is the first of base, base-2, base-3, … that no `local` product record has.
@@ -472,8 +502,13 @@ func isNull(raw json.RawMessage) bool {
 // ImportProposals stores the proposals client's switch sends, in one transaction, each as it
 // is there (its state, times, decided_by and reject_reason), with imported_from = client. A
 // row imported before (the same client and original id) is skipped; it returns how many were
-// stored. A row the store or the table refuses fails the whole import with a ProposalRefused
-// that names the row's index; nothing is stored then.
+// stored. A row the store or the table refuses (an id below 1 or twice in the batch, an open
+// one beside an open proposal of the same product here) fails the whole import with a
+// ProposalRefused that names the row's index; nothing is stored then.
+//
+// An open proposal is re-based: what the client's product was is no `local` record here, so
+// its seen_definition and seen_mark are the product's `local` record and mark here now (” when
+// none), and it can be accepted while the product stays that. A decided one keeps them as sent.
 func (s *Store) ImportProposals(ctx context.Context, client string, ps []ImportedProposal) (int, error) {
 	if client == "" {
 		return 0, refused("no client key")
@@ -485,10 +520,18 @@ func (s *Store) ImportProposals(ctx context.Context, client string, ps []Importe
 	defer tx.Rollback()
 	q := s.q.WithTx(tx)
 	stored := 0
+	ids := make(map[int64]bool, len(ps))
 	for i, p := range ps {
 		bad := func(format string, args ...any) error {
 			return refused("proposals[%d] %s", i, fmt.Sprintf(format, args...))
 		}
+		if p.ID < 1 {
+			return 0, bad("needs its id (1 or more)")
+		}
+		if ids[p.ID] {
+			return 0, bad("has the id of an earlier row")
+		}
+		ids[p.ID] = true
 		row := dbq.ImportProposalParams{Kind: p.Kind, ProductKey: p.ProductKey, ReplacedBy: p.ReplacedBy, SeenMark: p.SeenMark,
 			Reason: p.Reason, SourceUrl: p.SourceURL, ProposedBy: p.ProposedBy, CreatedAt: p.CreatedAt.UTC().Truncate(time.Millisecond),
 			State: p.State, DecidedBy: p.DecidedBy, RejectReason: p.RejectReason, ImportedFrom: client,
@@ -532,10 +575,33 @@ func (s *Store) ImportProposals(ctx context.Context, client string, ps []Importe
 		if p.DecidedAt != nil {
 			row.DecidedAt = sql.NullTime{Time: p.DecidedAt.UTC().Truncate(time.Millisecond), Valid: true}
 		}
+		done, err := q.ProposalImported(ctx, dbq.ProposalImportedParams{ImportedFrom: client, ImportedID: row.ImportedID})
+		if err != nil {
+			return 0, db.CleanError(err)
+		}
+		if done {
+			continue
+		}
+		if row.State == ProposalOpen {
+			other, err := q.OpenProposalOf(ctx, dbq.OpenProposalOfParams{ProductKey: row.ProductKey, NormalizedName: row.NormalizedName})
+			switch {
+			case err == nil && row.ProductKey != "":
+				return 0, bad("is open for the product %q, which has the open proposal %d here", row.ProductKey, other.ID)
+			case err == nil:
+				return 0, bad("is open for the new product %q, which has the open proposal %d here", other.Name, other.ID)
+			case !errors.Is(err, sql.ErrNoRows):
+				return 0, db.CleanError(err)
+			}
+			cur, err := localRecordOf(ctx, q, row.ProductKey)
+			if err != nil {
+				return 0, err
+			}
+			row.SeenDefinition, row.SeenMark = cur.Document, cur.EditMark
+		}
 		n, err := q.ImportProposal(ctx, row)
 		var pe *pgconn.PgError
 		switch {
-		case isUniqueOn(err, "proposals_one_open", "proposals_one_open_new"):
+		case isUniqueOn(err, "proposals_one_open", "proposals_one_open_new"): // a statement of another call between the look and the write
 			return 0, bad("is open for a product that has an open proposal")
 		case errors.As(err, &pe) && pe.Code == "23514":
 			return 0, bad("breaks a rule of the table (%s): an open one has no decision, a rejected one has a reason", pe.ConstraintName)

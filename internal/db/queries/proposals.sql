@@ -64,3 +64,25 @@ LIMIT 1;
 
 -- name: LocalProductKeys :many
 SELECT key FROM source_records WHERE source = 'local' AND kind = 'product';
+
+-- Every name and alias of the living entries, the key's order first (Go normalises and
+-- compares them: names.Normalize is NFKC and case folding, which SQL does not have).
+-- name: LivingProductNames :many
+SELECT u.product_key::text AS product_key, u.name::text AS name FROM (
+    SELECT key AS product_key, name FROM products WHERE retired_at IS NULL
+    UNION ALL
+    SELECT n.product_key, n.name FROM product_names n JOIN products p ON p.key = n.product_key WHERE p.retired_at IS NULL
+    UNION ALL
+    SELECT a.product_key, a.alias FROM product_aliases a JOIN products p ON p.key = a.product_key WHERE p.retired_at IS NULL
+) u
+ORDER BY u.product_key COLLATE "C";
+
+-- name: ProposalImported :one
+SELECT EXISTS (SELECT 1 FROM proposals WHERE imported_from = @imported_from AND imported_id = @imported_id);
+
+-- The open proposal an open one of this product (or new product's name) would clash with.
+-- name: OpenProposalOf :one
+SELECT id, product_key, name FROM proposals
+WHERE state = 'open' AND ((@product_key::text <> '' AND product_key = @product_key::text)
+    OR (@product_key::text = '' AND product_key = '' AND normalized_name = @normalized_name::text))
+LIMIT 1;

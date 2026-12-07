@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -460,5 +461,108 @@ func TestAProposalNeedsAReasonAndASource(t *testing.T) {
 		if _, err := st.Propose(t.Context(), p, "agent1", at); !errors.As(err, &refused) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestANewProductWhoseNameIsAnEntrysIsRefused(t *testing.T) {
+	st, _ := proposalCatalogue(t, rec("product", "exim", `{"name":"Exim","aliases":["Exim4"]}`))
+	for _, name := range []string{"EXIM ", "exim4"} {
+		_, err := st.Propose(t.Context(), definition("", `{"name":"`+name+`"}`), "agent1", at)
+		var refused *store.ProposalRefused
+		if !errors.As(err, &refused) || !strings.Contains(err.Error(), `"exim"`) {
+			t.Fatalf("%q: %v", name, err)
+		}
+	}
+	propose(t, st, definition("exim", `{"name":"Exim","website":"https://exim.org"}`))
+}
+
+func TestANewProductWhoseNameBecameAnEntryIsRefusedAtAccept(t *testing.T) {
+	st, _ := proposalCatalogue(t)
+	svc := catalog.New(st, memBucket(t), proposalClock)
+	id := propose(t, st, definition("", `{"name":"Foo"}`))
+	// an entry named Foo comes after the proposal
+	res, err := st.ApplyLocal(t.Context(), folder(rec("product", "foo-server", `{"name":"foo"}`)), nil, "f2", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Merge(t.Context(), res.ImportID, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Accept(t.Context(), id, "owner"); !errors.Is(err, store.ErrProposalCannotApply) || !strings.Contains(err.Error(), `"foo"`) {
+		t.Fatalf("accept: %v", err)
+	}
+	if p := proposal(t, st, id); p.State != store.ProposalOpen {
+		t.Fatalf("state %s", p.State)
+	}
+	if localDoc(t, st, "foo") != "" {
+		t.Fatal("a record foo was written")
+	}
+}
+
+func TestAnImportedOpenProposalIsRebasedAndCanBeAccepted(t *testing.T) {
+	st, d := proposalCatalogue(t)
+	svc := catalog.New(st, memBucket(t), proposalClock)
+	decided := at.Add(-time.Hour)
+	n, err := st.ImportProposals(t.Context(), "pulsarprotect", []store.ImportedProposal{
+		{ID: 1, ProductKey: "exim", Definition: json.RawMessage(`{"name":"Exim","website":"https://exim.org"}`),
+			SeenDefinition: json.RawMessage(`{"name":"Exim","key":"exim","banner_patterns":["x"]}`), SeenMark: "pp-mark",
+			Reason: "r", SourceURL: "https://exim.org", ProposedBy: "agent-pp", CreatedAt: at.Add(-2 * time.Hour), State: store.ProposalOpen},
+		{ID: 2, ProductKey: "exim", Definition: json.RawMessage(`{"name":"Exim"}`), SeenDefinition: json.RawMessage(`{"name":"PP"}`),
+			SeenMark: "pp-mark", Reason: "r", SourceURL: "https://exim.org", ProposedBy: "agent-pp", CreatedAt: at.Add(-3 * time.Hour),
+			State: store.ProposalRejected, DecidedBy: "goran", DecidedAt: &decided, RejectReason: "no"},
+	})
+	if err != nil || n != 2 {
+		t.Fatalf("imported %d: %v", n, err)
+	}
+	open := one(t, d, `SELECT id::text FROM proposals WHERE imported_id = 1`)
+	rejected := one(t, d, `SELECT seen_definition || '|' || seen_mark FROM proposals WHERE imported_id = 2`)
+	if rejected != `{"name": "PP"}|pp-mark` {
+		t.Fatalf("a decided proposal was re-based: %s", rejected)
+	}
+	var id int64
+	if _, err := fmt.Sscan(open, &id); err != nil {
+		t.Fatal(err)
+	}
+	if p := proposal(t, st, id); p.SeenDefinition != `{"name": "Exim"}` || p.SeenMark != "" {
+		t.Fatalf("not re-based: %+v", p)
+	}
+	if _, err := svc.Accept(t.Context(), id, "owner"); err != nil {
+		t.Fatalf("accept of an imported open proposal: %v", err)
+	}
+	if got := localDoc(t, st, "exim"); !strings.Contains(got, "https://exim.org") {
+		t.Fatalf("local record %s", got)
+	}
+}
+
+func TestImportedProposalIDsAreChecked(t *testing.T) {
+	st, _ := proposalCatalogue(t)
+	row := func(id int64, state string) store.ImportedProposal {
+		return store.ImportedProposal{ID: id, ProductKey: "exim", Definition: json.RawMessage(`{"name":"Exim"}`), Reason: "r",
+			SourceURL: "https://exim.org", ProposedBy: "a", CreatedAt: at, State: state}
+	}
+	closed := func(id int64) store.ImportedProposal {
+		r := row(id, store.ProposalRejected)
+		r.DecidedBy, r.DecidedAt, r.RejectReason = "g", &at, "no"
+		return r
+	}
+	for name, c := range map[string]struct {
+		rows []store.ImportedProposal
+		want string
+	}{
+		"id 0":         {[]store.ImportedProposal{row(0, store.ProposalOpen)}, "proposals[0]"},
+		"negative id":  {[]store.ImportedProposal{closed(1), row(-4, store.ProposalOpen)}, "proposals[1]"},
+		"the same id":  {[]store.ImportedProposal{closed(5), closed(5)}, "proposals[1]"},
+		"two open ids": {[]store.ImportedProposal{row(6, store.ProposalOpen), row(7, store.ProposalOpen)}, "proposals[1]"},
+	} {
+		var refused *store.ProposalRefused
+		if _, err := st.ImportProposals(t.Context(), "pp", c.rows); !errors.As(err, &refused) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// a clash with an open proposal made here names the product and that proposal's id
+	here := propose(t, st, definition("exim", `{"name":"Exim","icon":"x.svg"}`))
+	_, err := st.ImportProposals(t.Context(), "pp", []store.ImportedProposal{row(8, store.ProposalOpen)})
+	if err == nil || !strings.Contains(err.Error(), `"exim"`) || !strings.Contains(err.Error(), fmt.Sprintf("proposal %d", here)) {
+		t.Fatalf("clash: %v", err)
 	}
 }

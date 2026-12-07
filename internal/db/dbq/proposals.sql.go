@@ -246,6 +246,47 @@ func (q *Queries) ListProposals(ctx context.Context, arg ListProposalsParams) ([
 	return items, nil
 }
 
+const livingProductNames = `-- name: LivingProductNames :many
+SELECT u.product_key::text AS product_key, u.name::text AS name FROM (
+    SELECT key AS product_key, name FROM products WHERE retired_at IS NULL
+    UNION ALL
+    SELECT n.product_key, n.name FROM product_names n JOIN products p ON p.key = n.product_key WHERE p.retired_at IS NULL
+    UNION ALL
+    SELECT a.product_key, a.alias FROM product_aliases a JOIN products p ON p.key = a.product_key WHERE p.retired_at IS NULL
+) u
+ORDER BY u.product_key COLLATE "C"
+`
+
+type LivingProductNamesRow struct {
+	ProductKey string
+	Name       string
+}
+
+// Every name and alias of the living entries, the key's order first (Go normalises and
+// compares them: names.Normalize is NFKC and case folding, which SQL does not have).
+func (q *Queries) LivingProductNames(ctx context.Context) ([]LivingProductNamesRow, error) {
+	rows, err := q.db.QueryContext(ctx, livingProductNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LivingProductNamesRow{}
+	for rows.Next() {
+		var i LivingProductNamesRow
+		if err := rows.Scan(&i.ProductKey, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const localProductKeys = `-- name: LocalProductKeys :many
 SELECT key FROM source_records WHERE source = 'local' AND kind = 'product'
 `
@@ -271,6 +312,32 @@ func (q *Queries) LocalProductKeys(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const openProposalOf = `-- name: OpenProposalOf :one
+SELECT id, product_key, name FROM proposals
+WHERE state = 'open' AND (($1::text <> '' AND product_key = $1::text)
+    OR ($1::text = '' AND product_key = '' AND normalized_name = $2::text))
+LIMIT 1
+`
+
+type OpenProposalOfParams struct {
+	ProductKey     string
+	NormalizedName string
+}
+
+type OpenProposalOfRow struct {
+	ID         int64
+	ProductKey string
+	Name       string
+}
+
+// The open proposal an open one of this product (or new product's name) would clash with.
+func (q *Queries) OpenProposalOf(ctx context.Context, arg OpenProposalOfParams) (OpenProposalOfRow, error) {
+	row := q.db.QueryRowContext(ctx, openProposalOf, arg.ProductKey, arg.NormalizedName)
+	var i OpenProposalOfRow
+	err := row.Scan(&i.ID, &i.ProductKey, &i.Name)
+	return i, err
 }
 
 const productLocalRecord = `-- name: ProductLocalRecord :one
@@ -359,4 +426,20 @@ func (q *Queries) ProposalForUpdate(ctx context.Context, id int64) (Proposal, er
 		&i.ImportedID,
 	)
 	return i, err
+}
+
+const proposalImported = `-- name: ProposalImported :one
+SELECT EXISTS (SELECT 1 FROM proposals WHERE imported_from = $1 AND imported_id = $2)
+`
+
+type ProposalImportedParams struct {
+	ImportedFrom string
+	ImportedID   sql.NullInt64
+}
+
+func (q *Queries) ProposalImported(ctx context.Context, arg ProposalImportedParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, proposalImported, arg.ImportedFrom, arg.ImportedID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
