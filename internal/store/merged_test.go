@@ -700,6 +700,13 @@ func TestTheLocalSourceKeepsEveryKey(t *testing.T) {
 	}
 
 	exec(read("0005_local_source.up.sql"))
+	fingerprints := func() string {
+		return text(t, st, `SELECT coalesce(string_agg(fingerprint, ',' ORDER BY fingerprint), '') FROM detections WHERE source = 'local' AND method <> 'html'`)
+	}
+	migrated := fingerprints()
+	if migrated == "" {
+		t.Fatal("fixture state: no local rules")
+	}
 	for _, q := range []string{
 		`SELECT count(*) FROM imports WHERE source = 'pulsarprotect'`,
 		`SELECT count(*) FROM source_records WHERE source = 'pulsarprotect' OR kind = 'html_pattern'`,
@@ -724,6 +731,10 @@ func TestTheLocalSourceKeepsEveryKey(t *testing.T) {
 	}
 	if got := keys(); got != want {
 		t.Fatalf("keys changed:\n%s\n%s", want, got)
+	}
+	// the migration's fingerprints are the code's (the Tomcat rule is rewritten by this test's own edit, so the html rules are left out): the merge (Go) leaves them as they are
+	if got := fingerprints(); got != migrated {
+		t.Fatalf("the migration and the merge compute different fingerprints:\n%s\n%s", migrated, got)
 	}
 	if count(t, st, `SELECT count(*) FROM detections d JOIN products p ON p.key = d.product_key WHERE p.name = 'Apache Tomcat' AND d.method = 'html' AND d.source = 'local'`) != 1 {
 		t.Fatal("Apache Tomcat lost its html rule")

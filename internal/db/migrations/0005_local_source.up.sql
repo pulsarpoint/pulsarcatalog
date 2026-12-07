@@ -46,12 +46,13 @@ UPDATE categories SET source = 'local' WHERE source = 'pulsarprotect';
 UPDATE products SET sources = array_replace(sources, 'pulsarprotect', 'local') WHERE 'pulsarprotect' = ANY (sources);
 UPDATE vendors SET sources = array_replace(sources, 'pulsarprotect', 'local') WHERE 'pulsarprotect' = ANY (sources);
 
--- A rule's fingerprint holds its source (zero-byte separated parts, the code's
+-- A rule's fingerprint holds its source, hashed as the literal 'local' (an UPDATE's
+-- expressions read the old row) (zero-byte separated parts, the code's
 -- Detection.Fingerprint); the rules of this source have no constraints, so "{}".
 UPDATE detections SET
     fingerprint = encode(sha256(
         convert_to(product_key, 'UTF8') || '\x00'::bytea || convert_to(service_key, 'UTF8') || '\x00'::bytea ||
-        convert_to(source, 'UTF8') || '\x00'::bytea || convert_to(method, 'UTF8') || '\x00'::bytea ||
+        convert_to('local', 'UTF8') || '\x00'::bytea || convert_to(method, 'UTF8') || '\x00'::bytea ||
         convert_to(subject, 'UTF8') || '\x00'::bytea || convert_to(matcher_type, 'UTF8') || '\x00'::bytea ||
         convert_to(pattern, 'UTF8') || '\x00'::bytea || convert_to('{}', 'UTF8')), 'hex'),
     source = 'local'
