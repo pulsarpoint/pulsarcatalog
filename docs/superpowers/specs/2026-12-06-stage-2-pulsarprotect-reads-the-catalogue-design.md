@@ -261,6 +261,17 @@ ms); the JSON is 4,424,953 bytes (4.4 MB; `page_rules` 1.33 MB of it). gzip at l
 in 100 ms (medians of 5). So a version is about 0.9 MB, and level 9 is used: 0.4 % smaller for
 27 ms more, on a publish nobody waits for.
 
+**Measured (2026-12-07, the whole check, HEAD c5e1c02):** a throwaway copy of the dev database
+on the test Postgres, migrated to 0013, `definitions/` applied and merged as a start does, then
+one publish through the service into a `fileblob` bucket: one published version, `latest.json`
+with `sha256` and `bytes` equal to the snapshot file's. 200 vendors, 7,836 products (7,836
+living, 0 retired: the count equals living plus retired), 274 services, 115 categories, 557
+rules (none with a page method), 7,596 page technologies; `page_rules.technologies` holds
+`Apache Tomcat` with its local `html` pattern; the report is `{"left_out": [], "relations_left_out": 0}`
+(`Report.LeftOut` is empty and listed). The JSON is 4,425,149 bytes and the file 874,952 bytes
+(level 9). The same run on fresh databases gave the two fixtures in `testdata/published/`
+(`small`: 262 products, 510 rules, 8 page technologies; `baseline`: 255, 510, 1).
+
 **When.** After a merge, the would-be snapshot (without `version` and `created_at`) is hashed;
 when the hash equals the last published one nothing is written.
 
