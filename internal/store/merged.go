@@ -88,6 +88,14 @@ func (s *Store) mergeTx(ctx context.Context, importID int64, now time.Time) (mer
 	if err := s.writeResult(ctx, q, res, now); err != nil {
 		return merge.Report{}, err
 	}
+	links, err := q.ReplacedByRetiredTargets(ctx)
+	if err != nil {
+		return merge.Report{}, db.CleanError(err)
+	}
+	res.Report.ReplacedByRetiredTargets = make([]merge.ReplacedLink, len(links))
+	for i, l := range links {
+		res.Report.ReplacedByRetiredTargets[i] = merge.ReplacedLink{Key: l.Key, Target: l.Target}
+	}
 	counts := res.Report.Counts
 	if counts == nil {
 		counts = map[string]int{}

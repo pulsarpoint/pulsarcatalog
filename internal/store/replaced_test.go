@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/merge"
 )
 
 // replacedCatalogue merges a catalogue of nginx, caddy and apache, then retires "gone" and
@@ -153,5 +155,32 @@ func TestEntryDetailShowsReplacedBy(t *testing.T) {
 	n, err := st.Entry(t.Context(), "nginx")
 	if err != nil || n.ReplacedBy != nil || n.ReplacedByLog == nil || len(n.ReplacedByLog) != 0 {
 		t.Fatalf("%+v %v", n.ReplacedBy, err)
+	}
+}
+
+func TestAMergeListsLinksWhoseTargetIsRetired(t *testing.T) {
+	st := replacedCatalogue(t)
+	if err := st.ChangeReplacedBy(t.Context(), "gone", "caddy", "owner", at); err != nil {
+		t.Fatal(err)
+	}
+	importAll(t, st, wap("Nginx", "Apache"))
+	rep, err := st.Merge(t.Context(), 0, at.Add(2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := replacedBy(t, st, "gone"); got != "caddy" {
+		t.Fatalf("the link was not kept: %q", got)
+	}
+	if len(rep.ReplacedByRetiredTargets) != 1 || rep.ReplacedByRetiredTargets[0] != (merge.ReplacedLink{Key: "gone", Target: "caddy"}) {
+		t.Fatalf("%+v", rep.ReplacedByRetiredTargets)
+	}
+	rep, err = st.Merge(t.Context(), 0, at.Add(3*time.Hour)) // still listed while it holds
+	if err != nil || len(rep.ReplacedByRetiredTargets) != 1 {
+		t.Fatalf("%+v %v", rep.ReplacedByRetiredTargets, err)
+	}
+	importAll(t, st, wap("Nginx", "Apache", "Caddy"))
+	rep, err = st.Merge(t.Context(), 0, at.Add(4*time.Hour))
+	if err != nil || rep.ReplacedByRetiredTargets == nil || len(rep.ReplacedByRetiredTargets) != 0 {
+		t.Fatalf("%+v %v", rep.ReplacedByRetiredTargets, err)
 	}
 }

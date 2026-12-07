@@ -89,6 +89,39 @@ func (q *Queries) ProductForReplace(ctx context.Context, key string) (ProductFor
 	return i, err
 }
 
+const replacedByRetiredTargets = `-- name: ReplacedByRetiredTargets :many
+SELECT p.key, p.replaced_by::text AS target FROM products p JOIN products t ON t.key = p.replaced_by
+WHERE t.retired_at IS NOT NULL ORDER BY p.key COLLATE "C"
+`
+
+type ReplacedByRetiredTargetsRow struct {
+	Key    string
+	Target string
+}
+
+func (q *Queries) ReplacedByRetiredTargets(ctx context.Context) ([]ReplacedByRetiredTargetsRow, error) {
+	rows, err := q.db.QueryContext(ctx, replacedByRetiredTargets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReplacedByRetiredTargetsRow{}
+	for rows.Next() {
+		var i ReplacedByRetiredTargetsRow
+		if err := rows.Scan(&i.Key, &i.Target); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setProductReplacedBy = `-- name: SetProductReplacedBy :exec
 UPDATE products SET replaced_by = $1 WHERE key = $2
 `

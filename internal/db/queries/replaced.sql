@@ -11,3 +11,7 @@ INSERT INTO replaced_by_log (key, target, "by", at) VALUES (@key, sqlc.narg('tar
 SELECT l.target, t.name AS target_name, l."by", l.at
 FROM replaced_by_log l LEFT JOIN products t ON t.key = l.target
 WHERE l.key = $1 ORDER BY l.id;
+
+-- name: ReplacedByRetiredTargets :many
+SELECT p.key, p.replaced_by::text AS target FROM products p JOIN products t ON t.key = p.replaced_by
+WHERE t.retired_at IS NOT NULL ORDER BY p.key COLLATE "C";

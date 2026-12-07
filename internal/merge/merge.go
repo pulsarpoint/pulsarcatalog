@@ -46,6 +46,8 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		Returned:               []KeyNote{},
 		DuplicateServiceKeys:   dups,
 
+		ReplacedByRetiredTargets: []ReplacedLink{},
+
 		VendorsJoinedByName:         []Join{},
 		VendorDisagreements:         []Disagreement{},
 		FieldDisagreements:          []Disagreement{},

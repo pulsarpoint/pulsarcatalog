@@ -187,7 +187,7 @@ func TestNoAnswerHasASecret(t *testing.T) {
 	}
 }
 
-// retireGone retires "apache" by a merge that does not name it.
+// retireApache retires "apache" by a merge that does not name it.
 func (e *env) retireApache() {
 	e.t.Helper()
 	recs := []source.Record{
@@ -236,6 +236,21 @@ func TestReplacedByRoute(t *testing.T) {
 		t.Fatalf("clear: %d %s", w.Code, w.Body)
 	}
 	if w := e.do("GET", "/api/entries/apache", "", "", c); !strings.Contains(w.Body.String(), `"replaced_by":null`) {
+		t.Fatalf("%s", w.Body)
+	}
+}
+
+func TestReplacedByRouteRefusesAChain(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	e.retireApache()
+	// a state the table can hold: the living target has a replacement of its own
+	if _, err := e.d.ExecContext(t.Context(), `UPDATE products SET replaced_by = 'apache' WHERE key = 'nginx'`); err != nil {
+		t.Fatal(err)
+	}
+	w := e.do("PUT", "/api/entries/apache/replaced-by", `{"target":"nginx"}`, "", c)
+	errCode(t, w, 400, "bad_request")
+	if !strings.Contains(w.Body.String(), "itself replaced") {
 		t.Fatalf("%s", w.Body)
 	}
 }
