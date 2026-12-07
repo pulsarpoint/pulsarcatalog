@@ -81,15 +81,15 @@ func (s *Service) Publish(ctx context.Context) (int64, error) {
 	if s.bucket == nil {
 		return 0, nil
 	}
-	release, err := s.st.LockPublish(ctx)
+	lock, err := s.st.LockPublish(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("publish: taking the publish lock: %w", err)
 	}
-	defer release()
+	defer lock.Release()
 	if err := s.st.TakePublishPending(ctx); err != nil {
 		return 0, fmt.Errorf("publish: %w", err)
 	}
-	v, err := s.publish(ctx)
+	v, err := s.publish(ctx, lock)
 	if err != nil {
 		// recorded even when ctx has ended: the next tick must try again
 		if ferr := s.st.PublishFailed(context.WithoutCancel(ctx), err.Error()); ferr != nil {
@@ -103,7 +103,7 @@ func (s *Service) Publish(ctx context.Context) (int64, error) {
 	return v, nil
 }
 
-func (s *Service) publish(ctx context.Context) (int64, error) {
+func (s *Service) publish(ctx context.Context, lock *store.PublishLock) (int64, error) {
 	snap, rep, err := s.st.PublishSnapshot(ctx)
 	if err != nil {
 		return 0, err
@@ -129,11 +129,20 @@ func (s *Service) publish(ctx context.Context) (int64, error) {
 	}
 	at := s.clock().UTC().Truncate(time.Millisecond)
 	snap.Version, snap.CreatedAt, snap.ContentSHA256 = v, at.Format(publish.TimeFormat), hash
-	sum, size, err := publish.Write(ctx, s.bucket, snap)
+	p, err := publish.WriteSnapshot(ctx, s.bucket, snap)
 	if err != nil {
 		return 0, err
 	}
-	if err := s.st.InsertPublished(ctx, store.PublishedVersion{Version: v, ContentSHA256: hash, FileSHA256: sum, Bytes: size,
+	// The lock may have been lost while the build and the upload ran (its session ended):
+	// another publisher could then hold a higher number, and this pointer would move
+	// latest.json back. The snapshot file stays (a number is never reused).
+	if err := lock.Held(ctx); err != nil {
+		return 0, fmt.Errorf("publish: version %d written, latest.json not: %w", v, err)
+	}
+	if err := publish.WritePointer(ctx, s.bucket, p); err != nil {
+		return 0, err
+	}
+	if err := s.st.InsertPublished(ctx, store.PublishedVersion{Version: v, ContentSHA256: hash, FileSHA256: p.SHA256, Bytes: p.Bytes,
 		CreatedAt: at, Report: report}); err != nil {
 		return 0, fmt.Errorf("publish: version %d written, recording it failed: %w", v, err)
 	}

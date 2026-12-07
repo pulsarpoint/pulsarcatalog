@@ -40,32 +40,46 @@ type Pointer struct {
 	CreatedAt string `json:"created_at"`
 }
 
-// Write writes the numbered snapshot s to VersionKey(s.Version), gzipped at GzipLevel, and
-// then latest.json naming it, so a reader never sees a pointer to a missing file. It returns
-// the file's SHA-256 and size. When the snapshot's write fails, latest.json is not touched.
-// An error never carries the bucket's name, its endpoint or a key: only the object written
-// and the failure's kind.
+// Write writes the numbered snapshot s (WriteSnapshot) and then latest.json naming it
+// (WritePointer), so a reader never sees a pointer to a missing file. It returns the file's
+// SHA-256 and size. When the snapshot's write fails, latest.json is not touched. A publisher
+// that must check something between the two writes calls them itself.
 func Write(ctx context.Context, b *blob.Bucket, s Snapshot) (fileSHA256 string, size int64, err error) {
-	if s.Version < 1 || s.CreatedAt == "" || s.ContentSHA256 != s.ContentHash() {
-		return "", 0, errors.New("publish: the snapshot has no version, no time or not its content hash")
-	}
-	file, err := compress(s)
+	p, err := WriteSnapshot(ctx, b, s)
 	if err != nil {
 		return "", 0, err
 	}
-	sum := sha256.Sum256(file)
-	p := Pointer{Version: s.Version, SHA256: hex.EncodeToString(sum[:]), Bytes: int64(len(file)), CreatedAt: s.CreatedAt}
-	ptr, err := json.Marshal(p)
-	if err != nil {
-		return "", 0, fmt.Errorf("publish: %w", err)
-	}
-	if err := put(ctx, b, VersionKey(s.Version), "application/gzip", file); err != nil {
-		return "", 0, err
-	}
-	if err := put(ctx, b, LatestKey, "application/json", ptr); err != nil {
+	if err := WritePointer(ctx, b, p); err != nil {
 		return "", 0, err
 	}
 	return p.SHA256, p.Bytes, nil
+}
+
+// WriteSnapshot writes the numbered snapshot s to VersionKey(s.Version), gzipped at
+// GzipLevel, and returns the pointer that names it. An error never carries the bucket's
+// name, its endpoint or a key: only the object written and the failure's kind.
+func WriteSnapshot(ctx context.Context, b *blob.Bucket, s Snapshot) (Pointer, error) {
+	if s.Version < 1 || s.CreatedAt == "" || s.ContentSHA256 != s.ContentHash() {
+		return Pointer{}, errors.New("publish: the snapshot has no version, no time or not its content hash")
+	}
+	file, err := compress(s)
+	if err != nil {
+		return Pointer{}, err
+	}
+	if err := put(ctx, b, VersionKey(s.Version), "application/gzip", file); err != nil {
+		return Pointer{}, err
+	}
+	sum := sha256.Sum256(file)
+	return Pointer{Version: s.Version, SHA256: hex.EncodeToString(sum[:]), Bytes: int64(len(file)), CreatedAt: s.CreatedAt}, nil
+}
+
+// WritePointer writes latest.json = p. Call it only after the snapshot p names is written.
+func WritePointer(ctx context.Context, b *blob.Bucket, p Pointer) error {
+	ptr, err := json.Marshal(p)
+	if err != nil {
+		return fmt.Errorf("publish: %w", err)
+	}
+	return put(ctx, b, LatestKey, "application/json", ptr)
 }
 
 func compress(s Snapshot) ([]byte, error) {

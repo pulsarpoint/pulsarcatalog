@@ -371,7 +371,8 @@ func TestTwoPublishesAtOnceNeverMoveThePointerBack(t *testing.T) {
 	go func() { v, err := svc.Publish(t.Context()); second <- result{v, err} }()
 	// the second waits for the first's lock (without the lock it would finish first)
 	waitFor(t, "the second publish to wait or to end", func() bool {
-		return len(second) == 1 || e.count(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`) == 1
+		return len(second) == 1 || e.count(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`) == 1
 	})
 	close(release)
 	r1, r2 := <-first, <-second
@@ -509,5 +510,45 @@ func TestPublishingOffWritesNothingAndKeepsPending(t *testing.T) {
 	}
 	if n := e.count(`SELECT count(*) FROM published_versions`); n != 0 {
 		t.Fatal(fmt.Sprint(n, " versions"))
+	}
+}
+
+func TestALostPublishLockLeavesThePointer(t *testing.T) {
+	e := newEnv(t)
+	var kill bool
+	b := wrap(e.mem, func(key string) error {
+		if kill && strings.HasPrefix(key, "v1/versions/") {
+			// the lock's session ends while the snapshot uploads
+			n := e.count(`SELECT count(*) FROM (SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted
+				AND database = (SELECT oid FROM pg_database WHERE datname = current_database())) x`)
+			if n != 1 {
+				return fmt.Errorf("%d lock sessions ended", n)
+			}
+		}
+		return nil
+	})
+	svc := catalog.New(e.st, b, clock)
+	if _, _, v, err := svc.Import(t.Context(), batch("a", "Nginx"), nil, "test"); err != nil || v != 1 {
+		t.Fatalf("published %d: %v", v, err)
+	}
+	kill = true
+	if _, _, v, err := svc.Import(t.Context(), batch("b", "Nginx", "Caddy"), nil, "test"); !errors.Is(err, catalog.ErrNotPublished) || v != 0 {
+		t.Fatalf("published %d: %v", v, err)
+	}
+	if ok, _ := e.mem.Exists(t.Context(), publish.VersionKey(2)); !ok {
+		t.Fatal("the snapshot was not uploaded before the check")
+	}
+	if p := pointer(t, e.mem); p.Version != 1 {
+		t.Fatalf("latest.json names %d after the lock was lost", p.Version)
+	}
+	if n := e.count(`SELECT count(*) FROM published_versions WHERE version = 2`); n != 0 {
+		t.Fatal("version 2 recorded")
+	}
+	if p, l := e.state(); !p || l == "" {
+		t.Fatalf("pending %v, last error %q", p, l)
+	}
+	kill = false
+	if v, err := svc.PublishIfPending(t.Context()); err != nil || v != 3 {
+		t.Fatalf("the retry published %d: %v", v, err)
 	}
 }
