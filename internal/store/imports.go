@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
@@ -39,6 +41,12 @@ type ImportRow struct {
 	Warnings   []string // the reader's warnings, never nil
 }
 
+// ErrImportRunning is StartImport's answer when the source already has a running import.
+var ErrImportRunning = errors.New("an import of this source is running")
+
+// ErrNotRunning is ImportInto's answer when its row is not a running row of the source.
+var ErrNotRunning = errors.New("the import is not running")
+
 var knownSources = map[string]bool{
 	source.Wappalyzer: true, source.Registry: true, source.CompanyCollect: true, source.Local: true,
 }
@@ -51,6 +59,18 @@ type prepared struct {
 // Import replaces the records of b.Source with b.Records in one transaction, and keeps the
 // warnings the source's reader gave on the import's row.
 func (s *Store) Import(ctx context.Context, b source.Batch, warnings []string, by string, now time.Time) (ImportResult, error) {
+	return s.importInto(ctx, 0, b, warnings, by, now)
+}
+
+// ImportInto is Import for an import that already has its row: the 'running' row StartImport
+// made. The row takes the batch's version, who runs it and the warnings, becomes 'imported'
+// and gets the counts; nothing else differs. ErrNotRunning when the row is not a running
+// row of b's source.
+func (s *Store) ImportInto(ctx context.Context, id int64, b source.Batch, warnings []string, by string, now time.Time) (ImportResult, error) {
+	return s.importInto(ctx, id, b, warnings, by, now)
+}
+
+func (s *Store) importInto(ctx context.Context, into int64, b source.Batch, warnings []string, by string, now time.Time) (ImportResult, error) {
 	if !knownSources[b.Source] {
 		return ImportResult{}, fmt.Errorf("import: unknown source %q", b.Source)
 	}
@@ -89,8 +109,16 @@ func (s *Store) Import(ctx context.Context, b source.Batch, warnings []string, b
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("import %s: %w", b.Source, err)
 	}
-	id, err := q.InsertImport(ctx, dbq.InsertImportParams{Source: b.Source, Version: b.Version, StartedAt: now, ImportedBy: by,
-		Warnings: warningsJSON})
+	var id int64
+	if into != 0 {
+		id, err = q.UseRunningImport(ctx, dbq.UseRunningImportParams{ID: into, Source: b.Source, Version: b.Version, ImportedBy: by, Warnings: warningsJSON})
+		if errors.Is(err, sql.ErrNoRows) {
+			return ImportResult{}, ErrNotRunning
+		}
+	} else {
+		id, err = q.InsertImport(ctx, dbq.InsertImportParams{Source: b.Source, Version: b.Version, StartedAt: now, ImportedBy: by,
+			Warnings: warningsJSON})
+	}
 	if err != nil {
 		return ImportResult{}, db.CleanError(err)
 	}
@@ -283,4 +311,43 @@ func importRow(r dbq.Import) ImportRow {
 	}
 	return ImportRow{ID: r.ID, Source: r.Source, Version: r.Version, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt.Time,
 		ImportedBy: r.ImportedBy, Status: r.Status, Counts: r.Counts, Report: r.Report, Error: r.Error, Warnings: warnings}
+}
+
+// StartImport inserts the 'running' row of an import that runs in the background (the
+// Wappalyzer button) and returns its id. ErrImportRunning when the source has one already.
+func (s *Store) StartImport(ctx context.Context, src, by string, now time.Time) (int64, error) {
+	if !knownSources[src] {
+		return 0, fmt.Errorf("import: unknown source %q", src)
+	}
+	id, err := s.q.InsertRunningImport(ctx, dbq.InsertRunningImportParams{Source: src, StartedAt: now.UTC().Truncate(time.Millisecond), ImportedBy: by})
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "23505" && pe.ConstraintName == "imports_one_running" {
+		return 0, ErrImportRunning
+	}
+	return id, db.CleanError(err)
+}
+
+// FailImport makes a running import a failed one with the reason; a row that is not running
+// is left alone. It is written even when ctx has ended.
+func (s *Store) FailImport(ctx context.Context, id int64, reason string, now time.Time) error {
+	return db.CleanError(s.q.FailRunningImport(context.WithoutCancel(ctx), dbq.FailRunningImportParams{ID: id, Error: reason,
+		FinishedAt: sql.NullTime{Time: now.UTC().Truncate(time.Millisecond), Valid: true}}))
+}
+
+// FailRunningImports fails every running import: at start no import runs yet, so a row left
+// running is one a stop or a crash cut off. It returns how many.
+func (s *Store) FailRunningImports(ctx context.Context, reason string, now time.Time) (int64, error) {
+	n, err := s.q.FailAllRunningImports(ctx, dbq.FailAllRunningImportsParams{Error: reason,
+		FinishedAt: sql.NullTime{Time: now.UTC().Truncate(time.Millisecond), Valid: true}})
+	return n, db.CleanError(err)
+}
+
+// LastImportVersion is the version of the newest import of src that read its source (not a
+// running or a failed one); ok is false when there is none.
+func (s *Store) LastImportVersion(ctx context.Context, src string) (version string, ok bool, err error) {
+	v, err := s.q.LastImportVersion(ctx, src)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return v, err == nil, db.CleanError(err)
 }

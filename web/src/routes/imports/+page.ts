@@ -4,6 +4,12 @@ import { signedIn } from '#lib/guard.js';
 import type { PageLoad } from './$types';
 
 export const load: PageLoad = async ({ url }) => {
-	const list = await signedIn(() => api.imports(new URLSearchParams(pageFromURL(url) > 1 ? { page: String(pageFromURL(url)) } : {})));
-	return { list };
+	const vpage = Number(url.searchParams.get('vpage')) || 1;
+	const [list, versions] = await signedIn(() =>
+		Promise.all([
+			api.imports(new URLSearchParams(pageFromURL(url) > 1 ? { page: String(pageFromURL(url)) } : {})),
+			api.publishedVersions(new URLSearchParams(vpage > 1 ? { page: String(vpage) } : {}))
+		])
+	);
+	return { list, versions };
 };

@@ -1,4 +1,4 @@
-import type { DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, VendorDetail, VendorList } from './types';
+import type { DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, PublishedVersionList, VendorDetail, VendorList } from './types';
 
 /** An error answer of the API ({error, code}), or a failed connection (status 0, code "network"). */
 export class ApiError extends Error {
@@ -64,5 +64,11 @@ export const api = {
 		const q = params.toString();
 		return request<ImportList>('GET', '/api/imports' + (q ? '?' + q : ''));
 	},
-	importById: (id: string) => request<ImportDetail>('GET', '/api/imports/' + encodeURIComponent(id))
+	importById: (id: string) => request<ImportDetail>('GET', '/api/imports/' + encodeURIComponent(id)),
+	/** Starts the Wappalyzer import in the background; ref "" is the newest commit. 409 when one runs. */
+	startWappalyzer: (ref: string) => request<{ id: number }>('POST', '/api/imports/wappalyzer', { ref }),
+	publishedVersions: (params: URLSearchParams) => {
+		const q = params.toString();
+		return request<PublishedVersionList>('GET', '/api/published-versions' + (q ? '?' + q : ''));
+	}
 };

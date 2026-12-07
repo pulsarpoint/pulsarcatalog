@@ -36,12 +36,31 @@ func New(st *store.Store, bucket *blob.Bucket, clock func() time.Time) *Service 
 // Publishing says whether a bucket is configured.
 func (s *Service) Publishing() bool { return s.bucket != nil }
 
+// ImportOption changes how Import stores the batch.
+type ImportOption func(*importOptions)
+
+type importOptions struct{ into int64 }
+
+// Into makes Import use the running row id (Store.StartImport made it) instead of inserting
+// a new one.
+func Into(id int64) ImportOption { return func(o *importOptions) { o.into = id } }
+
 // Import stores b (Store.Import), merges it (Store.Merge, which sets pending in its
 // transaction), and then publishes. A failed publish does not undo the import or the merge:
 // the error wraps ErrNotPublished and the results are returned with it. With publishing off
 // it publishes nothing and returns 0.
-func (s *Service) Import(ctx context.Context, b source.Batch, warnings []string, by string) (store.ImportResult, merge.Report, int64, error) {
-	res, err := s.st.Import(ctx, b, warnings, by, s.clock())
+func (s *Service) Import(ctx context.Context, b source.Batch, warnings []string, by string, opts ...ImportOption) (store.ImportResult, merge.Report, int64, error) {
+	var o importOptions
+	for _, f := range opts {
+		f(&o)
+	}
+	var res store.ImportResult
+	var err error
+	if o.into != 0 {
+		res, err = s.st.ImportInto(ctx, o.into, b, warnings, by, s.clock())
+	} else {
+		res, err = s.st.Import(ctx, b, warnings, by, s.clock())
+	}
 	if err != nil {
 		return store.ImportResult{}, merge.Report{}, 0, err
 	}

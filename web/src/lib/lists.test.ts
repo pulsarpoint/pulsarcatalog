@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	detectionFiltersFromURL, detectionsHref, detectionsTotal, importCounts, importStatusLabel, reportLine, reportSections, vendorFiltersFromURL,
+	detectionFiltersFromURL, detectionsHref, detectionsTotal, formatBytes, importCounts, importFailed, importStatusLabel, runningImport, reportLine, reportSections, vendorFiltersFromURL,
 	vendorsHref
 } from './lists';
 
@@ -19,6 +19,33 @@ describe('list addresses', () => {
 		expect(detectionFiltersFromURL(new URL('http://x' + href))).toEqual(f);
 		expect(detectionsHref({ q: '', source: '', method: '', evaluated: '' }, 1)).toBe('/detections');
 		expect(detectionFiltersFromURL(new URL('http://x/detections?evaluated=7')).evaluated).toBe('');
+	});
+});
+
+describe('running imports and sizes', () => {
+	it('labels the new statuses and tells failures', () => {
+		expect(importStatusLabel('running')).toBe('Running');
+		expect(importStatusLabel('failed')).toBe('Failed');
+		expect(importFailed('failed')).toBe(true);
+		expect(importFailed('merge_failed')).toBe(true);
+		expect(importFailed('merged')).toBe(false);
+	});
+	it('finds the running import of one source', () => {
+		const sources = [
+			{ source: 'wappalyzer', import: { status: 'running', id: 4 } },
+			{ source: 'registry', import: { status: 'merged', id: 3 } },
+			{ source: 'local', import: null }
+		];
+		expect(runningImport(sources, 'wappalyzer')?.id).toBe(4);
+		expect(runningImport(sources, 'registry')).toBeNull();
+		expect(runningImport(sources, 'local')).toBeNull();
+		expect(runningImport(sources, 'nope')).toBeNull();
+	});
+	it('writes sizes', () => {
+		expect(formatBytes(0)).toBe('0 B');
+		expect(formatBytes(1023)).toBe('1023 B');
+		expect(formatBytes(1536)).toBe('1.5 KB');
+		expect(formatBytes(5 * 1024 * 1024)).toBe('5.0 MB');
 	});
 });
 

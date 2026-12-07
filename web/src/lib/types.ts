@@ -198,3 +198,6 @@ export type ImportList = {
 	sources: { source: string; import: ImportView | null }[];
 };
 export type ImportDetail = ImportItem & { report: Record<string, unknown>; error: string; warnings: string[] };
+
+export type PublishedVersion = { version: number; created_at: string; bytes: number; left_out: number };
+export type PublishedVersionList = { items: PublishedVersion[]; page: number; page_size: number; has_more: boolean; total: number };

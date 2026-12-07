@@ -179,6 +179,14 @@ type ReplacedByLog struct {
 	At     time.Time
 }
 
+type ScheduleRun struct {
+	Name         string
+	LastStarted  sql.NullTime
+	LastFinished sql.NullTime
+	LastResult   string
+	LastError    string
+}
+
 type Session struct {
 	TokenHash string
 	UserID    int64

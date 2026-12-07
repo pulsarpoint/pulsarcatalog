@@ -55,10 +55,30 @@ export function detectionFiltersFromURL(url: URL): DetectionFilters {
 }
 
 const STATUSES: Record<string, string> = {
+	running: 'Running',
+	failed: 'Failed',
 	imported: 'Imported',
 	merged: 'Merged',
 	merge_failed: 'Merge failed'
 };
+
+/** Whether a status is a failure the page shows in red. */
+export function importFailed(status: string): boolean {
+	return status === 'merge_failed' || status === 'failed';
+}
+
+/** The running import among the newest imports of the sources, or null. */
+export function runningImport<T extends { status: string }>(sources: { source: string; import: T | null }[], source: string): T | null {
+	const i = sources.find((s) => s.source === source)?.import ?? null;
+	return i && i.status === 'running' ? i : null;
+}
+
+/** A size in bytes as KB or MB with one decimal ("1.5 MB"); under 1 KB it is "N B". */
+export function formatBytes(n: number): string {
+	if (n < 1024) return n + ' B';
+	if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+	return (n / (1024 * 1024)).toFixed(1) + ' MB';
+}
 
 export function importStatusLabel(status: string): string {
 	return STATUSES[status] ?? status;
@@ -122,9 +142,9 @@ export function reportSections(report: Record<string, unknown>): ReportSection[]
 
 /** The commands that import each source (the README's), shown as text. */
 export const IMPORT_COMMANDS: Record<string, string> = {
-	wappalyzer: 'pulsarcatalog import wappalyzer',
-	registry: 'pulsarcatalog import registry -file FILE   (or -bucket, run by the owner)',
-	companycollect: 'pulsarcatalog import companycollect -dir DIR',
+	wappalyzer: 'pulsarcatalog import wappalyzer   (or the button above)',
+	registry: 'pulsarcatalog import registry -file FILE   (the service also polls the bucket every 5 minutes)',
+	companycollect: 'pulsarcatalog import companycollect -dir DIR   (the service also pulls PC_COMPANYCOLLECT_DIR daily)',
 	local: 'applied when the service starts, from the definitions/ folder built into it',
 	merge: 'pulsarcatalog merge'
 };

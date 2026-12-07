@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -8,8 +9,10 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -117,4 +120,89 @@ func (s *Server) importByID(w http.ResponseWriter, r *http.Request) {
 		Error    string          `json:"error"`
 		Warnings []string        `json:"warnings"`
 	}{historyItem{view(row), row.Source}, orEmptyObject(row.Report), row.Error, warnings})
+}
+
+// downloadWappalyzer reads the fork at ref (the newest commit when empty).
+func downloadWappalyzer(ctx context.Context, ref string) (source.Batch, []string, error) {
+	return wappalyzer.Download(ctx, ref, wappalyzer.CodeloadBase, wappalyzer.GitHubAPI)
+}
+
+// startWappalyzer answers POST /api/imports/wappalyzer {"ref": ""}: it inserts the running
+// import row, starts the download and the import in the background and answers 202 with the
+// row's id. A second one while the source's import runs is a 409. The background work ends
+// the row: imported and merged (the import uses the row), or failed with the reason, so a
+// download that fails is visible on the Imports page.
+func (s *Server) startWappalyzer(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Ref string `json:"ref"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&body); err != nil {
+		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "the request body is not valid")
+		return
+	}
+	by := Username(r.Context())
+	id, err := s.st.StartImport(r.Context(), source.Wappalyzer, by, s.clock())
+	if errors.Is(err, store.ErrImportRunning) {
+		httpx.WriteErr(w, http.StatusConflict, "conflict", "a Wappalyzer import is running")
+		return
+	}
+	if err != nil {
+		slog.Error("starting the wappalyzer import failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not start the import")
+		return
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.runWappalyzer(id, body.Ref, by)
+	}()
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]int64{"id": id})
+}
+
+// runWappalyzer downloads, reads and imports into the running row id. A failure before the
+// row was used ends it as failed; one after it (a merge, a publish) is on the row already.
+func (s *Server) runWappalyzer(id int64, ref, by string) {
+	ctx := s.bg
+	b, warnings, err := s.wappalyzer(ctx, ref)
+	if err == nil {
+		var res store.ImportResult
+		res, _, _, err = s.cat.Import(ctx, b, warnings, by, catalog.Into(id))
+		if res.ID != 0 { // the row became an import: its status says the rest
+			if err != nil {
+				slog.Error("wappalyzer import: after the import", "err", err)
+			}
+			return
+		}
+	}
+	slog.Error("wappalyzer import failed", "err", err)
+	if ferr := s.st.FailImport(ctx, id, err.Error(), s.clock()); ferr != nil {
+		slog.Error("wappalyzer import: recording the failure failed", "err", ferr)
+	}
+}
+
+// publishedVersions answers GET /api/published-versions: the versions published to the
+// bucket, newest first, with the size and the number of rules the Go check left out.
+func (s *Server) publishedVersions(w http.ResponseWriter, r *http.Request) {
+	page := pageParam(r)
+	rows, more, err := s.st.PublishedVersions(r.Context(), page)
+	var total int64
+	if err == nil {
+		total, err = s.st.CountPublishedVersions(r.Context())
+	}
+	if err != nil {
+		slog.Error("published versions list failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the published versions")
+		return
+	}
+	type item struct {
+		Version   int64     `json:"version"`
+		CreatedAt time.Time `json:"created_at"`
+		Bytes     int64     `json:"bytes"`
+		LeftOut   int64     `json:"left_out"`
+	}
+	items := make([]item, len(rows))
+	for i, v := range rows {
+		items[i] = item{v.Version, v.CreatedAt.UTC(), v.Bytes, v.LeftOut}
+	}
+	httpx.WriteJSON(w, http.StatusOK, listFrame(items, page, more, total))
 }

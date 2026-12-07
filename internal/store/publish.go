@@ -19,41 +19,64 @@ import (
 // lockCatalogue (an import or a merge does not wait for a bucket) nor the migration lock.
 const lockPublish = 7050202
 
-// PublishLock is the publish lock held by one publish.
-type PublishLock struct {
+// SessionLock is a session advisory lock held on a connection of its own, by a publish or by
+// a schedule's run.
+type SessionLock struct {
 	c   *sql.Conn
 	ctx context.Context
+	key int64
 }
 
-// LockPublish waits for the publish lock. The lock is a session lock on a connection of its
-// own, as db.Migrate holds its lock: the session's lock, statement and idle-session timeouts
-// are set to 0 first, so no server or role setting ends it while it waits, builds and
-// uploads. A process that dies ends its session and so releases it. The wait ends with ctx.
+// PublishLock is the publish lock held by one publish.
+type PublishLock = SessionLock
+
+// LockPublish waits for the publish lock. See lockSession.
 func (s *Store) LockPublish(ctx context.Context) (*PublishLock, error) {
+	l, _, err := s.lockSession(ctx, lockPublish, false)
+	return l, err
+}
+
+// lockSession takes the session lock of key, waiting for it (try false: the wait ends with
+// ctx) or giving up at once (try true: the lock is nil and taken is false when another
+// session holds it). The lock is a session lock on a connection of its own, as db.Migrate
+// holds its lock: the session's lock, statement and idle-session timeouts are set to 0
+// first, so no server or role setting ends it while the holder waits, builds and uploads. A
+// process that dies ends its session and so releases it.
+func (s *Store) lockSession(ctx context.Context, key int64, try bool) (l *SessionLock, taken bool, err error) {
 	c, err := s.db.Conn(ctx)
 	if err != nil {
-		return nil, db.CleanError(err)
+		return nil, false, db.CleanError(err)
 	}
 	if _, err := c.ExecContext(ctx, `SELECT set_config('lock_timeout', '0', false), set_config('statement_timeout', '0', false), set_config('idle_session_timeout', '0', false)`); err != nil {
 		discard(c)
-		return nil, db.CleanError(err)
+		return nil, false, db.CleanError(err)
 	}
-	if _, err := c.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, int64(lockPublish)); err != nil {
+	if try {
+		if err := c.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&taken); err != nil {
+			discard(c)
+			return nil, false, db.CleanError(err)
+		}
+		if !taken {
+			// the session is not changed beyond its timeouts, but it is closed like every lock session
+			discard(c)
+			return nil, false, nil
+		}
+	} else if _, err := c.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, key); err != nil {
 		discard(c)
-		return nil, db.CleanError(err)
+		return nil, false, db.CleanError(err)
 	}
-	return &PublishLock{c: c, ctx: ctx}, nil
+	return &SessionLock{c: c, ctx: ctx, key: key}, true, nil
 }
 
 // errLockLost is Held's answer when the lock's session still answers but no longer holds it.
-var errLockLost = errors.New("the publish lock was lost")
+var errLockLost = errors.New("the lock was lost")
 
 // Held checks, on the lock's own session, that the lock is still held: a session that ended
 // (killed, or its connection lost) took the lock with it, and another publisher may hold it.
-func (l *PublishLock) Held(ctx context.Context) error {
+func (l *SessionLock) Held(ctx context.Context) error {
 	var held bool
 	err := l.c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()
-		AND granted AND classid = 0 AND objid = $1 AND objsubid = 1)`, int64(lockPublish)).Scan(&held)
+		AND granted AND classid = 0 AND objid = $1 AND objsubid = 1)`, l.key).Scan(&held)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errLockLost, db.CleanError(err))
 	}
@@ -66,9 +89,9 @@ func (l *PublishLock) Held(ctx context.Context) error {
 // Release unlocks, even when the lock's ctx has ended, and closes the session instead of
 // giving it back to the pool: its timeouts are 0, and a session that could not unlock would
 // still hold the lock.
-func (l *PublishLock) Release() {
-	if _, err := l.c.ExecContext(context.WithoutCancel(l.ctx), `SELECT pg_advisory_unlock($1)`, int64(lockPublish)); err != nil {
-		slog.Warn("publish: releasing the publish lock: " + db.CleanError(err).Error())
+func (l *SessionLock) Release() {
+	if _, err := l.c.ExecContext(context.WithoutCancel(l.ctx), `SELECT pg_advisory_unlock($1)`, l.key); err != nil {
+		slog.Warn("releasing a session lock: " + db.CleanError(err).Error())
 	}
 	discard(l.c)
 }

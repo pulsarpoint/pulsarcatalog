@@ -12,6 +12,17 @@ import (
 	"time"
 )
 
+const countPublishedVersions = `-- name: CountPublishedVersions :one
+SELECT count(*) FROM published_versions
+`
+
+func (q *Queries) CountPublishedVersions(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countPublishedVersions)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const insertPublishedVersion = `-- name: InsertPublishedVersion :exec
 INSERT INTO published_versions (version, content_sha256, file_sha256, bytes, created_at, report)
 VALUES ($1, $2, $3, $4, $5::timestamptz, $6)
@@ -36,6 +47,53 @@ func (q *Queries) InsertPublishedVersion(ctx context.Context, arg InsertPublishe
 		arg.Report,
 	)
 	return err
+}
+
+const listPublishedVersions = `-- name: ListPublishedVersions :many
+SELECT version, bytes, created_at, COALESCE(jsonb_array_length(report -> 'left_out'), 0)::bigint AS left_out
+FROM published_versions ORDER BY version DESC LIMIT $1 OFFSET $2
+`
+
+type ListPublishedVersionsParams struct {
+	Limit  int32
+	Offset int32
+}
+
+type ListPublishedVersionsRow struct {
+	Version   int64
+	Bytes     int64
+	CreatedAt time.Time
+	LeftOut   int64
+}
+
+// The published versions, newest first, with how many rules the Go check left out (from the
+// build's report).
+func (q *Queries) ListPublishedVersions(ctx context.Context, arg ListPublishedVersionsParams) ([]ListPublishedVersionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPublishedVersions, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPublishedVersionsRow{}
+	for rows.Next() {
+		var i ListPublishedVersionsRow
+		if err := rows.Scan(
+			&i.Version,
+			&i.Bytes,
+			&i.CreatedAt,
+			&i.LeftOut,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const newestPublishedVersion = `-- name: NewestPublishedVersion :one

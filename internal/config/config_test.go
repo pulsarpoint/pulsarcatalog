@@ -49,3 +49,22 @@ func TestLoadPublishS3(t *testing.T) {
 		t.Fatal("the publish settings are not read")
 	}
 }
+
+func TestLoadScheduleSettings(t *testing.T) {
+	t.Setenv("PC_DATABASE_URL", "postgres://x")
+	for _, k := range []string{"ENDPOINT", "REGION", "BUCKET", "ACCESS_KEY", "SECRET_KEY"} {
+		t.Setenv("PC_BACKUP_S3_"+k, "")
+		t.Setenv("PC_REGISTRY_S3_"+k, "")
+	}
+	t.Setenv("PC_COMPANYCOLLECT_DIR", "")
+	c, err := config.Load()
+	if err != nil || c.BackupS3.Set() || c.RegistryS3.Set() || c.CompanyCollectDir != "" {
+		t.Fatalf("nothing set: a schedule is on (%v)", err)
+	}
+	t.Setenv("PC_BACKUP_S3_BUCKET", "b")
+	t.Setenv("PC_REGISTRY_S3_BUCKET", "r")
+	t.Setenv("PC_COMPANYCOLLECT_DIR", "/data/cc")
+	if c, _ = config.Load(); !c.BackupS3.Set() || c.BackupS3.Bucket != "b" || !c.RegistryS3.Set() || c.CompanyCollectDir != "/data/cc" {
+		t.Fatal("the schedule settings are not read")
+	}
+}

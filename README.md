@@ -65,7 +65,11 @@ Settings come from the environment: `PC_DATABASE_URL` (a `postgres://` or `postg
 URL; a key/value setting is refused), `PC_LISTEN` (default `127.0.0.1:9020`),
 `PC_TEST_DATABASE_URL` (tests only), `PC_REGISTRY_S3_*` and `PC_PUBLISH_S3_*` (the bucket every
 merge that changed something is published to as `v1/versions/<n>.json.gz` plus `v1/latest.json`;
-all empty: publishing is off, and `serve` says so once at start). Nothing prints a database
+all empty: publishing is off, and `serve` says so once at start). `serve` also runs the registry
+poll (every 5 minutes, with `PC_REGISTRY_S3_*`), the daily companycollect import
+(`PC_COMPANYCOLLECT_DIR`, a git checkout it pulls with `git pull --ff-only`) and the daily
+database backup (`pg_dump` 18 to `backups/<date>.dump` in the `PC_BACKUP_S3_*` bucket); each is
+off, and says so once at start, when its setting is empty. Nothing prints a database
 address, a bucket, an endpoint, a key or a token.
 
 Commands: `serve`, `import`, `merge`, `user-add`, `user-password`.

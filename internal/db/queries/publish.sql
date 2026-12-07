@@ -83,3 +83,12 @@ UPDATE publish_state SET last_error = '';
 
 -- name: PublishState :one
 SELECT pending, last_error FROM publish_state;
+
+-- The published versions, newest first, with how many rules the Go check left out (from the
+-- build's report).
+-- name: ListPublishedVersions :many
+SELECT version, bytes, created_at, COALESCE(jsonb_array_length(report -> 'left_out'), 0)::bigint AS left_out
+FROM published_versions ORDER BY version DESC LIMIT $1 OFFSET $2;
+
+-- name: CountPublishedVersions :one
+SELECT count(*) FROM published_versions;

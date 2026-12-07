@@ -7,9 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
-	"os"
 	"reflect"
 	"strings"
 	"time"
@@ -25,9 +22,6 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
-
-// codeloadBase is the production address the fork's tarballs are downloaded from.
-const codeloadBase = "https://codeload.github.com"
 
 // importedBy is who the command line's imports and merges are recorded as.
 const importedBy = "cli"
@@ -165,11 +159,11 @@ func importReader(args []string) (reader, error) {
 	switch src {
 	case source.Wappalyzer:
 		ref := fs.String("ref", "", "")
-		codeload := fs.String("codeload", codeloadBase, "")
+		codeload := fs.String("codeload", wappalyzer.CodeloadBase, "")
 		api := fs.String("api", wappalyzer.GitHubAPI, "")
 		valid = func() bool { return true }
 		r = func(ctx context.Context, _ *config.Config) (source.Batch, []string, error) {
-			return readWappalyzer(ctx, *ref, *codeload, *api)
+			return wappalyzer.Download(ctx, *ref, *codeload, *api)
 		}
 	case source.Registry:
 		bucket := fs.Bool("bucket", false, "")
@@ -200,39 +194,6 @@ func importReader(args []string) (reader, error) {
 		return nil, usageError(usage)
 	}
 	return r, nil
-}
-
-// readWappalyzer downloads a commit of the fork (the newest when ref is empty) into a
-// temporary directory, reads it and removes the directory. The HTTP client has no timeout
-// of its own: no largest download is measured, so the wait ends with ctx.
-func readWappalyzer(ctx context.Context, ref, codeload, api string) (source.Batch, []string, error) {
-	client := &http.Client{}
-	if ref == "" {
-		c, err := wappalyzer.Newest(ctx, client, api)
-		if err != nil {
-			return source.Batch{}, nil, withoutURL(err)
-		}
-		ref = c.SHA
-	}
-	tmp, err := os.MkdirTemp("", "pulsarcatalog-wappalyzer-")
-	if err != nil {
-		return source.Batch{}, nil, err
-	}
-	defer os.RemoveAll(tmp)
-	fsys, err := wappalyzer.Fetch(ctx, client, codeload, ref, tmp)
-	if err != nil {
-		return source.Batch{}, nil, withoutURL(err)
-	}
-	return wappalyzer.Read(fsys, ref)
-}
-
-// withoutURL drops the address an HTTP client error quotes.
-func withoutURL(err error) error {
-	var ue *url.Error
-	if !errors.As(err, &ue) {
-		return err
-	}
-	return errors.New(strings.Replace(err.Error(), ue.Error(), ue.Op+": "+ue.Err.Error(), 1))
 }
 
 // openStore loads the settings, migrates the database and opens it.

@@ -2,17 +2,19 @@
 //
 // Every error answers {"error": text, "code": code} with one of the codes: unauthorized
 // (401), forbidden (403, another Origin), bad_request (400), not_found (404), rate_limited
-// (429), internal (500) and unavailable (503, the sign-in limit's store failed).
+// (429), conflict (409, an import of the source is running), internal (500) and unavailable (503, the sign-in limit's store failed).
 package api
 
 import (
 	"context"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
+	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -26,14 +28,27 @@ type Server struct {
 	cat   *catalog.Service
 	clock func() time.Time
 
+	// bg is the context the button's background imports run with (serve's own, so a stop ends
+	// them), wg waits for them, and wappalyzer reads the fork (tests replace it).
+	bg         context.Context
+	wg         sync.WaitGroup
+	wappalyzer func(ctx context.Context, ref string) (source.Batch, []string, error)
+
 	// userByName is the user lookup of the sign-in; tests replace it to count lookups.
 	userByName func(ctx context.Context, name string) (store.User, error)
 }
 
 // New returns the API on the store; cat publishes what a request changed.
 func New(st *store.Store, cat *catalog.Service, clock func() time.Time) *Server {
-	return &Server{st: st, cat: cat, clock: clock, userByName: st.UserByName}
+	return &Server{st: st, cat: cat, clock: clock, userByName: st.UserByName, bg: context.Background(), wappalyzer: downloadWappalyzer}
 }
+
+// Background sets the context the background imports run with: serve's, so that a stop
+// cancels them.
+func (s *Server) Background(ctx context.Context) { s.bg = ctx }
+
+// Wait waits for the background imports to end.
+func (s *Server) Wait() { s.wg.Wait() }
 
 // Handler returns the API's routes. Every handler of a later task is registered here and
 // wrapped in authed.
@@ -50,6 +65,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/detections", s.authed(s.detections))
 	mux.Handle("GET /api/imports", s.authed(s.imports))
 	mux.Handle("GET /api/imports/{id}", s.authed(s.importByID))
+	mux.Handle("POST /api/imports/wappalyzer", s.authed(s.startWappalyzer))
+	mux.Handle("GET /api/published-versions", s.authed(s.publishedVersions))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such API path")
 	})

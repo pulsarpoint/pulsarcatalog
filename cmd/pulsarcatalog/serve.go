@@ -9,11 +9,17 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/definitions"
 	"github.com/pulsarpoint/pulsarcatalog/internal/api"
+	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
+	"github.com/pulsarpoint/pulsarcatalog/internal/config"
+	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
+	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 	"github.com/pulsarpoint/pulsarcatalog/internal/webui"
 )
@@ -41,11 +47,21 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		logf("%s", publishingOff)
 	}
 	applyDefinitions(ctx, st, definitions.FS(), stderr)
+	// no import runs yet: a row left running is one a stop or a crash cut off
+	if n, err := st.FailRunningImports(ctx, "interrupted by a stop of the service", time.Now()); err != nil {
+		logf("running imports not cleared: %v", err)
+	} else if n > 0 {
+		logf("%d import(s) left running by a stop were marked failed", n)
+	}
+	sched, closeSchedules := openSchedules(cfg, st, svc, logf)
+	defer closeSchedules()
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return fail(stderr, fmt.Errorf("cannot listen on %s: %w", cfg.Listen, err))
 	}
-	srv := &http.Server{Handler: siteHandler(api.New(st, svc, time.Now).Handler(), webui.Handler())}
+	apiServer := api.New(st, svc, time.Now)
+	apiServer.Background(ctx)
+	srv := &http.Server{Handler: siteHandler(apiServer.Handler(), webui.Handler())}
 	fmt.Fprintf(stderr, "pulsarcatalog: listening on %s\n", ln.Addr())
 	if !loopbackListen(cfg.Listen) {
 		fmt.Fprintf(stderr, "pulsarcatalog: warning: %s\n", nonLoopbackWarning)
@@ -54,11 +70,21 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	// Publishing runs beside the server, so a bucket that does not answer never keeps it from
 	// starting: once at start whatever the flag says (a publish cut off by a stop has taken
 	// it already), then on every tick while pending.
-	ticks := make(chan struct{})
+	// The registry poll runs with it (an import publishes). The daily jobs have a goroutine of
+	// their own: a long git pull or pg_dump never holds back a publish.
+	var jobs sync.WaitGroup
+	jobs.Add(2)
 	go func() {
-		defer close(ticks)
+		defer jobs.Done()
 		publishLogged(ctx, svc.Publish, logf)
-		periodic(ctx, periodicEvery, func(ctx context.Context) { publishLogged(ctx, svc.PublishIfPending, logf) })
+		sched.Registry(ctx)
+		periodic(ctx, periodicEvery, func(ctx context.Context) { publishLogged(ctx, svc.PublishIfPending, logf) }, sched.Registry)
+	}()
+	go func() {
+		defer jobs.Done()
+		sched.CompanyCollect(ctx)
+		sched.Backup(ctx)
+		periodic(ctx, periodicEvery, sched.CompanyCollect, sched.Backup)
 	}()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
@@ -67,7 +93,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return fail(stderr, err)
 	case <-ctx.Done():
 	}
-	<-ticks // ends with ctx
+	jobs.Wait() // ends with ctx
 	// Graceful stop: wait for the requests in flight. There is no timeout on purpose: no
 	// longest real request is measured, so the wait is not cut at an invented number.
 	if err := srv.Shutdown(context.WithoutCancel(ctx)); err != nil {
@@ -76,7 +102,45 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err := <-done; !errors.Is(err, http.ErrServerClosed) {
 		return fail(stderr, err)
 	}
+	apiServer.Wait() // the button's imports end with ctx
 	return 0
+}
+
+// openSchedules opens the buckets of the registry poll and the backup and returns the
+// schedules with the close of what it opened. A schedule whose setting is empty is off, and
+// the line saying so is logged once, here; one whose bucket cannot be opened is off with the
+// reason (never the setting's value).
+func openSchedules(cfg *config.Config, st *store.Store, svc *catalog.Service, logf func(string, ...any)) (*schedule.Schedules, func()) {
+	sc := schedule.Config{Store: st, Catalog: svc, Clock: time.Now, Logf: logf, CompanyCollectDir: cfg.CompanyCollectDir, DatabaseURL: cfg.DatabaseURL}
+	var closers []func()
+	if cfg.RegistryS3.Set() {
+		if b, err := registry.OpenBucket(cfg.RegistryS3); err != nil {
+			logf("the registry poll is off: %v", err)
+		} else {
+			sc.RegistryBucket = b
+			closers = append(closers, func() { b.Close() })
+		}
+	} else {
+		logf("the registry poll is off (PC_REGISTRY_S3_* not set)")
+	}
+	if cfg.CompanyCollectDir == "" {
+		logf("the daily companycollect import is off (PC_COMPANYCOLLECT_DIR not set)")
+	}
+	if cfg.BackupS3.Set() {
+		if b, err := publish.OpenBucket(config.PublishS3(cfg.BackupS3)); err != nil {
+			logf("the daily backup is off: the bucket needs PC_BACKUP_S3_ENDPOINT, _BUCKET, _ACCESS_KEY and _SECRET_KEY")
+		} else {
+			sc.BackupBucket = b
+			closers = append(closers, func() { b.Close() })
+		}
+	} else {
+		logf("the daily backup is off (PC_BACKUP_S3_* not set)")
+	}
+	return schedule.New(sc), func() {
+		for _, c := range closers {
+			c()
+		}
+	}
 }
 
 // applyDefinitions applies the definitions/ folder in fsys (built into the binary), once per
@@ -123,7 +187,7 @@ func applyDefinitions(ctx context.Context, st *store.Store, fsys fs.FS, stderr i
 
 // periodicEvery is how often serve's periodic jobs run: the publish of a pending change (a
 // publish that failed in a bucket outage, or an accept or a "replaced by" whose own publish
-// failed) and, later, the registry poll. Five minutes is the spec's interval (PulsarProtect
+// failed) and the registry poll. Five minutes is the spec's interval (PulsarProtect
 // reads latest.json every 5 minutes; the registry is polled every 5 minutes), not a limit.
 const periodicEvery = 5 * time.Minute
 
