@@ -202,6 +202,18 @@ type SourceRecord struct {
 	ImportID    int64
 }
 
+type UnknownName struct {
+	Client     string
+	Normalized string
+	Name       string
+	Places     []string
+	Domains    int32
+	FirstSeen  time.Time
+	LastSeen   time.Time
+	Sample     string
+	ReceivedAt time.Time
+}
+
 type User struct {
 	ID           int64
 	Username     string

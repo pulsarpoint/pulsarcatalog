@@ -1,4 +1,4 @@
-import type { DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, PublishedVersionList, VendorDetail, VendorList } from './types';
+import type { DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, PublishedVersionList, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
 
 /** An error answer of the API ({error, code}), or a failed connection (status 0, code "network"). */
 export class ApiError extends Error {
@@ -56,6 +56,11 @@ export const api = {
 		return request<VendorList>('GET', '/api/vendors' + (q ? '?' + q : ''));
 	},
 	vendor: (key: string) => request<VendorDetail>('GET', '/api/vendors/' + encodeURIComponent(key)),
+	unknownNames: (params: URLSearchParams) => {
+		const q = params.toString();
+		return request<UnknownList>('GET', '/api/unknown-names' + (q ? '?' + q : ''));
+	},
+	unknownName: (normalized: string) => request<UnknownDetail>('GET', '/api/unknown-names/' + encodeURIComponent(normalized)),
 	detections: (params: URLSearchParams) => {
 		const q = params.toString();
 		return request<DetectionList>('GET', '/api/detections' + (q ? '?' + q : ''));

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	detectionFiltersFromURL, detectionsHref, detectionsTotal, formatBytes, importCounts, importFailed, importStatusLabel, runningImport, reportLine, reportSections, vendorFiltersFromURL,
-	vendorsHref
+	vendorsHref, unknownFiltersFromURL, unknownHref, unknownParams, placeLabel
 } from './lists';
 
 describe('list addresses', () => {
@@ -113,5 +113,24 @@ describe('detectionsTotal', () => {
 		expect(detectionsTotal(0, 0)).toBe('0 rules');
 		expect(detectionsTotal(1, 1)).toBe('1 rule, 1 of them not evaluated by a scanner');
 		expect(detectionsTotal(5, undefined)).toBe('5 rules');
+	});
+});
+
+describe('unknown names addresses', () => {
+	it('builds the address and reads it back', () => {
+		const f = { q: 'foo bar&x', place: 'server_header', sort: 'last_seen' };
+		const href = unknownHref(f, 2);
+		expect(href).toBe('/unknown?q=foo+bar%26x&place=server_header&sort=last_seen&page=2');
+		expect(unknownFiltersFromURL(new URL('http://x' + href))).toEqual(f);
+		expect(unknownHref({ q: '', place: '', sort: '' }, 1)).toBe('/unknown');
+		expect(unknownParams(f, 1).toString()).toBe('q=foo+bar%26x&place=server_header&sort=last_seen');
+	});
+	it('keeps only the places and sorts it knows', () => {
+		expect(unknownFiltersFromURL(new URL('http://x/unknown?place=cookie&sort=odd'))).toEqual({ q: '', place: '', sort: '' });
+	});
+	it('labels places', () => {
+		expect(placeLabel('server_header')).toBe('Server header');
+		expect(placeLabel('mail_greeting')).toBe('Mail greeting');
+		expect(placeLabel('other')).toBe('other');
 	});
 });

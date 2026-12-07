@@ -172,3 +172,46 @@ export function detectionsTotal(total: number, notEvaluated: number | undefined)
 	const line = `${num(total)} ${total === 1 ? 'rule' : 'rules'}`;
 	return notEvaluated && notEvaluated > 0 ? `${line}, ${num(notEvaluated)} of them not evaluated by a scanner` : line;
 }
+
+export type UnknownFilters = { q: string; place: string; sort: string };
+export const emptyUnknownFilters: UnknownFilters = { q: '', place: '', sort: '' };
+
+/** The places a client may name, as the API takes them, with the words the page shows. */
+export const UNKNOWN_PLACES: { value: string; label: string }[] = [
+	{ value: 'server_header', label: 'Server header' },
+	{ value: 'powered_by', label: 'X-Powered-By header' },
+	{ value: 'generator', label: 'Generator tag' },
+	{ value: 'mail_greeting', label: 'Mail greeting' },
+	{ value: 'browser_page', label: 'Browser page' }
+];
+export const UNKNOWN_SORTS: { value: string; label: string }[] = [
+	{ value: '', label: 'Number of domains' },
+	{ value: 'name', label: 'Name' },
+	{ value: 'last_seen', label: 'Last seen' }
+];
+
+export function placeLabel(place: string): string {
+	return UNKNOWN_PLACES.find((p) => p.value === place)?.label ?? place;
+}
+
+/** The query the unknown names API takes: the same names as the address. */
+export function unknownParams(f: UnknownFilters, page: number): URLSearchParams {
+	const p = new URLSearchParams();
+	if (f.q) p.set('q', f.q);
+	if (f.place) p.set('place', f.place);
+	if (f.sort) p.set('sort', f.sort);
+	if (page > 1) p.set('page', String(page));
+	return p;
+}
+
+export function unknownHref(f: UnknownFilters, page: number): string {
+	return finish('/unknown', unknownParams(f, 1), page);
+}
+
+/** A place or sort the page does not offer is dropped, so the address cannot name one. */
+export function unknownFiltersFromURL(url: URL): UnknownFilters {
+	const g = (k: string) => url.searchParams.get(k) ?? '';
+	const place = UNKNOWN_PLACES.some((p) => p.value === g('place')) ? g('place') : '';
+	const sort = g('sort') && UNKNOWN_SORTS.some((s) => s.value === g('sort')) ? g('sort') : '';
+	return { q: g('q'), place, sort };
+}

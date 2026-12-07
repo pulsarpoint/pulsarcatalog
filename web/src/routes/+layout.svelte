@@ -11,6 +11,7 @@
 		{ href: '/', label: 'Entries' },
 		{ href: '/vendors', label: 'Vendors' },
 		{ href: '/detections', label: 'Detections' },
+		{ href: '/unknown', label: 'Unknown names' },
 		{ href: '/imports', label: 'Imports' }
 	];
 

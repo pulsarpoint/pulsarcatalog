@@ -201,3 +201,31 @@ export type ImportDetail = ImportItem & { report: Record<string, unknown>; error
 
 export type PublishedVersion = { version: number; created_at: string; bytes: number; left_out: number };
 export type PublishedVersionList = { items: PublishedVersion[]; page: number; page_size: number; has_more: boolean; total: number };
+
+export type UnknownRow = {
+	name: string;
+	normalized: string;
+	clients: string[];
+	places: string[];
+	domains: number;
+	first_seen: string;
+	last_seen: string;
+};
+export type UnknownList = {
+	items: UnknownRow[];
+	page: number;
+	page_size: number;
+	has_more: boolean;
+	total: number;
+};
+export type UnknownClient = {
+	client: string;
+	name: string;
+	places: string[];
+	domains: number;
+	first_seen: string;
+	last_seen: string;
+	sample: string;
+	received_at: string;
+};
+export type UnknownDetail = { normalized: string; clients: UnknownClient[] };

@@ -67,6 +67,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/imports/{id}", s.authed(s.importByID))
 	mux.Handle("POST /api/imports/wappalyzer", s.authed(s.startWappalyzer))
 	mux.Handle("GET /api/published-versions", s.authed(s.publishedVersions))
+	mux.Handle("POST /api/v1/unknown-names", s.keyed("client", s.postUnknownNames))
+	mux.Handle("GET /api/unknown-names", s.authed(s.unknownNames))
+	mux.Handle("GET /api/unknown-names/{normalized}", s.authed(s.unknownName))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such API path")
 	})
