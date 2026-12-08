@@ -112,12 +112,13 @@ func (s *Schedules) prepareRestore(ctx context.Context, name, by string) (*resto
 	var allowed bool
 	err = r.maint.QueryRowContext(ctx, `SELECT r.rolsuper OR (r.rolcreatedb AND EXISTS (SELECT 1 FROM pg_database d
 		WHERE d.datname = $1 AND d.datdba = r.oid)) FROM pg_roles r WHERE r.rolname = current_user`, live).Scan(&allowed)
-	if err == nil && !allowed {
-		err = ErrNotAllowed
-	}
 	if err != nil {
 		r.maint.Close()
 		return nil, fmt.Errorf("restore: %w", db.CleanError(err))
+	}
+	if !allowed {
+		r.maint.Close()
+		return nil, ErrNotAllowed
 	}
 	return r, nil
 }

@@ -276,7 +276,7 @@ func TestARestoreByAUserWhoMayNotCreateDatabasesIsRefused(t *testing.T) {
 	cfg := rr.cfg
 	cfg.DatabaseURL = u.String()
 	_, err := schedule.New(cfg).StartRestore(t.Context(), name, "owner")
-	if !errors.Is(err, schedule.ErrNotAllowed) {
+	if !errors.Is(err, schedule.ErrNotAllowed) || err.Error() != schedule.ErrNotAllowed.Error() {
 		t.Fatalf("%v", err)
 	}
 	rr.untouched([]string{"kept"})
@@ -353,5 +353,44 @@ func TestTheBackupBeforeARestoreKeepsTheDumpBeingRestored(t *testing.T) {
 	}
 	if got := users(t, rr.dsn); strings.Join(got, ",") != "kept" {
 		t.Errorf("users %v", got)
+	}
+}
+
+// While a restore holds the backup lock the overview shows the restore running at its step,
+// and not a backup that a stop cut off earlier (both have a start and no end).
+func TestTheOverviewShowsTheRunThatHoldsTheLock(t *testing.T) {
+	needPgTools(t)
+	r := newRig(t)
+	bk := memBucket(t)
+	put(t, bk, prefix+"20261201T030000Z-scheduled.dump", "PGDMP")
+	git, calls, release := blockingGit(t) // a pg_dump that waits: the backup before the restore
+	cfg := r.backupConfig(bk, git)
+	s := schedule.New(cfg)
+	if err := r.st.ScheduleStarted(t.Context(), "backup", r.clk.now()); err != nil { // cut off by a stop
+		t.Fatal(err)
+	}
+	ov, err := s.BackupOverview(t.Context(), 1)
+	if err != nil || ov.Backup.Running || !ov.Backup.Finished.IsZero() || !ov.Backup.Ran {
+		t.Fatalf("a cut-off backup: %+v %v", ov.Backup, err)
+	}
+	r.clk.add(time.Minute)
+	run, err := s.StartRestore(t.Context(), "20261201T030000Z-scheduled.dump", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); run() }()
+	waitFor(t, "the backup before the restore", exists(calls))
+	ov, err = s.BackupOverview(t.Context(), 1)
+	if err != nil || !ov.Restore.Running || ov.Restore.Result != "taking a backup first" || ov.Backup.Running {
+		t.Errorf("while the restore runs: restore %+v, backup %+v, %v", ov.Restore, ov.Backup, err)
+	}
+	if err := os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	<-done // the dump in the bucket is not a real one: pg_restore fails, nothing is changed
+	ov, _ = s.BackupOverview(t.Context(), 1)
+	if ov.Restore.Running || ov.Restore.Error == "" {
+		t.Errorf("after: %+v", ov.Restore)
 	}
 }

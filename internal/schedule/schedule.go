@@ -6,7 +6,7 @@
 // one runs it and the others skip it), records its start and its end in short transactions of
 // their own, and holds no transaction while it works: a git pull, a download or a pg_dump can
 // take long, and an open transaction would hold back the database's cleanup. Nothing a job
-// runs (git, pg_dump) has its output logged or recorded: it can hold addresses and keys.
+// runs (git, pg_dump, pg_restore) has its output logged or recorded: it can hold addresses and keys.
 package schedule
 
 import (
