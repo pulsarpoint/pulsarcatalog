@@ -26,6 +26,11 @@ func TestAnIconIsSVGOrPNGByItsNameAndItsStart(t *testing.T) {
 		{"h.svg", "", "", false},
 		{"i.svg", "GIF89a", "", false},
 		{"j.jpg", "\xff\xd8\xff", "", false},
+		{"k.svg", "<!doctype html><html><svg/></html>", "", false},
+		{"l.svg", "<!DOCTYPE html>", "", false},
+		{"m.svg", "<html><svg/></html>", "", false},
+		{"n.svg", "<!doctype svg><svg/>", "image/svg+xml", true},
+		{"o.svg", "<svgx/>", "", false},
 		{"svg", "<svg/>", "", false},
 	} {
 		ct, problem := source.IconType(c.name, []byte(c.data))

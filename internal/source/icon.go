@@ -32,9 +32,11 @@ type Icon struct {
 var pngMagic = []byte("\x89PNG\r\n\x1a\n")
 
 // IconType gives an icon's type by its name (.svg or .png, any case) and checks that the
-// file's start is that type: a PNG starts with the PNG signature, an SVG (after a byte order
-// mark and white space) with <svg, <?xml, <!-- or <!DOCTYPE. problem says in a few fixed words
-// why it is not an icon ("" when it is), never with a byte of the file.
+// file's start is that type: a PNG starts with the PNG signature; an SVG, after an optional
+// byte order mark and white space, with an XML declaration (<?xml), the svg element (<svg
+// followed by white space, > or /), a document type of svg (<!DOCTYPE svg, any case) or a
+// comment (<!--). problem says in a few fixed words why it is not an icon ("" when it is),
+// never with a byte of the file.
 func IconType(name string, data []byte) (contentType, problem string) {
 	switch strings.ToLower(path.Ext(name)) {
 	case ".png":
@@ -43,15 +45,28 @@ func IconType(name string, data []byte) (contentType, problem string) {
 		}
 		return PNG, ""
 	case ".svg":
-		start := bytes.TrimLeftFunc(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}), unicode.IsSpace)
-		for _, p := range []string{"<svg", "<?xml", "<!--", "<!doctype"} {
-			if len(start) >= len(p) && strings.EqualFold(string(start[:len(p)]), p) {
-				return SVG, ""
-			}
+		if !svgStart(bytes.TrimLeftFunc(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}), unicode.IsSpace)) {
+			return "", "the file does not start as an SVG file"
 		}
-		return "", "the file does not start as an SVG file"
+		return SVG, ""
 	}
 	return "", "the name ends neither in .svg nor in .png"
+}
+
+// svgStart says whether b (the file after its byte order mark and white space) starts as an
+// SVG file does.
+func svgStart(b []byte) bool {
+	hasFold := func(p string) bool { return len(b) >= len(p) && strings.EqualFold(string(b[:len(p)]), p) }
+	switch {
+	case bytes.HasPrefix(b, []byte("<?xml")), bytes.HasPrefix(b, []byte("<!--")):
+		return true
+	case bytes.HasPrefix(b, []byte("<svg")):
+		return len(b) == 4 || b[4] == '>' || b[4] == '/' || unicode.IsSpace(rune(b[4]))
+	case hasFold("<!doctype"):
+		rest := bytes.TrimLeftFunc(b[len("<!doctype"):], unicode.IsSpace)
+		return len(rest) < len(b)-len("<!doctype") && len(rest) >= 3 && strings.EqualFold(string(rest[:3]), "svg")
+	}
+	return false
 }
 
 // IconNameOK says whether name is one plain file name: not empty, not . or .., valid UTF-8,
