@@ -94,6 +94,9 @@ backoffice serves icons through a proxy; PulsarProtect copies `icons/vendors/*` 
     moment its pushed version is reset): a new place holds nothing.
   - "Push now" lists the target's `v1/icons/` and uploads what is missing, also when the
     pointer already names the newest version.
+  - A push of version N that finds one of N's icons gone, because a newer version was made
+    meanwhile and the blob only N listed was removed, does not fail: it goes on to the newer
+    version at once (as a push already does when the version moved under it).
 - The Publishing page shows, per target, icons pushed of icons total.
 - The first push to a target uploads about 7,150 objects one after another; its time is
   measured on the first real push and written next to the code (no parallel uploads and no
@@ -124,7 +127,10 @@ backoffice serves icons through a proxy; PulsarProtect copies `icons/vendors/*` 
   minute at most and forgotten at the signal).
 - A software icon's address carries its content's version, `/api/software/icons/<name>?v=<first
   12 of the sha256>`, as a provider icon's already does, so the day-long browser cache never
-  shows old bytes.
+  shows old bytes. The version in the address is the sha256 of what the assets store holds
+  (the task's own record, read again at the reload signal), never the one the loaded version
+  asks for: between a load and the end of the copy the store still has the old bytes, and an
+  address with the new version would let a browser keep the old bytes under it for a day.
 - Its copy of vendor logos from companycollect's `technology-icons` bucket
   (`internal/providericons` sync, `PP_PROVRECON_ICONS_BUCKET`) goes away, and the 1 MB limit
   with it: the size of each icon is known from the list.
@@ -159,11 +165,15 @@ to PulsarCatalog's output with the next steps.
   what is recorded; a second target and a target added later get every icon; a target moved to
   another bucket or prefix gets every icon again before its pointer moves; "Push now" on a
   target that is up to date repairs a deleted icon object.
+- A push of a version that is replaced while it uploads icons, one of which is removed, goes
+  on to the newer version and ends pushed.
 - An icon of 1,419,324 bytes and a larger one go through whole, end to end.
 - PulsarProtect: after a load the store holds every named icon under its name with the right
   bytes; an icon whose sha256 or size does not match is refused and reported; an unchanged
   icon is not fetched again; a file deleted from the store is fetched again although the
-  table has its row; a changed icon replaces the old file and its address changes; a vendor
+  table has its row; a changed icon replaces the old file, and its address changes only once
+  the new file is in the store (a request between the load and the copy gets the old address
+  and the old bytes); a vendor
   logo that changes its type leaves no file of the old type; a logo is stored for the vendor
   that names it, whatever the file is called; nothing a living product names is removed; the
   reload signal is sent when a file changed and every server then serves the new icon; the
