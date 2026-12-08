@@ -9,3 +9,12 @@ ON CONFLICT (name) DO UPDATE SET last_finished = EXCLUDED.last_finished, last_re
 
 -- name: ScheduleRun :one
 SELECT * FROM schedule_runs WHERE name = $1;
+
+-- name: ScheduleStep :exec
+UPDATE schedule_runs SET last_result = @result WHERE name = @name;
+
+-- name: SetScheduleRun :exec
+INSERT INTO schedule_runs (name, last_started, last_finished, last_result, last_error)
+VALUES (@name, @last_started, @last_finished, @last_result, @last_error)
+ON CONFLICT (name) DO UPDATE SET last_started = EXCLUDED.last_started, last_finished = EXCLUDED.last_finished,
+    last_result = EXCLUDED.last_result, last_error = EXCLUDED.last_error;

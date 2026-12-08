@@ -64,3 +64,43 @@ func (q *Queries) ScheduleStarted(ctx context.Context, arg ScheduleStartedParams
 	_, err := q.db.ExecContext(ctx, scheduleStarted, arg.Name, arg.At)
 	return err
 }
+
+const scheduleStep = `-- name: ScheduleStep :exec
+UPDATE schedule_runs SET last_result = $1 WHERE name = $2
+`
+
+type ScheduleStepParams struct {
+	Result string
+	Name   string
+}
+
+func (q *Queries) ScheduleStep(ctx context.Context, arg ScheduleStepParams) error {
+	_, err := q.db.ExecContext(ctx, scheduleStep, arg.Result, arg.Name)
+	return err
+}
+
+const setScheduleRun = `-- name: SetScheduleRun :exec
+INSERT INTO schedule_runs (name, last_started, last_finished, last_result, last_error)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (name) DO UPDATE SET last_started = EXCLUDED.last_started, last_finished = EXCLUDED.last_finished,
+    last_result = EXCLUDED.last_result, last_error = EXCLUDED.last_error
+`
+
+type SetScheduleRunParams struct {
+	Name         string
+	LastStarted  sql.NullTime
+	LastFinished sql.NullTime
+	LastResult   string
+	LastError    string
+}
+
+func (q *Queries) SetScheduleRun(ctx context.Context, arg SetScheduleRunParams) error {
+	_, err := q.db.ExecContext(ctx, setScheduleRun,
+		arg.Name,
+		arg.LastStarted,
+		arg.LastFinished,
+		arg.LastResult,
+		arg.LastError,
+	)
+	return err
+}

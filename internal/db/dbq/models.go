@@ -17,6 +17,15 @@ type ApiKey struct {
 	CreatedAt time.Time
 }
 
+type BackupSetting struct {
+	Only       bool
+	Enabled    bool
+	EveryHours int32
+	Keep       int32
+	UpdatedBy  string
+	UpdatedAt  sql.NullTime
+}
+
 type Category struct {
 	ID         int32
 	Name       string
@@ -199,6 +208,14 @@ type ReplacedByLog struct {
 	Target sql.NullString
 	By     string
 	At     time.Time
+}
+
+type Restore struct {
+	ID               int64
+	RestoredFrom     string
+	RestoredAt       time.Time
+	RestoredBy       string
+	PreviousDatabase string
 }
 
 type ScheduleRun struct {
