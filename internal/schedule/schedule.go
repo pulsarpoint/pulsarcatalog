@@ -132,10 +132,11 @@ func (s *Schedules) due(prev store.ScheduleRun, every time.Duration) bool {
 const importedBy = "schedule"
 
 // importBatch imports, merges and publishes b through the catalogue service and says what it
-// did. The error of a publish that failed after the import and the merge committed is
-// returned with the text: the retry of the publish is serve's tick.
-func (s *Schedules) importBatch(ctx context.Context, b source.Batch) (string, error) {
-	res, _, _, err := s.c.Catalog.Import(ctx, b, nil, importedBy)
+// did; warnings are the reader's, kept on the import's row. The error of a publish that failed
+// after the import and the merge committed is returned with the text: the retry of the
+// publish is serve's tick.
+func (s *Schedules) importBatch(ctx context.Context, b source.Batch, warnings []string) (string, error) {
+	res, _, _, err := s.c.Catalog.Import(ctx, b, warnings, importedBy)
 	if res.ID == 0 {
 		return "", err
 	}

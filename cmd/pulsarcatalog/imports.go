@@ -214,8 +214,7 @@ func importReader(args []string) (reader, error) {
 		dir := fs.String("dir", "", "")
 		valid = func() bool { return *dir != "" }
 		r = func(context.Context, *config.Config) (source.Batch, []string, error) {
-			b, err := companycollect.Read(*dir)
-			return b, nil, err
+			return companycollect.Read(*dir)
 		}
 	}
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 || !valid() {
