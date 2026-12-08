@@ -29,6 +29,7 @@ const goodPassword = "correct horse battery"
 
 type env struct {
 	t   *testing.T
+	dsn string
 	d   *sql.DB
 	st  *store.Store
 	srv *api.Server
@@ -52,7 +53,8 @@ func (c *fakeClock) add(d time.Duration) {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	d, err := db.Open(t.Context(), dbtest.New(t))
+	dsn := dbtest.New(t)
+	d, err := db.Open(t.Context(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +71,7 @@ func newEnv(t *testing.T) *env {
 	bucket := memblob.OpenBucket(nil)
 	t.Cleanup(func() { bucket.Close() })
 	srv := api.New(st, catalog.New(st, bucket, clk.now), clk.now)
-	return &env{t: t, d: d, st: st, srv: srv, h: srv.Handler(), clk: clk, bucket: bucket}
+	return &env{t: t, dsn: dsn, d: d, st: st, srv: srv, h: srv.Handler(), clk: clk, bucket: bucket}
 }
 
 func (e *env) do(method, path, body, remote string, cookie *http.Cookie, hdr ...string) *httptest.ResponseRecorder {

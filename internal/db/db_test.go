@@ -225,3 +225,47 @@ func TestAContextErrorStaysRecognisable(t *testing.T) {
 		}
 	}
 }
+
+// LatestVersion is the version a migrated database records: a restore compares a dump's
+// version with it.
+func TestLatestVersionIsWhatMigrateRecords(t *testing.T) {
+	d, err := db.Open(t.Context(), dbtest.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var v int64
+	var dirty bool
+	if err := d.QueryRow(`SELECT version, dirty FROM schema_migrations`).Scan(&v, &dirty); err != nil {
+		t.Fatal(err)
+	}
+	if dirty || v != db.LatestVersion() || v < 14 {
+		t.Errorf("schema_migrations %d (dirty %v), LatestVersion %d", v, dirty, db.LatestVersion())
+	}
+}
+
+// The backup settings start as the owner decided (on, every 24 hours, the newest 30 kept),
+// one row that cannot take a value below 1.
+func TestBackupSettingsStartWithTheDefaults(t *testing.T) {
+	d, err := db.Open(t.Context(), dbtest.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var enabled bool
+	var every, keep int
+	if err := d.QueryRow(`SELECT enabled, every_hours, keep FROM backup_settings`).Scan(&enabled, &every, &keep); err != nil {
+		t.Fatal(err)
+	}
+	if !enabled || every != 24 || keep != 30 {
+		t.Errorf("defaults %v %d %d", enabled, every, keep)
+	}
+	for _, q := range []string{`UPDATE backup_settings SET every_hours = 0`, `UPDATE backup_settings SET keep = 0`, `INSERT INTO backup_settings (enabled) VALUES (true)`} {
+		if _, err := d.Exec(q); err == nil {
+			t.Errorf("%s: accepted", q)
+		}
+	}
+	if _, err := d.Exec(`INSERT INTO restores (restored_from, restored_at, restored_by, previous_database) VALUES ('x.dump', now(), 'owner', 'pc_before_x')`); err != nil {
+		t.Errorf("restores: %v", err)
+	}
+}

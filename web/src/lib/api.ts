@@ -1,4 +1,4 @@
-import type { AcceptResult, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
+import type { AcceptResult, BackupsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
 
 /** An error answer of the API ({error, code}), or a failed connection (status 0, code "network"). */
 export class ApiError extends Error {
@@ -83,5 +83,15 @@ export const api = {
 	publishedVersions: (params: URLSearchParams) => {
 		const q = params.toString();
 		return request<PublishedVersionList>('GET', '/api/published-versions' + (q ? '?' + q : ''));
-	}
+	},
+	/** opage is the page of old databases. */
+	backups: (opage: number) => request<BackupsView>('GET', '/api/backups' + (opage > 1 ? '?opage=' + opage : '')),
+	saveBackupSettings: (body: { enabled: boolean; every_hours: number; keep: number }) =>
+		request<{ ok: boolean }>('PUT', '/api/backups/settings', body),
+	/** Starts a backup in the background; 409 when a backup or a restore runs. */
+	backUpNow: () => request<{ ok: boolean }>('POST', '/api/backups'),
+	/** Starts a restore in the background; confirm is the name typed in again. */
+	restore: (name: string, confirm: string) => request<{ ok: boolean }>('POST', '/api/backups/restore', { name, confirm }),
+	deleteOldDatabase: (name: string, confirm: string) =>
+		request<{ ok: boolean }>('DELETE', '/api/backups/old-databases/' + encodeURIComponent(name), { confirm })
 };

@@ -16,7 +16,7 @@ func (s *Schedules) Registry(ctx context.Context) {
 	if bk == nil {
 		return
 	}
-	s.run(ctx, "registry", false, func(ctx context.Context) (string, error) {
+	s.run(ctx, "registry", 0, func(ctx context.Context) (string, error) {
 		v, err := registry.BucketVersion(ctx, bk)
 		if err != nil {
 			return "", err

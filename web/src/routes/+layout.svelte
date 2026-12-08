@@ -13,7 +13,8 @@
 		{ href: '/detections', label: 'Detections' },
 		{ href: '/unknown', label: 'Unknown names' },
 		{ href: '/proposals', label: 'Proposals' },
-		{ href: '/imports', label: 'Imports' }
+		{ href: '/imports', label: 'Imports' },
+		{ href: '/backups', label: 'Backups' }
 	];
 
 	function active(href: string): boolean {

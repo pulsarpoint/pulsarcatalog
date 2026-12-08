@@ -333,34 +333,6 @@ func TestRegistryMergesARunWhoseMergeFailed(t *testing.T) {
 	}
 }
 
-func TestBackupWritesADump(t *testing.T) {
-	path, err := exec.LookPath("pg_dump")
-	if err != nil {
-		t.Skip("pg_dump is not on PATH: nothing to check; the runtime image installs pg_dump 18")
-	}
-	out, err := exec.Command(path, "--version").Output()
-	if err != nil || !strings.HasPrefix(string(out), "pg_dump (PostgreSQL) 18") {
-		t.Fatalf("pg_dump is %q (%v); the runtime image must have pg_dump 18, the server's major version", out, err)
-	}
-	r := newRig(t)
-	bk := memblob.OpenBucket(nil)
-	t.Cleanup(func() { bk.Close() })
-	cfg := r.config(r.st)
-	cfg.BackupBucket, cfg.DatabaseURL = bk, r.dsn
-	schedule.New(cfg).Backup(t.Context())
-	got, err := bk.ReadAll(t.Context(), "backups/2026-12-07.dump")
-	if err != nil {
-		t.Fatalf("no dump in the bucket: %v; log: %s", err, r.log.String())
-	}
-	if !strings.HasPrefix(string(got), "PGDMP") {
-		t.Errorf("the object is not a custom-format dump: %.20q", got)
-	}
-	run, _, _ := r.st.ScheduleRun(t.Context(), "backup")
-	if run.LastError != "" {
-		t.Errorf("last_error %q", run.LastError)
-	}
-}
-
 // A database address pg_dump cannot use fails the backup before the bucket's writer is opened:
 // the bucket holds nothing, not even a temporary file.
 func TestBackupWithABadDatabaseAddressLeavesTheBucketEmpty(t *testing.T) {

@@ -18,7 +18,7 @@ func (s *Schedules) CompanyCollect(ctx context.Context) {
 	if dir == "" {
 		return
 	}
-	s.run(ctx, "companycollect", true, func(ctx context.Context) (string, error) {
+	s.run(ctx, "companycollect", interval, func(ctx context.Context) (string, error) {
 		// git's output goes nowhere: it can quote the remote's address and its credentials
 		cmd := exec.CommandContext(ctx, s.c.Git, "-C", dir, "pull", "--ff-only")
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")

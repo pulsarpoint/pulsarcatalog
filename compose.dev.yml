@@ -48,11 +48,14 @@ services:
       retries: 30
 
   # The service itself (make up): the profile `stack`, the admin on 127.0.0.1:9020 against the
-  # development Postgres above. Settings of the registry's bucket (PC_REGISTRY_S3_*) and of the
-  # publish bucket (PC_PUBLISH_S3_*; none set: publishing is off) come from .env.
+  # development Postgres above. Settings of the registry's bucket (PC_REGISTRY_S3_*), of the
+  # publish bucket (PC_PUBLISH_S3_*; none set: publishing is off) and of the backup's bucket
+  # (PC_BACKUP_S3_*, PC_BACKUP_S3_PREFIX) come from .env.
   app:
     profiles: ["stack"]
     build: .
+    # a restore from the admin ends the process after the swap; this starts it again
+    restart: unless-stopped
     environment:
       PC_DATABASE_URL: postgres://pc:pc@postgres:5432/pc?sslmode=disable
       PC_LISTEN: 0.0.0.0:9020

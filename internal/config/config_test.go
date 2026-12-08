@@ -106,3 +106,21 @@ func TestLoadRefusesTheBackupInThePublishBucket(t *testing.T) {
 		t.Fatalf("the same bucket name on another endpoint: %v", err)
 	}
 }
+
+// The dumps go under a prefix of PulsarCatalog's own in a bucket that is shared with
+// PulsarProtect's backups: pulsarcatalog/ unless PC_BACKUP_S3_PREFIX names another.
+func TestLoadBackupPrefix(t *testing.T) {
+	t.Setenv("PC_DATABASE_URL", "postgres://x")
+	t.Setenv("PC_BACKUP_S3_PREFIX", "")
+	c, err := config.Load()
+	if err != nil || c.BackupPrefix != "pulsarcatalog/" {
+		t.Fatalf("default prefix %q (%v)", c.BackupPrefix, err)
+	}
+	t.Setenv("PC_BACKUP_S3_PREFIX", "catalogue/dumps/")
+	if c, _ = config.Load(); c.BackupPrefix != "catalogue/dumps/" {
+		t.Fatalf("prefix %q", c.BackupPrefix)
+	}
+	if c.BackupS3.Set() {
+		t.Error("a prefix alone switches the backup on")
+	}
+}

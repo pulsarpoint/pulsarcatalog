@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/definitions"
@@ -32,6 +33,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if len(args) != 0 {
 		return fail(stderr, usageError("usage: pulsarcatalog serve"))
 	}
+	ctx, restart := newRestarter(ctx)
 	cfg, st, closeDB, err := openStore(ctx)
 	if err != nil {
 		return fail(stderr, err)
@@ -55,7 +57,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	// the import of a source whose merge failed or did not run (this start's apply among them)
 	mergeUnmergedLogged(ctx, svc, logf)
-	sched, closeSchedules := openSchedules(cfg, st, svc, logf)
+	sched, closeSchedules := openSchedules(cfg, st, svc, logf, restart.Restart)
 	defer closeSchedules()
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
@@ -63,6 +65,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	apiServer := api.New(st, svc, time.Now)
 	apiServer.Background(ctx)
+	apiServer.SetBackups(sched)
 	srv := newServer(siteHandler(apiServer.Handler(), webui.Handler()))
 	fmt.Fprintf(stderr, "pulsarcatalog: listening on %s\n", ln.Addr())
 	if warnAboutListen(cfg.Listen) {
@@ -106,16 +109,52 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err := <-done; !errors.Is(err, http.ErrServerClosed) {
 		return fail(stderr, err)
 	}
-	apiServer.Wait() // the button's imports end with ctx
-	return 0
+	apiServer.Wait() // the button's imports end with ctx; a restore has ended when it asks for the restart
+	if restart.asked.Load() {
+		fmt.Fprintf(stderr, "pulsarcatalog: stopped after a restore, so that the supervisor starts it again on the restored database\n")
+	}
+	return restart.exitCode(0)
+}
+
+// exitRestart is serve's exit status after a restore replaced the database: the process
+// ends and its supervisor starts it again (compose's restart: unless-stopped restarts it
+// whatever the status; one that is not 0 also restarts a supervisor that restarts only after
+// a failure). 75 is EX_TEMPFAIL of sysexits.h, "try again later"; it is not 1 (a failure)
+// or 2 (a command line not understood).
+const exitRestart = 75
+
+// restarter ends serve's context when a restore asks for the restart, and remembers it.
+type restarter struct {
+	stop  context.CancelFunc
+	asked atomic.Bool
+}
+
+func newRestarter(ctx context.Context) (context.Context, *restarter) {
+	ctx, stop := context.WithCancel(ctx)
+	return ctx, &restarter{stop: stop}
+}
+
+// Restart asks serve to stop as on a signal and to exit with exitRestart.
+func (r *restarter) Restart() {
+	r.asked.Store(true)
+	r.stop()
+}
+
+// exitCode is code, or exitRestart when a restart was asked.
+func (r *restarter) exitCode(code int) int {
+	if r.asked.Load() {
+		return exitRestart
+	}
+	return code
 }
 
 // openSchedules opens the buckets of the registry poll and the backup and returns the
-// schedules with the close of what it opened. A schedule whose setting is empty is off, and
+// schedules with the close of what it opened; restart is what a restore calls after the swap. A schedule whose setting is empty is off, and
 // the line saying so is logged once, here; one whose bucket cannot be opened is off with the
 // reason (never the setting's value).
-func openSchedules(cfg *config.Config, st *store.Store, svc *catalog.Service, logf func(string, ...any)) (*schedule.Schedules, func()) {
-	sc := schedule.Config{Store: st, Catalog: svc, Clock: time.Now, Logf: logf, CompanyCollectDir: cfg.CompanyCollectDir, DatabaseURL: cfg.DatabaseURL}
+func openSchedules(cfg *config.Config, st *store.Store, svc *catalog.Service, logf func(string, ...any), restart func()) (*schedule.Schedules, func()) {
+	sc := schedule.Config{Store: st, Catalog: svc, Clock: time.Now, Logf: logf, CompanyCollectDir: cfg.CompanyCollectDir,
+		DatabaseURL: cfg.DatabaseURL, BackupPrefix: cfg.BackupPrefix, Restart: restart}
 	var closers []func()
 	if cfg.RegistryS3.Set() {
 		if b, err := registry.OpenBucket(cfg.RegistryS3); err != nil {
@@ -132,13 +171,13 @@ func openSchedules(cfg *config.Config, st *store.Store, svc *catalog.Service, lo
 	}
 	if cfg.BackupS3.Set() {
 		if b, err := publish.OpenBucket(config.PublishS3(cfg.BackupS3)); err != nil {
-			logf("the daily backup is off: the bucket needs PC_BACKUP_S3_ENDPOINT, _BUCKET, _ACCESS_KEY and _SECRET_KEY")
+			logf("the backup is off: the bucket needs PC_BACKUP_S3_ENDPOINT, _BUCKET, _ACCESS_KEY and _SECRET_KEY")
 		} else {
 			sc.BackupBucket = b
 			closers = append(closers, func() { b.Close() })
 		}
 	} else {
-		logf("the daily backup is off (PC_BACKUP_S3_* not set)")
+		logf("the backup is off (PC_BACKUP_S3_* not set)")
 	}
 	return schedule.New(sc), func() {
 		for _, c := range closers {
