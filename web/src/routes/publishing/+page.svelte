@@ -3,8 +3,8 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { api, ApiError } from '#lib/api.js';
 	import {
-		NO_SECRET_KEY, POLLS_AFTER_PUSH, anyRunning, canAdd, keepLooking, credentialsLine, emptyForm, formError, keyLabel, nextPoll, publishingHref, stateLine,
-		targetBody, targetForm, waitingLine, type TargetForm
+		NO_SECRET_KEY, POLLS_AFTER_PUSH, anyRunning, canAdd, keepLooking, credentialsLine, emptyForm, formError, iconsLine, keyLabel, nextPoll, publishingHref,
+		stateLine, targetBody, targetForm, waitingLine, type TargetForm
 	} from '#lib/publishing.js';
 	import { formatBytes } from '#lib/lists.js';
 	import type { PublishTarget, PublishTargetsView } from '#lib/types.js';
@@ -132,8 +132,9 @@
 			<h1 class="text-xl font-semibold">Publishing</h1>
 			<p class="mt-1 text-sm text-muted-foreground">
 				Every version of the catalogue is made in this service's database and pushed to each bucket below, each on its own:
+				<code class="font-mono">v1/icons/&lt;sha256&gt;.svg|.png</code> (each icon file once, named by its content), then
 				<code class="font-mono">v1/versions/&lt;n&gt;.json.gz</code> and <code class="font-mono">v1/latest.json</code> (under the prefix, when one is
-				set).
+				set). Push now also lists the target's icon files and uploads any that is missing.
 			</p>
 		</div>
 		<div class="flex gap-2">
@@ -155,7 +156,8 @@
 		<CardContent class="text-sm">
 			{#if v.newest}
 				<p>
-					Version <span class="font-medium">{v.newest.version}</span>, made {when(v.newest.created_at)}, {formatBytes(v.newest.bytes)}.
+					Version <span class="font-medium">{v.newest.version}</span>, made {when(v.newest.created_at)}, {formatBytes(v.newest.bytes)}{#if v.newest.icons},
+						with {v.newest.icons.toLocaleString('en-US')} icon files{/if}.
 				</p>
 				<p class="mt-1 font-mono text-xs break-all text-muted-foreground">sha256 {v.newest.sha256}</p>
 			{:else}
@@ -196,6 +198,7 @@
 								</Table.Cell>
 								<Table.Cell class="align-top text-sm whitespace-normal">
 									<p>{stateLine(t, v.newest, when)}</p>
+									{#if iconsLine(t, v.newest)}<p class="text-muted-foreground">{iconsLine(t, v.newest)}</p>{/if}
 									{#if t.credentials === 'unreadable'}<p class="text-destructive">{credentialsLine(t)}</p>{/if}
 									{#if t.last_error}<p class="text-destructive">Last push failed: {t.last_error}</p>{/if}
 								</Table.Cell>

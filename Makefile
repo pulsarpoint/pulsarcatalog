@@ -99,15 +99,17 @@ deploy: guard-committed
 	cd $(ANSIBLE_DIR) && ansible-playbook site.yml $(VAULT_ARG) $(ANSIBLE_ARGS)
 
 # TEMPORARY, until PulsarCatalog owns these files itself: copy the six files the companycollect
-# import reads (internal/sources/companycollect) from a local checkout to the machine and import
-# them there. The machine has no checkout of the private repository and the daily import is off,
-# so run this again when one of the files changes. COMPANYCOLLECT is the checkout's path.
+# import reads (internal/sources/companycollect) and the vendors' logos (custom/icons/vendors/)
+# from a local checkout to the machine and import them there. The machine has no checkout of the
+# private repository and the daily import is off, so run this again when one of the files or a
+# logo changes. COMPANYCOLLECT is the checkout's path.
 CC_CUSTOM := corpscout/services/dagster_v3/src/dagster_v3/defs/technology_catalog/custom
 CC_FILES  := $(CC_CUSTOM)/technologies.json $(CC_CUSTOM)/categories.json $(CC_CUSTOM)/vendors.json \
              $(CC_CUSTOM)/technology_vendors.json $(CC_CUSTOM)/technology_aliases.json \
-             corpscout/services/provider_recon/detect/signals/dns_signals.yaml
+             corpscout/services/provider_recon/detect/signals/dns_signals.yaml \
+             $(CC_CUSTOM)/icons/vendors
 
 import-companycollect:
 	@test -n "$(COMPANYCOLLECT)" || { echo "COMPANYCOLLECT=<path of a companycollect checkout> is required"; exit 1; }
-	COPYFILE_DISABLE=1 tar -C "$(COMPANYCOLLECT)" -cf - $(CC_FILES) | ssh $(PROD) 'set -e; d=/opt/pulsarcatalog/companycollect; mkdir -p $$d && tar -x -C $$d -f - && chown -R 10001:10001 $$d'
+	COPYFILE_DISABLE=1 tar -C "$(COMPANYCOLLECT)" -cf - $(CC_FILES) | ssh $(PROD) 'set -e; d=/opt/pulsarcatalog/companycollect; mkdir -p $$d && rm -rf $$d/$(CC_CUSTOM)/icons/vendors && tar -x -C $$d -f - && chown -R 10001:10001 $$d'
 	ssh $(PROD) 'cd /opt/pulsarcatalog && docker compose exec -T pulsarcatalog pulsarcatalog import companycollect -dir /data/companycollect'

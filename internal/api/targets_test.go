@@ -13,6 +13,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/api"
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
+	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
 
 type targetAnswer struct {
@@ -28,6 +29,7 @@ type targetAnswer struct {
 	PushedAt      *time.Time `json:"pushed_at"`
 	LastError     string     `json:"last_error"`
 	Running       bool       `json:"running"`
+	IconsPushed   *int64     `json:"icons_pushed"`
 }
 
 type targetsAnswer struct {
@@ -37,6 +39,7 @@ type targetsAnswer struct {
 		CreatedAt time.Time `json:"created_at"`
 		Bytes     int64     `json:"bytes"`
 		SHA256    string    `json:"sha256"`
+		Icons     *int64    `json:"icons"`
 	} `json:"newest"`
 	Items    []targetAnswer `json:"items"`
 	Page     int64          `json:"page"`
@@ -258,5 +261,38 @@ func TestThePageNamesTheTargetTheFirstMakeWaitsFor(t *testing.T) {
 	w = e.do("POST", fmt.Sprintf("/api/proposals/%d/accept", id), "", "", c)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"busy":true`) {
 		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
+// The page shows, per target, how many of the newest version's icon objects it holds, and the
+// newest version's number of objects.
+func TestThePageShowsTheIconsPushedOfTheIconsTotal(t *testing.T) {
+	e := newEnv(t)
+	c := e.owner()
+	id := e.addTarget(c, targetBody("r2", "catalog", "access-key-value", "secret-key-value", true))
+	b := source.Batch{Source: source.Wappalyzer, Version: "a", Records: []source.Record{
+		{Kind: "technology", Key: "A", Document: json.RawMessage(`{"icon":"A.svg"}`)},
+		{Kind: "technology", Key: "B", Document: json.RawMessage(`{"icon":"B.svg"}`)},
+		{Kind: "technology", Key: "C", Document: json.RawMessage(`{"icon":"C.svg"}`)}},
+		Icons: []source.Icon{{Kind: "product", Name: "A.svg", Data: []byte("<svg>a</svg>")}, {Kind: "product", Name: "B.svg", Data: []byte("<svg>b</svg>")},
+			{Kind: "product", Name: "C.svg", Data: []byte("<svg>a</svg>")}}}
+	if _, _, v, err := e.cat.Import(t.Context(), b, nil, "test"); err != nil || v != 1 {
+		t.Fatalf("made %d: %v", v, err)
+	}
+	waitFor(t, "the target to be pushed", func() bool { a, _ := e.targets(c); return len(a.Items) == 1 && a.Items[0].PushedVersion == 1 })
+	a, raw := e.targets(c)
+	if a.Newest == nil || a.Newest.Icons == nil || *a.Newest.Icons != 2 || a.Items[0].IconsPushed == nil || *a.Items[0].IconsPushed != 2 {
+		t.Fatalf("%s", raw)
+	}
+	// moved to another bucket: it holds none there yet
+	e.mu.Lock()
+	e.hang["other"] = true
+	e.mu.Unlock()
+	if w := e.do("PUT", fmt.Sprintf("/api/publish-targets/%d", id), targetBody("r2", "other", "", "", true), "", c); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	a, raw = e.targets(c)
+	if a.Items[0].IconsPushed == nil || *a.Items[0].IconsPushed != 0 || *a.Newest.Icons != 2 {
+		t.Fatalf("%s", raw)
 	}
 }

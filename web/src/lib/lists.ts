@@ -151,7 +151,7 @@ export const IMPORT_COMMANDS: Record<string, string> = {
 
 const num = (n: number) => n.toLocaleString('en-US');
 
-/** An import's counts as up to two short lines: its records, and the merge's totals. */
+/** An import's counts as up to three short lines: its records, the merge's totals, and the icons it brought. */
 export function importCounts(counts: Record<string, number> | null | undefined): string[] {
 	const c = counts ?? {};
 	const out: string[] = [];
@@ -164,6 +164,7 @@ export function importCounts(counts: Record<string, number> | null | undefined):
 				`${num(c.detections ?? 0)} evaluated rules, ${num(c.not_evaluated ?? 0)} not evaluated`
 		);
 	}
+	if ('icons' in c) out.push(`Icons: ${num(c.icons ?? 0)} named, ${num(c.icon_files_new ?? 0)} files new`);
 	return out;
 }
 
