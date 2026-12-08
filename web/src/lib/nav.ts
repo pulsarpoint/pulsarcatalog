@@ -2,6 +2,7 @@
 export const nav: { href: string; label: string }[] = [
 	{ href: '/', label: 'Entries' },
 	{ href: '/vendors', label: 'Vendors' },
+	{ href: '/providers', label: 'Providers' },
 	{ href: '/detections', label: 'Detections' },
 	{ href: '/unknown', label: 'Unknown names' },
 	{ href: '/proposals', label: 'Proposals' },

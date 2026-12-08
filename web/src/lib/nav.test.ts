@@ -3,7 +3,7 @@ import { active, nav } from './nav';
 
 describe('the navigation', () => {
 	it('lists every page once, Keys after Backups', () => {
-		expect(nav.map((n) => n.href)).toEqual(['/', '/vendors', '/detections', '/unknown', '/proposals', '/imports', '/publishing', '/backups', '/keys']);
+		expect(nav.map((n) => n.href)).toEqual(['/', '/vendors', '/providers', '/detections', '/unknown', '/proposals', '/imports', '/publishing', '/backups', '/keys']);
 		expect(nav.find((n) => n.href === '/keys')?.label).toBe('Keys');
 	});
 	it('marks the page shown', () => {
