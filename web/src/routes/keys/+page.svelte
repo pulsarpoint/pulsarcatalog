@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
 	import { api, ApiError } from '#lib/api.js';
-	import { EMPTY_LINES, ONCE, ROLES, emptyKeyForm, keyBody, keyFormError, removeLines, roleLabel, type KeyForm } from '#lib/keys.js';
+	import { EMPTY_LINES, ONCE, ROLES, emptyKeyForm, keyBody, keyFormError, makeKey, removeLines, roleLabel, type KeyForm } from '#lib/keys.js';
 	import type { ApiKey, NewKey } from '#lib/types.js';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import Sheet from '#lib/components/Sheet.svelte';
@@ -35,18 +35,20 @@
 		if (saving || error) return;
 		saving = true;
 		saveError = '';
-		try {
-			made = await api.addKey(keyBody(form));
+		const body = keyBody(form);
+		const r = await makeKey(() => api.addKey(body), invalidateAll);
+		saving = false;
+		saveError = r.saveError;
+		reloadError = r.reloadError;
+		if (r.made) {
+			made = r.made;
 			copied = '';
 			sheetOpen = false;
 			form = emptyKeyForm();
-			await invalidateAll();
-		} catch (e) {
-			saveError = e instanceof ApiError ? e.message : 'The key could not be made.';
-		} finally {
-			saving = false;
 		}
 	}
+	// the key was made but the list could not be read again
+	let reloadError = $state('');
 
 	// the key just made, shown once; closing its dialog drops it from the page
 	let made = $state<NewKey | null>(null);
@@ -99,6 +101,7 @@
 		</div>
 		<Button onclick={openAdd}>Add key</Button>
 	</div>
+	{#if reloadError}<p class="text-sm text-destructive" role="alert">{reloadError}</p>{/if}
 
 	<Card class="p-0">
 		<CardHeader><CardTitle>Keys</CardTitle></CardHeader>

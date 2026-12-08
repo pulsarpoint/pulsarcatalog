@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY_LINES, ONCE, ROLES, emptyKeyForm, keyBody, keyFormError, removeLines, roleLabel } from './keys';
+import { ApiError } from './api';
+import { EMPTY_LINES, ONCE, ROLES, emptyKeyForm, keyBody, keyFormError, makeKey, removeLines, roleLabel } from './keys';
 
 describe('the key form', () => {
 	it('starts empty, as a client key', () => {
@@ -44,5 +45,26 @@ describe('the texts', () => {
 		expect(lines).toContain('pp-prod');
 		expect(lines).toContain('refused');
 		expect(removeLines({ name: 'bot', role: 'agent', created_at: '2026-12-08T10:00:00Z' }).join(' ')).toContain('MCP');
+	});
+});
+
+describe('Make key', () => {
+	const made = { name: 'pp-prod', role: 'client', created_at: '2026-12-08T10:00:00Z', key: 'k'.repeat(43) };
+	it('answers the key made', async () => {
+		expect(await makeKey(async () => made, async () => undefined)).toEqual({ made, saveError: '', reloadError: '' });
+	});
+	it('says why a key was not made', async () => {
+		const r = await makeKey(async () => {
+			throw new ApiError(409, 'conflict', 'A key named pp-prod exists: remove it first or choose another name.');
+		}, async () => undefined);
+		expect(r).toEqual({ made: null, saveError: 'A key named pp-prod exists: remove it first or choose another name.', reloadError: '' });
+	});
+	it('keeps the key made when the list cannot be read again, and says only that', async () => {
+		const r = await makeKey(async () => made, async () => {
+			throw new ApiError(0, 'network', 'The service cannot be reached.');
+		});
+		expect(r.made).toEqual(made);
+		expect(r.saveError).toBe('');
+		expect(r.reloadError).toBe('The key was made, but the list could not be read again: The service cannot be reached. Reload the page.');
 	});
 });

@@ -1,5 +1,6 @@
 /** The texts and checks of the Keys page (the API keys of clients and agents). */
-import type { ApiKey } from './types';
+import { ApiError } from './api';
+import type { ApiKey, NewKey } from './types';
 
 export type KeyForm = { name: string; role: string };
 
@@ -61,4 +62,27 @@ export function removeLines(k: ApiKey): string[] {
 			? 'The agent that uses it is refused on the MCP server from its next request on.'
 			: 'The PulsarProtect installation that uses it is refused from its next request on: its unknown names are no longer sent.';
 	return [`The key ${k.name} is deleted at once. ${use}`, 'It cannot be brought back: a new key is made instead, and the program is given that one.'];
+}
+
+/** What Make key ended in: the key made (null when none), why it was not made, and why the list was not reloaded. */
+export type MakeResult = { made: NewKey | null; saveError: string; reloadError: string };
+
+/**
+ * Makes the key with add, then reloads the page's data with reload. A reload that fails does not undo the key: the key is
+ * still answered (to be shown once) and only reloadError says that the list was not read again.
+ */
+export async function makeKey(add: () => Promise<NewKey>, reload: () => Promise<unknown>): Promise<MakeResult> {
+	let made: NewKey;
+	try {
+		made = await add();
+	} catch (e) {
+		return { made: null, saveError: e instanceof ApiError ? e.message : 'The key could not be made.', reloadError: '' };
+	}
+	try {
+		await reload();
+	} catch (e) {
+		const why = e instanceof ApiError ? e.message + ' ' : '';
+		return { made, saveError: '', reloadError: `The key was made, but the list could not be read again: ${why}Reload the page.` };
+	}
+	return { made, saveError: '', reloadError: '' };
 }
