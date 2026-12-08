@@ -9,8 +9,10 @@ import (
 
 // Registry polls the registry bucket (every tick of serve): when the newest run of
 // changes/index.json is not the version of the last registry import, it reads the bucket
-// and imports it; when it is, and that import's merge failed, it merges it again. Off
-// without a registry bucket.
+// and imports it; when it is, and that import's merge failed, it merges it again. When it is
+// and a provider record has no stored address ranges (it was imported before the import kept
+// them), it imports the same run again: the records do not change, the ranges are written.
+// Off without a registry bucket.
 func (s *Schedules) Registry(ctx context.Context) {
 	bk := s.c.RegistryBucket
 	if bk == nil {
@@ -29,7 +31,13 @@ func (s *Schedules) Registry(ctx context.Context) {
 			if !last.Merged {
 				return s.mergeAgain(ctx, last)
 			}
-			return "no new run", nil
+			missing, err := s.c.Store.RangesMissing(ctx)
+			if err != nil {
+				return "", err
+			}
+			if !missing {
+				return "no new run", nil
+			}
 		}
 		b, err := registry.ReadBucket(ctx, bk)
 		if err != nil {
