@@ -1,5 +1,6 @@
-import type { AcceptResult, BackupsView, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
+import type { AcceptResult, BackupsView, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
 import type { TargetForm } from './publishing';
+import type { KeyForm } from './keys';
 
 /** An error answer of the API ({error, code}), or a failed connection (status 0, code "network"). */
 export class ApiError extends Error {
@@ -103,5 +104,10 @@ export const api = {
 	removePublishTarget: (id: number) => request<{ ok: boolean }>('DELETE', '/api/publish-targets/' + id),
 	/** Starts a push in the background (202); the page follows it. */
 	pushPublishTarget: (id: number) => request<{ ok: boolean }>('POST', '/api/publish-targets/' + id + '/push'),
-	pushAllPublishTargets: () => request<{ ok: boolean }>('POST', '/api/publish-targets/push')
+	pushAllPublishTargets: () => request<{ ok: boolean }>('POST', '/api/publish-targets/push'),
+	keys: () => request<KeysView>('GET', '/api/keys'),
+	/** The answer holds the key, once: it is never read back. */
+	addKey: (body: KeyForm) => request<NewKey>('POST', '/api/keys', body),
+	/** The key is refused from the next request on. */
+	removeKey: (name: string) => request<{ ok: boolean }>('DELETE', '/api/keys/' + encodeURIComponent(name))
 };
