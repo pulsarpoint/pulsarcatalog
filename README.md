@@ -67,9 +67,11 @@ URL; a key/value setting is refused), `PC_LISTEN` (default `127.0.0.1:9020`),
 merge that changed something is published to as `v1/versions/<n>.json.gz` plus `v1/latest.json`;
 all empty: publishing is off, and `serve` says so once at start). `serve` also runs the registry
 poll (every 5 minutes, with `PC_REGISTRY_S3_*`), the daily companycollect import
-(`PC_COMPANYCOLLECT_DIR`, a git checkout it pulls with `git pull --ff-only`) and the daily
-database backup (`pg_dump` 18 to `backups/<date>.dump` in the `PC_BACKUP_S3_*` bucket); each is
-off, and says so once at start, when its setting is empty. Nothing prints a database
+(`PC_COMPANYCOLLECT_DIR`, a git checkout it pulls with `git pull --ff-only`) and the database
+backup (`pg_dump` 18 to `<PC_BACKUP_S3_PREFIX><time>-<kind>.dump` in the `PC_BACKUP_S3_*` bucket,
+as often and with as many kept as the admin's Backups page says; the page also backs up now and
+restores, see `deploy/README.md`); each is off, and says so once at start, when its setting is
+empty. Nothing prints a database
 address, a bucket, an endpoint, a key or a token.
 
 The HTTP server's timeouts are measured values (see `cmd/pulsarcatalog/serve.go`). `serve` warns when `PC_LISTEN` is neither

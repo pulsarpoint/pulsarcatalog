@@ -18,12 +18,18 @@ the image is built from) and `.env` (the settings, mode 600).
     PC_COMPANYCOLLECT_HOST_DIR=/srv/companycollect   # the checkout the daily import pulls (git pull --ff-only)
     PC_REGISTRY_S3_ENDPOINT=...  PC_REGISTRY_S3_REGION=...  PC_REGISTRY_S3_BUCKET=...  PC_REGISTRY_S3_ACCESS_KEY=...  PC_REGISTRY_S3_SECRET_KEY=...
     PC_PUBLISH_S3_*=...                       # the bucket PulsarProtect reads (same five names)
-    PC_BACKUP_S3_*=...                        # the bucket of the daily dump (same five names); never the publish bucket
+    PC_BACKUP_S3_*=...                        # the bucket of the dumps (same five names); never the publish bucket
+    PC_BACKUP_S3_PREFIX=pulsarcatalog/        # optional; the prefix of PulsarCatalog's dumps in that bucket (this is the default)
 
 A group left empty switches its job off (the registry poll, publishing, the backup); `serve`
 says so once at start. Nothing prints a setting. A backup bucket that is the publish bucket (the
 same endpoint and bucket) is refused at start: PulsarProtect reads the publish bucket, and the
 dumps hold password and key hashes.
+
+The backup bucket is the R2 bucket PulsarProtect's database backups already use; PulsarCatalog's
+dumps are under `PC_BACKUP_S3_PREFIX`. R2 keys are per bucket, so PulsarCatalog's key on it can
+also read (and write) PulsarProtect's dumps: the owner accepted that (2026-12-08). PulsarCatalog
+itself only lists, writes and deletes names of its own pattern under its prefix (below).
 
 ## First deploy, in this order
 
@@ -52,7 +58,8 @@ dumps hold password and key hashes.
    settings (`/api/mcp`). `key-list` shows the keys, never the key itself.
 6. In the admin, press the Wappalyzer import. Then wait for the schedules' first registry and
    companycollect imports; confirm version 1 in the publish bucket (`v1/latest.json`).
-7. Try a backup restore into a scratch database once (below).
+7. On the admin's Backups page, press "Back up now" and see the dump in the list. Try a restore
+   into a scratch database once by hand (below).
 
 ## Later deploys
 
@@ -80,13 +87,42 @@ owned by another user is accepted; it also has to be writable, so give it to the
 user: `sudo chown -R 10001 $PC_COMPANYCOLLECT_HOST_DIR`. The remote must be readable without a
 prompt (a public URL or a deploy key that the container can use).
 
-## Restore of a backup
+## Backups and restore
 
-The daily backup is `backups/<date>.dump` (`pg_dump -Fc`) in the `PC_BACKUP_S3_*` bucket. Fetch
-it with your S3 client, then restore into a scratch database first:
+The Backups page of the admin sets the backup up: on or off, every how many hours, and how many
+dumps to keep (the defaults: on, every 24 hours, the newest 30). serve's 5-minute tick takes a
+backup when the last one started that many hours ago (and at the next tick after one that failed
+or did not finish). A dump is `pg_dump --format=custom`, named
+`<prefix><YYYYMMDD>T<HHMMSS>Z-<kind>.dump` (UTC; kind `scheduled`, `manual` or `before-restore`).
+After each dump the newest `keep` of that pattern are kept and the older ones deleted; an object
+of another name or prefix is never touched, so the bucket needs no lifecycle rule for them.
+
+### Restore from the page (first choice)
+
+Restore on a dump's row, and type its name. In the background the service:
+
+1. takes a backup first (kind `before-restore`), so the restore can be undone;
+2. downloads the dump and restores it into a new database `pc_restore_<stamp>` beside the
+   live one (`pg_restore --no-owner --exit-on-error`);
+3. checks its migration version (readable, not dirty, not newer than the running build),
+   migrates it forward, records the restore in it and signs everybody out in it;
+4. closes its own connections, ends the other sessions of `pc`, and renames `pc` to
+   `pc_before_<stamp>` and the restored database to `pc`, both in one transaction;
+5. exits with status 75; compose's `restart: unless-stopped` starts it again on the restored
+   database, which applies `definitions/`, merges and publishes as on every start.
+
+A failure before the swap drops the restore's database and leaves `pc` as it was; the page shows
+the error. The replaced database stays as `pc_before_<stamp>` (listed on the page) until a person
+deletes it there. After a restore everybody is signed out, and users and keys made after the
+dump are gone. The database user must be allowed to create and rename databases: the compose's
+`pc` is the superuser of its own Postgres.
+
+### By hand (a server on which the service does not start)
+
+Fetch the dump with your S3 client, then restore into a scratch database first:
 
     docker compose -f /opt/pulsarcatalog/compose.yml exec -T postgres createdb -U pc scratch
-    docker compose -f /opt/pulsarcatalog/compose.yml exec -T postgres pg_restore -U pc -d scratch --no-owner < 2026-12-07.dump
+    docker compose -f /opt/pulsarcatalog/compose.yml exec -T postgres pg_restore -U pc -d scratch --no-owner < 20261208T030000Z-scheduled.dump
     docker compose -f /opt/pulsarcatalog/compose.yml exec -T postgres psql -U pc -d scratch -c 'select count(*) from products'
     docker compose -f /opt/pulsarcatalog/compose.yml exec -T postgres dropdb -U pc scratch
 
