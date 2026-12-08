@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
@@ -76,5 +77,32 @@ func TestThePublishedFixtures(t *testing.T) {
 	}
 	if replaced == 0 {
 		t.Fatal("small has no retired product with a replaced_by")
+	}
+	// every listed icon's object is in testdata/published/icons, with its sha256 and size; small
+	// has product icons (one content under two names) and a vendor logo, baseline a logo
+	for _, name := range []string{"small", "baseline"} {
+		s := readFixture(t, name)
+		kinds := map[string]int{}
+		shas := map[string]bool{}
+		for i, ic := range s.Icons {
+			if i > 0 && (s.Icons[i-1].Kind > ic.Kind || s.Icons[i-1].Kind == ic.Kind && s.Icons[i-1].Name >= ic.Name) {
+				t.Errorf("%s: the icons are not sorted at %d", name, i)
+			}
+			key := publish.IconKey(ic.SHA256, ic.ContentType)
+			data, err := os.ReadFile(testdata.Path("published", "icons", strings.TrimPrefix(key, publish.IconsPrefix)))
+			if err != nil {
+				t.Errorf("%s: %s: %v", name, key, err)
+				continue
+			}
+			sum := sha256.Sum256(data)
+			if hex.EncodeToString(sum[:]) != ic.SHA256 || int64(len(data)) != ic.Bytes {
+				t.Errorf("%s: %s is not the file listed", name, key)
+			}
+			kinds[ic.Kind]++
+			shas[ic.SHA256] = true
+		}
+		if kinds["vendor"] == 0 || name == "small" && (kinds["product"] < 2 || len(shas) == len(s.Icons)) {
+			t.Errorf("%s: icons %v, %d contents for %d names", name, kinds, len(shas), len(s.Icons))
+		}
 	}
 }
