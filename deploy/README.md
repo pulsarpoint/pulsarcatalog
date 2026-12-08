@@ -132,9 +132,11 @@ copied from a local checkout and imported by hand:
     make import-companycollect COMPANYCOLLECT=/path/to/companycollect
 
 It copies the six files into `/opt/pulsarcatalog/companycollect` and runs
-`pulsarcatalog import companycollect` in the container (import, merge, the version made and pushed
-to every target that is on; each target's result is printed, and a target that fails does not
-fail the import). Run it again when one of the files changes.
+`pulsarcatalog import companycollect` in the container (every target that is on is checked, then
+import, merge and the version made, whose number is printed, then the push to every target that is
+on, each target's result printed; a target that fails does not fail the import). Ctrl-C during the
+pushes is safe: the import and the version are committed, and serve's tick pushes them. Run it
+again when one of the files changes.
 
 ## Backups and restore
 
@@ -197,14 +199,31 @@ forward on start if the dump is older than the code.
 
 A restored dump is older than the publish targets: its `published_versions` rows, its kept
 file and its version sequence end before the versions pushed after the dump. Nothing has to be
-done about it by hand. On start the service checks every target: a target whose `latest.json`
-names a version above the database's newest (or the same number with another file) is ahead,
-nothing is written there, and the next version is made above it and pushed to every target, so
-a number already in a bucket is never given again with other bytes and no `latest.json` moves
-back. A version file is only written when it does not exist yet; one that exists with other
-bytes is the same "ahead" case. Leave the buckets' files as they are (do not delete
-`latest.json` or versions to "match" the restored database).
+done about it by hand. What keeps a version number from being given twice with other bytes:
+
+- A restore from the Backups page writes the live database's newest version (or its floor,
+  when higher) into the restored database as its floor: no number at or below it is made
+  again, whatever any target holds, also one that is off or unreachable.
+- On every start (and before the commands make a version) each target that is on is checked
+  first: its `latest.json` is read, and one that names a version above the database's newest
+  (or the same number with another file, or holds a file of that number with other bytes) is
+  ahead. Nothing is written there, the floor rises to it, and no version is made until every
+  target that is on was checked; then the next version is made above all of them and pushed
+  everywhere. Until then the admin's changes are kept (pending) and made right after. A
+  target whose check never answers holds that first version (there is no timeout): the
+  Publishing page names it; switch it off or remove it to go on without it.
+- A version file is only written when the target does not hold that number yet (it is looked
+  at first, and written with If-None-Match as well), and `latest.json` never moves back.
+
+The limit: after a restore done outside the admin page (by hand, below), a target that is
+switched off, removed or unreachable when the targets are checked is not accounted for. Its
+`latest.json` may name a number the restored database then makes again with other bytes;
+switching it on later finds it ahead (nothing is written there, a version above it follows),
+but the number it holds is then held by other targets with other bytes. Before switching such a
+target on, compare its `latest.json` with the Publishing page's newest version. Leave the
+buckets' files as they are (do not delete `latest.json` or versions to "match" the restored
+database).
 
 On another machine (a restore after the machine was lost) the database comes without its
-`secret.key`: every target shows "Enter the keys again" and is not pushed until its two keys are
-typed in again on the Publishing page.
+`secret.key`: every target shows "Enter both keys again" and is not pushed until both its keys
+are typed in again on the Publishing page.
