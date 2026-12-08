@@ -59,7 +59,8 @@ SELECT sha256 FROM icon_blobs WHERE sha256 IN (SELECT jsonb_array_elements_text(
 `
 
 // The icon files (internal/store/icons.go). A list goes in as one JSON array, not one round
-// trip per row; a blob's bytes go in one statement each (bytea, never JSON).
+// trip per row; the blobs' bytes go in as a bytea array (store.putIcons, outside sqlc: its
+// database/sql code cannot send arrays), never as JSON.
 // Which of the given contents are stored already.
 func (q *Queries) IconBlobsThere(ctx context.Context, shas json.RawMessage) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, iconBlobsThere, shas)
@@ -82,28 +83,6 @@ func (q *Queries) IconBlobsThere(ctx context.Context, shas json.RawMessage) ([]s
 		return nil, err
 	}
 	return items, nil
-}
-
-const insertIconBlob = `-- name: InsertIconBlob :exec
-INSERT INTO icon_blobs (sha256, bytes, content_type, data) VALUES ($1, $2, $3, $4)
-ON CONFLICT (sha256) DO NOTHING
-`
-
-type InsertIconBlobParams struct {
-	Sha256      string
-	Bytes       int64
-	ContentType string
-	Data        []byte
-}
-
-func (q *Queries) InsertIconBlob(ctx context.Context, arg InsertIconBlobParams) error {
-	_, err := q.db.ExecContext(ctx, insertIconBlob,
-		arg.Sha256,
-		arg.Bytes,
-		arg.ContentType,
-		arg.Data,
-	)
-	return err
 }
 
 const insertIconRefs = `-- name: InsertIconRefs :exec

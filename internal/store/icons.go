@@ -60,10 +60,14 @@ func prepareIcons(b source.Batch) ([]preparedIcon, error) {
 	return out, nil
 }
 
-// putIcons stores the blobs of icons that are not stored yet (each in a statement of its own:
-// bytes, never JSON) and replaces src's refs with icons, in the import's transaction. It
-// returns how many blobs were new.
-func putIcons(ctx context.Context, q *dbq.Queries, src string, icons []preparedIcon) (int, error) {
+// putIcons stores the blobs of icons that are not stored yet and replaces src's refs with
+// icons, in the import's transaction tx. It returns how many blobs were new.
+//
+// The new blobs go in one statement, as arrays (bytes, never JSON). Measured 2026-12-08 on the
+// first import of the real fork (7,014 contents, 69,148,210 bytes) into the tests' Postgres on
+// the LAN: one statement per blob took the import 40 s, this one statement 9.4 s (the records
+// alone: 0.9 s). Later imports send only the contents not stored yet.
+func putIcons(ctx context.Context, tx *sql.Tx, q *dbq.Queries, src string, icons []preparedIcon) (int, error) {
 	shas := make([]string, 0, len(icons))
 	for _, ic := range icons {
 		shas = append(shas, ic.SHA256)
@@ -80,17 +84,25 @@ func putIcons(ctx context.Context, q *dbq.Queries, src string, icons []preparedI
 	for _, s := range there {
 		have[s] = true
 	}
-	added := 0
+	var newSHAs, newTypes []string
+	var newSizes []int64
+	var newData [][]byte
 	for _, ic := range icons {
 		if have[ic.SHA256] {
 			continue
 		}
 		have[ic.SHA256] = true // the same content under another name is stored once
-		if err := q.InsertIconBlob(ctx, dbq.InsertIconBlobParams{Sha256: ic.SHA256, Bytes: ic.bytes, ContentType: ic.contentType, Data: ic.data}); err != nil {
-			return 0, fmt.Errorf("storing %s icon %q: %w", ic.Kind, ic.Name, db.CleanError(err))
-		}
-		added++
+		newSHAs, newSizes, newTypes, newData = append(newSHAs, ic.SHA256), append(newSizes, ic.bytes), append(newTypes, ic.contentType), append(newData, ic.data)
 	}
+	if len(newSHAs) > 0 {
+		// pgx sends the Go slices as Postgres arrays (sqlc's database/sql code cannot)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO icon_blobs (sha256, bytes, content_type, data)
+			SELECT * FROM unnest($1::text[], $2::bigint[], $3::text[], $4::bytea[]) ON CONFLICT (sha256) DO NOTHING`,
+			newSHAs, newSizes, newTypes, newData); err != nil {
+			return 0, fmt.Errorf("storing %d icon files: %w", len(newSHAs), db.CleanError(err))
+		}
+	}
+	added := len(newSHAs)
 	if err := q.DeleteIconRefs(ctx, src); err != nil {
 		return 0, db.CleanError(err)
 	}

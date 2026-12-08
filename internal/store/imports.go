@@ -191,7 +191,7 @@ func (s *Store) importInto(ctx context.Context, into int64, b source.Batch, warn
 	}
 	counts := map[string]int{"added": res.Added, "changed": res.Changed, "removed": res.Removed, "unchanged": res.Unchanged}
 	if iconSources[b.Source] {
-		if res.IconFilesNew, err = putIcons(ctx, q, b.Source, icons); err != nil {
+		if res.IconFilesNew, err = putIcons(ctx, tx, q, b.Source, icons); err != nil {
 			return ImportResult{}, fmt.Errorf("import %s: %w", b.Source, err)
 		}
 		res.Icons = len(icons)

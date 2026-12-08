@@ -1,13 +1,10 @@
 -- The icon files (internal/store/icons.go). A list goes in as one JSON array, not one round
--- trip per row; a blob's bytes go in one statement each (bytea, never JSON).
+-- trip per row; the blobs' bytes go in as a bytea array (store.putIcons, outside sqlc: its
+-- database/sql code cannot send arrays), never as JSON.
 
 -- Which of the given contents are stored already.
 -- name: IconBlobsThere :many
 SELECT sha256 FROM icon_blobs WHERE sha256 IN (SELECT jsonb_array_elements_text(@shas::jsonb));
-
--- name: InsertIconBlob :exec
-INSERT INTO icon_blobs (sha256, bytes, content_type, data) VALUES (@sha256, @bytes, @content_type, @data)
-ON CONFLICT (sha256) DO NOTHING;
 
 -- name: DeleteIconRefs :exec
 DELETE FROM icon_refs WHERE source = $1;
