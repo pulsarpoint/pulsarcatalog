@@ -67,9 +67,18 @@ each on its own: a target that fails or hangs holds back neither the others nor 
 merge or a person's request; it shows its last error and is tried again on every 5-minute tick
 and by its Push now button.
 
-- The key a target is given needs to read and write under its prefix (`v1/latest.json`,
-  `v1/versions/`). Readers get keys of their own: PulsarProtect a read-only key on the R2
-  target, companycollect's services one on the RustFS target.
+- The key a target is given needs to read, list and write under its prefix (`v1/latest.json`,
+  `v1/versions/`, `v1/icons/`). Readers get keys of their own: PulsarProtect a read-only key on
+  the R2 target, companycollect's services one on the RustFS target.
+- Each version's icon files go up before the version: `v1/icons/<sha256>.svg|.png`, one object
+  per content, never changed, uploaded to a target once (the page shows icons pushed of icons
+  total). Push now also lists the target's `v1/icons/` and uploads any that is missing. The
+  first push to a target uploads about 7,000 objects one after another; its time is not measured
+  yet: write it into `pushIcons` (internal/catalog/push.go) after the first real push.
+- A version with an `icons` list is refused by a PulsarProtect whose reader does not know the
+  field: deploy the PulsarProtect that reads it (and copies the icons) before a PulsarCatalog
+  that publishes it pushes to PulsarProtect's target. A version without the list is still read
+  by the new PulsarProtect.
 - The backup bucket is refused as a target (readers read the targets; the dumps hold password
   and key hashes), and serve switches the backup off when a later backup setting names a
   target's bucket.
@@ -131,12 +140,13 @@ copied from a local checkout and imported by hand:
 
     make import-companycollect COMPANYCOLLECT=/path/to/companycollect
 
-It copies the six files into `/opt/pulsarcatalog/companycollect` and runs
+It copies the six files and the vendors' logos (`custom/icons/vendors/`, replaced whole) into
+`/opt/pulsarcatalog/companycollect` and runs
 `pulsarcatalog import companycollect` in the container (every target that is on is checked, then
 import, merge and the version made, whose number is printed, then the push to every target that is
 on, each target's result printed; a target that fails does not fail the import). Ctrl-C during the
 pushes is safe: the import and the version are committed, and serve's tick pushes them. Run it
-again when one of the files changes.
+again when one of the files or a logo changes.
 
 ## Backups and restore
 
