@@ -10,6 +10,9 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"path"
+	"strconv"
+	"strings"
 
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5" // pgx/v5 database driver
@@ -130,4 +133,18 @@ func MigrationsHash() string {
 		h.Write(b)
 	}
 	return hex.EncodeToString(h.Sum(nil))[:12]
+}
+
+// LatestVersion is the number of the newest embedded migration: the version a database
+// migrated by this build records in schema_migrations.
+func LatestVersion() int64 {
+	files, _ := fs.Glob(migrationsFS, "migrations/*.up.sql")
+	var latest int64
+	for _, f := range files {
+		n, err := strconv.ParseInt(strings.SplitN(path.Base(f), "_", 2)[0], 10, 64)
+		if err == nil && n > latest {
+			latest = n
+		}
+	}
+	return latest
 }

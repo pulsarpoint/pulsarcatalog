@@ -16,8 +16,8 @@ type RegistryS3 struct {
 // Set says whether any PC_REGISTRY_S3_* setting is given; none given means the registry poll is off.
 func (r RegistryS3) Set() bool { return r != RegistryS3{} }
 
-// BackupS3 is the bucket the daily database dump is written to (PC_BACKUP_S3_*). All empty:
-// the backup is off.
+// BackupS3 is the bucket the database dumps are written to (PC_BACKUP_S3_*, the prefix aside).
+// All empty: the backup is off.
 type BackupS3 struct {
 	Endpoint, Region, Bucket, AccessKey, SecretKey string
 }
@@ -42,10 +42,17 @@ type Config struct {
 	PublishS3   PublishS3
 	BackupS3    BackupS3
 
+	// BackupPrefix is PC_BACKUP_S3_PREFIX, the prefix of the dumps' names in the backup bucket
+	// (shared with PulsarProtect's backups), DefaultBackupPrefix when not set.
+	BackupPrefix string
+
 	// CompanyCollectDir is PC_COMPANYCOLLECT_DIR, a git checkout of companycollect's data;
 	// empty: the daily companycollect import is off.
 	CompanyCollectDir string
 }
+
+// DefaultBackupPrefix is the prefix of the dumps when PC_BACKUP_S3_PREFIX is not set.
+const DefaultBackupPrefix = "pulsarcatalog/"
 
 // DefaultListen is the address the server listens on when PC_LISTEN is not set.
 const DefaultListen = "127.0.0.1:9020"
@@ -76,7 +83,11 @@ func Load() (*Config, error) {
 			AccessKey: os.Getenv("PC_BACKUP_S3_ACCESS_KEY"),
 			SecretKey: os.Getenv("PC_BACKUP_S3_SECRET_KEY"),
 		},
+		BackupPrefix:      os.Getenv("PC_BACKUP_S3_PREFIX"),
 		CompanyCollectDir: os.Getenv("PC_COMPANYCOLLECT_DIR"),
+	}
+	if c.BackupPrefix == "" {
+		c.BackupPrefix = DefaultBackupPrefix
 	}
 	if c.Listen == "" {
 		c.Listen = DefaultListen
