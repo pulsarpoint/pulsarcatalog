@@ -87,7 +87,9 @@ and by its Push now button.
         ssh root@pulsarcatalog 'cd /opt/pulsarcatalog && docker compose exec -T pulsarcatalog pulsarcatalog key-add AGENT-NAME -role agent'
 
    The client key goes into PulsarProtect's settings; the agent key into the agent's MCP
-   settings (`/api/mcp`). `key-list` shows the keys, never the key itself.
+   settings (`/api/mcp`). `key-list` shows the keys, never the key itself. Once the user is
+   made, the admin's Keys page does the same as `key-add`, `key-list` and `key-remove`
+   (signed in; the key is shown once there too); the commands stay.
 4. Fill in the vault (above) and `make deploy` again: the registry import and the backup are on.
 5. On the Publishing page add the targets (R2 for PulsarProtect, RustFS for companycollect's
    services) with their keys. The newest version is pushed to each at once.

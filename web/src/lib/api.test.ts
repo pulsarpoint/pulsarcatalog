@@ -33,4 +33,18 @@ describe('api client', () => {
 		expect(init).toMatchObject({ method: 'PUT', body: JSON.stringify({ target: 'new' }) });
 		expect((f.mock.calls[1] as unknown as [string, RequestInit])[1].body).toBe(JSON.stringify({ target: '' }));
 	});
+	it('lists, makes and removes keys', async () => {
+		const f = vi.fn(async () => new Response(JSON.stringify({ items: [] }), { status: 200 }));
+		vi.stubGlobal('fetch', f);
+		await api.keys();
+		await api.addKey({ name: 'pp-prod', role: 'client' });
+		await api.removeKey('pp prod');
+		const calls = f.mock.calls as unknown as [string, RequestInit][];
+		expect(calls[0][0]).toBe('/api/keys');
+		expect(calls[0][1]).toMatchObject({ method: 'GET' });
+		expect(calls[1][0]).toBe('/api/keys');
+		expect(calls[1][1]).toMatchObject({ method: 'POST', body: JSON.stringify({ name: 'pp-prod', role: 'client' }) });
+		expect(calls[2][0]).toBe('/api/keys/pp%20prod');
+		expect(calls[2][1]).toMatchObject({ method: 'DELETE' });
+	});
 });

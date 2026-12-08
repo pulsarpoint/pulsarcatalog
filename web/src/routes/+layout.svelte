@@ -3,25 +3,10 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api } from '#lib/api.js';
+	import { active, nav } from '#lib/nav.js';
 	import { Button } from '#lib/components/ui/button';
 
 	let { data, children } = $props();
-
-	const nav = [
-		{ href: '/', label: 'Entries' },
-		{ href: '/vendors', label: 'Vendors' },
-		{ href: '/detections', label: 'Detections' },
-		{ href: '/unknown', label: 'Unknown names' },
-		{ href: '/proposals', label: 'Proposals' },
-		{ href: '/imports', label: 'Imports' },
-		{ href: '/publishing', label: 'Publishing' },
-		{ href: '/backups', label: 'Backups' }
-	];
-
-	function active(href: string): boolean {
-		const p = page.url.pathname;
-		return href === '/' ? p === '/' || p.startsWith('/entries') : p.startsWith(href);
-	}
 
 	async function signOut() {
 		try {
@@ -43,8 +28,8 @@
 				{#each nav as n (n.href)}
 					<a
 						href={n.href}
-						class="rounded-md px-3 py-1.5 hover:bg-muted {active(n.href) ? 'bg-muted font-medium' : 'text-muted-foreground'}"
-						aria-current={active(n.href) ? 'page' : undefined}>{n.label}</a
+						class="rounded-md px-3 py-1.5 hover:bg-muted {active(n.href, page.url.pathname) ? 'bg-muted font-medium' : 'text-muted-foreground'}"
+						aria-current={active(n.href, page.url.pathname) ? 'page' : undefined}>{n.label}</a
 					>
 				{/each}
 			</nav>
