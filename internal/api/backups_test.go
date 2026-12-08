@@ -32,7 +32,8 @@ type runAnswer struct {
 }
 
 type backupsAnswer struct {
-	Configured bool `json:"configured"`
+	Configured bool   `json:"configured"`
+	Blocked    string `json:"blocked"`
 	Settings   struct {
 		Enabled    bool       `json:"enabled"`
 		EveryHours int        `json:"every_hours"`
@@ -353,4 +354,23 @@ func TestNoBackupAnswerCarriesTheBucketOrItsKeys(t *testing.T) {
 		t.Errorf("the restore did not fail: %d", w.Code)
 	}
 	check("the restore's answer", w.Body.String())
+}
+
+// A backup bucket that is a publish target's: the page says why the backup is off, and the
+// button is refused with that reason.
+func TestTheBackupsPageSaysWhyABlockedBackupIsOff(t *testing.T) {
+	e := newEnv(t)
+	c := e.owner()
+	s := schedule.New(schedule.Config{Store: e.st, Clock: e.clk.now, Logf: func(string, ...any) {}, BackupBucket: memblob.OpenBucket(nil),
+		BackupPrefix: dumpPrefix, DatabaseURL: e.dsn, TempDir: t.TempDir(),
+		BackupBlocked: func(context.Context) (string, error) { return "its bucket is the bucket of publish target r2", nil }})
+	e.srv.SetBackups(s)
+	if a := e.backupsPage(c); !a.Configured || !strings.Contains(a.Blocked, "publish target r2") {
+		t.Fatalf("%+v", a)
+	}
+	w := e.do("POST", "/api/backups", "", "", c)
+	errCode(t, w, http.StatusConflict, "conflict")
+	if !strings.Contains(w.Body.String(), "publish target r2") {
+		t.Fatalf("%s", w.Body)
+	}
 }

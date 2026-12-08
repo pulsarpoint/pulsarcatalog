@@ -154,8 +154,8 @@ func (r *restarter) exitCode(code int) int {
 // schedules with the close of what it opened; restart is what a restore calls after the swap.
 // A schedule whose setting is empty is off, and the line saying so is logged once, here; one
 // whose bucket cannot be opened is off with the reason (never the setting's value). The backup
-// is off when its bucket is a publish target's: readers read the targets, and the dumps hold
-// password and key hashes.
+// is off while its bucket is a publish target's (backupBlocked, asked on every run and by the
+// page).
 func openSchedules(ctx context.Context, cfg *config.Config, st *store.Store, svc *catalog.Service, logf func(string, ...any), restart func()) (*schedule.Schedules, func()) {
 	sc := schedule.Config{Store: st, Catalog: svc, Clock: time.Now, Logf: logf, CompanyCollectDir: cfg.CompanyCollectDir,
 		DatabaseURL: cfg.DatabaseURL, BackupPrefix: cfg.BackupPrefix, Restart: restart}
@@ -173,22 +173,19 @@ func openSchedules(ctx context.Context, cfg *config.Config, st *store.Store, svc
 	if cfg.CompanyCollectDir == "" {
 		logf("the daily companycollect import is off (PC_COMPANYCOLLECT_DIR not set)")
 	}
-	target, isTarget, terr := svc.TargetOnBucket(ctx, cfg.BackupS3.Endpoint, cfg.BackupS3.Bucket)
-	switch {
-	case !cfg.BackupS3.Set():
-		logf("the backup is off (PC_BACKUP_S3_* not set)")
-	case terr != nil:
-		logf("the backup is off: the publish targets could not be read to check its bucket: %v", terr)
-	case isTarget:
-		logf("the backup is off: its bucket is the bucket of publish target %s, which readers read, and the dumps hold password "+
-			"and key hashes; give the backup a bucket of its own (PC_BACKUP_S3_*)", target)
-	default:
+	if cfg.BackupS3.Set() {
 		if b, err := publish.OpenBucket(publish.S3(cfg.BackupS3)); err != nil {
 			logf("the backup is off: the bucket needs PC_BACKUP_S3_ENDPOINT, _BUCKET, _ACCESS_KEY and _SECRET_KEY")
 		} else {
 			sc.BackupBucket = b
 			closers = append(closers, func() { b.Close() })
+			sc.BackupBlocked = backupBlocked(svc, cfg.BackupS3.Endpoint, cfg.BackupS3.Bucket)
+			if reason, err := sc.BackupBlocked(ctx); err == nil && reason != "" {
+				logf("the backup is off while %s", reason)
+			}
 		}
+	} else {
+		logf("the backup is off (PC_BACKUP_S3_* not set)")
 	}
 	return schedule.New(sc), func() {
 		for _, c := range closers {
@@ -226,6 +223,19 @@ func applyDefinitions(ctx context.Context, st *store.Store, fsys fs.FS, stderr i
 	}
 	if res.Applied {
 		logf("definitions applied: %d added, %d changed", res.Added, res.Changed)
+	}
+}
+
+// backupBlocked says why the backup bucket may not be used now: while it is a publish target's
+// bucket, which readers read, and the dumps hold password and key hashes.
+func backupBlocked(svc *catalog.Service, endpoint, bucket string) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		name, ok, err := svc.TargetOnBucket(ctx, endpoint, bucket)
+		if err != nil || !ok {
+			return "", err
+		}
+		return "its bucket is the bucket of publish target " + name + ", which readers read, and the dumps hold password and " +
+			"key hashes; give the backup a bucket of its own (PC_BACKUP_S3_*) or the target another bucket", nil
 	}
 }
 

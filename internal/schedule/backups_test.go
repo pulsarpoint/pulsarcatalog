@@ -475,3 +475,35 @@ func TestRetentionKeepsTheDumpJustWritten(t *testing.T) {
 		t.Errorf("objects %v, want %v; log: %s", got, want, r.log.String())
 	}
 }
+
+// A backup bucket that is a publish target's is off, for the job, the button and a restore,
+// and the page says why; the check is made again on every tick, so a target moved away
+// switches the backup on again.
+func TestABackupBucketThatIsATargetsIsOffAndSaysWhy(t *testing.T) {
+	needPgTools(t)
+	r := newRig(t)
+	bk := memBucket(t)
+	cfg := r.backupConfig(bk, "")
+	reason := "its bucket is the bucket of publish target r2"
+	cfg.BackupBlocked = func(context.Context) (string, error) { return reason, nil }
+	s := schedule.New(cfg)
+	s.Backup(t.Context())
+	if got := keys(t, bk); len(got) != 0 {
+		t.Fatalf("a blocked backup wrote %v", got)
+	}
+	if _, err := s.StartBackup(t.Context()); err == nil || !strings.Contains(err.Error(), reason) || !errors.Is(err, schedule.ErrBlocked) {
+		t.Fatalf("the button: %v", err)
+	}
+	if _, err := s.StartRestore(t.Context(), "20261207T030000Z-manual.dump", "owner"); err == nil || !strings.Contains(err.Error(), reason) {
+		t.Fatalf("a restore: %v", err)
+	}
+	o, err := s.BackupOverview(t.Context(), 1)
+	if err != nil || !o.Configured || !strings.Contains(o.Blocked, reason) {
+		t.Fatalf("%+v %v", o, err)
+	}
+	reason = ""
+	s.Backup(t.Context())
+	if got := keys(t, bk); len(got) != 1 {
+		t.Fatalf("the next tick wrote %v; log %s", got, r.log.String())
+	}
+}

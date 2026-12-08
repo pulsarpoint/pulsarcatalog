@@ -66,6 +66,25 @@ var (
 	ErrNotConfigured = errors.New("the backup bucket is not set (PC_BACKUP_S3_*)")
 )
 
+// ErrBlocked is wrapped by the refusal of a backup or a restore whose bucket may not be used
+// now (Config.BackupBlocked); the error's text says why.
+var ErrBlocked = errors.New("the backup is off")
+
+// blocked asks Config.BackupBlocked; an error reading it blocks too (with that reason).
+func (s *Schedules) blocked(ctx context.Context) error {
+	if s.c.BackupBlocked == nil {
+		return nil
+	}
+	reason, err := s.c.BackupBlocked(ctx)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: whether its bucket is a publish target's could not be read: %v", ErrBlocked, err)
+	case reason != "":
+		return fmt.Errorf("%w: %s", ErrBlocked, reason)
+	}
+	return nil
+}
+
 // BackupConfigured says whether the backup has a bucket.
 func (s *Schedules) BackupConfigured() bool { return s.c.BackupBucket != nil }
 
@@ -112,6 +131,9 @@ func (s *Schedules) Backup(ctx context.Context) {
 	if s.c.BackupBucket == nil {
 		return
 	}
+	if s.blocked(ctx) != nil {
+		return // the page says why; the next tick asks again
+	}
 	set, err := s.c.Store.BackupSettings(ctx)
 	if err != nil {
 		s.c.Logf("schedule backup: reading its settings: %v", err)
@@ -139,6 +161,9 @@ func hours(n int32) time.Duration {
 func (s *Schedules) StartBackup(ctx context.Context) (func(), error) {
 	if s.c.BackupBucket == nil {
 		return nil, ErrNotConfigured
+	}
+	if err := s.blocked(ctx); err != nil {
+		return nil, err
 	}
 	l, err := s.begin(ctx, "backup")
 	if err != nil {

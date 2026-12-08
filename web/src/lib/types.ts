@@ -280,6 +280,7 @@ export type OldDatabase = { name: string; bytes: number };
 /** GET /api/backups: never the bucket's address, only whether it is set. */
 export type BackupsView = {
 	configured: boolean;
+	blocked: string; // why the backup bucket may not be used now (it is a publish target's); "" when it may
 	settings: BackupSettings;
 	last_run: BackupRun | null;
 	restore: { run: BackupRun | null; last: RestoreRow | null };

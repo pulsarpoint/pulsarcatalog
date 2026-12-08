@@ -22,6 +22,7 @@ type Run struct {
 // Overview is everything the Backups page shows.
 type Overview struct {
 	Configured   bool
+	Blocked      string // why the backup bucket may not be used now; "" when it may
 	Settings     store.BackupSettings
 	Backup       Run
 	Restore      Run
@@ -39,6 +40,11 @@ func (s *Schedules) BackupOverview(ctx context.Context, oldPage int64) (Overview
 	var o Overview
 	var err error
 	o.Configured = s.BackupConfigured()
+	if o.Configured {
+		if err := s.blocked(ctx); err != nil {
+			o.Blocked = err.Error()
+		}
+	}
 	if o.Settings, err = st.BackupSettings(ctx); err != nil {
 		return Overview{}, err
 	}

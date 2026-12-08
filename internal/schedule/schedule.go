@@ -41,6 +41,11 @@ type Config struct {
 	PgRestore         string       // the pg_restore command; "" is "pg_restore"
 	TempDir           string       // where a restore downloads its dump; "" is os.TempDir()
 
+	// BackupBlocked says why the backup bucket may not be used now ("" when it may): serve's
+	// says so when it is a publish target's bucket (readers read it; the dumps hold password and
+	// key hashes). It is asked on every backup, button and restore, and by the page. nil: never.
+	BackupBlocked func(ctx context.Context) (reason string, err error)
+
 	// Restart ends the process after a restore swapped the databases (or closed the pool and
 	// could not), so that its supervisor starts it again on the restored database. nil: none.
 	Restart func()

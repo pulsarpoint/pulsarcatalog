@@ -52,6 +52,9 @@ func (s *Schedules) StartRestore(ctx context.Context, name, by string) (func(), 
 	if s.c.BackupBucket == nil {
 		return nil, ErrNotConfigured
 	}
+	if err := s.blocked(ctx); err != nil { // a restore writes a dump first
+		return nil, err
+	}
 	l, taken, err := s.c.Store.TryLockSchedule(ctx, "backup")
 	if err != nil {
 		return nil, err
