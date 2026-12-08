@@ -1,4 +1,5 @@
 import type { AcceptResult, BackupsView, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
+import type { ProviderDetail, ProviderList, ProviderServiceList } from './providers';
 import type { TargetForm } from './publishing';
 
 /** An error answer of the API ({error, code}), or a failed connection (status 0, code "network"). */
@@ -57,6 +58,15 @@ export const api = {
 		return request<VendorList>('GET', '/api/vendors' + (q ? '?' + q : ''));
 	},
 	vendor: (key: string) => request<VendorDetail>('GET', '/api/vendors/' + encodeURIComponent(key)),
+	providers: (params: URLSearchParams) => {
+		const q = params.toString();
+		return request<ProviderList>('GET', '/api/providers' + (q ? '?' + q : ''));
+	},
+	provider: (slug: string) => request<ProviderDetail>('GET', '/api/providers/' + encodeURIComponent(slug)),
+	providerServices: (params: URLSearchParams) => {
+		const q = params.toString();
+		return request<ProviderServiceList>('GET', '/api/provider-services' + (q ? '?' + q : ''));
+	},
 	unknownNames: (params: URLSearchParams) => {
 		const q = params.toString();
 		return request<UnknownList>('GET', '/api/unknown-names' + (q ? '?' + q : ''));
