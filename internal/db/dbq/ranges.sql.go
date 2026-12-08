@@ -217,6 +217,19 @@ func (q *Queries) ListProviderRanges(ctx context.Context, arg ListProviderRanges
 	return items, nil
 }
 
+const providerDisplayName = `-- name: ProviderDisplayName :one
+SELECT COALESCE(sr.document #>> '{document,display_name}', '')::text AS display_name
+FROM source_records sr WHERE sr.source = 'registry' AND sr.kind = 'provider' AND sr.key = $1::text
+`
+
+// A provider's name; no row when the registry has no such provider.
+func (q *Queries) ProviderDisplayName(ctx context.Context, provider string) (string, error) {
+	row := q.db.QueryRowContext(ctx, providerDisplayName, provider)
+	var display_name string
+	err := row.Scan(&display_name)
+	return display_name, err
+}
+
 const providerRangeServices = `-- name: ProviderRangeServices :many
 SELECT r.service_key,
     count(*) FILTER (WHERE r.status = 'active')::int AS active,
@@ -263,7 +276,7 @@ func (q *Queries) ProviderRangeServices(ctx context.Context, provider string) ([
 }
 
 const providerRangeSources = `-- name: ProviderRangeSources :many
-SELECT DISTINCT r.source FROM provider_ranges r WHERE r.provider = $1::text ORDER BY r.source COLLATE "C"
+SELECT r.source FROM provider_ranges r WHERE r.provider = $1::text GROUP BY r.source ORDER BY r.source COLLATE "C"
 `
 
 func (q *Queries) ProviderRangeSources(ctx context.Context, provider string) ([]string, error) {

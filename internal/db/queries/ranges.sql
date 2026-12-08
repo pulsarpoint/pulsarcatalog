@@ -97,7 +97,7 @@ FROM provider_ranges r WHERE r.provider = @provider::text
 GROUP BY r.service_key ORDER BY r.service_key COLLATE "C";
 
 -- name: ProviderRangeSources :many
-SELECT DISTINCT r.source FROM provider_ranges r WHERE r.provider = @provider::text ORDER BY r.source COLLATE "C";
+SELECT r.source FROM provider_ranges r WHERE r.provider = @provider::text GROUP BY r.source ORDER BY r.source COLLATE "C";
 
 -- Every provider's ranges in one list. With a block, the most specific ranges come first.
 -- name: SearchRanges :many
@@ -137,3 +137,8 @@ SELECT sr.key AS slug, COALESCE(sr.document #>> '{document,display_name}', '')::
 FROM source_records sr
 WHERE sr.source = 'registry' AND sr.kind = 'provider' AND EXISTS (SELECT 1 FROM provider_ranges r WHERE r.provider = sr.key)
 ORDER BY lower(COALESCE(sr.document #>> '{document,display_name}', '')) COLLATE "C", sr.key COLLATE "C";
+
+-- A provider's name; no row when the registry has no such provider.
+-- name: ProviderDisplayName :one
+SELECT COALESCE(sr.document #>> '{document,display_name}', '')::text AS display_name
+FROM source_records sr WHERE sr.source = 'registry' AND sr.kind = 'provider' AND sr.key = @provider::text;

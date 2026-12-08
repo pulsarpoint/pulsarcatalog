@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -62,9 +63,9 @@ func removedRules(ev registry.Evidence) int {
 }
 
 // providersSignedIn imports the registry's real snapshot (185 providers) together with the
-// small fixture (acme, the one provider with address ranges, and beta, which has no
-// service), merges, and signs in. It returns the decoded providers by slug and the batch's
-// version.
+// small fixture (acme, the one provider with address ranges, four, and beta, which has no
+// service), with their address ranges, merges, and signs in. It returns the decoded
+// providers by slug and the batch's version.
 func (e *env) providersSignedIn() (*http.Cookie, map[string]registry.Provider, string) {
 	e.t.Helper()
 	for k, v := range s3Markers {
@@ -78,7 +79,8 @@ func (e *env) providersSignedIn() (*http.Cookie, map[string]registry.Provider, s
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	b := source.Batch{Source: source.Registry, Version: snap.Version, Records: append(snap.Records, small.Records...)}
+	b := source.Batch{Source: source.Registry, Version: snap.Version, Records: append(snap.Records, small.Records...), Ranges: snap.Ranges}
+	maps.Copy(b.Ranges, small.Ranges)
 	slices.SortFunc(b.Records, func(x, y source.Record) int { return strings.Compare(x.Key, y.Key) })
 	provs := map[string]registry.Provider{}
 	for _, r := range b.Records {

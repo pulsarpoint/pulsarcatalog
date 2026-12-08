@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
+	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
@@ -360,4 +362,100 @@ func TestImportOfTheRealSizedRangesIsMeasured(t *testing.T) {
 	msTook := time.Since(t0)
 	t.Logf("57,538 ranges of 6 providers: first import %v, every provider replaced %v; Microsoft's 30,455 replaced alone %v",
 		firstTook.Round(time.Millisecond), againTook.Round(time.Millisecond), msTook.Round(time.Millisecond))
+}
+
+// planner is a dbq.DBTX that runs each query under EXPLAIN ANALYZE first and keeps the plan.
+type planner struct {
+	d     *sql.DB
+	t     *testing.T
+	plans []string
+}
+
+func (p *planner) explain(ctx context.Context, q string, a ...any) {
+	rows, err := p.d.QueryContext(ctx, "EXPLAIN (ANALYZE) "+q, a...)
+	if err != nil {
+		p.t.Fatalf("explain: %v", err)
+	}
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
+		var l string
+		if err := rows.Scan(&l); err != nil {
+			p.t.Fatal(err)
+		}
+		lines = append(lines, l)
+	}
+	p.plans = append(p.plans, strings.Join(lines, "\n"))
+}
+func (p *planner) ExecContext(ctx context.Context, q string, a ...any) (sql.Result, error) {
+	return p.d.ExecContext(ctx, q, a...)
+}
+func (p *planner) PrepareContext(ctx context.Context, q string) (*sql.Stmt, error) {
+	return p.d.PrepareContext(ctx, q)
+}
+func (p *planner) QueryContext(ctx context.Context, q string, a ...any) (*sql.Rows, error) {
+	p.explain(ctx, q, a...)
+	return p.d.QueryContext(ctx, q, a...)
+}
+func (p *planner) QueryRowContext(ctx context.Context, q string, a ...any) *sql.Row {
+	p.explain(ctx, q, a...)
+	return p.d.QueryRowContext(ctx, q, a...)
+}
+
+// On the real-sized table (57,538 ranges) an address or a block is answered through the GiST
+// index, in the search across providers and in a provider's list (Microsoft's 30,455), and in
+// their counts; the plans' times are logged.
+func TestAnAddressSearchUsesTheIndex(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	if _, err := st.Import(ctx, realSized(t, "2026-12-01"), nil, "cli", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ExecContext(ctx, `ANALYZE provider_ranges`); err != nil {
+		t.Fatal(err)
+	}
+	// a range of microsoft's: the generator's /24 number 40,000 is 20.156.64.0/24
+	addr := store.ReadRangeQuery("20.156.64.77")
+	block := store.ReadRangeQuery("20.156.0.0/16")
+	p := &planner{d: d, t: t}
+	q := dbq.New(p)
+	rows, err := q.SearchRanges(ctx, dbq.SearchRangesParams{Net: addr.Net, PageLimit: 51})
+	if err != nil || len(rows) != 1 || rows[0].Provider != "microsoft" || rows[0].Cidr != "20.156.64.0/24" {
+		t.Fatalf("%+v %v", rows, err)
+	}
+	if _, err := q.CountSearchRanges(ctx, dbq.CountSearchRangesParams{Net: block.Net}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.ListProviderRanges(ctx, dbq.ListProviderRangesParams{Provider: "microsoft", Net: addr.Net, PageLimit: 51}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.CountProviderRanges(ctx, dbq.CountProviderRangesParams{Provider: "microsoft", Net: block.Net}); err != nil {
+		t.Fatal(err)
+	}
+	for i, plan := range p.plans {
+		if !strings.Contains(plan, "provider_ranges_cidr") {
+			t.Errorf("plan %d does not use the GiST index:\n%s", i, plan)
+		}
+		lines := strings.Split(plan, "\n")
+		t.Logf("plan %d: %s | %s", i, strings.TrimSpace(lines[0]), lines[len(lines)-1])
+	}
+	t0 := time.Now()
+	got, _, err := st.SearchRanges(ctx, store.RangeSearch{Query: "20.156.64.77"}, 1)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	t.Logf("SearchRanges for an address through the store: %v", time.Since(t0).Round(time.Microsecond))
+	// the lists without a block read every row: measured, not asserted
+	for _, f := range []store.RangeSearch{{}, {Query: "region-7"}} {
+		for _, page := range []int64{1, 1000} {
+			t0 = time.Now()
+			if _, _, err := st.SearchRanges(ctx, f, page); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.CountSearchRanges(ctx, f); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("SearchRanges %q page %d with its count: %v", f.Query, page, time.Since(t0).Round(time.Microsecond))
+		}
+	}
 }

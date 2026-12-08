@@ -260,6 +260,7 @@ type ProviderService struct {
 	RemovedAt        string                    `json:"removed_at"`
 	ActiveRanges     int                       `json:"active_ranges"`
 	Feeds            []string                  `json:"feeds"`
+	Ranges           *RangeCounts              `json:"ranges"` // the stored ranges by status; nil: none
 	RuleCount        int                       `json:"rule_count"`
 	RemovedRuleCount int                       `json:"removed_rule_count"`
 	Rules            ProviderRules             `json:"rules"`
@@ -281,6 +282,7 @@ type ProviderDetail struct {
 	RuleCount        int               `json:"rule_count"`
 	RemovedRuleCount int               `json:"removed_rule_count"`
 	ActiveRanges     int               `json:"active_ranges"`
+	Ranges           RangeCounts       `json:"ranges"` // the stored ranges by status
 	Services         []ProviderService `json:"services"`
 }
 
@@ -308,6 +310,10 @@ func (s *Store) Provider(ctx context.Context, slug string) (ProviderDetail, erro
 	if err != nil {
 		return ProviderDetail{}, db.CleanError(err)
 	}
+	stored, err := s.rangeCountsByService(ctx, slug)
+	if err != nil {
+		return ProviderDetail{}, err
+	}
 	entryOf := make(map[string]*ProductRef, len(ents))
 	for _, e := range ents {
 		entryOf[e.ServiceKey] = &ProductRef{Key: e.EntryKey, Name: e.EntryName}
@@ -318,6 +324,12 @@ func (s *Store) Provider(ctx context.Context, slug string) (ProviderDetail, erro
 		Services: make([]ProviderService, len(d.Services))}
 	if rec.VendorKey.Valid {
 		out.VendorKey = &rec.VendorKey.String
+	}
+	seenRanges := map[string]bool{} // a key listed twice: its ranges are counted under the first
+	for _, c := range stored {
+		out.Ranges.Active += c.Active
+		out.Ranges.Missing += c.Missing
+		out.Ranges.Removed += c.Removed
 	}
 	for i, sv := range d.Services {
 		ev := sv.Evidence
@@ -330,6 +342,10 @@ func (s *Store) Provider(ctx context.Context, slug string) (ProviderDetail, erro
 				EnvFromRules: orEmpty(ev.EnvFromRules), BannerRules: orEmpty(ev.BannerRules), ProbeRules: orEmpty(ev.ProbeRules)}}
 		if sv.RemovedAt == "" {
 			ps.Entry = entryOf[sv.Key]
+		}
+		if c, ok := stored[sv.Key]; ok && !seenRanges[sv.Key] {
+			ps.Ranges = &c
+			seenRanges[sv.Key] = true
 		}
 		ps.RuleCount = live(ev.ASNs, func(x registry.ASN) string { return x.Status }) +
 			live(ev.DNSRules, func(x registry.DNSRule) string { return x.Status }) +

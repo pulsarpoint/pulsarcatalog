@@ -3,10 +3,13 @@ package store
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
@@ -158,4 +161,244 @@ func writeRanges(ctx context.Context, q *dbq.Queries, sets []rangeSet) (rangesRe
 func (s *Store) RangesMissing(ctx context.Context) (bool, error) {
 	n, err := s.q.RecordsWithoutRanges(ctx)
 	return n > 0, db.CleanError(err)
+}
+
+// RangeQuery is how a ranges search reads its text. Kind "address": an IP address, and Net is
+// its host block (/32 or /128); "block": a CIDR block, Net with its host bits cleared; then a
+// range matches when it overlaps Net: two blocks overlap only when one holds the other, so
+// that is every range containing the address or the block, and every range inside the block
+// (whose is it, and what of it is known). "text": a piece of a region or a feed tag, any case.
+// "": no search.
+type RangeQuery struct {
+	Kind string `json:"kind"`
+	Net  string `json:"net"`
+	Text string `json:"-"`
+}
+
+// ReadRangeQuery reads a search's text (spaces around it are dropped).
+func ReadRangeQuery(q string) RangeQuery {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return RangeQuery{}
+	}
+	if a, err := netip.ParseAddr(q); err == nil {
+		a = a.WithZone("").Unmap()
+		return RangeQuery{Kind: "address", Net: netip.PrefixFrom(a, a.BitLen()).String()}
+	}
+	if p, err := netip.ParsePrefix(q); err == nil {
+		return RangeQuery{Kind: "block", Net: p.Masked().String()}
+	}
+	return RangeQuery{Kind: "text", Text: q}
+}
+
+// RangeFilter is a provider's ranges list: its search (ReadRangeQuery), filters and sort. An
+// empty text is off.
+type RangeFilter struct {
+	Query                   string
+	Service, Status, Source string
+	Sort                    string // "" (the block), "service", "first_seen", "last_seen" or "removed_at" (newest first)
+}
+
+func (f RangeFilter) check() error {
+	for _, v := range []string{f.Service, f.Status, f.Source} {
+		if v != "" && !providerValueRE.MatchString(v) {
+			return ErrBadFilter
+		}
+	}
+	switch f.Sort {
+	case "", "service", "first_seen", "last_seen", "removed_at":
+	default:
+		return ErrBadFilter
+	}
+	return nil
+}
+
+// RangeSearch is the search across every provider's ranges.
+type RangeSearch struct {
+	Query            string
+	Provider, Status string
+}
+
+func (f RangeSearch) check() error {
+	for _, v := range []string{f.Provider, f.Status} {
+		if v != "" && !providerValueRE.MatchString(v) {
+			return ErrBadFilter
+		}
+	}
+	return nil
+}
+
+// RangeRow is one address range with every field the document gives it; Provider is set in
+// the search across providers.
+type RangeRow struct {
+	Provider      *ProviderRef `json:"provider,omitempty"`
+	ServiceKey    string       `json:"service_key"`
+	CIDR          string       `json:"cidr"`
+	Region        string       `json:"region"`
+	FeedTag       string       `json:"feed_tag"`
+	Confidence    float64      `json:"confidence"`
+	Note          string       `json:"note"`
+	Source        string       `json:"source"`
+	Collector     string       `json:"collector"`
+	SourceURL     string       `json:"source_url"`
+	SourceVersion string       `json:"source_version"`
+	Status        string       `json:"status"`
+	FirstSeen     string       `json:"first_seen"`
+	LastSeen      string       `json:"last_seen"`
+	MissingSince  string       `json:"missing_since"`
+	RemovedAt     string       `json:"removed_at"`
+	RemovalAction string       `json:"removal_action"`
+	RestoredAt    string       `json:"restored_at"`
+}
+
+// RangeCounts counts ranges by status.
+type RangeCounts struct {
+	Active  int `json:"active"`
+	Missing int `json:"missing"`
+	Removed int `json:"removed"`
+}
+
+// ProviderName gives a provider's name, or ErrNotFound.
+func (s *Store) ProviderName(ctx context.Context, slug string) (string, error) {
+	n, err := s.q.ProviderDisplayName(ctx, slug)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return n, db.CleanError(err)
+}
+
+// ProviderRanges lists one page of a provider's ranges that match the filter; the bool says
+// whether more pages follow. Searching, filtering, sorting and paging happen in SQL.
+func (s *Store) ProviderRanges(ctx context.Context, slug string, f RangeFilter, page int64) ([]RangeRow, bool, error) {
+	if err := f.check(); err != nil {
+		return nil, false, err
+	}
+	rq := ReadRangeQuery(f.Query)
+	rows, err := s.q.ListProviderRanges(ctx, dbq.ListProviderRangesParams{Provider: slug, Service: f.Service, Status: f.Status,
+		Source: f.Source, Net: rq.Net, Search: rq.Text, Sort: f.Sort, PageLimit: PageSize + 1, PageOffset: int32((Page(page) - 1) * PageSize)})
+	if err != nil {
+		return nil, false, db.CleanError(err)
+	}
+	more := len(rows) > PageSize
+	if more {
+		rows = rows[:PageSize]
+	}
+	out := make([]RangeRow, len(rows))
+	for i, r := range rows {
+		out[i] = RangeRow{ServiceKey: r.ServiceKey, CIDR: r.Cidr, Region: r.Region, FeedTag: r.FeedTag, Confidence: r.Confidence,
+			Note: r.Note, Source: r.Source, Collector: r.Collector, SourceURL: r.SourceUrl, SourceVersion: r.SourceVersion,
+			Status: r.Status, FirstSeen: r.FirstSeen, LastSeen: r.LastSeen, MissingSince: r.MissingSince, RemovedAt: r.RemovedAt,
+			RemovalAction: r.RemovalAction, RestoredAt: r.RestoredAt}
+	}
+	return out, more, nil
+}
+
+// CountProviderRanges is the number of a provider's ranges that match the filter.
+func (s *Store) CountProviderRanges(ctx context.Context, slug string, f RangeFilter) (int64, error) {
+	if err := f.check(); err != nil {
+		return 0, err
+	}
+	rq := ReadRangeQuery(f.Query)
+	n, err := s.q.CountProviderRanges(ctx, dbq.CountProviderRangesParams{Provider: slug, Service: f.Service, Status: f.Status,
+		Source: f.Source, Net: rq.Net, Search: rq.Text})
+	return n, db.CleanError(err)
+}
+
+// ProviderRangeTotals counts a provider's ranges by status, whatever the filter, and gives how
+// many entries its import skipped (zeros when it has no stored ranges).
+func (s *Store) ProviderRangeTotals(ctx context.Context, slug string) (RangeCounts, int, error) {
+	t, err := s.q.ProviderRangeTotals(ctx, slug)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RangeCounts{}, 0, nil
+	}
+	if err != nil {
+		return RangeCounts{}, 0, db.CleanError(err)
+	}
+	return RangeCounts{Active: int(t.Active), Missing: int(t.Missing), Removed: int(t.Removed)}, int(t.Skipped), nil
+}
+
+// ProviderRangeFilters gives the services that have ranges and the sources the ranges name.
+func (s *Store) ProviderRangeFilters(ctx context.Context, slug string) (services, sources []string, err error) {
+	svc, err := s.q.ProviderRangeServices(ctx, slug)
+	if err != nil {
+		return nil, nil, db.CleanError(err)
+	}
+	services = make([]string, len(svc))
+	for i, r := range svc {
+		services[i] = r.ServiceKey
+	}
+	sources, err = s.q.ProviderRangeSources(ctx, slug)
+	return services, sources, db.CleanError(err)
+}
+
+// rangeCountsByService counts a provider's ranges by service and status.
+func (s *Store) rangeCountsByService(ctx context.Context, slug string) (map[string]RangeCounts, error) {
+	rows, err := s.q.ProviderRangeServices(ctx, slug)
+	if err != nil {
+		return nil, db.CleanError(err)
+	}
+	out := make(map[string]RangeCounts, len(rows))
+	for _, r := range rows {
+		out[r.ServiceKey] = RangeCounts{Active: int(r.Active), Missing: int(r.Missing), Removed: int(r.Removed)}
+	}
+	return out, nil
+}
+
+// SearchRanges lists one page of every provider's ranges that match the search; with an
+// address or a block the most specific ranges come first. The bool says whether more pages
+// follow.
+func (s *Store) SearchRanges(ctx context.Context, f RangeSearch, page int64) ([]RangeRow, bool, error) {
+	if err := f.check(); err != nil {
+		return nil, false, err
+	}
+	rq := ReadRangeQuery(f.Query)
+	rows, err := s.q.SearchRanges(ctx, dbq.SearchRangesParams{Provider: f.Provider, Status: f.Status, Net: rq.Net, Search: rq.Text,
+		PageLimit: PageSize + 1, PageOffset: int32((Page(page) - 1) * PageSize)})
+	if err != nil {
+		return nil, false, db.CleanError(err)
+	}
+	more := len(rows) > PageSize
+	if more {
+		rows = rows[:PageSize]
+	}
+	out := make([]RangeRow, len(rows))
+	for i, r := range rows {
+		out[i] = RangeRow{Provider: &ProviderRef{Slug: r.Provider, Name: r.ProviderName}, ServiceKey: r.ServiceKey, CIDR: r.Cidr,
+			Region: r.Region, FeedTag: r.FeedTag, Confidence: r.Confidence, Note: r.Note, Source: r.Source, Collector: r.Collector,
+			SourceURL: r.SourceUrl, SourceVersion: r.SourceVersion, Status: r.Status, FirstSeen: r.FirstSeen, LastSeen: r.LastSeen,
+			MissingSince: r.MissingSince, RemovedAt: r.RemovedAt, RemovalAction: r.RemovalAction, RestoredAt: r.RestoredAt}
+	}
+	return out, more, nil
+}
+
+// CountSearchRanges is the number of ranges that match the search.
+func (s *Store) CountSearchRanges(ctx context.Context, f RangeSearch) (int64, error) {
+	if err := f.check(); err != nil {
+		return 0, err
+	}
+	rq := ReadRangeQuery(f.Query)
+	n, err := s.q.CountSearchRanges(ctx, dbq.CountSearchRangesParams{Provider: f.Provider, Status: f.Status, Net: rq.Net, Search: rq.Text})
+	return n, db.CleanError(err)
+}
+
+// RangeTotals counts every provider's ranges by status.
+func (s *Store) RangeTotals(ctx context.Context) (RangeCounts, error) {
+	t, err := s.q.RangeTotals(ctx)
+	if err != nil {
+		return RangeCounts{}, db.CleanError(err)
+	}
+	return RangeCounts{Active: int(t.Active), Missing: int(t.Missing), Removed: int(t.Removed)}, nil
+}
+
+// RangeProviders gives the providers that have ranges, by name.
+func (s *Store) RangeProviders(ctx context.Context) ([]ProviderRef, error) {
+	rows, err := s.q.RangeProviders(ctx)
+	if err != nil {
+		return nil, db.CleanError(err)
+	}
+	out := make([]ProviderRef, len(rows))
+	for i, r := range rows {
+		out[i] = ProviderRef{Slug: r.Slug, Name: r.DisplayName}
+	}
+	return out, nil
 }
