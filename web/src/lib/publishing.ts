@@ -50,8 +50,11 @@ function prefixError(text: string): string {
 	return p.split('/').some((part) => part === '' || part === '.' || part === '..') ? 'bad' : '';
 }
 
-/** Why the form cannot be saved; "" when it can. A new target needs both keys; an edit needs none. The service checks the same again. */
-export function formError(f: TargetForm, isNew: boolean): string {
+/**
+ * Why the form cannot be saved; "" when it can. A new target needs both keys, and so does an edit of one whose keys do not
+ * open on this machine (bothKeys); another edit needs none. The service checks the same again.
+ */
+export function formError(f: TargetForm, isNew: boolean, bothKeys = false): string {
 	if (!f.name.trim() || CONTROL.test(f.name)) return 'Give the target a name.';
 	if (endpointError(f.endpoint)) return 'The endpoint is the store’s address, such as https://<account>.r2.cloudflarestorage.com: http or https, a host, no path.';
 	const b = f.bucket.trim();
@@ -59,7 +62,14 @@ export function formError(f: TargetForm, isNew: boolean): string {
 	if (/\s/.test(f.region.trim())) return 'The region is one word, such as auto (R2) or us-east-1; empty is auto.';
 	if (prefixError(f.prefix)) return 'The prefix is folder names joined by slashes, without empty parts, ".", ".." or backslashes.';
 	if (isNew && (!f.access_key.trim() || !f.secret_key.trim())) return 'A new target needs its access key and its secret key.';
+	if (bothKeys && (!f.access_key.trim() || !f.secret_key.trim())) return 'Its keys do not decrypt with this machine’s key: enter both again.';
 	return '';
+}
+
+/** What the key fields of the sheet say after their name: nothing for a new target. */
+export function keyLabel(t: PublishTarget | null): string {
+	if (!t) return '';
+	return t.credentials === 'unreadable' ? '(enter both again)' : '(set; leave empty to keep it)';
 }
 
 /** The body of POST /api/publish-targets and PUT /api/publish-targets/{id}. */
@@ -84,7 +94,7 @@ export function canAdd(v: Pick<PublishTargetsView, 'machine_key'>): boolean {
 export function credentialsLine(t: PublishTarget): string {
 	return t.credentials === 'set'
 		? 'Keys set.'
-		: 'Enter the keys again: they do not decrypt with this machine’s key (a database restored onto another machine). It is not pushed until then.';
+		: 'Enter both keys again: they do not decrypt with this machine’s key (a database restored onto another machine). It is not pushed until then.';
 }
 
 /** What the target holds against the newest version, in one line; at formats a time. */
@@ -107,4 +117,20 @@ export function anyRunning(v: Pick<PublishTargetsView, 'items'>): boolean {
 /** The page's address with its page of targets. */
 export function publishingHref(page: number): string {
 	return page > 1 ? '/publishing?page=' + page : '/publishing';
+}
+
+/** The line naming the targets whose first check after the start the first make waits for; "" when none. */
+export function waitingLine(names: string[]): string {
+	if (names.length === 0) return '';
+	return `The first version after the start waits for the first check of ${names.join(', ')}. Switch it off or remove it to go on without its check.`;
+}
+
+/** How many times the page looks again after a push was started, even before it shows as running (3 s apart). */
+export const POLLS_AFTER_PUSH = 5;
+
+/** Whether the page looks again now, and how many looks after a started push are left. */
+export function nextPoll(running: boolean, left: number): { poll: boolean; left: number } {
+	if (running) return { poll: true, left };
+	if (left > 0) return { poll: true, left: left - 1 };
+	return { poll: false, left: 0 };
 }

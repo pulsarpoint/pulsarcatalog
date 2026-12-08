@@ -311,6 +311,7 @@ export type NewestVersion = { version: number; created_at: string; bytes: number
 /** GET /api/publish-targets: machine_key is whether this machine has its secret key (without it no target can be saved). */
 export type PublishTargetsView = {
 	machine_key: boolean;
+	waiting_for: string[]; // the targets whose first check after the start the first make waits for
 	newest: NewestVersion | null;
 	items: PublishTarget[];
 	page: number;

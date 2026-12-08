@@ -61,5 +61,5 @@ export function prettyDefinition(text: string): string {
 export function acceptMessage(r: AcceptResult): string {
 	if (r.busy) return 'Accepted; another publish is running and includes it.';
 	if (r.note) return 'Accepted; making the version failed and will be retried.';
-	return r.published > 0 ? `Accepted; version ${r.published} is made and pushed to the publish targets.` : 'Accepted; no new version was made.';
+	return r.published > 0 ? `Accepted; version ${r.published} is made, and its push to the publish targets runs.` : 'Accepted; no new version was made.';
 }

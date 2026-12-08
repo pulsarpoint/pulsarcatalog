@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-	NO_SECRET_KEY, anyRunning, canAdd, credentialsLine, emptyForm, formError, publishingHref, stateLine, targetBody, targetForm
+	NO_SECRET_KEY, POLLS_AFTER_PUSH, anyRunning, canAdd, credentialsLine, emptyForm, formError, keyLabel, nextPoll, publishingHref, stateLine,
+	targetBody, targetForm, waitingLine
 } from './publishing';
 import type { PublishTarget, PublishTargetsView } from './types';
 
@@ -21,6 +22,7 @@ const target = (t: Partial<PublishTarget> = {}): PublishTarget => ({
 });
 const view = (v: Partial<PublishTargetsView> = {}): PublishTargetsView => ({
 	machine_key: true,
+	waiting_for: [],
 	newest: { version: 3, created_at: '2026-12-08T09:59:00Z', bytes: 878444, sha256: 'ab'.repeat(32) },
 	items: [target()],
 	page: 1,
@@ -93,7 +95,16 @@ describe('the machine without its secret key', () => {
 	});
 	it('words the credentials', () => {
 		expect(credentialsLine(target())).toBe('Keys set.');
-		expect(credentialsLine(target({ credentials: 'unreadable' }))).toContain('Enter the keys again');
+		expect(credentialsLine(target({ credentials: 'unreadable' }))).toContain('Enter both keys again');
+	});
+	it('asks for both keys of a target whose keys do not open, and none of one whose keys are set', () => {
+		expect(keyLabel(null)).toBe('');
+		expect(keyLabel(target())).toBe('(set; leave empty to keep it)');
+		expect(keyLabel(target({ credentials: 'unreadable' }))).toBe('(enter both again)');
+		const f = { ...targetForm(target()), access_key: 'a' };
+		expect(formError(f, false, true)).toContain('both');
+		expect(formError({ ...f, secret_key: 's' }, false, true)).toBe('');
+		expect(formError(f, false, false)).toBe('');
 	});
 });
 
@@ -109,6 +120,20 @@ describe('a target state', () => {
 	it('knows when a push runs', () => {
 		expect(anyRunning(view())).toBe(false);
 		expect(anyRunning(view({ items: [target(), target({ id: 2, running: true })] }))).toBe(true);
+	});
+	it('names the targets the first make waits for', () => {
+		expect(waitingLine([])).toBe('');
+		expect(waitingLine(['slow'])).toBe(
+			'The first version after the start waits for the first check of slow. Switch it off or remove it to go on without its check.'
+		);
+		expect(waitingLine(['a', 'b'])).toContain('of a, b.');
+	});
+	it('looks again a few times after a push was started, even before it shows as running', () => {
+		expect(POLLS_AFTER_PUSH).toBeGreaterThan(1);
+		expect(nextPoll(false, 0)).toEqual({ poll: false, left: 0 });
+		expect(nextPoll(false, 3)).toEqual({ poll: true, left: 2 });
+		expect(nextPoll(true, 0)).toEqual({ poll: true, left: 0 });
+		expect(nextPoll(true, 2)).toEqual({ poll: true, left: 2 });
 	});
 	it('builds the page address', () => {
 		expect(publishingHref(1)).toBe('/publishing');

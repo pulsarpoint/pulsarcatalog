@@ -3,8 +3,8 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { api, ApiError } from '#lib/api.js';
 	import {
-		NO_SECRET_KEY, anyRunning, canAdd, credentialsLine, emptyForm, formError, publishingHref, stateLine, targetBody, targetForm,
-		type TargetForm
+		NO_SECRET_KEY, POLLS_AFTER_PUSH, anyRunning, canAdd, credentialsLine, emptyForm, formError, keyLabel, nextPoll, publishingHref, stateLine,
+		targetBody, targetForm, waitingLine, type TargetForm
 	} from '#lib/publishing.js';
 	import { formatBytes } from '#lib/lists.js';
 	import type { PublishTarget, PublishTargetsView } from '#lib/types.js';
@@ -38,7 +38,7 @@
 	let tried = $state(false);
 	let saving = $state(false);
 	let saveError = $state('');
-	const error = $derived(formError(form, editing === null));
+	const error = $derived(formError(form, editing === null, editing?.credentials === 'unreadable'));
 
 	function openAdd() {
 		editing = null;
@@ -73,12 +73,15 @@
 		}
 	}
 
-	// the buttons that push: the push runs in the background and the page follows it
+	// the buttons that push: the push runs in the background and the page follows it, a few
+	// looks even before it shows as running
 	let pushError = $state('');
+	let pollsLeft = $state(0);
 	async function push(run: () => Promise<unknown>) {
 		pushError = '';
 		try {
 			await run();
+			pollsLeft = POLLS_AFTER_PUSH;
 			await invalidateAll();
 		} catch (e) {
 			pushError = e instanceof ApiError ? e.message : 'The push could not be started.';
@@ -104,10 +107,12 @@
 		}
 	}
 
-	// while a push runs the page looks again every few seconds
+	// while a push runs (or just after one was started) the page looks again every few seconds
 	onMount(() => {
 		const t = setInterval(async () => {
-			if (!running) return;
+			const next = nextPoll(running, pollsLeft);
+			pollsLeft = next.left;
+			if (!next.poll) return;
 			try {
 				polled = await api.publishTargets(data.page);
 			} catch (e) {
@@ -138,6 +143,9 @@
 
 	{#if !canAdd(v)}
 		<Alert><AlertDescription>{NO_SECRET_KEY}</AlertDescription></Alert>
+	{/if}
+	{#if waitingLine(v.waiting_for)}
+		<Alert><AlertDescription>{waitingLine(v.waiting_for)}</AlertDescription></Alert>
 	{/if}
 	{#if pushError}<p class="text-sm text-destructive" role="alert">{pushError}</p>{/if}
 
@@ -257,11 +265,11 @@
 			<Input bind:value={form.prefix} spellcheck={false} />
 		</label>
 		<label class="block space-y-1">
-			<span>Access key {editing ? '(set; leave empty to keep it)' : ''}</span>
+			<span>Access key {keyLabel(editing)}</span>
 			<Input type="password" bind:value={form.access_key} autocomplete="new-password" spellcheck={false} />
 		</label>
 		<label class="block space-y-1">
-			<span>Secret key {editing ? '(set; leave empty to keep it)' : ''}</span>
+			<span>Secret key {keyLabel(editing)}</span>
 			<Input type="password" bind:value={form.secret_key} autocomplete="new-password" spellcheck={false} />
 		</label>
 		<p class="text-muted-foreground">
