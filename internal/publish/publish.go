@@ -28,6 +28,20 @@ const LatestKey = "v1/latest.json"
 // version numbers are never reused, and PutVersion writes only a key that does not exist.
 func VersionKey(v int64) string { return fmt.Sprintf("v1/versions/%d.json.gz", v) }
 
+// IconKey is where the icon file of content sha (lowercase hex SHA-256) and type contentType
+// is written: v1/icons/<sha>.svg or .png. Its name is its content, so it never changes and is
+// uploaded to a target once.
+func IconKey(sha, contentType string) string {
+	ext := "svg"
+	if contentType == "image/png" {
+		ext = "png"
+	}
+	return "v1/icons/" + sha + "." + ext
+}
+
+// IconsPrefix is where the icon files are, for a listing of what a target holds.
+const IconsPrefix = "v1/icons/"
+
 // TimeFormat is how CreatedAt is written: RFC 3339 in UTC with milliseconds.
 const TimeFormat = "2006-01-02T15:04:05.000Z07:00"
 

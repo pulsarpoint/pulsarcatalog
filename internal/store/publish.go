@@ -186,14 +186,24 @@ type PublishedVersion struct {
 	FileSHA256    string
 	Bytes         int64
 	CreatedAt     time.Time
-	Report        []byte // the build's report as JSON
+	Report        []byte         // the build's report as JSON
+	Icons         []publish.Icon // the version's icon list, kept beside its file
 }
 
-// RecordVersion records version v and replaces the published file with file, in one
-// transaction on the publish lock's own session: the commit happens only while the lock is
-// held (a session that lost it is gone, and its transaction with it), so two makes never both
-// record. The file row is replaced only by a newer version's.
+// RecordVersion records version v and replaces the published file with file and the icon list
+// kept beside it with v.Icons, in one transaction on the publish lock's own session: the commit
+// happens only while the lock is held (a session that lost it is gone, and its transaction with
+// it), so two makes never both record. The file row and the list are replaced only by a newer
+// version's. After the commit the blobs only the replaced list named are removed (PruneIconBlobs).
 func (s *Store) RecordVersion(ctx context.Context, lock *PublishLock, v PublishedVersion, file []byte) error {
+	if err := s.recordVersion(ctx, lock, v, file); err != nil {
+		return err
+	}
+	s.prune(ctx)
+	return nil
+}
+
+func (s *Store) recordVersion(ctx context.Context, lock *PublishLock, v PublishedVersion, file []byte) error {
 	tx, err := lock.c.BeginTx(ctx, nil)
 	if err != nil {
 		return db.CleanError(err)
@@ -204,8 +214,21 @@ func (s *Store) RecordVersion(ctx context.Context, lock *PublishLock, v Publishe
 		FileSha256: v.FileSHA256, Bytes: v.Bytes, CreatedAt: v.CreatedAt.UTC().Truncate(time.Millisecond), Report: v.Report}); err != nil {
 		return db.CleanError(err)
 	}
-	if err := q.PutPublishedFile(ctx, dbq.PutPublishedFileParams{Version: v.Version, File: file, Sha256: v.FileSHA256, Bytes: v.Bytes}); err != nil {
+	replaced, err := q.PutPublishedFile(ctx, dbq.PutPublishedFileParams{Version: v.Version, File: file, Sha256: v.FileSHA256, Bytes: v.Bytes})
+	if err != nil {
 		return db.CleanError(err)
+	}
+	if replaced > 0 {
+		if err := q.DeletePublishedIcons(ctx); err != nil {
+			return db.CleanError(err)
+		}
+		rows, err := publishedIconRows(v.Icons)
+		if err != nil {
+			return err
+		}
+		if err := q.InsertPublishedIcons(ctx, dbq.InsertPublishedIconsParams{Version: v.Version, Rows: rows}); err != nil {
+			return db.CleanError(err)
+		}
 	}
 	return db.CleanError(tx.Commit())
 }

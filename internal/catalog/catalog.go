@@ -395,7 +395,7 @@ func (s *Service) make(ctx context.Context, lock *store.PublishLock) (int64, err
 	}
 	// on the lock's own session: committed only while the lock is held
 	if err := s.st.RecordVersion(ctx, lock, store.PublishedVersion{Version: v, ContentSHA256: hash, FileSHA256: p.SHA256, Bytes: p.Bytes,
-		CreatedAt: at, Report: report}, gz); err != nil {
+		CreatedAt: at, Report: report, Icons: snap.Icons}, gz); err != nil {
 		return 0, fmt.Errorf("publish: recording version %d failed: %w", v, err)
 	}
 	return v, nil
