@@ -60,6 +60,6 @@ export function prettyDefinition(text: string): string {
 /** The line the page shows after an accept. */
 export function acceptMessage(r: AcceptResult): string {
 	if (r.busy) return 'Accepted; another publish is running and includes it.';
-	if (r.note) return 'Accepted; publishing failed and will be retried.';
-	return r.published > 0 ? `Accepted; published as version ${r.published}.` : 'Accepted; no new version was published.';
+	if (r.note) return 'Accepted; making the version failed and will be retried.';
+	return r.published > 0 ? `Accepted; version ${r.published} is made and pushed to the publish targets.` : 'Accepted; no new version was made.';
 }

@@ -295,7 +295,7 @@ func (s *Service) toPush(ctx context.Context, behindOnly bool) ([]int32, error) 
 // Background is set; each runs on its own. It returns at once.
 func (s *Service) pushInBackground(behindOnly bool) {
 	ctx := s.background()
-	if ctx == nil {
+	if ctx == nil || ctx.Err() != nil {
 		return
 	}
 	ids, err := s.toPush(ctx, behindOnly)
@@ -313,7 +313,7 @@ func (s *Service) pushInBackground(behindOnly bool) {
 // new version (which is pushed in its turn) when the publish lock is free.
 func (s *Service) StartPush(id int32) {
 	ctx := s.background()
-	if ctx == nil {
+	if ctx == nil || ctx.Err() != nil { // none, or serve is stopping
 		return
 	}
 	s.wg.Go(func() {

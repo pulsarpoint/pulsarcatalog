@@ -30,7 +30,7 @@
 	});
 
 	async function accept() {
-		if (busy || !confirm(`Accept the proposal for ${proposalSubject(p)}? It is written to the catalogue and published now.`)) return;
+		if (busy || !confirm(`Accept the proposal for ${proposalSubject(p)}? It is written to the catalogue; the new version is made now and pushed to the publish targets.`)) return;
 		busy = true;
 		failure = '';
 		try {
