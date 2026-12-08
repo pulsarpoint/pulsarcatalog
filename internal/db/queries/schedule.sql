@@ -18,3 +18,6 @@ INSERT INTO schedule_runs (name, last_started, last_finished, last_result, last_
 VALUES (@name, @last_started, @last_finished, @last_result, @last_error)
 ON CONFLICT (name) DO UPDATE SET last_started = EXCLUDED.last_started, last_finished = EXCLUDED.last_finished,
     last_result = EXCLUDED.last_result, last_error = EXCLUDED.last_error;
+
+-- name: DeleteScheduleRun :exec
+DELETE FROM schedule_runs WHERE name = $1;

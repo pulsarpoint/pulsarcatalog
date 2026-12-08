@@ -97,6 +97,12 @@ func TestAScheduleRunIsWrittenWholeAndItsStepRecorded(t *testing.T) {
 	if got, _, _ = st.ScheduleRun(ctx, "backup"); !got.LastFinished.IsZero() {
 		t.Errorf("finished %v", got.LastFinished)
 	}
+	if err := st.DeleteScheduleRun(ctx, "backup"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := st.ScheduleRun(ctx, "backup"); ok || err != nil {
+		t.Errorf("deleted: %v %v", ok, err)
+	}
 }
 
 func TestTheBackupLockIsSeenFromAnotherSession(t *testing.T) {

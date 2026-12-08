@@ -1,5 +1,6 @@
-// Package schedule is the jobs serve runs on its own: the registry poll (every tick), and
-// the companycollect import and the database backup (once a day).
+// Package schedule is the jobs serve runs on its own: the registry poll (every tick), the
+// companycollect import (once a day) and the database backup (as often as its settings say),
+// and the backup's work the admin starts: a backup now and a restore.
 //
 // A run takes the schedule's session advisory lock without waiting (so with several servers
 // one runs it and the others skip it), records its start and its end in short transactions of
@@ -34,8 +35,15 @@ type Config struct {
 	CompanyCollectDir string       // the checkout of companycollect's data; "": off
 	Git               string       // the git command; "" is "git"
 	BackupBucket      *blob.Bucket // the backup's bucket; nil: off
+	BackupPrefix      string       // the prefix of the dumps' names in it
 	DatabaseURL       string       // what pg_dump dumps; passed through its environment
 	PgDump            string       // the pg_dump command; "" is "pg_dump"
+	PgRestore         string       // the pg_restore command; "" is "pg_restore"
+	TempDir           string       // where a restore downloads its dump; "" is os.TempDir()
+
+	// Restart ends the process after a restore swapped the databases (or closed the pool and
+	// could not), so that its supervisor starts it again on the restored database. nil: none.
+	Restart func()
 }
 
 // Schedules runs the jobs of one Config.
@@ -49,15 +57,22 @@ func New(c Config) *Schedules {
 	if c.PgDump == "" {
 		c.PgDump = "pg_dump"
 	}
+	if c.PgRestore == "" {
+		c.PgRestore = "pg_restore"
+	}
+	if c.Restart == nil {
+		c.Restart = func() {}
+	}
 	return &Schedules{c}
 }
 
 // interval is how often a daily job runs. It is the spec's "once a day", not a limit.
 const interval = 24 * time.Hour
 
-// run is one run of the named schedule: lock, (for a daily job) skip when not due, record the
-// start, work, record the end, unlock. The job's error is logged and recorded as text.
-func (s *Schedules) run(ctx context.Context, name string, daily bool, job func(context.Context) (string, error)) {
+// run is one run of the named schedule: lock, skip when not due (every 0: due on every tick),
+// record the start, work, record the end, unlock. The job's error is logged and recorded as
+// text.
+func (s *Schedules) run(ctx context.Context, name string, every time.Duration, job func(context.Context) (string, error)) {
 	st := s.c.Store
 	l, taken, err := st.TryLockSchedule(ctx, name)
 	if err != nil {
@@ -68,13 +83,13 @@ func (s *Schedules) run(ctx context.Context, name string, daily bool, job func(c
 		return // another server runs it
 	}
 	defer l.Release()
-	if daily {
+	if every > 0 {
 		prev, ok, err := st.ScheduleRun(ctx, name)
 		if err != nil {
 			s.c.Logf("schedule %s: reading its last run: %v", name, err)
 			return
 		}
-		if ok && !s.due(prev) {
+		if ok && !s.due(prev, every) {
 			return
 		}
 	}
@@ -83,24 +98,29 @@ func (s *Schedules) run(ctx context.Context, name string, daily bool, job func(c
 		return
 	}
 	result, err := job(ctx)
+	s.finished(ctx, name, result, err)
+}
+
+// finished records the end of a run of name and logs its error.
+func (s *Schedules) finished(ctx context.Context, name, result string, err error) {
 	errText := ""
 	if err != nil {
 		errText = err.Error()
 		s.c.Logf("schedule %s failed: %v", name, err)
 	}
-	if err := st.ScheduleFinished(ctx, name, s.c.Clock(), result, errText); err != nil {
+	if err := s.c.Store.ScheduleFinished(ctx, name, s.c.Clock(), result, errText); err != nil {
 		s.c.Logf("schedule %s: recording its end: %v", name, err)
 	}
 }
 
-// due says whether a daily job runs again: a day after its last start, or at once after a run
-// that failed or never finished (the next tick tries again, as a failed publish does).
-func (s *Schedules) due(prev store.ScheduleRun) bool {
+// due says whether a job runs again: every after its last start, or at once after a run that
+// failed or never finished (the next tick tries again, as a failed publish does).
+func (s *Schedules) due(prev store.ScheduleRun, every time.Duration) bool {
 	switch {
 	case prev.LastStarted.IsZero(), prev.LastError != "", prev.LastFinished.Before(prev.LastStarted):
 		return true
 	}
-	return s.c.Clock().Sub(prev.LastStarted) >= interval
+	return s.c.Clock().Sub(prev.LastStarted) >= every
 }
 
 // importedBy is who the schedules' imports are recorded as.

@@ -10,6 +10,15 @@ import (
 	"database/sql"
 )
 
+const deleteScheduleRun = `-- name: DeleteScheduleRun :exec
+DELETE FROM schedule_runs WHERE name = $1
+`
+
+func (q *Queries) DeleteScheduleRun(ctx context.Context, name string) error {
+	_, err := q.db.ExecContext(ctx, deleteScheduleRun, name)
+	return err
+}
+
 const scheduleFinished = `-- name: ScheduleFinished :exec
 INSERT INTO schedule_runs (name, last_finished, last_result, last_error) VALUES ($1, $2, $3, $4)
 ON CONFLICT (name) DO UPDATE SET last_finished = EXCLUDED.last_finished, last_result = EXCLUDED.last_result,

@@ -118,7 +118,9 @@ func (s *Store) Close() error { return s.db.Close() }
 const stampFormat = "20060102t150405"
 
 // BeforeName is the name the live database is kept under when a restore at "at" replaces it.
-func BeforeName(live string, at time.Time) string { return live + "_before_" + at.UTC().Format(stampFormat) }
+func BeforeName(live string, at time.Time) string {
+	return live + "_before_" + at.UTC().Format(stampFormat)
+}
 
 // RestoreName is the name of the database a restore at "at" builds beside the live one.
 func RestoreName(live string, at time.Time) string {
@@ -199,4 +201,9 @@ func sqlTime(t time.Time) sql.NullTime {
 		return sql.NullTime{}
 	}
 	return sql.NullTime{Time: t.UTC().Truncate(time.Millisecond), Valid: true}
+}
+
+// DeleteScheduleRun removes a schedule's record: the schedule never ran.
+func (s *Store) DeleteScheduleRun(ctx context.Context, name string) error {
+	return db.CleanError(s.q.DeleteScheduleRun(ctx, name))
 }

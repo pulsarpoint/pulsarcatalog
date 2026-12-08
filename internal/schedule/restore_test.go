@@ -1,0 +1,357 @@
+package schedule_test
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"gocloud.dev/blob"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/db"
+	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
+	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
+)
+
+// withDatabase is dsn with another database name.
+func withDatabase(t *testing.T, dsn, name string) string {
+	t.Helper()
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal("the test database address cannot be read")
+	}
+	u.Path = "/" + name
+	return u.String()
+}
+
+func liveName(t *testing.T, dsn string) string {
+	t.Helper()
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal("the test database address cannot be read")
+	}
+	return strings.TrimPrefix(u.Path, "/")
+}
+
+// server is a connection to the tests' server's maintenance database, which outlives the
+// rig's pool (a restore closes it).
+func server(t *testing.T, dsn string) *sql.DB {
+	t.Helper()
+	d, err := db.Open(t.Context(), withDatabase(t, dsn, "postgres"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	return d
+}
+
+func databases(t *testing.T, srv *sql.DB, like string) []string {
+	t.Helper()
+	// not the test's context: a cleanup calls it too
+	rows, err := srv.QueryContext(context.Background(), `SELECT datname FROM pg_database WHERE datname LIKE $1 ORDER BY 1`, like)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+func users(t *testing.T, dsn string) []string {
+	t.Helper()
+	d, err := db.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	rows, err := d.QueryContext(t.Context(), `SELECT username FROM users ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+func emptyDir(t *testing.T, dir string) {
+	t.Helper()
+	left, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Errorf("the temporary directory holds %v", left)
+	}
+}
+
+// restoreRig is a rig whose backup is on with the real pg_dump and pg_restore and whose
+// restarts are counted.
+type restoreRig struct {
+	*rig
+	bk       *blob.Bucket
+	cfg      schedule.Config
+	s        *schedule.Schedules
+	srv      *sql.DB
+	live     string
+	restarts int
+}
+
+func newRestoreRig(t *testing.T) *restoreRig {
+	t.Helper()
+	needPgTools(t)
+	r := newRig(t)
+	rr := &restoreRig{rig: r, bk: memBucket(t), srv: server(t, r.dsn), live: liveName(t, r.dsn)}
+	rr.cfg = r.backupConfig(rr.bk, "")
+	rr.cfg.Restart = func() { rr.restarts++ }
+	rr.s = schedule.New(rr.cfg)
+	// whatever a failing test leaves: the restore's working databases and the kept ones
+	t.Cleanup(func() {
+		for _, n := range databases(t, rr.srv, rr.live+"\\_%") {
+			rr.srv.Exec(`DROP DATABASE IF EXISTS ` + pgx.Identifier{n}.Sanitize() + ` WITH (FORCE)`)
+		}
+	})
+	return rr
+}
+
+func (rr *restoreRig) addUser(name string) {
+	rr.t.Helper()
+	if err := rr.st.AddUser(rr.t.Context(), name, "h", rr.clk.now()); err != nil {
+		rr.t.Fatal(err)
+	}
+}
+
+// backup takes a manual backup and returns its name.
+func (rr *restoreRig) backup(s *schedule.Schedules) string {
+	rr.t.Helper()
+	run, err := s.StartBackup(rr.t.Context())
+	if err != nil {
+		rr.t.Fatal(err)
+	}
+	run()
+	d, err := s.Dumps(rr.t.Context())
+	if err != nil || len(d) == 0 {
+		rr.t.Fatalf("no dump: %v; log: %s", err, rr.log.String())
+	}
+	return d[0].Name
+}
+
+// untouched checks that a refused or failed restore left everything as it was.
+func (rr *restoreRig) untouched(wantUsers []string) {
+	rr.t.Helper()
+	if got := users(rr.t, rr.dsn); strings.Join(got, ",") != strings.Join(wantUsers, ",") {
+		rr.t.Errorf("the live database's users are %v, want %v", got, wantUsers)
+	}
+	if left := databases(rr.t, rr.srv, rr.live+"\\_%"); len(left) != 0 {
+		rr.t.Errorf("databases left behind: %v", left)
+	}
+	if rr.restarts != 0 {
+		rr.t.Errorf("%d restarts", rr.restarts)
+	}
+	emptyDir(rr.t, rr.cfg.TempDir)
+}
+
+func TestARestoreReplacesTheLiveDatabaseAndKeepsTheOldOne(t *testing.T) {
+	rr := newRestoreRig(t)
+	ctx := t.Context()
+	rr.addUser("kept")
+	name := rr.backup(rr.s)
+	rr.addUser("later") // changed after the dump
+	if err := rr.st.CreateSession(ctx, "token-hash", "kept", rr.clk.now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	rr.clk.add(time.Hour)
+	run, err := rr.s.StartRestore(ctx, name, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if rr.restarts != 1 {
+		t.Fatalf("%d restarts after the swap, want 1; log: %s", rr.restarts, rr.log.String())
+	}
+	before := store.BeforeName(rr.live, rr.clk.now())
+	if got := users(t, rr.dsn); strings.Join(got, ",") != "kept" {
+		t.Errorf("the live database's users are %v: the change after the dump is not gone", got)
+	}
+	if got := users(t, withDatabase(t, rr.dsn, before)); strings.Join(got, ",") != "kept,later" {
+		t.Errorf("the old database %s holds %v", before, got)
+	}
+	d, err := db.Open(ctx, rr.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	st := store.New(d)
+	res, ok, err := st.NewestRestore(ctx)
+	if err != nil || !ok || res.RestoredFrom != name || res.RestoredBy != "owner" || res.PreviousDatabase != before || !res.RestoredAt.Equal(rr.clk.now()) {
+		t.Errorf("restores row %+v %v %v", res, ok, err)
+	}
+	run2, ok, err := st.ScheduleRun(ctx, "restore")
+	if err != nil || !ok || run2.LastError != "" || run2.LastFinished.IsZero() || !strings.Contains(run2.LastResult, name) {
+		t.Errorf("the restore's run in the restored database: %+v %v %v", run2, ok, err)
+	}
+	if b, _, _ := st.ScheduleRun(ctx, "backup"); b.LastFinished.Before(b.LastStarted) || b.LastResult != "wrote "+name {
+		t.Errorf("the backup's run is not the live one's: %+v", b)
+	}
+	var sessions int
+	var version int64
+	if err := d.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sessions), (SELECT version FROM schema_migrations)`).Scan(&sessions, &version); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != 0 || version != db.LatestVersion() {
+		t.Errorf("%d sessions, version %d", sessions, version)
+	}
+	dumps, err := rr.s.Dumps(ctx)
+	if err != nil || len(dumps) != 2 || dumps[0].Kind != schedule.KindBeforeRestore || dumps[0].Name != "20261207T040000Z-before-restore.dump" {
+		t.Errorf("dumps %+v %v", dumps, err)
+	}
+	if left := databases(t, rr.srv, rr.live+"\\_restore\\_%"); len(left) != 0 {
+		t.Errorf("the restore's database is left: %v", left)
+	}
+	emptyDir(t, rr.cfg.TempDir)
+	// the old database is connectable, for a person to look into it
+	if got := users(t, withDatabase(t, rr.dsn, before)); len(got) != 2 {
+		t.Errorf("the old database: %v", got)
+	}
+}
+
+func TestARestoreOfANameNotInTheListIsRefused(t *testing.T) {
+	rr := newRestoreRig(t)
+	rr.addUser("kept")
+	name := rr.backup(rr.s)
+	for _, n := range []string{"20261201T000000Z-manual.dump", prefix + name, "../" + name, name + " ", "x.dump", ""} {
+		if _, err := rr.s.StartRestore(t.Context(), n, "owner"); !errors.Is(err, schedule.ErrNoSuchDump) {
+			t.Errorf("%q: %v", n, err)
+		}
+	}
+	rr.untouched([]string{"kept"})
+	if _, ok, _ := rr.st.ScheduleRun(t.Context(), "restore"); ok {
+		t.Error("a refused restore is recorded as a run")
+	}
+	// the lock is free again
+	if run, err := rr.s.StartBackup(t.Context()); err != nil {
+		t.Errorf("after a refusal: %v", err)
+	} else {
+		run()
+	}
+}
+
+// A role that may not create databases is refused before anything is done. The role is made
+// for this test and dropped after it.
+func TestARestoreByAUserWhoMayNotCreateDatabasesIsRefused(t *testing.T) {
+	rr := newRestoreRig(t)
+	rr.addUser("kept")
+	name := rr.backup(rr.s)
+	var b [6]byte
+	rand.Read(b[:])
+	role, pw := "t_role_"+hex.EncodeToString(b[:]), hex.EncodeToString(b[:])
+	if _, err := rr.srv.ExecContext(t.Context(), fmt.Sprintf(`CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB PASSWORD '%s'`, role, pw)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rr.srv.Exec(`DROP ROLE IF EXISTS ` + role) })
+	u, _ := url.Parse(rr.dsn)
+	u.User = url.UserPassword(role, pw)
+	cfg := rr.cfg
+	cfg.DatabaseURL = u.String()
+	_, err := schedule.New(cfg).StartRestore(t.Context(), name, "owner")
+	if !errors.Is(err, schedule.ErrNotAllowed) {
+		t.Fatalf("%v", err)
+	}
+	rr.untouched([]string{"kept"})
+}
+
+func TestARestoreOfADumpNewerThanTheBuildIsRefused(t *testing.T) {
+	rr := newRestoreRig(t)
+	rr.addUser("kept")
+	other := dbtest.New(t) // a database of a newer build
+	od, err := db.Open(t.Context(), other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := od.ExecContext(t.Context(), `UPDATE schema_migrations SET version = $1`, db.LatestVersion()+1); err != nil {
+		t.Fatal(err)
+	}
+	ocfg := rr.cfg
+	ocfg.Store, ocfg.DatabaseURL = store.New(od), other
+	t.Cleanup(func() { od.Close() })
+	name := rr.backup(schedule.New(ocfg))
+	rr.clk.add(time.Hour)
+	run, err := rr.s.StartRestore(t.Context(), name, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run()
+	res, _, _ := rr.st.ScheduleRun(t.Context(), "restore")
+	if !strings.Contains(res.LastError, "newer") || res.LastFinished.IsZero() {
+		t.Errorf("the refusal is not recorded: %+v", res)
+	}
+	rr.untouched([]string{"kept"})
+}
+
+func TestARestoreThatFailsInPgRestoreLeavesTheLiveDatabase(t *testing.T) {
+	rr := newRestoreRig(t)
+	rr.addUser("kept")
+	name := "20261207T020000Z-manual.dump"
+	put(t, rr.bk, prefix+name, "PGDMP this is not a dump")
+	rr.clk.add(time.Hour)
+	run, err := rr.s.StartRestore(t.Context(), name, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run()
+	res, _, _ := rr.st.ScheduleRun(t.Context(), "restore")
+	if !strings.Contains(res.LastError, "pg_restore") || res.LastFinished.IsZero() {
+		t.Errorf("the failure is not recorded: %+v", res)
+	}
+	rr.untouched([]string{"kept"})
+	// the before-restore backup was taken all the same
+	dumps, _ := rr.s.Dumps(t.Context())
+	if len(dumps) != 2 || dumps[0].Kind != schedule.KindBeforeRestore {
+		t.Errorf("dumps %+v", dumps)
+	}
+}
+
+// The backup taken before a restore keeps the dump being restored, whatever keep says.
+func TestTheBackupBeforeARestoreKeepsTheDumpBeingRestored(t *testing.T) {
+	rr := newRestoreRig(t)
+	rr.addUser("kept")
+	if err := rr.st.SaveBackupSettings(t.Context(), store.BackupSettings{Enabled: true, EveryHours: 24, Keep: 1}); err != nil {
+		t.Fatal(err)
+	}
+	name := rr.backup(rr.s)
+	rr.addUser("later")
+	rr.clk.add(time.Hour)
+	run, err := rr.s.StartRestore(t.Context(), name, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if rr.restarts != 1 {
+		t.Fatalf("the restore did not swap; log: %s", rr.log.String())
+	}
+	if got := users(t, rr.dsn); strings.Join(got, ",") != "kept" {
+		t.Errorf("users %v", got)
+	}
+}

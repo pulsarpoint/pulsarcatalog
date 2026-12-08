@@ -1,55 +1,256 @@
 package schedule
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"net/url"
 	"os"
 	"os/exec"
+	"regexp"
+	"slices"
 	"strings"
+	"time"
+
+	"gocloud.dev/blob"
+	"gocloud.dev/gcerrors"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
-// Backup is the daily database backup: `pg_dump --format=custom` written to
-// backups/<YYYY-MM-DD>.dump in the backup bucket. The connection string goes to pg_dump in
-// its environment, never on its command line (a command line is visible to every process of
-// the machine). A dump that fails is not left in the bucket. Off without a backup bucket.
-func (s *Schedules) Backup(ctx context.Context) {
+// The kinds of dump, the last part of its name.
+const (
+	KindScheduled     = "scheduled"
+	KindManual        = "manual"
+	KindBeforeRestore = "before-restore"
+)
+
+// A dump is `pg_dump --format=custom` named <prefix><YYYYMMDD>T<HHMMSS>Z-<kind>.dump (UTC).
+// The name carries everything the list shows, so the list is read from the bucket alone.
+const nameTime = "20060102T150405Z"
+
+var dumpRule = regexp.MustCompile(`^([0-9]{8}T[0-9]{6}Z)-(` + KindScheduled + `|` + KindManual + `|` + KindBeforeRestore + `)\.dump$`)
+
+// Dump is a dump in the bucket. Name is without the prefix: the prefix is a setting, and
+// settings are never shown.
+type Dump struct {
+	Name  string
+	Kind  string
+	At    time.Time
+	Bytes int64
+}
+
+// parseDump reads a name (without the prefix); ok is false for a name not of the pattern.
+func parseDump(name string) (Dump, bool) {
+	m := dumpRule.FindStringSubmatch(name)
+	if m == nil {
+		return Dump{}, false
+	}
+	at, err := time.Parse(nameTime, m[1])
+	if err != nil {
+		return Dump{}, false
+	}
+	return Dump{Name: name, Kind: m[2], At: at}, true
+}
+
+func dumpName(at time.Time, kind string) string {
+	return at.UTC().Format(nameTime) + "-" + kind + ".dump"
+}
+
+// The backup's errors that are answers rather than failures.
+var (
+	ErrBusy          = errors.New("a backup or a restore is running")
+	ErrNotConfigured = errors.New("the backup bucket is not set (PC_BACKUP_S3_*)")
+)
+
+// BackupConfigured says whether the backup has a bucket.
+func (s *Schedules) BackupConfigured() bool { return s.c.BackupBucket != nil }
+
+// bucketError is what a bucket's failure says: what was done and the error's class. The
+// store's own text is dropped: an S3 client's quotes the request's address (endpoint and
+// bucket), and may quote a key.
+func bucketError(what string, err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("backup: %s: cancelled", what)
+	}
+	return fmt.Errorf("backup: %s failed (%s)", what, gcerrors.Code(err))
+}
+
+// Dumps lists the dumps of the bucket's prefix, newest first. Objects of another name or
+// deeper than the prefix are not dumps.
+func (s *Schedules) Dumps(ctx context.Context) ([]Dump, error) {
 	bk := s.c.BackupBucket
 	if bk == nil {
+		return nil, ErrNotConfigured
+	}
+	out := []Dump{}
+	it := bk.List(&blob.ListOptions{Prefix: s.c.BackupPrefix})
+	for {
+		o, err := it.Next(ctx)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, bucketError("listing the dumps", err)
+		}
+		if d, ok := parseDump(strings.TrimPrefix(o.Key, s.c.BackupPrefix)); ok && !o.IsDir {
+			d.Bytes = o.Size
+			out = append(out, d)
+		}
+	}
+	slices.SortFunc(out, func(a, b Dump) int { return cmp.Or(b.At.Compare(a.At), strings.Compare(b.Name, a.Name)) })
+	return out, nil
+}
+
+// Backup is the scheduled backup of serve's tick: off without a bucket or when the settings
+// say so; due when the last start (a manual backup's too) is every_hours old, and at the next
+// tick after a run that failed or never finished.
+func (s *Schedules) Backup(ctx context.Context) {
+	if s.c.BackupBucket == nil {
 		return
 	}
-	s.run(ctx, "backup", true, func(ctx context.Context) (string, error) {
-		key := "backups/" + s.c.Clock().UTC().Format("2006-01-02") + ".dump"
-		wctx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		env, err := pgEnv(s.c.DatabaseURL) // before the writer: a failure here has nothing to close
-		if err != nil {
-			return "", err
-		}
-		w, err := bk.NewWriter(wctx, key, nil)
-		if err != nil {
-			return "", fmt.Errorf("backup: the bucket does not take %s", key)
-		}
-		cmd := exec.CommandContext(wctx, s.c.PgDump, "--format=custom")
-		cmd.Env = env
-		cmd.Stdout = w
-		if err := cmd.Run(); err != nil {
-			cancel() // the writer's context ends: the object is not committed
-			_ = w.Close()
-			return "", exitText("pg_dump", err)
-		}
-		if err := w.Close(); err != nil {
-			return "", fmt.Errorf("backup: writing %s to the bucket failed", key)
-		}
-		return "wrote " + key, nil
+	set, err := s.c.Store.BackupSettings(ctx)
+	if err != nil {
+		s.c.Logf("schedule backup: reading its settings: %v", err)
+		return
+	}
+	if !set.Enabled {
+		return
+	}
+	s.run(ctx, "backup", hours(set.EveryHours), func(ctx context.Context) (string, error) {
+		return s.backup(ctx, KindScheduled, set.Keep, "")
 	})
 }
 
-// pgEnv is the environment pg_dump runs with: the process's own without its PG* settings,
-// and the database address as PGHOST, PGPORT, PGUSER, PGPASSWORD and PGDATABASE, and the
-// URL's sslmode, sslrootcert, sslcert and sslkey. (libpq does not read a URL from PGDATABASE.)
-// The error never quotes the URL.
+// hours is n hours; a number too large for a Duration is the largest Duration (never due).
+func hours(n int32) time.Duration {
+	if int64(n) > math.MaxInt64/int64(time.Hour) {
+		return math.MaxInt64
+	}
+	return time.Duration(n) * time.Hour
+}
+
+// StartBackup is "back up now": it takes the backup lock (ErrBusy when a backup or a restore
+// holds it) and records the start, and returns the work, which the caller runs in the
+// background; the work records the end and releases the lock.
+func (s *Schedules) StartBackup(ctx context.Context) (func(), error) {
+	if s.c.BackupBucket == nil {
+		return nil, ErrNotConfigured
+	}
+	l, err := s.begin(ctx, "backup")
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		defer l.Release()
+		result := ""
+		set, err := s.c.Store.BackupSettings(ctx)
+		if err == nil {
+			result, err = s.backup(ctx, KindManual, set.Keep, "")
+		}
+		s.finished(ctx, "backup", result, err)
+	}, nil
+}
+
+// begin takes the backup lock without waiting and records the start of the run name.
+func (s *Schedules) begin(ctx context.Context, name string) (*store.SessionLock, error) {
+	l, taken, err := s.c.Store.TryLockSchedule(ctx, "backup")
+	if err != nil {
+		return nil, err
+	}
+	if !taken {
+		return nil, ErrBusy
+	}
+	if err := s.c.Store.ScheduleStarted(ctx, name, s.c.Clock()); err != nil {
+		l.Release()
+		return nil, err
+	}
+	return l, nil
+}
+
+// backup writes a dump of the kind and then removes all but the newest keep dumps (protect,
+// the dump a restore is about to read, is never removed). It says what it did.
+func (s *Schedules) backup(ctx context.Context, kind string, keep int32, protect string) (string, error) {
+	name, err := s.dump(ctx, kind)
+	if err != nil {
+		return "", err
+	}
+	result := "wrote " + name
+	n, err := s.prune(ctx, keep, protect)
+	if n > 0 {
+		result += fmt.Sprintf("; removed %d older", n)
+	}
+	if err != nil {
+		return result, fmt.Errorf("the dump is written; %w", err)
+	}
+	return result, nil
+}
+
+// dump writes `pg_dump --format=custom` of the database into the bucket and returns its name.
+// The connection string goes to pg_dump in its environment, never on its command line (a
+// command line is visible to every process of the machine). A dump that fails is not left in
+// the bucket. A name that exists (two dumps of a kind in one second) is not written over.
+func (s *Schedules) dump(ctx context.Context, kind string) (string, error) {
+	bk := s.c.BackupBucket
+	name := dumpName(s.c.Clock(), kind)
+	key := s.c.BackupPrefix + name
+	env, err := pgEnv(s.c.DatabaseURL) // before the writer: a failure here has nothing to close
+	if err != nil {
+		return "", err
+	}
+	switch there, err := bk.Exists(ctx, key); {
+	case err != nil:
+		return "", bucketError("looking for "+name, err)
+	case there:
+		return "", fmt.Errorf("backup: %s exists already; try again in a second", name)
+	}
+	wctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	w, err := bk.NewWriter(wctx, key, &blob.WriterOptions{ContentType: "application/octet-stream"})
+	if err != nil {
+		return "", bucketError("writing "+name, err)
+	}
+	cmd := exec.CommandContext(wctx, s.c.PgDump, "--format=custom")
+	cmd.Env = env
+	cmd.Stdout = w
+	if err := cmd.Run(); err != nil {
+		cancel() // the writer's context ends: the object is not committed
+		_ = w.Close()
+		return "", exitText("pg_dump", err)
+	}
+	if err := w.Close(); err != nil {
+		return "", bucketError("writing "+name, err)
+	}
+	return name, nil
+}
+
+// prune deletes every dump of the prefix but the newest keep (all kinds count) and protect.
+// It never touches an object whose name is not a dump's. It says how many it deleted.
+func (s *Schedules) prune(ctx context.Context, keep int32, protect string) (int, error) {
+	dumps, err := s.Dumps(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for i, d := range dumps {
+		if i < int(keep) || d.Name == protect {
+			continue
+		}
+		if err := s.c.BackupBucket.Delete(ctx, s.c.BackupPrefix+d.Name); err != nil {
+			return n, bucketError("removing "+d.Name, err)
+		}
+		n++
+	}
+	return n, nil
+}
+
+// pgEnv is the environment pg_dump and pg_restore run with: the process's own without its PG*
+// settings, and the database address as PGHOST, PGPORT, PGUSER, PGPASSWORD and PGDATABASE,
+// and the URL's sslmode, sslrootcert, sslcert and sslkey. (libpq does not read a URL from
+// PGDATABASE.) The error never quotes the URL.
 func pgEnv(dsn string) ([]string, error) {
 	u, err := url.Parse(dsn)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
