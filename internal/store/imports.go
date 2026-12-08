@@ -24,6 +24,8 @@ import (
 type ImportResult struct {
 	ID                                 int64
 	Added, Changed, Removed, Unchanged int
+	Icons                              int // the icons the batch brought (Wappalyzer and companycollect only)
+	IconFilesNew                       int // of them, the contents not stored before
 }
 
 // ImportRow is one row of the imports table.
@@ -90,6 +92,15 @@ func (s *Store) importInto(ctx context.Context, into int64, b source.Batch, warn
 		}
 		seen[id] = true
 		recs = append(recs, prepared{r, h})
+	}
+	var icons []preparedIcon
+	if iconSources[b.Source] {
+		var err error
+		if icons, err = prepareIcons(b); err != nil {
+			return ImportResult{}, err
+		}
+	} else if len(b.Icons) > 0 {
+		return ImportResult{}, fmt.Errorf("import %s: the source brings no icons", b.Source)
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -178,15 +189,26 @@ func (s *Store) importInto(ctx context.Context, into int64, b source.Batch, warn
 			return ImportResult{}, fmt.Errorf("import %s: deleting the removed records: %w", b.Source, db.CleanError(err))
 		}
 	}
-	counts, err := json.Marshal(map[string]int{"added": res.Added, "changed": res.Changed, "removed": res.Removed, "unchanged": res.Unchanged})
+	counts := map[string]int{"added": res.Added, "changed": res.Changed, "removed": res.Removed, "unchanged": res.Unchanged}
+	if iconSources[b.Source] {
+		if res.IconFilesNew, err = putIcons(ctx, q, b.Source, icons); err != nil {
+			return ImportResult{}, fmt.Errorf("import %s: %w", b.Source, err)
+		}
+		res.Icons = len(icons)
+		counts["icons"], counts["icon_files_new"] = res.Icons, res.IconFilesNew
+	}
+	countsJSON, err := json.Marshal(counts)
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("import %s: %w", b.Source, err)
 	}
-	if err := q.FinishImport(ctx, dbq.FinishImportParams{ID: id, FinishedAt: sql.NullTime{Time: now, Valid: true}, Counts: counts}); err != nil {
+	if err := q.FinishImport(ctx, dbq.FinishImportParams{ID: id, FinishedAt: sql.NullTime{Time: now, Valid: true}, Counts: countsJSON}); err != nil {
 		return ImportResult{}, db.CleanError(err)
 	}
 	if err := tx.Commit(); err != nil {
 		return ImportResult{}, db.CleanError(err)
+	}
+	if iconSources[b.Source] {
+		s.prune(ctx) // a blob only the replaced refs named, and no version lists
 	}
 	return res, nil
 }
