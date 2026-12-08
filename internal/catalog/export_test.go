@@ -1,8 +1,15 @@
 package catalog
 
-// SetBeforeRelease installs the seam called between a publish's last check of pending and its
+// SetBeforeRelease installs the seam called between a make's last check of pending and its
 // unlock; the returned function removes it.
 func SetBeforeRelease(f func()) (reset func()) {
 	beforeRelease = f
 	return func() { beforeRelease = nil }
+}
+
+// SetAfterBuild installs the seam called after a make has built its snapshot and before it
+// takes a number; the returned function removes it.
+func SetAfterBuild(f func()) (reset func()) {
+	afterBuild = f
+	return func() { afterBuild = nil }
 }

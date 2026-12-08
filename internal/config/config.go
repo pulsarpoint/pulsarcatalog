@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"strings"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/secret"
 )
 
 // RegistryS3 is the bucket the PulsarProtect registry snapshot is read from. It is empty
@@ -25,22 +27,16 @@ type BackupS3 struct {
 // Set says whether any PC_BACKUP_S3_* setting is given; none given means the backup is off.
 func (b BackupS3) Set() bool { return b != BackupS3{} }
 
-// PublishS3 is the bucket the snapshots are published to (PC_PUBLISH_S3_*). All empty:
-// publishing is off.
-type PublishS3 struct {
-	Endpoint, Region, Bucket, AccessKey, SecretKey string
-}
-
-// Set says whether any PC_PUBLISH_S3_* setting is given; none given means publishing is off.
-func (p PublishS3) Set() bool { return p != PublishS3{} }
-
 // Config holds the service's settings. Nothing in it is ever printed.
 type Config struct {
 	DatabaseURL string // PC_DATABASE_URL: a postgres:// or postgresql:// URL (a key/value setting is refused)
 	Listen      string // PC_LISTEN, default 127.0.0.1:9020
 	RegistryS3  RegistryS3
-	PublishS3   PublishS3
 	BackupS3    BackupS3
+
+	// SecretKey is PC_SECRET_KEY, the machine's key the publish targets' keys are sealed with
+	// (internal/secret); nil when it is not set: no target can be saved, none is pushed.
+	SecretKey *secret.Key
 
 	// BackupPrefix is PC_BACKUP_S3_PREFIX, the prefix of the dumps' names in the backup bucket
 	// (shared with PulsarProtect's backups), DefaultBackupPrefix when not set.
@@ -69,13 +65,6 @@ func Load() (*Config, error) {
 			AccessKey: os.Getenv("PC_REGISTRY_S3_ACCESS_KEY"),
 			SecretKey: os.Getenv("PC_REGISTRY_S3_SECRET_KEY"),
 		},
-		PublishS3: PublishS3{
-			Endpoint:  os.Getenv("PC_PUBLISH_S3_ENDPOINT"),
-			Region:    os.Getenv("PC_PUBLISH_S3_REGION"),
-			Bucket:    os.Getenv("PC_PUBLISH_S3_BUCKET"),
-			AccessKey: os.Getenv("PC_PUBLISH_S3_ACCESS_KEY"),
-			SecretKey: os.Getenv("PC_PUBLISH_S3_SECRET_KEY"),
-		},
 		BackupS3: BackupS3{
 			Endpoint:  os.Getenv("PC_BACKUP_S3_ENDPOINT"),
 			Region:    os.Getenv("PC_BACKUP_S3_REGION"),
@@ -95,22 +84,21 @@ func Load() (*Config, error) {
 	if c.DatabaseURL == "" {
 		return nil, errors.New("PC_DATABASE_URL is not set")
 	}
-	if sameBucket(c.BackupS3.Endpoint, c.BackupS3.Bucket, c.PublishS3.Endpoint, c.PublishS3.Bucket) {
-		return nil, errBackupInPublishBucket
+	if h := os.Getenv("PC_SECRET_KEY"); h != "" {
+		k, err := secret.ParseKey(h)
+		if err != nil {
+			return nil, err
+		}
+		c.SecretKey = k
 	}
 	return c, nil
 }
 
-// errBackupInPublishBucket refuses a backup bucket that is the publish bucket: PulsarProtect
-// reads the publish bucket with its read-only key, and the dumps hold password and key hashes.
-// It names neither the endpoint nor the bucket.
-var errBackupInPublishBucket = errors.New("PC_BACKUP_S3_* and PC_PUBLISH_S3_* name the same bucket: the publish bucket is " +
-	"read by PulsarProtect, and the database dumps hold password and key hashes; give the backup a bucket of its own")
-
-// sameBucket says whether two settings name the same bucket: the same bucket name at the same
+// SameBucket says whether two settings name the same bucket: the same bucket name at the same
 // endpoint (scheme and host compared without case, a trailing slash ignored). An empty
-// endpoint or bucket names none.
-func sameBucket(endpointA, bucketA, endpointB, bucketB string) bool {
+// endpoint or bucket names none. A publish target that is the backup bucket is refused with
+// it: readers read the targets, and the database dumps hold password and key hashes.
+func SameBucket(endpointA, bucketA, endpointB, bucketB string) bool {
 	norm := func(e string) string { return strings.ToLower(strings.TrimRight(strings.TrimSpace(e), "/")) }
 	a, b := norm(endpointA), norm(endpointB)
 	return a != "" && bucketA != "" && a == b && strings.TrimSpace(bucketA) == strings.TrimSpace(bucketB)

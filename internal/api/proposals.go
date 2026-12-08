@@ -75,10 +75,11 @@ func (s *Server) proposal(w http.ResponseWriter, r *http.Request) {
 }
 
 // acceptProposal answers POST /api/proposals/{id}/accept: the proposal is written, marked
-// accepted and merged in one transaction, then published. A publish that fails does not undo
-// the accept: the answer is 200 with a note, and serve's ticker publishes it. The request
-// never waits for the publish lock: while another publish holds it the answer is 200 with a note
-// that the running publish includes the accept.
+// accepted and merged in one transaction, then the version is made (published: its number);
+// its pushes run in the background, so the request never waits for a bucket. A make that
+// fails does not undo the accept: the answer is 200 with a note, and serve's ticker makes it.
+// The request never waits for the publish lock: while another make holds it the answer is
+// 200 with a note that the running make includes the accept.
 func (s *Server) acceptProposal(w http.ResponseWriter, r *http.Request) {
 	id, ok := proposalID(w, r)
 	if !ok {

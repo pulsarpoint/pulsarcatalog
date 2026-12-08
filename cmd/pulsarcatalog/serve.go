@@ -39,14 +39,13 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return fail(stderr, err)
 	}
 	defer closeDB()
-	svc, closeBucket, err := openCatalog(cfg, st)
-	if err != nil {
-		return fail(stderr, err)
-	}
-	defer closeBucket()
 	logf := func(format string, args ...any) { fmt.Fprintf(stderr, "pulsarcatalog: "+format+"\n", args...) }
-	if !svc.Publishing() {
-		logf("%s", publishingOff)
+	svc := openCatalog(cfg, st, catalog.WithLog(logf))
+	// every version made is pushed at once in the background; a stop ends the pushes
+	svc.Background(ctx)
+	defer svc.Wait()
+	if !svc.HasKey() {
+		logf("%s", noSecretKey)
 	}
 	applyDefinitions(ctx, st, definitions.FS(), stderr)
 	// no import runs yet: a row left running is one a stop or a crash cut off
@@ -57,7 +56,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	// the import of a source whose merge failed or did not run (this start's apply among them)
 	mergeUnmergedLogged(ctx, svc, logf)
-	sched, closeSchedules := openSchedules(cfg, st, svc, logf, restart.Restart)
+	sched, closeSchedules := openSchedules(ctx, cfg, st, svc, logf, restart.Restart)
 	defer closeSchedules()
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
@@ -72,16 +71,19 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "pulsarcatalog: warning: %s\n", nonLoopbackWarning)
 	}
 
-	// Publishing runs beside the server, so a bucket that does not answer never keeps it from
-	// starting: once at start whatever the flag says (a publish cut off by a stop has taken
-	// it already), then on every tick, after the merge of any import not merged, while pending.
-	// The registry poll runs with it (an import publishes). The daily jobs have a goroutine of
-	// their own: a long git pull or pg_dump never holds back a publish.
+	// Making versions runs beside the server: once at start whatever the flag says (a make cut
+	// off by a stop has taken it already), then on every tick, after the merge of any import
+	// not merged, while pending. A make touches no bucket; the pushes run in the background,
+	// each target on its own: at start every target that is on is checked (after a restore of
+	// an older dump a target is ahead, and found so at once), on every tick those that are
+	// behind. The registry poll runs with it (an import makes a version). The daily jobs have a
+	// goroutine of their own: a long git pull or pg_dump never holds back a make.
 	var jobs sync.WaitGroup
 	jobs.Add(2)
 	go func() {
 		defer jobs.Done()
-		publishLogged(ctx, svc.Publish, logf)
+		makeLogged(ctx, svc.Make, logf)
+		svc.StartPushAll(false)
 		sched.Registry(ctx)
 		periodic(ctx, periodicEvery, publishTick(svc, logf), sched.Registry)
 	}()
@@ -149,10 +151,12 @@ func (r *restarter) exitCode(code int) int {
 }
 
 // openSchedules opens the buckets of the registry poll and the backup and returns the
-// schedules with the close of what it opened; restart is what a restore calls after the swap. A schedule whose setting is empty is off, and
-// the line saying so is logged once, here; one whose bucket cannot be opened is off with the
-// reason (never the setting's value).
-func openSchedules(cfg *config.Config, st *store.Store, svc *catalog.Service, logf func(string, ...any), restart func()) (*schedule.Schedules, func()) {
+// schedules with the close of what it opened; restart is what a restore calls after the swap.
+// A schedule whose setting is empty is off, and the line saying so is logged once, here; one
+// whose bucket cannot be opened is off with the reason (never the setting's value). The backup
+// is off when its bucket is a publish target's: readers read the targets, and the dumps hold
+// password and key hashes.
+func openSchedules(ctx context.Context, cfg *config.Config, st *store.Store, svc *catalog.Service, logf func(string, ...any), restart func()) (*schedule.Schedules, func()) {
 	sc := schedule.Config{Store: st, Catalog: svc, Clock: time.Now, Logf: logf, CompanyCollectDir: cfg.CompanyCollectDir,
 		DatabaseURL: cfg.DatabaseURL, BackupPrefix: cfg.BackupPrefix, Restart: restart}
 	var closers []func()
@@ -169,15 +173,22 @@ func openSchedules(cfg *config.Config, st *store.Store, svc *catalog.Service, lo
 	if cfg.CompanyCollectDir == "" {
 		logf("the daily companycollect import is off (PC_COMPANYCOLLECT_DIR not set)")
 	}
-	if cfg.BackupS3.Set() {
-		if b, err := publish.OpenBucket(config.PublishS3(cfg.BackupS3)); err != nil {
+	target, isTarget, terr := svc.TargetOnBucket(ctx, cfg.BackupS3.Endpoint, cfg.BackupS3.Bucket)
+	switch {
+	case !cfg.BackupS3.Set():
+		logf("the backup is off (PC_BACKUP_S3_* not set)")
+	case terr != nil:
+		logf("the backup is off: the publish targets could not be read to check its bucket: %v", terr)
+	case isTarget:
+		logf("the backup is off: its bucket is the bucket of publish target %s, which readers read, and the dumps hold password "+
+			"and key hashes; give the backup a bucket of its own (PC_BACKUP_S3_*)", target)
+	default:
+		if b, err := publish.OpenBucket(publish.S3(cfg.BackupS3)); err != nil {
 			logf("the backup is off: the bucket needs PC_BACKUP_S3_ENDPOINT, _BUCKET, _ACCESS_KEY and _SECRET_KEY")
 		} else {
 			sc.BackupBucket = b
 			closers = append(closers, func() { b.Close() })
 		}
-	} else {
-		logf("the backup is off (PC_BACKUP_S3_* not set)")
 	}
 	return schedule.New(sc), func() {
 		for _, c := range closers {
@@ -218,10 +229,11 @@ func applyDefinitions(ctx context.Context, st *store.Store, fsys fs.FS, stderr i
 	}
 }
 
-// periodicEvery is how often serve's periodic jobs run: the publish of a pending change (a
-// publish that failed in a bucket outage, or an accept or a "replaced by" whose own publish
-// failed) and the registry poll. Five minutes is the spec's interval (PulsarProtect
-// reads latest.json every 5 minutes; the registry is polled every 5 minutes), not a limit.
+// periodicEvery is how often serve's periodic jobs run: the make of a pending change (a make
+// that failed, an accept or a "replaced by" whose own make found the lock held or failed, a
+// target found ahead), the pushes to the targets that are behind, and the registry poll. Five
+// minutes is the spec's interval (PulsarProtect reads latest.json every 5 minutes; the
+// registry is polled every 5 minutes), not a limit.
 const periodicEvery = 5 * time.Minute
 
 // periodic runs the jobs one after another on every tick until ctx ends. A job logs its own
@@ -246,11 +258,13 @@ func periodic(ctx context.Context, every time.Duration, jobs ...func(context.Con
 
 // publishTick is the publish job of every tick: first the merge of every source's newest
 // import that is not merged (its merge failed, Service.MergeUnmerged), so its version is the
-// one the snapshot names, then the publish while pending.
+// one the snapshot names, then the make while pending, then a push of every target that is on
+// and behind (in the background, each on its own: a target that failed is tried again here).
 func publishTick(svc *catalog.Service, logf func(string, ...any)) func(context.Context) {
 	return func(ctx context.Context) {
 		mergeUnmergedLogged(ctx, svc, logf)
-		publishLogged(ctx, svc.PublishIfPending, logf)
+		makeLogged(ctx, svc.MakeIfPending, logf)
+		svc.StartPushAll(true)
 	}
 }
 
@@ -266,17 +280,20 @@ func mergeUnmergedLogged(ctx context.Context, svc *catalog.Service, logf func(st
 	}
 }
 
-// publishLogged runs one publish (Service.Publish or PublishIfPending) and logs a new version
-// or a failure; nothing to publish (or publishing off) is not logged.
-func publishLogged(ctx context.Context, run func(context.Context) (int64, error), logf func(string, ...any)) {
+// makeLogged runs one make (Service.Make or MakeIfPending) and logs a new version or a
+// failure; nothing to make is not logged.
+func makeLogged(ctx context.Context, run func(context.Context) (int64, error), logf func(string, ...any)) {
 	v, err := run(ctx)
 	switch {
 	case err != nil:
-		logf("publishing failed, retried every %s while pending: %v", periodicEvery, err)
+		logf("making the version failed, retried every %s while pending: %v", periodicEvery, err)
 	case v != 0:
-		logf("published version %d", v)
+		logf("made version %d", v)
 	}
 }
+
+// noSecretKey is the line serve logs once when the machine has no secret key.
+const noSecretKey = "PC_SECRET_KEY is not set: no publish target can be saved, and none is pushed (the deploy makes the key)"
 
 // siteHandler sends every request whose path starts with /api/ to the API and all others to
 // the admin interface.

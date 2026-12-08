@@ -82,7 +82,7 @@ func (s *Server) entry(w http.ResponseWriter, r *http.Request) {
 
 // setReplacedBy answers PUT /api/entries/{key}/replaced-by with {"target": "<key>"}: the
 // living product that replaced the retired entry; "" clears it. The store's refusals are
-// bad requests with its own words. After the commit the catalogue is published at once.
+// bad requests with its own words. After the commit the version is made at once (publishAfter).
 func (s *Server) setReplacedBy(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Target *string `json:"target"`
@@ -105,13 +105,14 @@ func (s *Server) setReplacedBy(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// publishAfter publishes what a committed change did and answers 200 {"ok": true,
-// "published": N} (0: nothing new, or publishing is off). It never waits for the publish lock:
-// when another publish holds it, the change stays pending, that publish includes it, and the
-// answer says so. A failed publish does not undo the change: it is logged, stays pending for
-// serve's ticker, and the answer says so.
+// publishAfter makes the version of what a committed change did and answers 200 {"ok": true,
+// "published": N} (0: nothing new). The version's pushes run in the background: the request
+// never waits for a bucket. It never waits for the publish lock either: when another make
+// holds it, the change stays pending, that make includes it, and the answer says so. A failed
+// make does not undo the change: it is logged, stays pending for serve's ticker, and the
+// answer says so.
 func (s *Server) publishAfter(w http.ResponseWriter, r *http.Request, what string) {
-	v, err := s.cat.PublishNow(r.Context())
+	v, err := s.cat.MakeNow(r.Context())
 	if errors.Is(err, catalog.ErrPublishBusy) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "published": 0, "busy": true, "note": "saved; another publish is running and includes it"})
 		return

@@ -212,11 +212,7 @@ func TestStartMergesAnUnmergedLocalImport(t *testing.T) {
 	if ids, err := st.UnmergedImports(ctx); err != nil || len(ids) != 1 {
 		t.Fatalf("before: %v %v", ids, err)
 	}
-	svc, closeBucket, err := openCatalog(cfg, st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer closeBucket()
+	svc := openCatalog(cfg, st)
 	var errb bytes.Buffer
 	logf := func(f string, a ...any) { fmt.Fprintf(&errb, f+"\n", a...) }
 	applyDefinitions(ctx, st, definitions.FS(), &errb) // the same fingerprint: nothing applied

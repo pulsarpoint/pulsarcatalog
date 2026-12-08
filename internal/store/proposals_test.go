@@ -10,9 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"gocloud.dev/blob"
-	"gocloud.dev/blob/memblob"
-
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
@@ -37,13 +34,6 @@ func proposalCatalogue(t *testing.T, recs ...source.Record) (*store.Store, *sql.
 		t.Fatal(err)
 	}
 	return st, d
-}
-
-func memBucket(t *testing.T) *blob.Bucket {
-	t.Helper()
-	b := memblob.OpenBucket(nil)
-	t.Cleanup(func() { b.Close() })
-	return b
 }
 
 func definition(key, doc string) store.NewProposal {
@@ -89,8 +79,8 @@ func pendingNow(t *testing.T, st *store.Store) bool {
 
 func TestAcceptWhileUnchanged(t *testing.T) {
 	st, d := proposalCatalogue(t)
-	svc := catalog.New(st, memBucket(t), proposalClock)
-	before, err := svc.Publish(t.Context())
+	svc := catalog.New(st, proposalClock)
+	before, err := svc.Make(t.Context())
 	if err != nil || before == 0 {
 		t.Fatalf("published %d: %v", before, err)
 	}
@@ -128,7 +118,7 @@ func TestAcceptWhileUnchanged(t *testing.T) {
 
 func TestAcceptRefusedWhenTheProductChanged(t *testing.T) {
 	st, d := proposalCatalogue(t)
-	svc := catalog.New(st, memBucket(t), proposalClock)
+	svc := catalog.New(st, proposalClock)
 	id := propose(t, st, definition("exim", `{"name":"Exim","website":"https://exim.org"}`))
 	// another accept wrote the product meanwhile
 	tx, err := d.BeginTx(t.Context(), nil)
@@ -196,7 +186,7 @@ func TestOneOpenProposalPerNewProductName(t *testing.T) {
 func TestANewProductNeverOverwritesALocalRecord(t *testing.T) {
 	// the `local` record "foo" is another product's (its merge key is bar-server)
 	st, d := proposalCatalogue(t, rec("product", "foo", `{"name":"Bar Server"}`))
-	svc := catalog.New(st, memBucket(t), proposalClock)
+	svc := catalog.New(st, proposalClock)
 	id := propose(t, st, definition("", `{"name":"Foo","website":"https://foo.example"}`))
 	if _, err := svc.Accept(t.Context(), id, "owner"); err != nil {
 		t.Fatal(err)
@@ -215,15 +205,19 @@ func TestANewProductNeverOverwritesALocalRecord(t *testing.T) {
 	}
 }
 
-func TestAnAcceptSurvivesABucketOutage(t *testing.T) {
+func TestAnAcceptSurvivesAFailedMake(t *testing.T) {
 	st, d := proposalCatalogue(t)
-	down := memblob.OpenBucket(nil)
-	down.Close() // every write fails
-	svc := catalog.New(st, down, proposalClock)
+	svc := catalog.New(st, proposalClock)
+	// the version's record fails after the accept committed
+	if _, err := d.ExecContext(t.Context(), `
+		CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+		CREATE TRIGGER refuse BEFORE INSERT ON published_versions FOR EACH ROW EXECUTE FUNCTION refuse();`); err != nil {
+		t.Fatal(err)
+	}
 	id := propose(t, st, definition("exim", `{"name":"Exim","website":"https://exim.org"}`))
 	v, err := svc.Accept(t.Context(), id, "owner")
 	if !errors.Is(err, catalog.ErrAcceptedNotPublished) || v != 0 {
-		t.Fatalf("accept with the bucket down: %d %v", v, err)
+		t.Fatalf("accept with the make failing: %d %v", v, err)
 	}
 	if p := proposal(t, st, id); p.State != store.ProposalAccepted {
 		t.Fatalf("state %s", p.State)
@@ -235,13 +229,13 @@ func TestAnAcceptSurvivesABucketOutage(t *testing.T) {
 		t.Fatalf("website %q", w)
 	}
 	if !pendingNow(t, st) {
-		t.Fatal("a failed publish left pending false")
+		t.Fatal("a failed make left pending false")
 	}
 }
 
 func TestRejectNeedsAReason(t *testing.T) {
 	st, _ := proposalCatalogue(t)
-	svc := catalog.New(st, memBucket(t), proposalClock)
+	svc := catalog.New(st, proposalClock)
 	id := propose(t, st, definition("exim", `{"name":"Exim","website":"https://exim.org"}`))
 	for _, r := range []string{"", "  \n "} {
 		if err := st.Reject(t.Context(), id, "owner", r, at); !errors.Is(err, store.ErrProposalNoReason) {
@@ -272,7 +266,7 @@ func TestRejectNeedsAReason(t *testing.T) {
 
 func TestAProposalWithAPatternGoCannotCompileIsRefused(t *testing.T) {
 	st, d := proposalCatalogue(t)
-	svc := catalog.New(st, memBucket(t), proposalClock)
+	svc := catalog.New(st, proposalClock)
 	for _, field := range []string{"banner_patterns", "server_patterns", "powered_by_patterns", "generator_patterns"} {
 		doc, _ := json.Marshal(map[string]any{"name": "Exim", field: []string{"(?=x)"}})
 		_, err := st.Propose(t.Context(), definition("exim", string(doc)), "agent1", at)
@@ -321,7 +315,7 @@ func TestAReplacementProposalSetsReplacedBy(t *testing.T) {
 	}
 	wap("a", "Nginx", "Gone")
 	wap("b", "Nginx") // gone is retired
-	svc := catalog.New(st, memBucket(t), proposalClock)
+	svc := catalog.New(st, proposalClock)
 	replacement := func(key, target string) store.NewProposal {
 		return store.NewProposal{Kind: store.ProposalReplacement, ProductKey: key, ReplacedBy: target,
 			Reason: "renamed", SourceURL: "https://example.org/rename"}
@@ -479,7 +473,7 @@ func TestANewProductWhoseNameIsAnEntrysIsRefused(t *testing.T) {
 
 func TestANewProductWhoseNameBecameAnEntryIsRefusedAtAccept(t *testing.T) {
 	st, _ := proposalCatalogue(t)
-	svc := catalog.New(st, memBucket(t), proposalClock)
+	svc := catalog.New(st, proposalClock)
 	id := propose(t, st, definition("", `{"name":"Foo"}`))
 	// an entry named Foo comes after the proposal
 	res, err := st.ApplyLocal(t.Context(), folder(rec("product", "foo-server", `{"name":"foo"}`)), nil, "f2", at)
@@ -502,7 +496,7 @@ func TestANewProductWhoseNameBecameAnEntryIsRefusedAtAccept(t *testing.T) {
 
 func TestAnImportedOpenProposalIsRebasedAndCanBeAccepted(t *testing.T) {
 	st, d := proposalCatalogue(t)
-	svc := catalog.New(st, memBucket(t), proposalClock)
+	svc := catalog.New(st, proposalClock)
 	decided := at.Add(-time.Hour)
 	n, err := st.ImportProposals(t.Context(), "pulsarprotect", []store.ImportedProposal{
 		{ID: 1, ProductKey: "exim", Definition: json.RawMessage(`{"name":"Exim","website":"https://exim.org"}`),
@@ -586,7 +580,7 @@ func TestADefinitionUnderAnotherNameThanItsEntrysIsRefused(t *testing.T) {
 
 func TestADefinitionUnderAnotherNameIsRefusedAtAccept(t *testing.T) {
 	st, _ := proposalCatalogue(t)
-	svc := catalog.New(st, memBucket(t), proposalClock)
+	svc := catalog.New(st, proposalClock)
 	// an imported proposal is stored as its client sent it; the accept checks the name
 	if _, err := st.ImportProposals(t.Context(), "pulsarprotect", []store.ImportedProposal{{ID: 1, ProductKey: "exim",
 		Definition: json.RawMessage(`{"name":"Postfix"}`), Reason: "r", SourceURL: "https://example.org", ProposedBy: "agent-pp",
@@ -609,8 +603,8 @@ func TestADefinitionUnderAnotherNameIsRefusedAtAccept(t *testing.T) {
 // is published, pending stays set, and the holder (or the next publish) publishes it.
 func TestAnAcceptNeverWaitsForThePublishLock(t *testing.T) {
 	st, _ := proposalCatalogue(t)
-	svc := catalog.New(st, memBucket(t), proposalClock)
-	before, err := svc.Publish(t.Context())
+	svc := catalog.New(st, proposalClock)
+	before, err := svc.Make(t.Context())
 	if err != nil || before == 0 {
 		t.Fatalf("published %d: %v", before, err)
 	}
@@ -640,7 +634,7 @@ func TestAnAcceptNeverWaitsForThePublishLock(t *testing.T) {
 	}
 	lock.Release()
 	released = true
-	if v, err := svc.PublishIfPending(t.Context()); err != nil || v <= before {
+	if v, err := svc.MakeIfPending(t.Context()); err != nil || v <= before {
 		t.Fatalf("the pending accept published %d (before %d): %v", v, before, err)
 	}
 	if pendingNow(t, st) {

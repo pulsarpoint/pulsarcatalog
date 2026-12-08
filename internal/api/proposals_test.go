@@ -4,14 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"gocloud.dev/blob/memblob"
-
-	"github.com/pulsarpoint/pulsarcatalog/internal/api"
-	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
@@ -143,16 +138,15 @@ func TestProposalAcceptRouteRefusesAStaleOne(t *testing.T) {
 	}
 }
 
-func TestAnAcceptAnswersWhenPublishingFails(t *testing.T) {
+func TestAnAcceptAnswersWhenTheMakeFails(t *testing.T) {
 	e := newEnv(t)
 	c, id := e.proposed()
-	down := memblob.OpenBucket(nil)
-	down.Close()
-	h := api.New(e.st, catalog.New(e.st, down, e.clk.now), e.clk.now).Handler()
-	req := httptest.NewRequest("POST", fmt.Sprintf("/api/proposals/%d/accept", id), nil)
-	req.AddCookie(c) // the session is in the same database
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
+	if _, err := e.d.ExecContext(t.Context(), `
+		CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+		CREATE TRIGGER refuse BEFORE INSERT ON published_versions FOR EACH ROW EXECUTE FUNCTION refuse();`); err != nil {
+		t.Fatal(err)
+	}
+	w := e.do("POST", fmt.Sprintf("/api/proposals/%d/accept", id), "", "", c)
 	var b struct {
 		OK        bool   `json:"ok"`
 		Published int64  `json:"published"`

@@ -182,9 +182,35 @@ type Proposal struct {
 }
 
 type PublishState struct {
-	Only      bool
-	Pending   bool
-	LastError string
+	Only         bool
+	Pending      bool
+	LastError    string
+	VersionFloor int64
+}
+
+type PublishTarget struct {
+	ID            int32
+	Name          string
+	Endpoint      string
+	Region        string
+	Bucket        string
+	Prefix        string
+	AccessKey     []byte
+	SecretKey     []byte
+	Enabled       bool
+	PushedVersion int64
+	PushedAt      sql.NullTime
+	LastError     string
+	UpdatedBy     string
+	UpdatedAt     time.Time
+}
+
+type PublishedFile struct {
+	Only    bool
+	Version int64
+	File    []byte
+	Sha256  string
+	Bytes   int64
 }
 
 type PublishedVersion struct {

@@ -1,0 +1,206 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/db"
+	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
+)
+
+// lockPushTargets is the high half of a target's push lock: the session advisory lock
+// (lockPushTargets << 32) | id, so pg_locks shows it as classid 7050221, objid the target's
+// id (an INTEGER), objsubid 1. It is none of the other keys (lockCatalogue, lockPublish, the
+// schedules', the migration lock), which all have a high half of 0.
+const lockPushTargets = 7050221
+
+func lockPushTarget(id int32) int64 { return lockPushTargets<<32 | int64(uint32(id)) }
+
+// PublishTarget is a row of publish_targets. AccessKey and SecretKey are the sealed values
+// (internal/secret); on an edit, nil keeps the stored one. Running is set by PublishTargets
+// only: the target's push lock is held.
+type PublishTarget struct {
+	ID                                     int32
+	Name, Endpoint, Region, Bucket, Prefix string
+	AccessKey, SecretKey                   []byte
+	Enabled                                bool
+	PushedVersion                          int64     // 0: none
+	PushedAt                               time.Time // zero: never
+	LastError                              string
+	UpdatedBy                              string
+	UpdatedAt                              time.Time
+	Running                                bool
+}
+
+// The refusals of a save that are the person's to fix.
+var (
+	ErrTargetNameUsed  = errors.New("a target has this name already")
+	ErrTargetPlaceUsed = errors.New("a target names this endpoint, bucket and prefix already")
+)
+
+// targetSaveError turns a unique violation of publish_targets into its refusal.
+func targetSaveError(err error) error {
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "23505" {
+		switch pe.ConstraintName {
+		case "publish_targets_name_key":
+			return ErrTargetNameUsed
+		case "publish_targets_place":
+			return ErrTargetPlaceUsed
+		}
+	}
+	return db.CleanError(err)
+}
+
+// InsertPublishTarget adds a target and returns its id; ErrTargetNameUsed or
+// ErrTargetPlaceUsed when another has its name or its place.
+func (s *Store) InsertPublishTarget(ctx context.Context, t PublishTarget) (int32, error) {
+	id, err := s.q.InsertPublishTarget(ctx, dbq.InsertPublishTargetParams{Name: t.Name, Endpoint: t.Endpoint, Region: t.Region,
+		Bucket: t.Bucket, Prefix: t.Prefix, AccessKey: t.AccessKey, SecretKey: t.SecretKey, Enabled: t.Enabled,
+		UpdatedBy: t.UpdatedBy, UpdatedAt: t.UpdatedAt.UTC().Truncate(time.Millisecond)})
+	if err != nil {
+		return 0, targetSaveError(err)
+	}
+	return id, nil
+}
+
+// UpdatePublishTarget saves an edit of target t.ID: a nil key keeps the stored one, and a
+// target moved to another place starts with no version pushed. ErrNotFound when there is no
+// such target; ErrTargetNameUsed or ErrTargetPlaceUsed as for an insert.
+func (s *Store) UpdatePublishTarget(ctx context.Context, t PublishTarget) error {
+	n, err := s.q.UpdatePublishTarget(ctx, dbq.UpdatePublishTargetParams{ID: t.ID, Name: t.Name, Endpoint: t.Endpoint, Region: t.Region,
+		Bucket: t.Bucket, Prefix: t.Prefix, AccessKey: t.AccessKey, SecretKey: t.SecretKey, Enabled: t.Enabled,
+		UpdatedBy: t.UpdatedBy, UpdatedAt: t.UpdatedAt.UTC().Truncate(time.Millisecond)})
+	if err != nil {
+		return targetSaveError(err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeletePublishTarget removes a target from the list (nothing in its bucket is touched);
+// ErrNotFound when there is none.
+func (s *Store) DeletePublishTarget(ctx context.Context, id int32) error {
+	n, err := s.q.DeletePublishTarget(ctx, id)
+	if err != nil {
+		return db.CleanError(err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func targetFrom(r dbq.PublishTarget) PublishTarget {
+	return PublishTarget{ID: r.ID, Name: r.Name, Endpoint: r.Endpoint, Region: r.Region, Bucket: r.Bucket, Prefix: r.Prefix,
+		AccessKey: r.AccessKey, SecretKey: r.SecretKey, Enabled: r.Enabled, PushedVersion: r.PushedVersion, PushedAt: r.PushedAt.Time,
+		LastError: r.LastError, UpdatedBy: r.UpdatedBy, UpdatedAt: r.UpdatedAt}
+}
+
+// PublishTarget reads one target; ErrNotFound when there is none.
+func (s *Store) PublishTarget(ctx context.Context, id int32) (PublishTarget, error) {
+	r, err := s.q.PublishTarget(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PublishTarget{}, ErrNotFound
+	}
+	if err != nil {
+		return PublishTarget{}, db.CleanError(err)
+	}
+	return targetFrom(r), nil
+}
+
+// PublishTargets reads one page of the targets by name, each with whether its push runs (its
+// push lock is held by some session of this database), and whether another page follows.
+func (s *Store) PublishTargets(ctx context.Context, page int64) ([]PublishTarget, bool, error) {
+	page = Page(page)
+	rows, err := s.q.PublishTargetsPage(ctx, dbq.PublishTargetsPageParams{Limit: PageSize + 1, Offset: int32((page - 1) * PageSize)})
+	if err != nil {
+		return nil, false, db.CleanError(err)
+	}
+	more := len(rows) > PageSize
+	if more {
+		rows = rows[:PageSize]
+	}
+	running, err := s.pushesRunning(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]PublishTarget, len(rows))
+	for i, r := range rows {
+		out[i] = targetFrom(r)
+		out[i].Running = running[r.ID]
+	}
+	return out, more, nil
+}
+
+// pushesRunning reads the ids whose push lock is held in this database.
+func (s *Store) pushesRunning(ctx context.Context) (map[int32]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT objid::bigint FROM pg_locks WHERE locktype = 'advisory' AND granted
+		AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+		AND classid::bigint = $1 AND objsubid = 1`, int64(lockPushTargets))
+	if err != nil {
+		return nil, db.CleanError(err)
+	}
+	defer rows.Close()
+	m := map[int32]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, db.CleanError(err)
+		}
+		m[int32(id)] = true
+	}
+	return m, db.CleanError(rows.Err())
+}
+
+// CountPublishTargets counts the targets.
+func (s *Store) CountPublishTargets(ctx context.Context) (int64, error) {
+	n, err := s.q.CountPublishTargets(ctx)
+	return n, db.CleanError(err)
+}
+
+// TargetRef is a target that is on: its id, its name and the version it holds.
+type TargetRef struct {
+	ID            int32
+	Name          string
+	PushedVersion int64
+}
+
+// EnabledPublishTargets reads every target that is on, by name. The pushes run one per
+// target, so the whole list is read (it is the list of buckets set up in the admin).
+func (s *Store) EnabledPublishTargets(ctx context.Context) ([]TargetRef, error) {
+	rows, err := s.q.EnabledPublishTargets(ctx)
+	if err != nil {
+		return nil, db.CleanError(err)
+	}
+	out := make([]TargetRef, len(rows))
+	for i, r := range rows {
+		out[i] = TargetRef{ID: r.ID, Name: r.Name, PushedVersion: r.PushedVersion}
+	}
+	return out, nil
+}
+
+// PublishTargetPushed records that the target holds version v (pushed_at moves only when v
+// is new to it) and clears its last error.
+func (s *Store) PublishTargetPushed(ctx context.Context, id int32, v int64, at time.Time) error {
+	return db.CleanError(s.q.PublishTargetPushed(ctx, dbq.PublishTargetPushedParams{ID: id, Version: v,
+		At: sql.NullTime{Time: at.UTC().Truncate(time.Millisecond), Valid: true}}))
+}
+
+// PublishTargetFailed records a push's failure, even when ctx has ended. The text names no
+// endpoint, bucket or key.
+func (s *Store) PublishTargetFailed(ctx context.Context, id int32, lastError string) error {
+	return db.CleanError(s.q.PublishTargetFailed(context.WithoutCancel(ctx), dbq.PublishTargetFailedParams{ID: id, LastError: lastError}))
+}
+
+// TryLockPushTarget takes the target's push lock without waiting: taken is false when a push
+// of that target runs (in this process or another).
+func (s *Store) TryLockPushTarget(ctx context.Context, id int32) (l *SessionLock, taken bool, err error) {
+	return s.lockSession(ctx, lockPushTarget(id), true)
+}

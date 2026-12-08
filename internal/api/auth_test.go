@@ -22,6 +22,8 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
+	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
+	"github.com/pulsarpoint/pulsarcatalog/internal/secret"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -35,8 +37,45 @@ type env struct {
 	srv *api.Server
 	h   http.Handler
 	clk *fakeClock
+	cat *catalog.Service
 
-	bucket *blob.Bucket // what the catalogue publishes to
+	mu      sync.Mutex
+	buckets map[string]*blob.Bucket // the targets' stores, by bucket name
+	hang    map[string]bool         // buckets that never answer
+}
+
+// testKey is the machine's key of the tests.
+const testKey = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+
+// backupEndpoint and backupBucket are the tests' backup bucket, which no target may be.
+const (
+	backupEndpoint = "https://backup.example"
+	backupBucket   = "pc-backups"
+)
+
+// bucket is the store of the target bucket named name (made on first use).
+func (e *env) bucket(name string) *blob.Bucket {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	b, ok := e.buckets[name]
+	if !ok {
+		b = memblob.OpenBucket(nil)
+		e.t.Cleanup(func() { b.Close() })
+		e.buckets[name] = b
+	}
+	return b
+}
+
+// open opens a target's bucket: a view of its store (closing it leaves the store open), or
+// one that never answers.
+func (e *env) open(s3 publish.S3) (*blob.Bucket, error) {
+	e.mu.Lock()
+	hang := e.hang[s3.Bucket]
+	e.mu.Unlock()
+	if hang {
+		return blob.NewBucket(hangingBucket{}), nil
+	}
+	return blob.NewBucket(viewOf{e.bucket(s3.Bucket)}), nil
 }
 
 type fakeClock struct {
@@ -68,10 +107,19 @@ func newEnv(t *testing.T) *env {
 	if err := st.AddUser(t.Context(), "owner", hash, clk.now()); err != nil {
 		t.Fatal(err)
 	}
-	bucket := memblob.OpenBucket(nil)
-	t.Cleanup(func() { bucket.Close() })
-	srv := api.New(st, catalog.New(st, bucket, clk.now), clk.now)
-	return &env{t: t, dsn: dsn, d: d, st: st, srv: srv, h: srv.Handler(), clk: clk, bucket: bucket}
+	key, err := secret.ParseKey(testKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &env{t: t, dsn: dsn, d: d, st: st, clk: clk, buckets: map[string]*blob.Bucket{}, hang: map[string]bool{}}
+	e.cat = catalog.New(st, clk.now, catalog.WithKey(key), catalog.WithOpener(e.open), catalog.WithBackupBucket(backupEndpoint, backupBucket),
+		catalog.WithLog(func(string, ...any) {}))
+	bg, stop := context.WithCancel(context.Background())
+	e.cat.Background(bg)
+	t.Cleanup(func() { stop(); e.cat.Wait() })
+	e.srv = api.New(st, e.cat, clk.now)
+	e.h = e.srv.Handler()
+	return e
 }
 
 func (e *env) do(method, path, body, remote string, cookie *http.Cookie, hdr ...string) *httptest.ResponseRecorder {
@@ -300,7 +348,7 @@ func TestLimiterFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.Close() // every query on this store fails
-	h := api.New(store.New(d), catalog.New(store.New(d), nil, e.clk.now), e.clk.now).Handler()
+	h := api.New(store.New(d), catalog.New(store.New(d), e.clk.now), e.clk.now).Handler()
 	r := httptest.NewRequest("POST", "/api/login", strings.NewReader(`{"username":"owner","password":"`+goodPassword+`"}`))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
@@ -341,7 +389,7 @@ func TestUnknownAPIPathIsJSON404(t *testing.T) {
 func TestUsernameInContext(t *testing.T) {
 	e := newEnv(t)
 	c := sessionCookie(t, e.login("owner", goodPassword, ""))
-	s := api.New(e.st, catalog.New(e.st, nil, e.clk.now), e.clk.now)
+	s := api.New(e.st, catalog.New(e.st, e.clk.now), e.clk.now)
 	var got string
 	h := s.AuthedForTest(func(w http.ResponseWriter, r *http.Request) { got = api.Username(r.Context()) })
 	r := httptest.NewRequest("GET", "/x", nil)

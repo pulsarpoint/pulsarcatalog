@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
 
@@ -128,7 +127,7 @@ func TestPublishedVersionsAreListed(t *testing.T) {
 	if l.Total != 0 || len(l.Items) != 0 {
 		t.Fatalf("before any publish: %+v", l)
 	}
-	if _, err := catalog.New(e.st, e.bucket, e.clk.now).Publish(t.Context()); err != nil {
+	if _, err := e.cat.Make(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	get(t, e, c, "/api/published-versions", &l)

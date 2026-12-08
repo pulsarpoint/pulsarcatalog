@@ -14,9 +14,10 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 )
 
-// lockPublish is the key of the session advisory lock a publish holds for its whole cycle,
-// so two publishes never interleave and latest.json never moves back. It is not
-// lockCatalogue (an import or a merge does not wait for a bucket) nor the migration lock.
+// lockPublish is the key of the session advisory lock a make holds for its whole cycle (the
+// build of the snapshot and the record of the version), so two makes never interleave. It is
+// not lockCatalogue (an import or a merge does not wait for a make), a target's push lock
+// (a push never holds this one) nor the migration lock.
 const lockPublish = 7050202
 
 // SessionLock is a session advisory lock held on a connection of its own, by a publish or by
@@ -114,8 +115,8 @@ func (s *Store) TakePublishPending(ctx context.Context) error {
 	return db.CleanError(s.q.TakePublishPending(ctx))
 }
 
-// PublishFailed sets the pending flag again and keeps the failure's text, which never
-// holds a bucket name or an endpoint.
+// PublishFailed sets the pending flag again and keeps the failure's text (a make touches no
+// bucket; its failures are the database's).
 func (s *Store) PublishFailed(ctx context.Context, lastError string) error {
 	return db.CleanError(s.q.PublishFailed(ctx, lastError))
 }
@@ -170,8 +171,8 @@ func (s *Store) NewestPublished(ctx context.Context) (int64, string, error) {
 }
 
 // NextPublishedVersion takes the next version number, which is above floor (the highest
-// version the caller knows of: the bucket's latest.json and the newest published_versions
-// row); a sequence that is not past floor (a restored database) is moved past it. A number
+// version the caller knows of: version_floor and the newest published_versions row); a
+// sequence that is not past floor (a restored database) is moved past it. A number
 // once taken is never given again, even when the publish that took it fails.
 func (s *Store) NextPublishedVersion(ctx context.Context, floor int64) (int64, error) {
 	v, err := s.q.NextPublishedVersion(ctx, floor)
@@ -188,9 +189,68 @@ type PublishedVersion struct {
 	Report        []byte // the build's report as JSON
 }
 
-// InsertPublished records a version whose snapshot and latest.json are written.
-func (s *Store) InsertPublished(ctx context.Context, v PublishedVersion) error {
-	return db.CleanError(s.q.InsertPublishedVersion(ctx, dbq.InsertPublishedVersionParams{Version: v.Version,
-		ContentSha256: v.ContentSHA256, FileSha256: v.FileSHA256, Bytes: v.Bytes,
-		CreatedAt: v.CreatedAt.UTC().Truncate(time.Millisecond), Report: v.Report}))
+// RecordVersion records version v and replaces the published file with file, in one
+// transaction on the publish lock's own session: the commit happens only while the lock is
+// held (a session that lost it is gone, and its transaction with it), so two makes never both
+// record. The file row is replaced only by a newer version's.
+func (s *Store) RecordVersion(ctx context.Context, lock *PublishLock, v PublishedVersion, file []byte) error {
+	tx, err := lock.c.BeginTx(ctx, nil)
+	if err != nil {
+		return db.CleanError(err)
+	}
+	defer tx.Rollback()
+	q := s.q.WithTx(tx)
+	if err := q.InsertPublishedVersion(ctx, dbq.InsertPublishedVersionParams{Version: v.Version, ContentSha256: v.ContentSHA256,
+		FileSha256: v.FileSHA256, Bytes: v.Bytes, CreatedAt: v.CreatedAt.UTC().Truncate(time.Millisecond), Report: v.Report}); err != nil {
+		return db.CleanError(err)
+	}
+	if err := q.PutPublishedFile(ctx, dbq.PutPublishedFileParams{Version: v.Version, File: file, Sha256: v.FileSHA256, Bytes: v.Bytes}); err != nil {
+		return db.CleanError(err)
+	}
+	return db.CleanError(tx.Commit())
+}
+
+// PublishedFile is the file of the newest version, kept in the database.
+type PublishedFile struct {
+	Version   int64
+	File      []byte // nil from PublishedFileInfo
+	SHA256    string
+	Bytes     int64
+	CreatedAt time.Time
+}
+
+// PublishedFile reads the file of the newest version; ok is false when no version is made yet.
+func (s *Store) PublishedFile(ctx context.Context) (PublishedFile, bool, error) {
+	r, err := s.q.PublishedFile(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PublishedFile{}, false, nil
+	}
+	if err != nil {
+		return PublishedFile{}, false, db.CleanError(err)
+	}
+	return PublishedFile{Version: r.Version, File: r.File, SHA256: r.Sha256, Bytes: r.Bytes, CreatedAt: r.CreatedAt}, true, nil
+}
+
+// PublishedFileInfo is PublishedFile without the file's bytes (the page's newest version).
+func (s *Store) PublishedFileInfo(ctx context.Context) (PublishedFile, bool, error) {
+	r, err := s.q.PublishedFileInfo(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PublishedFile{}, false, nil
+	}
+	if err != nil {
+		return PublishedFile{}, false, db.CleanError(err)
+	}
+	return PublishedFile{Version: r.Version, SHA256: r.Sha256, Bytes: r.Bytes, CreatedAt: r.CreatedAt}, true, nil
+}
+
+// VersionFloor reads publish_state.version_floor: the next version is above it.
+func (s *Store) VersionFloor(ctx context.Context) (int64, error) {
+	r, err := s.q.PublishState(ctx)
+	return r.VersionFloor, db.CleanError(err)
+}
+
+// RaisePublishFloor raises the floor to v (never lowers it) and sets pending: a target names
+// version v, ahead of the database, so the next version made is above it.
+func (s *Store) RaisePublishFloor(ctx context.Context, v int64) error {
+	return db.CleanError(s.q.RaisePublishFloor(ctx, v))
 }
