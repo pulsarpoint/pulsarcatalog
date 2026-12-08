@@ -28,10 +28,12 @@ var ErrNotPublished = errors.New("imported and merged, no version made (retried 
 
 // Test seams, nil in production: beforeRelease is called with the publish lock held, after
 // the last check of pending and before the unlock; afterBuild after a make has built the
-// snapshot and before it takes a number.
+// snapshot and before it takes a number; beforeTargetsRead when CheckFirst is about to read
+// the targets.
 var (
-	beforeRelease func()
-	afterBuild    func()
+	beforeRelease     func()
+	afterBuild        func()
+	beforeTargetsRead func()
 )
 
 // ErrPublishBusy is returned by MakeNow and Accept when another make holds the publish lock:

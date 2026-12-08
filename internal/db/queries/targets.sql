@@ -39,12 +39,12 @@ SELECT id, name, pushed_version FROM publish_targets WHERE enabled ORDER BY name
 -- name: PublishTargetPushed :execrows
 UPDATE publish_targets SET pushed_at = CASE WHEN pushed_version = @version THEN COALESCE(pushed_at, @at) ELSE @at END,
     pushed_version = @version, last_error = ''
-WHERE id = @id AND endpoint = @endpoint AND bucket = @bucket AND prefix = @prefix;
+WHERE id = @id AND endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix;
 
 -- A push's failure, only while the target is where the push read it.
 -- name: PublishTargetFailed :execrows
 UPDATE publish_targets SET last_error = @last_error
-WHERE id = @id AND endpoint = @endpoint AND bucket = @bucket AND prefix = @prefix;
+WHERE id = @id AND endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix;
 
 -- A note on the target (its keys do not open); no row when the note is there already.
 -- name: NotePublishTarget :execrows

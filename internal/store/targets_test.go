@@ -75,6 +75,12 @@ func TestPublishTargetsAreAddedEditedAndRemoved(t *testing.T) {
 	if got, _ = st.PublishTarget(ctx, id); got.PushedVersion != 0 || !got.PushedAt.IsZero() || got.LastError != "" {
 		t.Fatalf("moved: %+v", got)
 	}
+	// the same place written another way (the scheme's own port) is the same place
+	same := placed
+	same.Endpoint, same.Bucket = "https://r2.example:443", "catalog-2"
+	if ok, err := st.PublishTargetFailed(ctx, same, ""); err != nil || !ok {
+		t.Fatalf("the same place by its key: %v %v", ok, err)
+	}
 	// a push that read the old place records nothing on the moved target
 	if ok, err := st.PublishTargetPushed(ctx, placed, 4, targetAt); err != nil || ok {
 		t.Fatalf("recorded on a moved target: %v %v", ok, err)

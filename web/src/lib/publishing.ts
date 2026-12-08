@@ -109,6 +109,11 @@ export function stateLine(t: PublishTarget, newest: NewestVersion | null, at: (s
 	return `Holds version ${t.pushed_version}; ` + toPush;
 }
 
+/** Whether the page keeps looking again: a push runs, or the first make waits for a check. */
+export function keepLooking(v: Pick<PublishTargetsView, 'items' | 'waiting_for'>): boolean {
+	return anyRunning(v) || v.waiting_for.length > 0;
+}
+
 /** Whether a push runs: the page then looks again every few seconds. */
 export function anyRunning(v: Pick<PublishTargetsView, 'items'>): boolean {
 	return v.items.some((t) => t.running);

@@ -157,15 +157,15 @@ func (q *Queries) PublishTarget(ctx context.Context, id int32) (PublishTarget, e
 
 const publishTargetFailed = `-- name: PublishTargetFailed :execrows
 UPDATE publish_targets SET last_error = $1
-WHERE id = $2 AND endpoint = $3 AND bucket = $4 AND prefix = $5
+WHERE id = $2 AND endpoint_key = $3 AND bucket = $4 AND prefix = $5
 `
 
 type PublishTargetFailedParams struct {
-	LastError string
-	ID        int32
-	Endpoint  string
-	Bucket    string
-	Prefix    string
+	LastError   string
+	ID          int32
+	EndpointKey string
+	Bucket      string
+	Prefix      string
 }
 
 // A push's failure, only while the target is where the push read it.
@@ -173,7 +173,7 @@ func (q *Queries) PublishTargetFailed(ctx context.Context, arg PublishTargetFail
 	result, err := q.db.ExecContext(ctx, publishTargetFailed,
 		arg.LastError,
 		arg.ID,
-		arg.Endpoint,
+		arg.EndpointKey,
 		arg.Bucket,
 		arg.Prefix,
 	)
@@ -186,16 +186,16 @@ func (q *Queries) PublishTargetFailed(ctx context.Context, arg PublishTargetFail
 const publishTargetPushed = `-- name: PublishTargetPushed :execrows
 UPDATE publish_targets SET pushed_at = CASE WHEN pushed_version = $1 THEN COALESCE(pushed_at, $2) ELSE $2 END,
     pushed_version = $1, last_error = ''
-WHERE id = $3 AND endpoint = $4 AND bucket = $5 AND prefix = $6
+WHERE id = $3 AND endpoint_key = $4 AND bucket = $5 AND prefix = $6
 `
 
 type PublishTargetPushedParams struct {
-	Version  int64
-	At       sql.NullTime
-	ID       int32
-	Endpoint string
-	Bucket   string
-	Prefix   string
+	Version     int64
+	At          sql.NullTime
+	ID          int32
+	EndpointKey string
+	Bucket      string
+	Prefix      string
 }
 
 // The target holds version: pushed_at moves only when the version is new to it. Only while the
@@ -205,7 +205,7 @@ func (q *Queries) PublishTargetPushed(ctx context.Context, arg PublishTargetPush
 		arg.Version,
 		arg.At,
 		arg.ID,
-		arg.Endpoint,
+		arg.EndpointKey,
 		arg.Bucket,
 		arg.Prefix,
 	)

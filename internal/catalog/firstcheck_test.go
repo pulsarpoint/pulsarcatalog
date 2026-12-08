@@ -193,3 +193,54 @@ func TestAFirstCheckThatHangsHoldsTheFirstMakeUntilTheTargetIsOff(t *testing.T) 
 		})
 	}
 }
+
+// The hold is on from the moment CheckFirst is called: a make tried before it has read the
+// targets is held (a request's answers busy), and none is made.
+func TestTheHoldIsOnBeforeTheTargetsAreRead(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.add(svc, "r2", "")
+	e.storeImport(batch("a", "Nginx"))
+	s := e.svc()
+	bg, stop := context.WithCancel(t.Context())
+	s.Background(bg)
+	t.Cleanup(func() { stop(); s.Wait() })
+	reset := catalog.SetBeforeTargetsRead(func() {
+		if v, err := s.MakeNow(t.Context()); !errors.Is(err, catalog.ErrPublishBusy) || v != 0 {
+			t.Errorf("a request's make before the read: %d %v", v, err)
+		}
+		if v, err := s.Make(t.Context()); !errors.Is(err, catalog.ErrChecksPending) || v != 0 {
+			t.Errorf("a waiting make before the read: %d %v", v, err)
+		}
+	})
+	defer reset()
+	s.CheckFirst(bg)
+	if v := e.settled(0, "r2"); v != 1 {
+		t.Fatalf("version %d", v)
+	}
+}
+
+// A check that finds a push of its target running waits for it and then reads the pointer
+// itself: a busy target does not count as checked.
+func TestABusyTargetIsCheckedWhenItsPushEnds(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	busy := e.add(svc, "busy", "")
+	e.add(svc, "free", "")
+	lock, taken, err := e.st.TryLockPushTarget(t.Context(), busy) // a push of it runs
+	if err != nil || !taken {
+		t.Fatal(taken, err)
+	}
+	s := e.svc()
+	bg, stop := context.WithCancel(t.Context())
+	s.Background(bg)
+	t.Cleanup(func() { stop(); s.Wait() })
+	s.CheckFirst(bg)
+	waitFor(t, "the free target's check", func() bool { return slices.Equal(s.WaitingFor(), []string{"busy"}) })
+	time.Sleep(200 * time.Millisecond) // a busy check counted as done would have opened the hold by now
+	if w := s.WaitingFor(); !slices.Equal(w, []string{"busy"}) {
+		t.Fatalf("waiting for %v while the busy target's push runs", w)
+	}
+	lock.Release()
+	waitFor(t, "the hold to open", func() bool { return len(s.WaitingFor()) == 0 })
+}

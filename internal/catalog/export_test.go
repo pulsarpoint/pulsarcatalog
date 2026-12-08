@@ -13,3 +13,10 @@ func SetAfterBuild(f func()) (reset func()) {
 	afterBuild = f
 	return func() { afterBuild = nil }
 }
+
+// SetBeforeTargetsRead installs the seam called by CheckFirst before it reads the targets; the
+// returned function removes it.
+func SetBeforeTargetsRead(f func()) (reset func()) {
+	beforeTargetsRead = f
+	return func() { beforeTargetsRead = nil }
+}

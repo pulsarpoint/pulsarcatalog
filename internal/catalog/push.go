@@ -287,10 +287,18 @@ func (s *Service) pushOnce(ctx context.Context, lock *store.SessionLock, id int3
 	return tg.r
 }
 
-// check is a target's first check after the start: read its latest.json (and the file of the
-// newest version's number); a target ahead raises the floor. Nothing is written to it.
+// check is a target's first check after the start: under its push lock (waited for), read its
+// latest.json (and the file of the newest version's number); a target ahead raises the floor.
+// Nothing is written to it.
 func (s *Service) check(ctx context.Context, id int32) PushResult {
-	return s.locked(ctx, id, func(*store.SessionLock) PushResult {
+	// a push of the target that runs may not have read its pointer yet: the check waits for it
+	// and reads the pointer itself (a check that never gets the lock holds the first make)
+	lock, err := s.st.LockPushTarget(ctx, id)
+	if err != nil {
+		return PushResult{ID: id, Outcome: Failed, Err: fmt.Errorf("taking its push lock: %w", err)}
+	}
+	defer lock.Release()
+	return func() PushResult {
 		f, _, err := s.st.PublishedFileInfo(ctx) // none: version 0, and any pointer is ahead
 		if err != nil {
 			return PushResult{ID: id, Outcome: Failed, Err: err}
@@ -318,7 +326,7 @@ func (s *Service) check(ctx context.Context, id int32) PushResult {
 		}
 		tg.r.Outcome = Checked
 		return tg.r
-	})
+	}()
 }
 
 // CheckTargets runs the first check of every target that is on, each on its own, and waits
@@ -346,18 +354,27 @@ var ErrChecksPending = errors.New("the first make after the start waits for the 
 // every make until each has returned (ok, ahead or failed): a target ahead of the database (a
 // restore of an older dump) raises the floor before any number is taken. A request's make
 // answers busy meanwhile. A check that never returns holds the first make: there is no timeout
-// (no measurement); WaitingFor names it, and switching it off or removing it releases it. When
-// the last check has returned, the make runs and the targets behind are pushed. serve calls it
-// once, at start.
+// (no measurement); WaitingFor names it, and switching it off or removing it releases it. A
+// check waits for a push of its target that runs. When the last check has returned, the make
+// runs and the targets behind are pushed. The hold is on when it is called, before the targets
+// are read: serve calls it once, at start, before it serves and before its jobs run.
 func (s *Service) CheckFirst(ctx context.Context) {
+	s.gateMu.Lock()
+	s.waiting = map[int32]string{} // the hold is on before anything is read
+	s.gateMu.Unlock()
+	if beforeTargetsRead != nil {
+		beforeTargetsRead()
+	}
 	targets, err := s.st.EnabledPublishTargets(ctx)
 	if err != nil {
 		s.logf("the first check of the publish targets could not read them; making without it: %v", err)
+		s.gateMu.Lock()
+		s.waiting = nil
+		s.gateMu.Unlock()
 		s.wg.Go(func() { s.afterChecks(ctx) })
 		return
 	}
 	s.gateMu.Lock()
-	s.waiting = map[int32]string{}
 	for _, t := range targets {
 		s.waiting[t.ID] = t.Name
 	}

@@ -62,6 +62,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err != nil {
 		return fail(stderr, fmt.Errorf("cannot listen on %s: %w", cfg.Listen, err))
 	}
+	// the first check of every target that is on, before anything can make a version: the
+	// hold is on from here, before the server serves and the jobs run (a request's make answers
+	// busy, an import's make is held, pending stays); the first make runs when every check has returned
+	svc.CheckFirst(ctx)
 	apiServer := api.New(st, svc, time.Now)
 	apiServer.Background(ctx)
 	apiServer.SetBackups(sched)
@@ -83,7 +87,6 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	jobs.Add(2)
 	go func() {
 		defer jobs.Done()
-		svc.CheckFirst(ctx) // the first make runs when every target that is on was checked
 		sched.Registry(ctx)
 		periodic(ctx, periodicEvery, publishTick(svc, logf), sched.Registry)
 	}()

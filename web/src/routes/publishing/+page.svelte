@@ -3,7 +3,7 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { api, ApiError } from '#lib/api.js';
 	import {
-		NO_SECRET_KEY, POLLS_AFTER_PUSH, anyRunning, canAdd, credentialsLine, emptyForm, formError, keyLabel, nextPoll, publishingHref, stateLine,
+		NO_SECRET_KEY, POLLS_AFTER_PUSH, anyRunning, canAdd, keepLooking, credentialsLine, emptyForm, formError, keyLabel, nextPoll, publishingHref, stateLine,
 		targetBody, targetForm, waitingLine, type TargetForm
 	} from '#lib/publishing.js';
 	import { formatBytes } from '#lib/lists.js';
@@ -107,10 +107,11 @@
 		}
 	}
 
-	// while a push runs (or just after one was started) the page looks again every few seconds
+	// while a push runs, the first make waits for a check, or just after a push was started, the
+	// page looks again every few seconds
 	onMount(() => {
 		const t = setInterval(async () => {
-			const next = nextPoll(running, pollsLeft);
+			const next = nextPoll(keepLooking(v), pollsLeft);
 			pollsLeft = next.left;
 			if (!next.poll) return;
 			try {

@@ -193,7 +193,7 @@ func (s *Store) EnabledPublishTargets(ctx context.Context) ([]TargetRef, error) 
 // new to it) and clears its last error; recorded is false when the target is no longer where t
 // says (an edit moved it while it was pushed) or is gone.
 func (s *Store) PublishTargetPushed(ctx context.Context, t PublishTarget, v int64, at time.Time) (recorded bool, err error) {
-	n, err := s.q.PublishTargetPushed(ctx, dbq.PublishTargetPushedParams{ID: t.ID, Endpoint: t.Endpoint, Bucket: t.Bucket, Prefix: t.Prefix,
+	n, err := s.q.PublishTargetPushed(ctx, dbq.PublishTargetPushedParams{ID: t.ID, EndpointKey: config.EndpointKey(t.Endpoint), Bucket: t.Bucket, Prefix: t.Prefix,
 		Version: v, At: sql.NullTime{Time: at.UTC().Truncate(time.Millisecond), Valid: true}})
 	return n > 0, db.CleanError(err)
 }
@@ -201,7 +201,7 @@ func (s *Store) PublishTargetPushed(ctx context.Context, t PublishTarget, v int6
 // PublishTargetFailed records a push's failure on target t, even when ctx has ended, unless
 // the target is no longer where t says. The text names no endpoint, bucket or key.
 func (s *Store) PublishTargetFailed(ctx context.Context, t PublishTarget, lastError string) (recorded bool, err error) {
-	n, err := s.q.PublishTargetFailed(context.WithoutCancel(ctx), dbq.PublishTargetFailedParams{ID: t.ID, Endpoint: t.Endpoint,
+	n, err := s.q.PublishTargetFailed(context.WithoutCancel(ctx), dbq.PublishTargetFailedParams{ID: t.ID, EndpointKey: config.EndpointKey(t.Endpoint),
 		Bucket: t.Bucket, Prefix: t.Prefix, LastError: lastError})
 	return n > 0, db.CleanError(err)
 }
@@ -211,6 +211,13 @@ func (s *Store) PublishTargetFailed(ctx context.Context, t PublishTarget, lastEr
 func (s *Store) NotePublishTarget(ctx context.Context, id int32, note string) (changed bool, err error) {
 	n, err := s.q.NotePublishTarget(ctx, dbq.NotePublishTargetParams{ID: id, LastError: note})
 	return n > 0, db.CleanError(err)
+}
+
+// LockPushTarget waits for target id's push lock (a first check waits for a push of the
+// target that runs, then reads the target itself); the wait ends with ctx.
+func (s *Store) LockPushTarget(ctx context.Context, id int32) (*SessionLock, error) {
+	l, _, err := s.lockSession(ctx, lockPushTarget(id), false)
+	return l, err
 }
 
 // TryLockPushTarget takes the target's push lock without waiting: taken is false when a push

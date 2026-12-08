@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	NO_SECRET_KEY, POLLS_AFTER_PUSH, anyRunning, canAdd, credentialsLine, emptyForm, formError, keyLabel, nextPoll, publishingHref, stateLine,
+	NO_SECRET_KEY, POLLS_AFTER_PUSH, anyRunning, canAdd, keepLooking, credentialsLine, emptyForm, formError, keyLabel, nextPoll, publishingHref, stateLine,
 	targetBody, targetForm, waitingLine
 } from './publishing';
 import type { PublishTarget, PublishTargetsView } from './types';
@@ -116,6 +116,11 @@ describe('a target state', () => {
 		expect(stateLine(target({ pushed_version: 0, pushed_at: null }), null, at)).toBe('Nothing pushed yet; no version is made yet.');
 		expect(stateLine(target({ enabled: false, pushed_version: 2 }), view().newest, at)).toBe('Switched off; holds version 2.');
 		expect(stateLine(target({ running: true }), view().newest, at)).toBe('Pushing now…');
+	});
+	it('keeps looking while a push runs or the first make waits for a check', () => {
+		expect(keepLooking(view())).toBe(false);
+		expect(keepLooking(view({ items: [target({ running: true })] }))).toBe(true);
+		expect(keepLooking(view({ waiting_for: ['slow'] }))).toBe(true);
 	});
 	it('knows when a push runs', () => {
 		expect(anyRunning(view())).toBe(false);
