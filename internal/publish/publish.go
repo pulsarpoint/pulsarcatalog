@@ -112,6 +112,8 @@ func ListIcons(ctx context.Context, b *blob.Bucket) (map[string]bool, error) {
 			return out, nil
 		case err != nil && ctx.Err() != nil:
 			return nil, fmt.Errorf("publish: listing %s: %w", IconsPrefix, ctx.Err())
+		case err != nil && gcerrors.Code(err) == gcerrors.PermissionDenied:
+			return nil, fmt.Errorf("publish: listing %s was refused (%s): the target's key may lack the list permission", IconsPrefix, gcerrors.Code(err))
 		case err != nil:
 			return nil, fmt.Errorf("publish: listing %s failed (%s)", IconsPrefix, gcerrors.Code(err))
 		}

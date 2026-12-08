@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"gocloud.dev/blob"
+	"gocloud.dev/gcerrors"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
@@ -249,6 +250,14 @@ func (s *Service) pushOnce(ctx context.Context, lock *store.SessionLock, id int3
 		return tg.ahead(ptr.Version)
 	}
 	tg.r.Version = f.Version
+	if !list {
+		// the record is trusted only while the target looks as it was left: with no latest.json,
+		// or without the file of the version it was recorded as holding, its bucket was emptied
+		// or changed in place, and the icons it lacks are found by listing
+		if list, err = tg.changedInPlace(has); err != nil {
+			return tg.fail(err)
+		}
+	}
 	uploaded, r, done := tg.pushIcons(f.Version, icons, list)
 	if done {
 		return r
@@ -302,6 +311,23 @@ func (s *Service) pushOnce(ctx context.Context, lock *store.SessionLock, id int3
 	return tg.r
 }
 
+// changedInPlace says whether the target's bucket no longer holds what its record says: it has
+// no latest.json (has false) while it was pushed to, or the file of the version it was recorded
+// as holding is gone.
+func (tg *target) changedInPlace(has bool) (bool, error) {
+	if tg.t.PushedVersion == 0 {
+		return false, nil // nothing recorded (a new target, or one moved: its record is cleared)
+	}
+	if !has {
+		return true, nil
+	}
+	ok, err := tg.b.Exists(tg.ctx, publish.VersionKey(tg.t.PushedVersion))
+	if err != nil {
+		return false, fmt.Errorf("publish: looking for %s failed (%s)", publish.VersionKey(tg.t.PushedVersion), gcerrors.Code(err))
+	}
+	return !ok, nil
+}
+
 // pushIcons uploads the icon objects of version v (icons) the target lacks, one after another,
 // each recorded as soon as it is there, before the version's file and the pointer: the pointer
 // moves only when every icon of the version is there. The target lacks an object its record
@@ -311,8 +337,9 @@ func (s *Service) pushOnce(ctx context.Context, lock *store.SessionLock, id int3
 // (moved: the push starts again), and when a blob of v is gone because a newer version was made
 // meanwhile (moved: the push goes on to the newer version at once).
 //
-// The objects go up one after another: the first push to a target uploads about 7,150 of them,
-// and its time is to be measured on the first real push and written here; there are no parallel
+// The objects go up one after another: the first push to a target uploads about 7,000 of them
+// (measured 2026-12-08: 7,014 objects for the 7,151 entries of the list, 69,148,210 bytes), and
+// its time is to be measured on the first real push and written here; there are no parallel
 // uploads and no limit before that measurement.
 func (tg *target) pushIcons(v int64, icons []store.IconObject, list bool) (uploaded bool, r PushResult, done bool) {
 	s, ctx := tg.s, tg.ctx

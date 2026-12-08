@@ -419,3 +419,65 @@ func TestATargetMovedWhileItsIconsAreUploadedGetsThemAtItsNewPlace(t *testing.T)
 		t.Fatalf("the old place got a pointer: %v", ks)
 	}
 }
+
+// A listing refused for its permission says the key may lack the list permission, and names
+// neither the endpoint, the bucket nor a key.
+func TestAListingRefusedSaysTheKeyMayLackTheListPermission(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	id := e.add(svc, "r2", "")
+	if _, _, _, err := svc.Import(t.Context(), withIcons("a", map[string]string{"A.svg": svgOf("a")}), nil, "test"); err != nil {
+		t.Fatal(err)
+	}
+	e.hook("r2").mu.Lock()
+	e.hook("r2").list = func() error { return errDenied }
+	e.hook("r2").mu.Unlock()
+	r := svc.PushNow(t.Context(), id)
+	if r.Outcome != catalog.Failed || !strings.Contains(r.Err.Error(), "list permission") {
+		t.Fatalf("%+v", r)
+	}
+	_, last := e.pushed("r2")
+	for _, secret := range []string{"s3.example", "access-r2", "secret-r2", "r2/"} {
+		if strings.Contains(last, secret) {
+			t.Fatalf("%q in %q", secret, last)
+		}
+	}
+	if !strings.Contains(last, "list permission") {
+		t.Fatalf("%q", last)
+	}
+}
+
+// A background push of a target whose bucket was emptied in place (no latest.json, while the
+// record says it holds the icons) lists it and uploads the icons again before the pointer.
+func TestABackgroundPushOfAnEmptiedTargetUploadsTheIconsAgain(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	id := e.add(svc, "r2", "")
+	icons := map[string]string{"A.svg": svgOf("a"), "B.png": pngData}
+	if _, _, _, err := svc.Import(t.Context(), withIcons("a", icons), nil, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if r := svc.Push(t.Context(), id); r.Outcome != catalog.Pushed {
+		t.Fatalf("%+v", r)
+	}
+	for _, missing := range []bool{true, false} { // the pointer gone, then only the version's file
+		for _, k := range keys(t, e.bucket("r2")) {
+			if missing || strings.HasPrefix(k, "v1/icons/") || k == publish.VersionKey(1) {
+				if err := e.bucket("r2").Delete(t.Context(), k); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		e.hook("r2").wrote = nil
+		if r := svc.Push(t.Context(), id); r.Outcome != catalog.Pushed {
+			t.Fatalf("%+v", r)
+		}
+		w := e.hook("r2").written()
+		if !slices.Contains(w, iconKey(icons["A.svg"])) || !slices.Contains(w, iconKey(pngData)) {
+			t.Fatalf("pointer gone %v: written %v", missing, w)
+		}
+		if ks := keys(t, e.bucket("r2")); len(ks) != 4 {
+			t.Fatalf("holds %v", ks)
+		}
+	}
+}

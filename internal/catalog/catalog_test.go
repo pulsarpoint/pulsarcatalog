@@ -274,6 +274,9 @@ type hooks struct {
 	// ignoreIfNotExist makes the store write over an object whatever the writer asked (a store
 	// that ignores If-None-Match)
 	ignoreIfNotExist bool
+
+	// list is called before each listing; an error from it fails the listing
+	list func() error
 }
 
 func (h *hooks) set(write func(string) error, read func(context.Context, string) error) {
@@ -295,12 +298,19 @@ type hookBucket struct {
 	h     *hooks
 }
 
-// errExists is what a hook returns for "the object exists" (an if-none-match refusal).
-var errExists = errors.New("the object exists")
+// errExists is what a hook returns for "the object exists" (an if-none-match refusal);
+// errDenied for "the key may not do this".
+var (
+	errExists = errors.New("the object exists")
+	errDenied = errors.New("access denied")
+)
 
 func (h *hookBucket) ErrorCode(err error) gcerrors.ErrorCode {
-	if errors.Is(err, errExists) {
+	switch {
+	case errors.Is(err, errExists):
 		return gcerrors.FailedPrecondition
+	case errors.Is(err, errDenied):
+		return gcerrors.PermissionDenied
 	}
 	return gcerrors.Code(err)
 }
@@ -314,6 +324,14 @@ func (h *hookBucket) Attributes(ctx context.Context, key string) (*driver.Attrib
 	return &driver.Attributes{ContentType: a.ContentType, Size: a.Size, ModTime: a.ModTime, ETag: a.ETag, MD5: a.MD5}, nil
 }
 func (h *hookBucket) ListPaged(ctx context.Context, opts *driver.ListOptions) (*driver.ListPage, error) {
+	h.h.mu.Lock()
+	list := h.h.list
+	h.h.mu.Unlock()
+	if list != nil {
+		if err := list(); err != nil {
+			return nil, err
+		}
+	}
 	token := opts.PageToken
 	if len(token) == 0 {
 		token = blob.FirstPageToken
