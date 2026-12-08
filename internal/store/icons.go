@@ -67,6 +67,13 @@ func prepareIcons(b source.Batch) ([]preparedIcon, error) {
 // first import of the real fork (7,014 contents, 69,148,210 bytes) into the tests' Postgres on
 // the LAN: one statement per blob took the import 40 s, this one statement 9.4 s (the records
 // alone: 0.9 s). Later imports send only the contents not stored yet.
+//
+// The statement holds one import's new icon bytes in memory several times over: the batch's
+// bytes, pgx's encoding of the bytea[] parameter, and on the server the array value, which
+// Postgres caps at 1 GB for one value. Measured 2026-12-08 on the same first import (69 MB of
+// files): the process's Go heap in use rose from 78 MB (the batch read) to at most 273 MB, the
+// memory taken from the OS to at most 404 MB (peak resident size 400 MB). The 1 GB ceiling is
+// about 14 times the measured files; no limit is set here.
 func putIcons(ctx context.Context, tx *sql.Tx, q *dbq.Queries, src string, icons []preparedIcon) (int, error) {
 	shas := make([]string, 0, len(icons))
 	for _, ic := range icons {

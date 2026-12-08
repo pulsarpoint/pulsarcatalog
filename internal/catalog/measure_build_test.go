@@ -19,6 +19,8 @@ import (
 	"compress/gzip"
 	"io"
 	"os"
+	"runtime"
+	"syscall"
 	"testing"
 	"time"
 
@@ -56,12 +58,23 @@ func TestMeasureARealVersionWithIcons(t *testing.T) {
 	}
 	t.Logf("wappalyzer read in %v: %d records, %d icons, %d warnings %q", time.Since(start).Round(time.Millisecond), len(fork.Records), len(fork.Icons),
 		len(warnings), warnings)
+	runtime.GC()
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	heapBefore, sysBefore := ms.HeapAlloc, ms.Sys
+	peak := heapPeak(t)
 	start = time.Now()
 	res, err := f.st.Import(ctx, fork, nil, "m", fixtureTime)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("import alone %v", time.Since(start).Round(time.Millisecond))
+	heapMax, sysMax := peak()
+	t.Logf("import alone %v; Go heap in use %d bytes before it (the batch read), at most %d during it; memory from the OS %d before, at most %d during",
+		time.Since(start).Round(time.Millisecond), heapBefore, heapMax, sysBefore, sysMax)
+	var ru syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &ru); err == nil {
+		t.Logf("the process's peak resident size so far: %d (ru_maxrss: bytes on macOS, KiB on Linux)", ru.Maxrss)
+	}
 	if _, err := f.st.Merge(ctx, res.ID, fixtureTime); err != nil {
 		t.Fatal(err)
 	}
@@ -137,4 +150,37 @@ func TestMeasureARealVersionWithIcons(t *testing.T) {
 	t.Logf("build (PublishSnapshot) %v; make (build, compare, gzip, record) %v", built.Round(time.Millisecond), made.Round(time.Millisecond))
 	f.d.ExecContext(ctx, `CHECKPOINT`)
 	t.Logf("database after the make: %d bytes (grew %d over the empty one)", size(dbSize), size(dbSize)-before)
+}
+
+// heapPeak samples the Go heap in use and the memory taken from the OS every millisecond until
+// the returned function is called, which gives their highest values.
+func heapPeak(t *testing.T) func() (heap, sys uint64) {
+	stop, done := make(chan struct{}), make(chan struct{})
+	var heap, sys uint64
+	go func() {
+		defer close(done)
+		var ms runtime.MemStats
+		for {
+			runtime.ReadMemStats(&ms)
+			heap, sys = max(heap, ms.HeapAlloc), max(sys, ms.Sys)
+			select {
+			case <-stop:
+				return
+			case <-time.After(time.Millisecond):
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-done:
+		default:
+			close(stop)
+			<-done
+		}
+	})
+	return func() (uint64, uint64) {
+		close(stop)
+		<-done
+		return heap, sys
+	}
 }
