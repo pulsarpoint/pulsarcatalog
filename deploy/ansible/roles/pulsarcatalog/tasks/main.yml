@@ -17,26 +17,53 @@
     that: ansible_facts.pkg_mgr == "apt"
     fail_msg: "This role installs Docker with apt; the machine has {{ ansible_facts.pkg_mgr }}."
 
+# The checks of the bucket settings name the setting, never its value.
+- name: Look at the bucket settings
+  ansible.builtin.set_fact:
+    pc_bad_settings: >-
+      {%- set bad = [] -%}
+      {%- for g, s3 in [('registry', pulsarcatalog_registry_s3), ('publish', pulsarcatalog_publish_s3), ('backup', pulsarcatalog_backup_s3)] -%}
+      {%- for k, v in s3.items() -%}
+      {%- if (v | string) is search("[\\s'\"$#\\\\]") -%}{%- set _ = bad.append(g ~ '.' ~ k) -%}{%- endif -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ bad }}
+    pc_half_groups: >-
+      {%- set half = [] -%}
+      {%- for g, s3 in [('registry', pulsarcatalog_registry_s3), ('publish', pulsarcatalog_publish_s3), ('backup', pulsarcatalog_backup_s3)] -%}
+      {%- set filled = [s3.endpoint, s3.bucket, s3.access_key, s3.secret_key] | select('string') | reject('equalto', '') | list | length -%}
+      {%- if filled not in [0, 4] -%}{%- set _ = half.append(g) -%}{%- endif -%}
+      {%- endfor -%}
+      {{ half }}
+    pc_backup_is_publish: >-
+      {{ (pulsarcatalog_backup_s3.endpoint | length > 0)
+         and (pulsarcatalog_backup_s3.endpoint | lower | regex_replace('/+$', '')) == (pulsarcatalog_publish_s3.endpoint | lower | regex_replace('/+$', ''))
+         and pulsarcatalog_backup_s3.bucket == pulsarcatalog_publish_s3.bucket }}
+  no_log: true
+
 - name: Require bucket settings an env file reads as they are written
   ansible.builtin.assert:
-    that: (item.value | string) is not search("[\\s'\"$#\\\\]")
-    fail_msg: "A bucket setting holds a space, a quote, $, # or a backslash: the env file would read it differently."
-    quiet: true
-  loop: "{{ (pulsarcatalog_registry_s3 | dict2items) + (pulsarcatalog_publish_s3 | dict2items) + (pulsarcatalog_backup_s3 | dict2items) }}"
-  no_log: true
+    that: pc_bad_settings | length == 0
+    fail_msg: "These bucket settings hold a space, a quote, $, # or a backslash, which the env file would read differently: {{ pc_bad_settings | join(', ') }}"
+
+- name: Require each bucket group whole or empty
+  ansible.builtin.assert:
+    that: pc_half_groups | length == 0
+    fail_msg: "These bucket groups are half filled (a group needs its endpoint, bucket and both keys, or none of them): {{ pc_half_groups | join(', ') }}"
 
 - name: Require a backup bucket that is not the publish bucket
   ansible.builtin.assert:
-    that: >-
-      pulsarcatalog_backup_s3.endpoint | length == 0
-      or pulsarcatalog_backup_s3.endpoint != pulsarcatalog_publish_s3.endpoint
-      or pulsarcatalog_backup_s3.bucket != pulsarcatalog_publish_s3.bucket
+    that: not pc_backup_is_publish
     fail_msg: >-
       The backup bucket is the publish bucket. PulsarProtect reads the publish bucket and the dumps
       hold password and key hashes: give the backup another bucket (the service refuses to start).
-  no_log: true
 
 # --- the guard: only when a service already runs (the first deploy has none to ask) ---
+
+- name: See whether this machine was deployed before
+  ansible.builtin.stat:
+    path: "{{ pulsarcatalog_dir }}/DEPLOYED"
+  register: pc_deployed_before
 
 - name: See whether the service already runs
   ansible.builtin.command:
@@ -44,6 +71,19 @@
   register: pc_running
   changed_when: false
   failed_when: false
+
+# A machine deployed before whose service does not answer cannot be asked for its edits: stop,
+# so an edit made in the admin is not deployed over without anybody noticing.
+- name: Stop when the deployed service cannot be asked for its edits
+  ansible.builtin.fail:
+    msg: >-
+      This machine was deployed before but its service is not running, so it cannot be asked for
+      definitions edited in the admin. Start it (docker compose up -d in {{ pulsarcatalog_dir }})
+      and deploy again, or deploy with -e pulsarcatalog_skip_guard=true when you know there are none.
+  when:
+    - pc_deployed_before.stat.exists
+    - "'pulsarcatalog' not in (pc_running.stdout_lines | default([]))"
+    - not (pulsarcatalog_skip_guard | default(false) | bool)
 
 - name: Stop when the running service holds a definition edited in the admin that this checkout has not pulled
   ansible.builtin.command:
@@ -58,7 +98,7 @@
 
 - name: Install Docker, Compose and git
   ansible.builtin.apt:
-    name: [docker.io, docker-compose-v2, git, openssl, openssh-client]
+    name: [docker.io, docker-compose-v2, docker-buildx, git, openssl, openssh-client]
     state: present
     update_cache: true
     cache_valid_time: 3600
@@ -91,7 +131,9 @@
 # --- the Postgres password: made once on the machine, never on the control machine or in git ---
 
 - name: Make the Postgres password once
-  ansible.builtin.shell: umask 077 && openssl rand -hex 24 > {{ pulsarcatalog_dir }}/postgres.password
+  ansible.builtin.shell: >-
+    umask 077 && openssl rand -hex 24 > {{ pulsarcatalog_dir }}/postgres.password.new
+    && mv {{ pulsarcatalog_dir }}/postgres.password.new {{ pulsarcatalog_dir }}/postgres.password
   args:
     creates: "{{ pulsarcatalog_dir }}/postgres.password"
 
@@ -104,7 +146,13 @@
 - name: Keep the Postgres password for the settings
   ansible.builtin.set_fact:
     pc_postgres_password: "{{ pc_pg_file.content | b64decode | trim }}"
+    pc_postgres_password_whole: "{{ (pc_pg_file.content | b64decode | trim | length) == 48 }}"
   no_log: true
+
+- name: Require a whole Postgres password
+  ansible.builtin.assert:
+    that: pc_postgres_password_whole | bool
+    fail_msg: "{{ pulsarcatalog_dir }}/postgres.password is not the 48 characters the deploy wrote. Look at it on the machine before anything else: the database was made with the password it had."
 
 # --- the companycollect checkout: a read-only deploy key made on the machine ---
 
@@ -112,6 +160,11 @@
   ansible.builtin.command:
     argv: [ssh-keygen, -q, -t, ed25519, -N, "", -C, "pulsarcatalog@{{ inventory_hostname }}", -f, "{{ pc_ssh_dir }}/id_ed25519"]
     creates: "{{ pc_ssh_dir }}/id_ed25519"
+
+- name: Write the key's public half again when it is missing
+  ansible.builtin.shell: ssh-keygen -y -f {{ pc_ssh_dir }}/id_ed25519 > {{ pc_ssh_dir }}/id_ed25519.pub
+  args:
+    creates: "{{ pc_ssh_dir }}/id_ed25519.pub"
 
 - name: Give the key to the container's user
   ansible.builtin.file:
@@ -135,7 +188,7 @@
   ansible.builtin.set_fact:
     pc_git_env:
       GIT_SSH_COMMAND: >-
-        ssh -i {{ pc_ssh_dir }}/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20
+        ssh -i {{ pc_ssh_dir }}/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout={{ pulsarcatalog_git_connect_timeout }}
         -o UserKnownHostsFile={{ pc_ssh_dir }}/known_hosts -o StrictHostKeyChecking=yes
       GIT_TERMINAL_PROMPT: "0"
 
@@ -228,7 +281,7 @@
     dest: "{{ pulsarcatalog_dir }}/src.new"
 
 - name: Put the new source in place (only when it is complete)
-  ansible.builtin.shell: rm -rf src && mv src.new src
+  ansible.builtin.shell: rm -rf src.old && { [ ! -e src ] || mv src src.old; } && mv src.new src && rm -rf src.old
   args:
     chdir: "{{ pulsarcatalog_dir }}"
 
@@ -280,20 +333,31 @@
 
 # --- TLS: tailscale serve in front of the tailnet address ---
 
+- name: Read the machine's tailnet name and whether the tailnet gives it a certificate
+  ansible.builtin.command:
+    argv: [tailscale, status, --json]
+  register: pc_ts_status
+  changed_when: false
+  no_log: true
+
+- name: Keep the tailnet name
+  ansible.builtin.set_fact:
+    pc_dns_name: "{{ (pc_ts_status.stdout | from_json).Self.DNSName | regex_replace('\\.$', '') }}"
+    pc_has_cert: "{{ ((pc_ts_status.stdout | from_json).CertDomains | default([], true) | length) > 0 }}"
+
+# Without HTTPS certificates switched on for the tailnet, `tailscale serve` waits for a person
+# to switch them on; the deploy does not start it then, and says so at its end.
 - name: Put TLS in front of the admin with tailscale serve
   ansible.builtin.command:
     argv: [tailscale, serve, --bg, --https=443, "http://{{ pc_listen_ip }}:{{ pulsarcatalog_port }}"]
   register: pc_serve
   changed_when: false
   failed_when: false
-  when: pulsarcatalog_tls
+  when: pulsarcatalog_tls and (pc_has_cert | bool)
 
-- name: Read the machine's tailnet name
-  ansible.builtin.command:
-    argv: [tailscale, status, --json]
-  register: pc_ts_status
-  changed_when: false
-  no_log: true
+- name: Keep whether TLS is up
+  ansible.builtin.set_fact:
+    pc_tls_up: "{{ pulsarcatalog_tls and (pc_has_cert | bool) and ((pc_serve.rc | default(1)) == 0) }}"
 
 - name: Count the users
   ansible.builtin.command:
@@ -313,9 +377,12 @@
   ansible.builtin.debug:
     msg: >-
       {{
-        [ 'Deployed commit ' ~ pc_commit.stdout[:7] ~ '. The admin: https://' ~ ((pc_ts_status.stdout | from_json).Self.DNSName | regex_replace('\.$', '')) ]
+        [ 'Deployed commit ' ~ pc_commit.stdout[:7] ~ '. The admin: '
+          ~ ( ('https://' ~ pc_dns_name) if (pc_tls_up | bool) else ('http://' ~ pc_listen_ip ~ ':' ~ pulsarcatalog_port) ) ]
+        + ( [ 'TLS is NOT up: HTTPS certificates are not switched on for the tailnet (its admin console, DNS, HTTPS certificates). Switch them on and deploy again.' ]
+            if (pulsarcatalog_tls and not (pc_has_cert | bool)) else [] )
         + ( [ 'TLS is NOT up: tailscale serve answered: ' ~ (pc_serve.stderr | default('') | trim) ~ ' ' ~ (pc_serve.stdout | default('') | trim) ]
-            if (pulsarcatalog_tls and (pc_serve.rc | default(0)) != 0) else [] )
+            if (pulsarcatalog_tls and (pc_has_cert | bool) and not (pc_tls_up | bool)) else [] )
         + ( [ 'No user yet. Make the first one (it asks for a password): ssh -t ' ~ ansible_user ~ '@' ~ ansible_host ~ " 'cd " ~ pulsarcatalog_dir ~ " && docker compose exec pulsarcatalog pulsarcatalog user-add NAME'" ]
             if (pc_users.stdout | default('') | trim) == '0' else [] )
         + ( [ 'The daily companycollect import is OFF: add this public key to the companycollect repository as a read-only deploy key, then deploy again: ' ~ (pc_pub.content | b64decode | trim) ]

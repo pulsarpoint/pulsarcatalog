@@ -74,9 +74,14 @@ and the service still runs.
    companycollect imports; confirm version 1 in the publish bucket (`v1/latest.json`).
 6. On the Backups page press "Back up now", then try a restore once (below).
 
-If `tailscale serve` cannot start (HTTPS certificates are not switched on for the tailnet), the
-deploy says so and the service still runs on `http://<tailnet address>:9020`; switch the
-certificates on in the tailnet's admin and deploy again.
+When HTTPS certificates are not switched on for the tailnet, the deploy does not start
+`tailscale serve` (it would wait for a person) and says so; the service still runs on
+`http://<tailnet address>:9020`. Switch the certificates on in the tailnet's admin and deploy
+again.
+
+A machine that was deployed before but whose service is not running cannot be asked for
+definitions edited in the admin, so the deploy stops there; start the service, or deploy with
+`ANSIBLE_ARGS='-e pulsarcatalog_skip_guard=true'` when you know there are none.
 
 ## Later deploys
 
@@ -90,7 +95,9 @@ does not have. Pull it, commit, and deploy again:
 
 On start the service applies `definitions/` and merges, so what was pulled and committed comes
 back unchanged. `PROD=user@host` overrides the machine `pull-prod` and `guard-prod` ask
-(default `root@pulsarcatalog`).
+(default `root@pulsarcatalog`); the machine the deploy itself goes to is the inventory's.
+`make deploy` is the way in: it runs `guard-committed` first and refuses a `vault.yml` that is
+not encrypted, which a bare `ansible-playbook` does not.
 
 ## The companycollect checkout
 

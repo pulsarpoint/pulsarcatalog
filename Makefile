@@ -92,5 +92,8 @@ ANSIBLE_DIR := deploy/ansible
 VAULT_PASS  := $(firstword $(wildcard $(CURDIR)/.vault_pass $(CURDIR)/$(ANSIBLE_DIR)/.vault_pass))
 VAULT_ARG   := $(if $(VAULT_PASS),--vault-password-file $(VAULT_PASS),)
 
+VAULT_FILE  := $(ANSIBLE_DIR)/group_vars/pulsarcatalog_servers/vault.yml
+
 deploy: guard-committed
+	@test ! -e $(VAULT_FILE) || head -c 14 $(VAULT_FILE) | grep -q '^\$$ANSIBLE_VAULT' || { echo "$(VAULT_FILE) is not encrypted: run ansible-vault encrypt on it first"; exit 1; }
 	cd $(ANSIBLE_DIR) && ansible-playbook site.yml $(VAULT_ARG) $(ANSIBLE_ARGS)

@@ -25,7 +25,11 @@ services:
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: safe.directory
       GIT_CONFIG_VALUE_0: /data/companycollect
-      GIT_SSH_COMMAND: ssh -i /ssh/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=/ssh/known_hosts -o StrictHostKeyChecking=yes
+      # ConnectTimeout: 10 times the slowest of five connections to GitHub from the machine
+      # (0.46 to 0.62 s, 2026-12-08). ServerAlive*: no limit on a pull that works, only how a
+      # dead connection is noticed (4 unanswered probes, 15 s apart), so a hung pull cannot hold
+      # up the jobs that run after it.
+      GIT_SSH_COMMAND: ssh -i /ssh/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=7 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o UserKnownHostsFile=/ssh/known_hosts -o StrictHostKeyChecking=yes
     volumes:
       # the companycollect checkout; the daily import runs `git pull --ff-only` in it, so it is writable
       - ./companycollect:/data/companycollect
@@ -49,7 +53,8 @@ services:
       # 18+ image layout: the volume is on /var/lib/postgresql, never on .../data
       - pgdata18:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pc -d pc"]
+      # over TCP: the socket answers already while the image's first start is still setting up
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pc -d pc"]
       interval: 5s
       timeout: 3s
       retries: 30

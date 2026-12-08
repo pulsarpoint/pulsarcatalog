@@ -22,6 +22,10 @@ pulsarcatalog_companycollect_paths:
 # GitHub's published ed25519 host key (docs.github.com, "GitHub's SSH key fingerprints",
 # SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU). Pinned: the key is never taken from the
 # network at deploy time.
+# ssh's connect timeout to GitHub, in seconds: 10 times the slowest of five connections from
+# this machine (ssh-keyscan github.com, 2026-12-08: 0.46 to 0.62 s), rounded up.
+pulsarcatalog_git_connect_timeout: 7
+
 pulsarcatalog_github_host_key: "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 
 # Buckets (endpoint, region, bucket, access key, secret key each). The names of the vault's
