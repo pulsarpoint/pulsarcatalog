@@ -313,8 +313,20 @@ func (h *hookBucket) Attributes(ctx context.Context, key string) (*driver.Attrib
 	}
 	return &driver.Attributes{ContentType: a.ContentType, Size: a.Size, ModTime: a.ModTime, ETag: a.ETag, MD5: a.MD5}, nil
 }
-func (h *hookBucket) ListPaged(context.Context, *driver.ListOptions) (*driver.ListPage, error) {
-	return nil, errors.New("hookBucket: not listed")
+func (h *hookBucket) ListPaged(ctx context.Context, opts *driver.ListOptions) (*driver.ListPage, error) {
+	token := opts.PageToken
+	if len(token) == 0 {
+		token = blob.FirstPageToken
+	}
+	objs, next, err := h.inner.ListPage(ctx, token, max(opts.PageSize, 1000), &blob.ListOptions{Prefix: opts.Prefix, Delimiter: opts.Delimiter})
+	if err != nil {
+		return nil, err
+	}
+	page := &driver.ListPage{NextPageToken: next}
+	for _, o := range objs {
+		page.Objects = append(page.Objects, &driver.ListObject{Key: o.Key, ModTime: o.ModTime, Size: o.Size, MD5: o.MD5, IsDir: o.IsDir})
+	}
+	return page, nil
 }
 func (h *hookBucket) NewRangeReader(ctx context.Context, key string, off, n int64, _ *driver.ReaderOptions) (driver.Reader, error) {
 	h.h.mu.Lock()

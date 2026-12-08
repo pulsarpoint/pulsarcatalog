@@ -71,11 +71,30 @@ func (s *Store) InsertPublishTarget(ctx context.Context, t PublishTarget) (int32
 }
 
 // UpdatePublishTarget saves an edit of target t.ID: a nil key keeps the stored one, and a
-// target moved to another place starts with no version pushed. ErrNotFound when there is no
-// such target; ErrTargetNameUsed or ErrTargetPlaceUsed as for an insert.
+// target moved to another place (endpoint, bucket or prefix) starts with no version pushed and
+// no icon object recorded: the new place holds nothing. ErrNotFound when there is no such
+// target; ErrTargetNameUsed or ErrTargetPlaceUsed as for an insert.
+//
+// The target's row is locked first: a push's record of an icon (TargetIconPushed, which reads
+// the row FOR SHARE) either commits before the lock, and is then cleared here, or waits for the
+// edit and finds the target moved.
 func (s *Store) UpdatePublishTarget(ctx context.Context, t PublishTarget) error {
-	n, err := s.q.UpdatePublishTarget(ctx, dbq.UpdatePublishTargetParams{ID: t.ID, Name: t.Name, Endpoint: t.Endpoint,
-		EndpointKey: config.EndpointKey(t.Endpoint), Region: t.Region,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return db.CleanError(err)
+	}
+	defer tx.Rollback()
+	q := s.q.WithTx(tx)
+	key := config.EndpointKey(t.Endpoint)
+	old, err := q.LockPublishTargetPlace(ctx, t.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return db.CleanError(err)
+	}
+	n, err := q.UpdatePublishTarget(ctx, dbq.UpdatePublishTargetParams{ID: t.ID, Name: t.Name, Endpoint: t.Endpoint,
+		EndpointKey: key, Region: t.Region,
 		Bucket: t.Bucket, Prefix: t.Prefix, AccessKey: t.AccessKey, SecretKey: t.SecretKey, Enabled: t.Enabled,
 		UpdatedBy: t.UpdatedBy, UpdatedAt: t.UpdatedAt.UTC().Truncate(time.Millisecond)})
 	if err != nil {
@@ -84,7 +103,12 @@ func (s *Store) UpdatePublishTarget(ctx context.Context, t PublishTarget) error 
 	if n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if old.EndpointKey != key || old.Bucket != t.Bucket || old.Prefix != t.Prefix {
+		if err := q.ClearTargetIcons(ctx, t.ID); err != nil {
+			return db.CleanError(err)
+		}
+	}
+	return targetSaveError(tx.Commit())
 }
 
 // DeletePublishTarget removes a target from the list (nothing in its bucket is touched);

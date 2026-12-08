@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"unicode"
@@ -90,6 +91,34 @@ func WritePointer(ctx context.Context, b *blob.Bucket, p Pointer) error {
 		return fmt.Errorf("publish: %w", err)
 	}
 	return put(ctx, b, LatestKey, "application/json", ptr, false)
+}
+
+// PutIcon writes the icon file data to key (IconKey). The write is not conditional: the key
+// is the content's hash, so an object already there holds the same bytes. An error never
+// carries the bucket's name, its endpoint or a key: only the object and the failure's kind.
+func PutIcon(ctx context.Context, b *blob.Bucket, key, contentType string, data []byte) error {
+	return put(ctx, b, key, contentType, data, false)
+}
+
+// ListIcons lists the icon objects the bucket holds (their keys, under IconsPrefix). An error
+// never carries the bucket's name or its endpoint.
+func ListIcons(ctx context.Context, b *blob.Bucket) (map[string]bool, error) {
+	out := map[string]bool{}
+	it := b.List(&blob.ListOptions{Prefix: IconsPrefix})
+	for {
+		o, err := it.Next(ctx)
+		switch {
+		case errors.Is(err, io.EOF):
+			return out, nil
+		case err != nil && ctx.Err() != nil:
+			return nil, fmt.Errorf("publish: listing %s: %w", IconsPrefix, ctx.Err())
+		case err != nil:
+			return nil, fmt.Errorf("publish: listing %s failed (%s)", IconsPrefix, gcerrors.Code(err))
+		}
+		if !o.IsDir {
+			out[o.Key] = true
+		}
+	}
 }
 
 // ErrVersionExists is wrapped by PutVersion's error when the version's file is in the
