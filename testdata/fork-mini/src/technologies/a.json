@@ -28,6 +28,7 @@
     "text": "Powered by Boxed"
   },
   "Cobalt": {
+    "icon": "Cobalt.svg",
     "cats": [27],
     "css": ["\\.cobalt-"],
     "dom": {

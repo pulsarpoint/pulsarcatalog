@@ -39,6 +39,17 @@ func TestReadTheFixture(t *testing.T) {
 	if !strings.Contains(string(docs["category/22"]), "Web servers") || !strings.Contains(string(docs["group/3"]), "Servers") {
 		t.Fatalf("%s %s", docs["category/22"], docs["group/3"])
 	}
+	var icons []string
+	for _, ic := range b.Icons {
+		data, err := os.ReadFile(testdata.Path("fork-mini", "src", "images", "icons", ic.Name))
+		if err != nil || string(data) != string(ic.Data) || ic.Kind != source.IconProduct {
+			t.Fatalf("%s: %v", ic.Name, err)
+		}
+		icons = append(icons, ic.Name)
+	}
+	if !slices.Equal(icons, []string{"Acme.svg", "Beta.png", "Cobalt.svg"}) {
+		t.Fatalf("icons %v", icons)
+	}
 }
 
 func TestReadEveryTechnologyOfTheFixtureParses(t *testing.T) {
@@ -145,5 +156,49 @@ func TestReadRefusesACommitThatIsNotFortyHex(t *testing.T) {
 		if _, _, err := wappalyzer.Read(fstest.MapFS{}, c); err == nil {
 			t.Errorf("commit %q accepted", c)
 		}
+	}
+}
+
+var pngStart = "\x89PNG\r\n\x1a\nrest"
+
+// The import keeps exactly the icons technologies name (once each, with their bytes), from
+// images/icons/ of the archive; a named file that is missing, not SVG or PNG by its start or
+// name, or named with a path is left out and named in a warning. A file no technology names,
+// and the icon of a technology that is dropped, are not kept.
+func TestReadKeepsTheIconsTechnologiesName(t *testing.T) {
+	fsys := fstest.MapFS{
+		"categories.json": {Data: []byte(`{}`)}, "groups.json": {Data: []byte(`{}`)},
+		"technologies/a.json": {Data: []byte(`{"A":{"icon":"A.svg"},"A2":{"icon":"A.svg"},"B":{"icon":"B.png"},"C":{"icon":"C.svg"},` +
+			`"D":{"icon":"D.svg"},"E":{"icon":"E.gif"},"F":{"icon":"../F.svg"},"Dropped":{"icon":"G.svg","cats":["x"]},"None":{}}`)},
+		"images/icons/A.svg":      {Data: []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`)},
+		"images/icons/B.png":      {Data: []byte(pngStart)},
+		"images/icons/D.svg":      {Data: []byte(pngStart)},
+		"images/icons/E.gif":      {Data: []byte("GIF89a")},
+		"images/icons/G.svg":      {Data: []byte(`<svg/>`)},
+		"images/icons/Unused.svg": {Data: []byte(`<svg/>`)},
+		"F.svg":                   {Data: []byte(`<svg/>`)},
+	}
+	b, warnings, err := wappalyzer.Read(fsys, commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, ic := range b.Icons {
+		got = append(got, ic.Kind+" "+ic.Name+" "+string(ic.Data))
+	}
+	if want := []string{`product A.svg <svg xmlns="http://www.w3.org/2000/svg"/>`, "product B.png " + pngStart}; !slices.Equal(got, want) {
+		t.Fatalf("kept %q", got)
+	}
+	joined := strings.Join(warnings, "\n")
+	for _, want := range []string{`icon "C.svg"`, `icon "D.svg"`, `icon "E.gif"`, `icon "../F.svg"`} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("no %q in %q", want, warnings)
+		}
+	}
+	if strings.Contains(joined, "G.svg") || strings.Contains(joined, "Unused") || strings.Contains(joined, "PNG\r") {
+		t.Errorf("%q", warnings)
+	}
+	if len(warnings) != 5 { // the four icons and the dropped technology
+		t.Fatalf("%q", warnings)
 	}
 }

@@ -16,11 +16,15 @@ import (
 	"strings"
 )
 
-// maxUnpacked caps the total size of unpacked files (a variable for tests).
-// Measured 2026-12-06 on the fork's commit 7dba7bf3e8b4f25c6a5b4b2c9f5e7a0e73e6a1bf:
+// maxUnpacked caps the total size of unpacked files (a variable for tests); only the files
+// under src/ count. Measured 2026-12-06 on the fork's commit 7dba7bf3e8b4f25c6a5b4b2c9f5e7a0e73e6a1bf:
 // the src/ part holds 7,039 files with 72,469,260 bytes in all (about 69 MiB, mostly
 // icons); of that the technologies are 3,340,732 bytes and categories.json 10,346
-// bytes. The 300 MiB cap is about four times the measured whole of src/. It was
+// bytes. Measured again 2026-12-08 on main (commit 4efc7afcbd2c4ba919f149c0f02078828c1a7b93):
+// the archive is 29,103,378 bytes (a tar of 78,080,000 bytes; its files 72,652,945 bytes), and src/ 7,048
+// files with 72,519,594 bytes (about 69 MiB), of which images/icons/ is 7,019 files with
+// 69,162,342 bytes — every one of them named by a technology, and now kept by the import
+// (readIcons). The 300 MiB cap is about four times the measured whole of src/. It was
 // copied from PulsarProtect with no measured basis of its own; this figure is the
 // largest real case, so the cap may be lowered to a margin over it.
 var maxUnpacked int64 = 300 << 20

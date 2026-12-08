@@ -18,7 +18,10 @@ type Record struct {
 	Document  json.RawMessage
 }
 
+// Batch is one import of a source. Icons are the icon files it brings (Wappalyzer's and
+// companycollect's imports; nil for the others, whose imports leave the icons alone).
 type Batch struct {
 	Source, Version string
 	Records         []Record
+	Icons           []Icon
 }
