@@ -13,7 +13,7 @@ var png = []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
 func TestAnIconIsSVGOrPNGByItsNameAndItsStart(t *testing.T) {
 	for _, c := range []struct {
 		name, data, want string
-		ok              bool
+		ok               bool
 	}{
 		{"Nginx.svg", `<svg xmlns="http://www.w3.org/2000/svg"/>`, "image/svg+xml", true},
 		{"a.SVG", "\ufeff \n<?xml version=\"1.0\"?><svg/>", "image/svg+xml", true},
