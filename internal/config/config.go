@@ -3,6 +3,8 @@ package config
 
 import (
 	"errors"
+	"net"
+	"net/url"
 	"os"
 	"strings"
 
@@ -95,11 +97,30 @@ func Load() (*Config, error) {
 }
 
 // SameBucket says whether two settings name the same bucket: the same bucket name at the same
-// endpoint (scheme and host compared without case, a trailing slash ignored). An empty
-// endpoint or bucket names none. A publish target that is the backup bucket is refused with
-// it: readers read the targets, and the database dumps hold password and key hashes.
+// endpoint (EndpointKey: host and port compared, scheme, case and a trailing slash ignored). An
+// empty endpoint or bucket names none. A publish target that is the backup bucket is refused
+// with it: readers read the targets, and the database dumps hold password and key hashes.
 func SameBucket(endpointA, bucketA, endpointB, bucketB string) bool {
-	norm := func(e string) string { return strings.ToLower(strings.TrimRight(strings.TrimSpace(e), "/")) }
-	a, b := norm(endpointA), norm(endpointB)
-	return a != "" && bucketA != "" && a == b && strings.TrimSpace(bucketA) == strings.TrimSpace(bucketB)
+	a, b := EndpointKey(endpointA), EndpointKey(endpointB)
+	return a != "" && strings.TrimSpace(bucketA) != "" && a == b && strings.TrimSpace(bucketA) == strings.TrimSpace(bucketB)
+}
+
+// EndpointKey is what two endpoints are compared by: the host in lower case and the port,
+// where the port of its scheme (http 80, https 443) is the same as none; the scheme, a path and
+// a trailing slash are not part of it. An endpoint that is not a URL with a host is compared as
+// typed, in lower case.
+func EndpointKey(endpoint string) string {
+	e := strings.ToLower(strings.TrimRight(strings.TrimSpace(endpoint), "/"))
+	u, err := url.Parse(e)
+	if err != nil || u.Host == "" {
+		return e
+	}
+	host, port := u.Hostname(), u.Port()
+	if (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+		port = ""
+	}
+	if port == "" {
+		return host
+	}
+	return net.JoinHostPort(host, port)
 }

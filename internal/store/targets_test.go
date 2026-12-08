@@ -28,8 +28,10 @@ func TestPublishTargetsAreAddedEditedAndRemoved(t *testing.T) {
 		t.Fatalf("the same name again: %v", err)
 	}
 	// the same place: endpoint without case, bucket, prefix
-	if _, err := st.InsertPublishTarget(ctx, target("r2b", "HTTPS://R2.example", "catalog", "")); !errors.Is(err, store.ErrTargetPlaceUsed) {
-		t.Fatalf("the same place again: %v", err)
+	for _, ep := range []string{"HTTPS://R2.example", "https://r2.example:443", "http://r2.example"} {
+		if _, err := st.InsertPublishTarget(ctx, target("r2b", ep, "catalog", "")); !errors.Is(err, store.ErrTargetPlaceUsed) {
+			t.Fatalf("the same place again (%s): %v", ep, err)
+		}
 	}
 	other, err := st.InsertPublishTarget(ctx, target("r2-prefixed", "https://r2.example", "catalog", "pc"))
 	if err != nil {

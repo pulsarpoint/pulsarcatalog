@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/pulsarpoint/pulsarcatalog/internal/config"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 )
@@ -59,7 +60,8 @@ func targetSaveError(err error) error {
 // InsertPublishTarget adds a target and returns its id; ErrTargetNameUsed or
 // ErrTargetPlaceUsed when another has its name or its place.
 func (s *Store) InsertPublishTarget(ctx context.Context, t PublishTarget) (int32, error) {
-	id, err := s.q.InsertPublishTarget(ctx, dbq.InsertPublishTargetParams{Name: t.Name, Endpoint: t.Endpoint, Region: t.Region,
+	id, err := s.q.InsertPublishTarget(ctx, dbq.InsertPublishTargetParams{Name: t.Name, Endpoint: t.Endpoint,
+		EndpointKey: config.EndpointKey(t.Endpoint), Region: t.Region,
 		Bucket: t.Bucket, Prefix: t.Prefix, AccessKey: t.AccessKey, SecretKey: t.SecretKey, Enabled: t.Enabled,
 		UpdatedBy: t.UpdatedBy, UpdatedAt: t.UpdatedAt.UTC().Truncate(time.Millisecond)})
 	if err != nil {
@@ -72,7 +74,8 @@ func (s *Store) InsertPublishTarget(ctx context.Context, t PublishTarget) (int32
 // target moved to another place starts with no version pushed. ErrNotFound when there is no
 // such target; ErrTargetNameUsed or ErrTargetPlaceUsed as for an insert.
 func (s *Store) UpdatePublishTarget(ctx context.Context, t PublishTarget) error {
-	n, err := s.q.UpdatePublishTarget(ctx, dbq.UpdatePublishTargetParams{ID: t.ID, Name: t.Name, Endpoint: t.Endpoint, Region: t.Region,
+	n, err := s.q.UpdatePublishTarget(ctx, dbq.UpdatePublishTargetParams{ID: t.ID, Name: t.Name, Endpoint: t.Endpoint,
+		EndpointKey: config.EndpointKey(t.Endpoint), Region: t.Region,
 		Bucket: t.Bucket, Prefix: t.Prefix, AccessKey: t.AccessKey, SecretKey: t.SecretKey, Enabled: t.Enabled,
 		UpdatedBy: t.UpdatedBy, UpdatedAt: t.UpdatedAt.UTC().Truncate(time.Millisecond)})
 	if err != nil {

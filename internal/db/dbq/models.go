@@ -192,6 +192,7 @@ type PublishTarget struct {
 	ID            int32
 	Name          string
 	Endpoint      string
+	EndpointKey   string
 	Region        string
 	Bucket        string
 	Prefix        string

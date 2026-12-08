@@ -70,22 +70,23 @@ func (q *Queries) EnabledPublishTargets(ctx context.Context) ([]EnabledPublishTa
 
 const insertPublishTarget = `-- name: InsertPublishTarget :one
 
-INSERT INTO publish_targets (name, endpoint, region, bucket, prefix, access_key, secret_key, enabled, updated_by, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+INSERT INTO publish_targets (name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, updated_by, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 RETURNING id
 `
 
 type InsertPublishTargetParams struct {
-	Name      string
-	Endpoint  string
-	Region    string
-	Bucket    string
-	Prefix    string
-	AccessKey []byte
-	SecretKey []byte
-	Enabled   bool
-	UpdatedBy string
-	UpdatedAt time.Time
+	Name        string
+	Endpoint    string
+	EndpointKey string
+	Region      string
+	Bucket      string
+	Prefix      string
+	AccessKey   []byte
+	SecretKey   []byte
+	Enabled     bool
+	UpdatedBy   string
+	UpdatedAt   time.Time
 }
 
 // The publish targets (internal/store/targets.go). Whether a target's push runs is read from
@@ -94,6 +95,7 @@ func (q *Queries) InsertPublishTarget(ctx context.Context, arg InsertPublishTarg
 	row := q.db.QueryRowContext(ctx, insertPublishTarget,
 		arg.Name,
 		arg.Endpoint,
+		arg.EndpointKey,
 		arg.Region,
 		arg.Bucket,
 		arg.Prefix,
@@ -127,9 +129,7 @@ func (q *Queries) NotePublishTarget(ctx context.Context, arg NotePublishTargetPa
 }
 
 const publishTarget = `-- name: PublishTarget :one
-SELECT id, name, endpoint, region, bucket, prefix, access_key, secret_key, enabled, pushed_version, pushed_at, last_error,
-    updated_by, updated_at
-FROM publish_targets WHERE id = $1
+SELECT id, name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, pushed_version, pushed_at, last_error, updated_by, updated_at FROM publish_targets WHERE id = $1
 `
 
 func (q *Queries) PublishTarget(ctx context.Context, id int32) (PublishTarget, error) {
@@ -139,6 +139,7 @@ func (q *Queries) PublishTarget(ctx context.Context, id int32) (PublishTarget, e
 		&i.ID,
 		&i.Name,
 		&i.Endpoint,
+		&i.EndpointKey,
 		&i.Region,
 		&i.Bucket,
 		&i.Prefix,
@@ -215,9 +216,7 @@ func (q *Queries) PublishTargetPushed(ctx context.Context, arg PublishTargetPush
 }
 
 const publishTargetsPage = `-- name: PublishTargetsPage :many
-SELECT id, name, endpoint, region, bucket, prefix, access_key, secret_key, enabled, pushed_version, pushed_at, last_error,
-    updated_by, updated_at
-FROM publish_targets ORDER BY name COLLATE "C", id LIMIT $1 OFFSET $2
+SELECT id, name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, pushed_version, pushed_at, last_error, updated_by, updated_at FROM publish_targets ORDER BY name COLLATE "C", id LIMIT $1 OFFSET $2
 `
 
 type PublishTargetsPageParams struct {
@@ -239,6 +238,7 @@ func (q *Queries) PublishTargetsPage(ctx context.Context, arg PublishTargetsPage
 			&i.ID,
 			&i.Name,
 			&i.Endpoint,
+			&i.EndpointKey,
 			&i.Region,
 			&i.Bucket,
 			&i.Prefix,
@@ -265,27 +265,28 @@ func (q *Queries) PublishTargetsPage(ctx context.Context, arg PublishTargetsPage
 }
 
 const updatePublishTarget = `-- name: UpdatePublishTarget :execrows
-UPDATE publish_targets SET name = $1, endpoint = $2, region = $3, bucket = $4, prefix = $5,
-    access_key = COALESCE($6::bytea, access_key), secret_key = COALESCE($7::bytea, secret_key),
-    enabled = $8, updated_by = $9, updated_at = $10,
-    pushed_version = CASE WHEN lower(endpoint) = lower($2) AND bucket = $4 AND prefix = $5 THEN pushed_version ELSE 0 END,
-    pushed_at = CASE WHEN lower(endpoint) = lower($2) AND bucket = $4 AND prefix = $5 THEN pushed_at END,
-    last_error = CASE WHEN lower(endpoint) = lower($2) AND bucket = $4 AND prefix = $5 THEN last_error ELSE '' END
-WHERE id = $11
+UPDATE publish_targets SET name = $1, endpoint = $2, endpoint_key = $3, region = $4, bucket = $5, prefix = $6,
+    access_key = COALESCE($7::bytea, access_key), secret_key = COALESCE($8::bytea, secret_key),
+    enabled = $9, updated_by = $10, updated_at = $11,
+    pushed_version = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN pushed_version ELSE 0 END,
+    pushed_at = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN pushed_at END,
+    last_error = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN last_error ELSE '' END
+WHERE id = $12
 `
 
 type UpdatePublishTargetParams struct {
-	Name      string
-	Endpoint  string
-	Region    string
-	Bucket    string
-	Prefix    string
-	AccessKey []byte
-	SecretKey []byte
-	Enabled   bool
-	UpdatedBy string
-	UpdatedAt time.Time
-	ID        int32
+	Name        string
+	Endpoint    string
+	EndpointKey string
+	Region      string
+	Bucket      string
+	Prefix      string
+	AccessKey   []byte
+	SecretKey   []byte
+	Enabled     bool
+	UpdatedBy   string
+	UpdatedAt   time.Time
+	ID          int32
 }
 
 // An edit: a key left out (NULL) keeps the stored one. A target moved to another place
@@ -294,6 +295,7 @@ func (q *Queries) UpdatePublishTarget(ctx context.Context, arg UpdatePublishTarg
 	result, err := q.db.ExecContext(ctx, updatePublishTarget,
 		arg.Name,
 		arg.Endpoint,
+		arg.EndpointKey,
 		arg.Region,
 		arg.Bucket,
 		arg.Prefix,
