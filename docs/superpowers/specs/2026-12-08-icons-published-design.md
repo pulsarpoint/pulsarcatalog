@@ -31,6 +31,26 @@ backoffice serves icons through a proxy; PulsarProtect copies `icons/vendors/*` 
 - companycollect's vendor logos: 183 vendors, 132 name a logo, all present; the largest
   465,602 bytes; 1.3 MB together.
 
+## Measured (2026-12-08, with icons)
+
+One real version built with this step's code (`internal/catalog/measure_build_test.go`, tags
+`fixtures,measure`) in a throwaway database of the tests' Postgres on the LAN, from
+`enthec/webappanalyzer` `main` (commit `4efc7afc`, src/ unpacked from the 29,103,378-byte
+archive), the companycollect checkout of 2026-12-08 (its six files and 132 logos) and
+`definitions/`: 7,802 products (living and retired) and 183 vendors; the icon list has 7,151
+entries (7,019 product icons, 132 vendor logos) naming 7,014 distinct objects of 69,148,210
+bytes together, with no warning from either reader. The snapshot's JSON is 5,374,825 bytes, of
+which the icon list is 1,150,501 (4,224,324 without it); the version file (gzip level 9) is
+1,197,791 bytes. Building the snapshot took 606 ms and the whole make (build, compare, gzip,
+record) 1.3 s. The icon tables (`icon_blobs` and `icon_refs`, with their indexes and TOAST)
+take 47,472,640 bytes in the database for the 69 MB of files (Postgres compresses the SVGs); the
+whole database grew 106.7 MB over an empty one with every import, the merge and the version.
+The first Wappalyzer import with its icons took 9.4 s (the records alone 0.9 s; one statement
+per blob had taken 40 s), its merge 4 s. With PulsarProtect's registry baseline imported too:
+7,846 products, 200 vendors, JSON 5,581,845 bytes, version file 1,215,379 bytes (the file
+PulsarProtect's `catalogueMaxSnapshotBytes` is to be set from). The size of a dump with the
+icons was not measured.
+
 ## Decided by the owner
 
 - The work goes one step at a time; icons first.
