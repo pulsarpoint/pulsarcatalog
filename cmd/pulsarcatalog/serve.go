@@ -71,19 +71,19 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "pulsarcatalog: warning: %s\n", nonLoopbackWarning)
 	}
 
-	// Making versions runs beside the server: once at start whatever the flag says (a make cut
-	// off by a stop has taken it already), then on every tick, after the merge of any import
-	// not merged, while pending. A make touches no bucket; the pushes run in the background,
-	// each target on its own: at start every target that is on is checked (after a restore of
-	// an older dump a target is ahead, and found so at once), on every tick those that are
-	// behind. The registry poll runs with it (an import makes a version). The daily jobs have a
+	// Making versions runs beside the server. At start every target that is on gets its first
+	// check (a target ahead of the database, after a restore of an older dump, raises the floor)
+	// and no make runs until each check has returned; then one make runs whatever the flag says
+	// (a make cut off by a stop has taken it already) and the targets behind are pushed. Then on
+	// every tick, after the merge of any import not merged, a make while pending and a push of
+	// the targets behind. A make touches no bucket; the pushes run in the background, each
+	// target on its own. The registry poll runs with it (an import makes a version). The daily jobs have a
 	// goroutine of their own: a long git pull or pg_dump never holds back a make.
 	var jobs sync.WaitGroup
 	jobs.Add(2)
 	go func() {
 		defer jobs.Done()
-		makeLogged(ctx, svc.Make, logf)
-		svc.StartPushAll(false)
+		svc.CheckFirst(ctx) // the first make runs when every target that is on was checked
 		sched.Registry(ctx)
 		periodic(ctx, periodicEvery, publishTick(svc, logf), sched.Registry)
 	}()

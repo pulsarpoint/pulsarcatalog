@@ -270,6 +270,10 @@ type hooks struct {
 	write func(key string) error
 	read  func(ctx context.Context, key string) error
 	wrote []string
+
+	// ignoreIfNotExist makes the store write over an object whatever the writer asked (a store
+	// that ignores If-None-Match)
+	ignoreIfNotExist bool
 }
 
 func (h *hooks) set(write func(string) error, read func(context.Context, string) error) {
@@ -291,9 +295,17 @@ type hookBucket struct {
 	h     *hooks
 }
 
-func (h *hookBucket) ErrorCode(err error) gcerrors.ErrorCode { return gcerrors.Code(err) }
-func (h *hookBucket) As(any) bool                            { return false }
-func (h *hookBucket) ErrorAs(error, any) bool                { return false }
+// errExists is what a hook returns for "the object exists" (an if-none-match refusal).
+var errExists = errors.New("the object exists")
+
+func (h *hookBucket) ErrorCode(err error) gcerrors.ErrorCode {
+	if errors.Is(err, errExists) {
+		return gcerrors.FailedPrecondition
+	}
+	return gcerrors.Code(err)
+}
+func (h *hookBucket) As(any) bool             { return false }
+func (h *hookBucket) ErrorAs(error, any) bool { return false }
 func (h *hookBucket) Attributes(ctx context.Context, key string) (*driver.Attributes, error) {
 	a, err := h.inner.Attributes(ctx, key)
 	if err != nil {
@@ -320,7 +332,10 @@ func (h *hookBucket) NewRangeReader(ctx context.Context, key string, off, n int6
 	return hookReader{r}, nil
 }
 func (h *hookBucket) NewTypedWriter(ctx context.Context, key, contentType string, opts *driver.WriterOptions) (driver.Writer, error) {
-	return &hookWriter{h: h, ctx: ctx, key: key, ct: contentType, ifNotExist: opts != nil && opts.IfNotExist}, nil
+	h.h.mu.Lock()
+	ignore := h.h.ignoreIfNotExist
+	h.h.mu.Unlock()
+	return &hookWriter{h: h, ctx: ctx, key: key, ct: contentType, ifNotExist: opts != nil && opts.IfNotExist && !ignore}, nil
 }
 func (h *hookBucket) Copy(context.Context, string, string, *driver.CopyOptions) error {
 	return errors.New("hookBucket: no copy")

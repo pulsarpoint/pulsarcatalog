@@ -67,6 +67,9 @@ func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	for _, w := range warnings {
 		fmt.Fprintf(stderr, "warning: %s\n", w)
 	}
+	if err := checkTargets(ctx, svc); err != nil {
+		return fail(stderr, err)
+	}
 	res, rep, v, err := svc.Import(ctx, b, warnings, importedBy)
 	if res.ID != 0 { // the import is stored, whatever happened after it
 		fmt.Fprintf(stdout, "imported %s %s: +%d ~%d -%d =%d\n", b.Source, b.Version, res.Added, res.Changed, res.Removed, res.Unchanged)
@@ -98,6 +101,9 @@ func runMerge(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return fail(stderr, err)
 	}
 	printReport(stdout, rep)
+	if err := checkTargets(ctx, svc); err != nil {
+		return fail(stderr, err)
+	}
 	v, err := svc.Make(ctx)
 	if err != nil {
 		return fail(stderr, fmt.Errorf("%w: %w", errMergedNotMade, err))
@@ -118,15 +124,26 @@ func openCatalog(cfg *config.Config, st *store.Store, opts ...catalog.Option) *c
 		catalog.WithBackupBucket(cfg.BackupS3.Endpoint, cfg.BackupS3.Bucket)}, opts...)...)
 }
 
-// pushAndPrint pushes the newest version to every target that is on, waits for the pushes
-// and prints what was made and each target's result. A push that fails is printed and does
-// not fail the command: the version is made, and serve's tick pushes it again.
+// checkTargets is the first check of every target that is on, before the command makes a
+// version: a target ahead of the database (a restore of an older dump) raises the floor first,
+// so no number at or below the one it names is made. A check that fails does not stop the
+// command (its push will say so).
+func checkTargets(ctx context.Context, svc *catalog.Service) error {
+	_, err := svc.CheckTargets(ctx)
+	return err
+}
+
+// pushAndPrint prints the version the command made (before the pushes: a stop during them
+// leaves the import and the version committed, and serve's tick pushes), pushes the newest
+// version to every target that is on, waits for the pushes and prints each target's result. A
+// push that fails is printed and does not fail the command.
 func pushAndPrint(ctx context.Context, stdout, stderr io.Writer, svc *catalog.Service, v int64) int {
+	printVersion(stdout, v)
 	res, made, err := svc.PushEverywhere(ctx)
 	if made != 0 {
-		v = made
+		fmt.Fprintf(stdout, "made version %d above a target that was ahead\n", made)
 	}
-	printPublished(stdout, v, res)
+	printTargets(stdout, res)
 	if err != nil {
 		return fail(stderr, err)
 	}
@@ -136,13 +153,17 @@ func pushAndPrint(ctx context.Context, stdout, stderr io.Writer, svc *catalog.Se
 // noTargetOn is the line printed when no publish target is on.
 const noTargetOn = "no publish target is on: the version is kept in the database and pushed when one is"
 
-// printPublished prints the version a command made (0: none) and each target's result.
-func printPublished(w io.Writer, v int64, res []catalog.PushResult) {
+// printVersion prints the version a command made (0: none).
+func printVersion(w io.Writer, v int64) {
 	if v == 0 {
 		fmt.Fprintln(w, "no change, no new version")
 	} else {
 		fmt.Fprintf(w, "made version %d\n", v)
 	}
+}
+
+// printTargets prints each target's result.
+func printTargets(w io.Writer, res []catalog.PushResult) {
 	if len(res) == 0 {
 		fmt.Fprintln(w, noTargetOn)
 	}

@@ -109,11 +109,20 @@ func (s *Service) AddTarget(ctx context.Context, in TargetInput, by string) (int
 }
 
 // EditTarget saves an edit of target id, refused as AddTarget is (store.ErrNotFound when
-// there is no such target); a key left empty keeps the stored one. When the target is on, a
-// push starts in the background (a target switched on gets the newest version).
+// there is no such target); a key left empty keeps the stored one, but keys that do not open
+// with this machine's key are entered both again. When the target is on, a push starts in the
+// background (a target switched on gets the newest version); switched off, the first make no
+// longer waits for its check.
 func (s *Service) EditTarget(ctx context.Context, id int32, in TargetInput, by string) error {
 	if s.key == nil {
 		return ErrNoSecretKey
+	}
+	stored, err := s.st.PublishTarget(ctx, id)
+	if err != nil {
+		return err
+	}
+	if _, _, ok := s.keys(stored); !ok && (strings.TrimSpace(in.AccessKey) == "" || strings.TrimSpace(in.SecretKey) == "") {
+		return bad("Its keys do not decrypt with this machine's key: enter both again.")
 	}
 	t, err := s.clean(in, false)
 	if err != nil {
@@ -125,19 +134,26 @@ func (s *Service) EditTarget(ctx context.Context, id int32, in TargetInput, by s
 	}
 	if t.Enabled {
 		s.StartPush(id)
+	} else {
+		s.checked(id) // the first make no longer waits for its check
 	}
 	return nil
 }
 
-// RemoveTarget removes target id from the list; nothing in its bucket is deleted.
+// RemoveTarget removes target id from the list; nothing in its bucket is deleted, and the first
+// make no longer waits for its check.
 func (s *Service) RemoveTarget(ctx context.Context, id int32) error {
-	return s.st.DeletePublishTarget(ctx, id)
+	if err := s.st.DeletePublishTarget(ctx, id); err != nil {
+		return err
+	}
+	s.checked(id) // the first make no longer waits for its check
+	return nil
 }
 
 // Credentials of a target as the page shows them: never the keys.
 const (
 	CredentialsSet        = "set"
-	CredentialsUnreadable = "unreadable" // they do not decrypt with this machine's key: enter them again
+	CredentialsUnreadable = "unreadable" // they do not decrypt with this machine's key: enter both again
 )
 
 // Targets reads one page of the targets (by name) without their keys, each target's

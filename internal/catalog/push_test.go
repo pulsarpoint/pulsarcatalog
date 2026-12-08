@@ -465,7 +465,7 @@ func TestTheKeysAreSealedAndNeverShown(t *testing.T) {
 		t.Fatalf("credentials %v", creds)
 	}
 	e.hook("bucket-name-value").wrote = nil
-	if r := other.Push(t.Context(), id); r.Outcome != catalog.Unreadable || !strings.Contains(r.Line(), "enter them again") {
+	if r := other.Push(t.Context(), id); r.Outcome != catalog.Unreadable || !strings.Contains(r.Line(), "enter them both again") {
 		t.Fatalf("%+v", r)
 	}
 	if w := e.hook("bucket-name-value").written(); len(w) != 0 {
@@ -585,5 +585,142 @@ func TestTargetOnBucketNamesTheTargetOfABucket(t *testing.T) {
 		if err != nil || ok != (c.want != "") || name != c.want {
 			t.Errorf("%q %q: %q %v %v", c.endpoint, c.bucket, name, ok, err)
 		}
+	}
+}
+
+// A store that ignores If-None-Match never gets a version file written over: the push looks
+// first, and a file of our number with other bytes is the ahead case.
+func TestAStoreThatIgnoresTheConditionalWriteIsNotWrittenOver(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	id := e.add(svc, "rustfs", "")
+	if _, err := svc.Make(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e.hook("rustfs").ignoreIfNotExist = true
+	if err := e.bucket("rustfs").WriteAll(t.Context(), publish.VersionKey(1), []byte("other"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if r := svc.Push(t.Context(), id); r.Outcome != catalog.Ahead || r.Version != 1 {
+		t.Fatalf("%+v", r)
+	}
+	if got := file(t, e.bucket("rustfs"), "", 1); string(got) != "other" {
+		t.Fatalf("the version file was written over: %q", got)
+	}
+}
+
+// The store refuses the version file as existing, and then it cannot be read: a failure, and
+// latest.json is not written over a missing file.
+func TestAVersionFileThatExistsButCannotBeReadFailsThePush(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	id := e.add(svc, "r2", "")
+	if _, err := svc.Make(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e.hook("r2").set(func(key string) error {
+		if key == publish.VersionKey(1) {
+			return errExists
+		}
+		return nil
+	}, nil)
+	if r := svc.Push(t.Context(), id); r.Outcome != catalog.Failed {
+		t.Fatalf("%+v", r)
+	}
+	if ok, _ := e.bucket("r2").Exists(t.Context(), publish.LatestKey); ok {
+		t.Fatal("latest.json names a file that is not there")
+	}
+}
+
+// The push lock is lost while the version file is written: latest.json is not written.
+func TestALostPushLockWritesNoPointer(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	id := e.add(svc, "r2", "")
+	if _, err := svc.Make(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e.hook("r2").set(func(key string) error {
+		if key == publish.VersionKey(1) {
+			if n := e.count(`SELECT count(*) FROM (SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted
+				AND classid::bigint = 7050221 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())) x`); n != 1 {
+				t.Errorf("%d push lock sessions ended", n)
+			}
+		}
+		return nil
+	}, nil)
+	if r := svc.Push(t.Context(), id); r.Outcome != catalog.Failed {
+		t.Fatalf("%+v", r)
+	}
+	if ok, _ := e.bucket("r2").Exists(t.Context(), publish.LatestKey); ok {
+		t.Fatal("latest.json was written after the lock was lost")
+	}
+	if v, _ := e.pushed("r2"); v != 0 {
+		t.Fatalf("recorded as holding %d", v)
+	}
+}
+
+// The target is moved to another bucket while its push runs: the push does not record the old
+// bucket's version as the new place's; the new place gets it.
+func TestATargetMovedDuringItsPushIsNotRecordedAsPushed(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	id := e.add(svc, "r2", "")
+	if _, err := svc.Make(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var once bool
+	e.hook("r2").set(func(key string) error {
+		if key == publish.VersionKey(1) && !once {
+			once = true
+			if err := svc.EditTarget(t.Context(), id, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "r2-new",
+				Enabled: true}, "owner"); err != nil {
+				t.Error(err)
+			}
+		}
+		return nil
+	}, nil)
+	svc.Push(t.Context(), id)
+	if v, _ := e.pushed("r2"); v == 1 {
+		if ok, _ := e.bucket("r2-new").Exists(t.Context(), publish.LatestKey); !ok {
+			t.Fatal("recorded as holding version 1 at its new place, which holds nothing")
+		}
+	}
+}
+
+// Keys that do not open: an edit must give both again; the target is logged once, not on
+// every push.
+func TestUnreadableKeysAreEnteredBothAgainAndLoggedOnce(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	id := e.add(svc, "r2", "")
+	if _, err := svc.Make(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	other := e.svc(catalog.WithKey(machineKey(t, strings.Repeat("ab", 32))))
+	bg, stop := context.WithCancel(t.Context())
+	other.Background(bg)
+	t.Cleanup(func() { stop(); other.Wait() })
+	for range 3 {
+		other.StartPush(id)
+		other.Wait()
+	}
+	if n := strings.Count(e.logged(), "enter them both again"); n != 1 {
+		t.Fatalf("logged %d times: %q", n, e.logged())
+	}
+	in := catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "r2", Enabled: true}
+	var bad *catalog.BadTargetError
+	for _, keys := range [][2]string{{"", ""}, {"a", ""}, {"", "s"}} {
+		in.AccessKey, in.SecretKey = keys[0], keys[1]
+		if err := other.EditTarget(t.Context(), id, in, "owner"); !errors.As(err, &bad) || !strings.Contains(err.Error(), "both") {
+			t.Fatalf("keys %v: %v", keys, err)
+		}
+	}
+	in.AccessKey, in.SecretKey = "a", "s"
+	if err := other.EditTarget(t.Context(), id, in, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, creds, _, _ := other.Targets(t.Context(), 1); creds[0] != catalog.CredentialsSet {
+		t.Fatalf("%v", creds)
 	}
 }

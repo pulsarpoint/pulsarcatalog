@@ -33,7 +33,9 @@ type targetView struct {
 
 // publishTargets answers GET /api/publish-targets?page=: the newest version (null before the
 // first), whether the machine has its secret key (machine_key: without it no target can be
-// saved), and one page of the targets by name.
+// saved), the targets whose first check after the start the first make waits for
+// (waiting_for: switching one off or removing it releases the make), and one page of the
+// targets by name.
 func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 	page := pageParam(r)
 	rows, creds, more, err := s.cat.Targets(r.Context(), page)
@@ -67,6 +69,7 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 	a := listFrame(items, page, more, total)
 	a["machine_key"] = s.cat.HasKey()
 	a["newest"] = newest
+	a["waiting_for"] = s.cat.WaitingFor()
 	httpx.WriteJSON(w, http.StatusOK, a)
 }
 

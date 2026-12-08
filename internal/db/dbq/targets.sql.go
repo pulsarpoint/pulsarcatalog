@@ -108,6 +108,24 @@ func (q *Queries) InsertPublishTarget(ctx context.Context, arg InsertPublishTarg
 	return id, err
 }
 
+const notePublishTarget = `-- name: NotePublishTarget :execrows
+UPDATE publish_targets SET last_error = $1 WHERE id = $2 AND last_error <> $1
+`
+
+type NotePublishTargetParams struct {
+	LastError string
+	ID        int32
+}
+
+// A note on the target (its keys do not open); no row when the note is there already.
+func (q *Queries) NotePublishTarget(ctx context.Context, arg NotePublishTargetParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, notePublishTarget, arg.LastError, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const publishTarget = `-- name: PublishTarget :one
 SELECT id, name, endpoint, region, bucket, prefix, access_key, secret_key, enabled, pushed_version, pushed_at, last_error,
     updated_by, updated_at
@@ -136,36 +154,64 @@ func (q *Queries) PublishTarget(ctx context.Context, id int32) (PublishTarget, e
 	return i, err
 }
 
-const publishTargetFailed = `-- name: PublishTargetFailed :exec
-UPDATE publish_targets SET last_error = $1 WHERE id = $2
+const publishTargetFailed = `-- name: PublishTargetFailed :execrows
+UPDATE publish_targets SET last_error = $1
+WHERE id = $2 AND endpoint = $3 AND bucket = $4 AND prefix = $5
 `
 
 type PublishTargetFailedParams struct {
 	LastError string
 	ID        int32
+	Endpoint  string
+	Bucket    string
+	Prefix    string
 }
 
-func (q *Queries) PublishTargetFailed(ctx context.Context, arg PublishTargetFailedParams) error {
-	_, err := q.db.ExecContext(ctx, publishTargetFailed, arg.LastError, arg.ID)
-	return err
+// A push's failure, only while the target is where the push read it.
+func (q *Queries) PublishTargetFailed(ctx context.Context, arg PublishTargetFailedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, publishTargetFailed,
+		arg.LastError,
+		arg.ID,
+		arg.Endpoint,
+		arg.Bucket,
+		arg.Prefix,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
-const publishTargetPushed = `-- name: PublishTargetPushed :exec
+const publishTargetPushed = `-- name: PublishTargetPushed :execrows
 UPDATE publish_targets SET pushed_at = CASE WHEN pushed_version = $1 THEN COALESCE(pushed_at, $2) ELSE $2 END,
     pushed_version = $1, last_error = ''
-WHERE id = $3
+WHERE id = $3 AND endpoint = $4 AND bucket = $5 AND prefix = $6
 `
 
 type PublishTargetPushedParams struct {
-	Version int64
-	At      sql.NullTime
-	ID      int32
+	Version  int64
+	At       sql.NullTime
+	ID       int32
+	Endpoint string
+	Bucket   string
+	Prefix   string
 }
 
-// The target holds version: pushed_at moves only when the version is new to it.
-func (q *Queries) PublishTargetPushed(ctx context.Context, arg PublishTargetPushedParams) error {
-	_, err := q.db.ExecContext(ctx, publishTargetPushed, arg.Version, arg.At, arg.ID)
-	return err
+// The target holds version: pushed_at moves only when the version is new to it. Only while the
+// target is where the push read it (an edit that moved it during the push is not overwritten).
+func (q *Queries) PublishTargetPushed(ctx context.Context, arg PublishTargetPushedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, publishTargetPushed,
+		arg.Version,
+		arg.At,
+		arg.ID,
+		arg.Endpoint,
+		arg.Bucket,
+		arg.Prefix,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const publishTargetsPage = `-- name: PublishTargetsPage :many

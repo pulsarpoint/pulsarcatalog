@@ -35,8 +35,10 @@ func TestPublishTargetsAreAddedEditedAndRemoved(t *testing.T) {
 	if err != nil {
 		t.Fatalf("another prefix of the same bucket: %v", err)
 	}
-	if err := st.PublishTargetPushed(ctx, id, 4, targetAt); err != nil {
-		t.Fatal(err)
+	placed := target("r2", "https://r2.example", "catalog", "")
+	placed.ID = id
+	if ok, err := st.PublishTargetPushed(ctx, placed, 4, targetAt); err != nil || !ok {
+		t.Fatal(ok, err)
 	}
 	// an edit with no keys keeps the stored ones; the same place keeps the state
 	edit := target("r2", "https://r2.example", "catalog", "")
@@ -61,8 +63,8 @@ func TestPublishTargetsAreAddedEditedAndRemoved(t *testing.T) {
 		t.Fatalf("one key: %+v", got)
 	}
 	// moved to another bucket: nothing is pushed there yet
-	if err := st.PublishTargetFailed(ctx, id, "r2: reading v1/latest.json failed (Unknown)"); err != nil {
-		t.Fatal(err)
+	if ok, err := st.PublishTargetFailed(ctx, placed, "r2: reading v1/latest.json failed (Unknown)"); err != nil || !ok {
+		t.Fatal(ok, err)
 	}
 	edit.Bucket = "catalog-2"
 	if err := st.UpdatePublishTarget(ctx, edit); err != nil {
@@ -70,6 +72,20 @@ func TestPublishTargetsAreAddedEditedAndRemoved(t *testing.T) {
 	}
 	if got, _ = st.PublishTarget(ctx, id); got.PushedVersion != 0 || !got.PushedAt.IsZero() || got.LastError != "" {
 		t.Fatalf("moved: %+v", got)
+	}
+	// a push that read the old place records nothing on the moved target
+	if ok, err := st.PublishTargetPushed(ctx, placed, 4, targetAt); err != nil || ok {
+		t.Fatalf("recorded on a moved target: %v %v", ok, err)
+	}
+	if ok, err := st.PublishTargetFailed(ctx, placed, "old place"); err != nil || ok {
+		t.Fatalf("failure recorded on a moved target: %v %v", ok, err)
+	}
+	// a note is set once
+	if changed, err := st.NotePublishTarget(ctx, id, "note"); err != nil || !changed {
+		t.Fatal(changed, err)
+	}
+	if changed, err := st.NotePublishTarget(ctx, id, "note"); err != nil || changed {
+		t.Fatal(changed, err)
 	}
 	// an edit onto another target's name or place
 	edit.Name = "r2-prefixed"

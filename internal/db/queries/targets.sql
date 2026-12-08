@@ -38,11 +38,18 @@ FROM publish_targets WHERE id = $1;
 -- name: EnabledPublishTargets :many
 SELECT id, name, pushed_version FROM publish_targets WHERE enabled ORDER BY name COLLATE "C", id;
 
--- The target holds version: pushed_at moves only when the version is new to it.
--- name: PublishTargetPushed :exec
+-- The target holds version: pushed_at moves only when the version is new to it. Only while the
+-- target is where the push read it (an edit that moved it during the push is not overwritten).
+-- name: PublishTargetPushed :execrows
 UPDATE publish_targets SET pushed_at = CASE WHEN pushed_version = @version THEN COALESCE(pushed_at, @at) ELSE @at END,
     pushed_version = @version, last_error = ''
-WHERE id = @id;
+WHERE id = @id AND endpoint = @endpoint AND bucket = @bucket AND prefix = @prefix;
 
--- name: PublishTargetFailed :exec
-UPDATE publish_targets SET last_error = @last_error WHERE id = @id;
+-- A push's failure, only while the target is where the push read it.
+-- name: PublishTargetFailed :execrows
+UPDATE publish_targets SET last_error = @last_error
+WHERE id = @id AND endpoint = @endpoint AND bucket = @bucket AND prefix = @prefix;
+
+-- A note on the target (its keys do not open); no row when the note is there already.
+-- name: NotePublishTarget :execrows
+UPDATE publish_targets SET last_error = @last_error WHERE id = @id AND last_error <> @last_error;

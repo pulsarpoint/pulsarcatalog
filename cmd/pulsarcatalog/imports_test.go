@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
+	"github.com/pulsarpoint/pulsarcatalog/internal/config"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
@@ -433,9 +434,64 @@ func TestPrintPublished(t *testing.T) {
 		{12, []catalog.PushResult{{Name: "r2", Outcome: catalog.Pushed, Version: 12}}, "made version 12\ntarget r2: pushed version 12\n"},
 	} {
 		var b bytes.Buffer
-		printPublished(&b, c.v, c.res)
+		printVersion(&b, c.v)
+		printTargets(&b, c.res)
 		if b.String() != c.want {
 			t.Errorf("%q, want %q", b.String(), c.want)
 		}
+	}
+}
+
+// The commands check every target before they make the version: a target ahead (a restore of
+// an older dump) makes the first number taken above it, so no lower number is made at all.
+// The version line is printed before the pushes start.
+func TestTheCommandsCheckTheTargetsBeforeTheMake(t *testing.T) {
+	c := newCLI(t)
+	t.Setenv("PC_SECRET_KEY", strings.Repeat("0a", 32))
+	dir := t.TempDir()
+	var out bytes.Buffer
+	var printedBeforePush []bool
+	reset := setOpenTarget(func(publish.S3) (*blob.Bucket, error) {
+		printedBeforePush = append(printedBeforePush, strings.Contains(out.String(), "made version"))
+		return fileblob.OpenBucket(dir, nil)
+	})
+	defer reset()
+	bk, err := fileblob.OpenBucket(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bk.WriteAll(t.Context(), publish.VersionKey(7), []byte("seven"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := publish.WritePointer(t.Context(), bk, publish.Pointer{Version: 7, SHA256: "x", Bytes: 5, CreatedAt: "2026-12-07T10:00:00.000Z"}); err != nil {
+		t.Fatal(err)
+	}
+	bk.Close()
+	if err := db.Migrate(t.Context(), c.dsn); err != nil {
+		t.Fatal(err)
+	}
+	key, err := secret.ParseKey(strings.Repeat("0a", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.New(store.New(c.db()), time.Now, catalog.WithKey(key)).AddTarget(t.Context(), catalog.TargetInput{Name: "r2",
+		Endpoint: "https://s3.example", Bucket: "b", AccessKey: "a", SecretKey: "s", Enabled: true}, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	code, o, errb := c.run("import", "companycollect", "-dir", testdata.Path("companycollect"))
+	if code != 0 || !strings.HasSuffix(o, "made version 8\ntarget r2: pushed version 8\n") {
+		t.Fatalf("exit %d: %q %q", code, o, errb)
+	}
+	if n := c.count(`SELECT count(*) FROM published_versions WHERE version <> 8`); n != 0 {
+		t.Fatalf("%d versions below the target's were made", n)
+	}
+	// the version line comes before the first push opens a bucket
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := openCatalog(cfg, store.New(c.db()))
+	if code := pushAndPrint(t.Context(), &out, &out, svc, 8); code != 0 || len(printedBeforePush) == 0 || !printedBeforePush[len(printedBeforePush)-1] {
+		t.Fatalf("exit %d, printed before the push: %v; %q", code, printedBeforePush, out.String())
 	}
 }

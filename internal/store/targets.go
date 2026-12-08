@@ -186,17 +186,28 @@ func (s *Store) EnabledPublishTargets(ctx context.Context) ([]TargetRef, error) 
 	return out, nil
 }
 
-// PublishTargetPushed records that the target holds version v (pushed_at moves only when v
-// is new to it) and clears its last error.
-func (s *Store) PublishTargetPushed(ctx context.Context, id int32, v int64, at time.Time) error {
-	return db.CleanError(s.q.PublishTargetPushed(ctx, dbq.PublishTargetPushedParams{ID: id, Version: v,
-		At: sql.NullTime{Time: at.UTC().Truncate(time.Millisecond), Valid: true}}))
+// PublishTargetPushed records that target t holds version v (pushed_at moves only when v is
+// new to it) and clears its last error; recorded is false when the target is no longer where t
+// says (an edit moved it while it was pushed) or is gone.
+func (s *Store) PublishTargetPushed(ctx context.Context, t PublishTarget, v int64, at time.Time) (recorded bool, err error) {
+	n, err := s.q.PublishTargetPushed(ctx, dbq.PublishTargetPushedParams{ID: t.ID, Endpoint: t.Endpoint, Bucket: t.Bucket, Prefix: t.Prefix,
+		Version: v, At: sql.NullTime{Time: at.UTC().Truncate(time.Millisecond), Valid: true}})
+	return n > 0, db.CleanError(err)
 }
 
-// PublishTargetFailed records a push's failure, even when ctx has ended. The text names no
-// endpoint, bucket or key.
-func (s *Store) PublishTargetFailed(ctx context.Context, id int32, lastError string) error {
-	return db.CleanError(s.q.PublishTargetFailed(context.WithoutCancel(ctx), dbq.PublishTargetFailedParams{ID: id, LastError: lastError}))
+// PublishTargetFailed records a push's failure on target t, even when ctx has ended, unless
+// the target is no longer where t says. The text names no endpoint, bucket or key.
+func (s *Store) PublishTargetFailed(ctx context.Context, t PublishTarget, lastError string) (recorded bool, err error) {
+	n, err := s.q.PublishTargetFailed(context.WithoutCancel(ctx), dbq.PublishTargetFailedParams{ID: t.ID, Endpoint: t.Endpoint,
+		Bucket: t.Bucket, Prefix: t.Prefix, LastError: lastError})
+	return n > 0, db.CleanError(err)
+}
+
+// NotePublishTarget sets target id's last error to note; changed is false when it was that
+// already (the note is then not logged again).
+func (s *Store) NotePublishTarget(ctx context.Context, id int32, note string) (changed bool, err error) {
+	n, err := s.q.NotePublishTarget(ctx, dbq.NotePublishTargetParams{ID: id, LastError: note})
+	return n > 0, db.CleanError(err)
 }
 
 // TryLockPushTarget takes the target's push lock without waiting: taken is false when a push

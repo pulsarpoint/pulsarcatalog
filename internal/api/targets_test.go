@@ -237,3 +237,26 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// While the first make after the start waits for a target's first check, the page names it
+// and a request's make answers busy.
+func TestThePageNamesTheTargetTheFirstMakeWaitsFor(t *testing.T) {
+	e := newEnv(t)
+	c, id := e.proposed()
+	e.mu.Lock()
+	e.hang["slow"] = true
+	e.mu.Unlock()
+	e.addTarget(c, targetBody("slow", "slow", "a", "s", true))
+	e.cat.CheckFirst(e.bg)
+	w := e.do("GET", "/api/publish-targets", "", "", c)
+	var a struct {
+		WaitingFor []string `json:"waiting_for"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &a) != nil || len(a.WaitingFor) != 1 || a.WaitingFor[0] != "slow" {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	w = e.do("POST", fmt.Sprintf("/api/proposals/%d/accept", id), "", "", c)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"busy":true`) {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}

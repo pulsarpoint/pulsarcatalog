@@ -54,6 +54,11 @@ type Service struct {
 	bgMu sync.Mutex
 	bg   context.Context
 	wg   sync.WaitGroup
+
+	// waiting is the targets (id → name) whose first check after the start has not returned;
+	// nil: no make waits (CheckFirst).
+	gateMu  sync.Mutex
+	waiting map[int32]string
 }
 
 // Option changes a Service.
@@ -143,6 +148,9 @@ func (s *Service) Import(ctx context.Context, b source.Batch, warnings []string,
 		return res, merge.Report{}, 0, err
 	}
 	v, err := s.Make(ctx)
+	if errors.Is(err, ErrChecksPending) {
+		return res, rep, 0, nil // pending stays set; the end of the first checks makes it
+	}
 	if err != nil {
 		return res, rep, 0, fmt.Errorf("%w: %w", ErrNotPublished, err)
 	}
@@ -157,6 +165,9 @@ func (s *Service) Merge(ctx context.Context, id int64) (merge.Report, int64, err
 		return merge.Report{}, 0, err
 	}
 	v, err := s.Make(ctx)
+	if errors.Is(err, ErrChecksPending) {
+		return rep, 0, nil
+	}
 	if err != nil {
 		return rep, 0, fmt.Errorf("%w: %w", ErrNotPublished, err)
 	}
@@ -192,6 +203,9 @@ func (s *Service) MergeUnmerged(ctx context.Context) (int, error) {
 // MakeIfPending makes a version when a merge or a change set pending since the last make
 // (serve's ticker); otherwise it does nothing and returns 0.
 func (s *Service) MakeIfPending(ctx context.Context) (int64, error) {
+	if s.checking() {
+		return 0, nil // the end of the first checks makes it
+	}
 	pending, _, err := s.st.PublishState(ctx)
 	if err != nil || !pending {
 		return 0, err
@@ -212,6 +226,9 @@ func (s *Service) MakeIfPending(ctx context.Context) (int64, error) {
 // before the lock is released. A failure sets pending again and keeps the error in
 // last_error; a failed cycle is not repeated here, the ticker retries.
 func (s *Service) Make(ctx context.Context) (int64, error) {
+	if s.checking() {
+		return 0, ErrChecksPending
+	}
 	lock, err := s.st.LockPublish(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("publish: taking the publish lock: %w", err)
@@ -223,6 +240,9 @@ func (s *Service) Make(ctx context.Context) (int64, error) {
 // make holds it, nothing is made, the change's pending flag stays set, and the error is
 // ErrPublishBusy: the holder makes what is pending before it lets go.
 func (s *Service) MakeNow(ctx context.Context) (int64, error) {
+	if s.checking() {
+		return 0, ErrPublishBusy // pending stays set; the end of the first checks makes it
+	}
 	lock, taken, err := s.st.TryLockPublish(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("publish: taking the publish lock: %w", err)

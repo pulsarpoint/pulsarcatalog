@@ -38,6 +38,7 @@ type env struct {
 	h   http.Handler
 	clk *fakeClock
 	cat *catalog.Service
+	bg  context.Context // the background pushes' context, ended at the test's end
 
 	mu      sync.Mutex
 	buckets map[string]*blob.Bucket // the targets' stores, by bucket name
@@ -115,6 +116,7 @@ func newEnv(t *testing.T) *env {
 	e.cat = catalog.New(st, clk.now, catalog.WithKey(key), catalog.WithOpener(e.open), catalog.WithBackupBucket(backupEndpoint, backupBucket),
 		catalog.WithLog(func(string, ...any) {}))
 	bg, stop := context.WithCancel(context.Background())
+	e.bg = bg
 	e.cat.Background(bg)
 	t.Cleanup(func() { stop(); e.cat.Wait() })
 	e.srv = api.New(st, e.cat, clk.now)
