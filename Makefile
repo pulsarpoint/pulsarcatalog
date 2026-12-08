@@ -109,7 +109,16 @@ CC_FILES  := $(CC_CUSTOM)/technologies.json $(CC_CUSTOM)/categories.json $(CC_CU
              corpscout/services/provider_recon/detect/signals/dns_signals.yaml \
              $(CC_CUSTOM)/icons/vendors
 
+# The local files are checked first; the copy is unpacked on the machine into a staging folder,
+# and only when the whole archive arrived (the local tar did not fail: pipefail, under bash; the
+# remote tar did not fail: set -e) is the logos folder replaced. The paths removed are literal.
+CC_MACHINE := /opt/pulsarcatalog/companycollect
+CC_STAGING := /opt/pulsarcatalog/companycollect.incoming
+
+import-companycollect: SHELL := /bin/bash
 import-companycollect:
 	@test -n "$(COMPANYCOLLECT)" || { echo "COMPANYCOLLECT=<path of a companycollect checkout> is required"; exit 1; }
-	COPYFILE_DISABLE=1 tar -C "$(COMPANYCOLLECT)" -cf - $(CC_FILES) | ssh $(PROD) 'set -e; d=/opt/pulsarcatalog/companycollect; mkdir -p $$d && rm -rf $$d/$(CC_CUSTOM)/icons/vendors && tar -x -C $$d -f - && chown -R 10001:10001 $$d'
+	@for f in $(CC_FILES); do test -e "$(COMPANYCOLLECT)/$$f" || { echo "$(COMPANYCOLLECT)/$$f is missing"; exit 1; }; done
+	@test -d "$(COMPANYCOLLECT)/$(CC_CUSTOM)/icons/vendors" || { echo "$(COMPANYCOLLECT)/$(CC_CUSTOM)/icons/vendors is not a folder"; exit 1; }
+	set -o pipefail; COPYFILE_DISABLE=1 tar -C "$(COMPANYCOLLECT)" -cf - $(CC_FILES) | ssh $(PROD) 'set -e; rm -rf $(CC_STAGING); mkdir -p $(CC_STAGING) $(CC_MACHINE); tar -x -C $(CC_STAGING) -f -; rm -rf $(CC_MACHINE)/$(CC_CUSTOM)/icons/vendors; cp -R $(CC_STAGING)/. $(CC_MACHINE)/; rm -rf $(CC_STAGING); chown -R 10001:10001 $(CC_MACHINE)'
 	ssh $(PROD) 'cd /opt/pulsarcatalog && docker compose exec -T pulsarcatalog pulsarcatalog import companycollect -dir /data/companycollect'
