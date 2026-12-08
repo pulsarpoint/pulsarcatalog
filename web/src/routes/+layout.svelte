@@ -14,6 +14,7 @@
 		{ href: '/unknown', label: 'Unknown names' },
 		{ href: '/proposals', label: 'Proposals' },
 		{ href: '/imports', label: 'Imports' },
+		{ href: '/publishing', label: 'Publishing' },
 		{ href: '/backups', label: 'Backups' }
 	];
 

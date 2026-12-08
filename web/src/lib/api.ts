@@ -1,4 +1,5 @@
-import type { AcceptResult, BackupsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
+import type { AcceptResult, BackupsView, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
+import type { TargetForm } from './publishing';
 
 /** An error answer of the API ({error, code}), or a failed connection (status 0, code "network"). */
 export class ApiError extends Error {
@@ -93,5 +94,14 @@ export const api = {
 	/** Starts a restore in the background; confirm is the name typed in again. */
 	restore: (name: string, confirm: string) => request<{ ok: boolean }>('POST', '/api/backups/restore', { name, confirm }),
 	deleteOldDatabase: (name: string, confirm: string) =>
-		request<{ ok: boolean }>('DELETE', '/api/backups/old-databases/' + encodeURIComponent(name), { confirm })
+		request<{ ok: boolean }>('DELETE', '/api/backups/old-databases/' + encodeURIComponent(name), { confirm }),
+	publishTargets: (page: number) => request<PublishTargetsView>('GET', '/api/publish-targets' + (page > 1 ? '?page=' + page : '')),
+	/** The keys are sent only here and never read back; on an edit, an empty key keeps the stored one. */
+	addPublishTarget: (body: TargetForm) => request<{ ok: boolean; id: number }>('POST', '/api/publish-targets', body),
+	savePublishTarget: (id: number, body: TargetForm) => request<{ ok: boolean }>('PUT', '/api/publish-targets/' + id, body),
+	/** Removes the target from the list; nothing in its bucket is deleted. */
+	removePublishTarget: (id: number) => request<{ ok: boolean }>('DELETE', '/api/publish-targets/' + id),
+	/** Starts a push in the background (202); the page follows it. */
+	pushPublishTarget: (id: number) => request<{ ok: boolean }>('POST', '/api/publish-targets/' + id + '/push'),
+	pushAllPublishTargets: () => request<{ ok: boolean }>('POST', '/api/publish-targets/push')
 };

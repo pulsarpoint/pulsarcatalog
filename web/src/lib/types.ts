@@ -289,3 +289,31 @@ export type BackupsView = {
 	old_databases_page: number;
 	old_databases_more: boolean;
 };
+
+/** A publish target as GET /api/publish-targets shows it: never a key, only whether the keys open on this machine. */
+export type PublishTarget = {
+	id: number;
+	name: string;
+	endpoint: string;
+	region: string;
+	bucket: string;
+	prefix: string;
+	enabled: boolean;
+	credentials: 'set' | 'unreadable';
+	pushed_version: number; // 0: none yet
+	pushed_at: string | null;
+	last_error: string;
+	running: boolean; // a push of it runs now
+};
+/** The newest published version (null before the first). */
+export type NewestVersion = { version: number; created_at: string; bytes: number; sha256: string };
+/** GET /api/publish-targets: machine_key is whether this machine has its secret key (without it no target can be saved). */
+export type PublishTargetsView = {
+	machine_key: boolean;
+	newest: NewestVersion | null;
+	items: PublishTarget[];
+	page: number;
+	page_size: number;
+	has_more: boolean;
+	total: number;
+};
