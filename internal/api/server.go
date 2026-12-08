@@ -2,11 +2,14 @@
 //
 // Every error answers {"error": text, "code": code} with one of the codes: unauthorized
 // (401), forbidden (403, another Origin), bad_request (400), not_found (404), rate_limited
-// (429), conflict (409, an import of the source is running), internal (500) and unavailable (503, the sign-in limit's store failed).
+// (429), conflict (409, an import of the source is running, a backup or a restore is running,
+// or the backup is not set up), internal (500) and unavailable (503, the sign-in limit's store failed).
 package api
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sync"
@@ -15,6 +18,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
 	"github.com/pulsarpoint/pulsarcatalog/internal/mcp"
+	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
@@ -40,13 +44,24 @@ type Server struct {
 
 	// mcp is the agents' MCP server, behind the agent-key check.
 	mcp http.Handler
+
+	// backups is the backup's work (the page, back up now, restore); without SetBackups it
+	// has no bucket, and the page says the backup is not set up.
+	backups *schedule.Schedules
 }
 
 // New returns the API on the store; cat publishes what a request changed.
 func New(st *store.Store, cat *catalog.Service, clock func() time.Time) *Server {
 	return &Server{st: st, cat: cat, clock: clock, userByName: st.UserByName, bg: context.Background(), wappalyzer: downloadWappalyzer,
-		mcp: mcp.Handler(mcp.Deps{Store: st, KeyName: KeyName})}
+		mcp:     mcp.Handler(mcp.Deps{Store: st, KeyName: KeyName}),
+		backups: schedule.New(schedule.Config{Store: st, Clock: clock, Logf: logf})}
 }
+
+// SetBackups gives the server serve's backup (its bucket, prefix and Restart).
+func (s *Server) SetBackups(b *schedule.Schedules) { s.backups = b }
+
+// logf is the log of the server's own backup, which has no bucket and so never runs.
+func logf(format string, args ...any) { slog.Error(fmt.Sprintf(format, args...)) }
 
 // Background sets the context the background imports run with: serve's, so that a stop
 // cancels them.
@@ -80,6 +95,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/proposals/{id}/accept", s.authed(s.acceptProposal))
 	mux.Handle("POST /api/proposals/{id}/reject", s.authed(s.rejectProposal))
 	mux.Handle("POST /api/v1/proposals/import", s.keyed("client", s.importProposals))
+	mux.Handle("GET /api/backups", s.authed(s.backupsPage))
+	mux.Handle("PUT /api/backups/settings", s.authed(s.saveBackupSettings))
+	mux.Handle("POST /api/backups", s.authed(s.backUpNow))
+	mux.Handle("POST /api/backups/restore", s.authed(s.restore))
+	mux.Handle("DELETE /api/backups/old-databases/{name}", s.authed(s.deleteOldDatabase))
 	mux.Handle("/api/mcp", s.keyed("agent", s.mcp.ServeHTTP))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such API path")
