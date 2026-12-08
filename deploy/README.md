@@ -130,6 +130,21 @@ back unchanged. `PROD=user@host` overrides the machine `pull-prod` and `guard-pr
 `make deploy` is the way in: it runs `guard-committed` first and refuses a `vault.yml` that is
 not encrypted, which a bare `ansible-playbook` does not.
 
+### Once, after the deploy that brings the icons
+
+On a machine that already runs, the icons arrive only with the next imports of their sources;
+until then each version carries no icons (an empty `icons` list). Mind the deploy order with
+PulsarProtect above. After `make deploy`:
+
+1. `make import-companycollect COMPANYCOLLECT=<checkout>`: it now copies the vendors' logos too,
+   and their bytes change the import's fingerprint, so it imports even when the six files did not
+   change.
+2. In the admin, press the Wappalyzer import again: an import made before this change kept no
+   icon files, and the import does not skip a commit it has imported before, so the same commit
+   now brings its icons.
+3. On the Publishing page the newest version says "with N icon files" (about 7,150 entries make
+   about 7,000 files), and each target shows its icons pushed of that total.
+
 ## companycollect's files (temporary)
 
 One of the catalogue's sources is six files of the companycollect repository (its custom

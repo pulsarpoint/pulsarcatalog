@@ -46,7 +46,11 @@ record) 1.3 s. The icon tables (`icon_blobs` and `icon_refs`, with their indexes
 take 47,472,640 bytes in the database for the 69 MB of files (Postgres compresses the SVGs); the
 whole database grew 106.7 MB over an empty one with every import, the merge and the version.
 The first Wappalyzer import with its icons took 9.4 s (the records alone 0.9 s; one statement
-per blob had taken 40 s), its merge 4 s. With PulsarProtect's registry baseline imported too:
+per blob had taken 40 s), its merge 4 s; during that import the process's Go heap in use rose
+from 78 MB (the batch read) to at most 273 MB, its memory from the OS to at most 404 MB (peak
+resident size 400 MB), against Postgres's 1 GB ceiling on the one array value. Every one of the
+7,019 icon files and 132 logos passes the SVG/PNG start check (an SVG starts with `<?xml`,
+`<svg`, `<!DOCTYPE svg` or `<!--`). With PulsarProtect's registry baseline imported too:
 7,846 products, 200 vendors, JSON 5,581,845 bytes, version file 1,215,379 bytes (the file
 PulsarProtect's `catalogueMaxSnapshotBytes` is to be set from). The size of a dump with the
 icons was not measured.
@@ -96,6 +100,12 @@ icons was not measured.
   with the step in which PulsarCatalog owns companycollect's files. An icon is SVG or PNG by
   its file name, as today; a file whose start is not that type is left out and named in the
   import's report.
+- Built (2026-12-08): icons do not go through the merge. An import stores its source's icon
+  refs in its own transaction, and the next version lists them, also when that import's merge
+  failed: such a version carries the new commit's icon bytes while its `sources` still names the
+  source version merged before. This touches only traceability (which source version an icon
+  came from); readers are not affected, since every listed icon's bytes are in the target and
+  named by their sha256.
 
 ### What is published
 
