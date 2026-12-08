@@ -40,22 +40,23 @@ func CheckKey(name, role string) error {
 }
 
 // MakeKey makes a key of 32 random bytes for the name and role, stores only its hash and
-// returns the key, which is never stored or readable again. It is the one maker of keys: the
+// returns the row as stored and the key, which is never stored or readable again. It is the one maker of keys: the
 // CLI's key-add and the admin's Keys page both use it. The errors are CheckKey's,
 // ErrKeyExists, or a database error.
-func (s *Store) MakeKey(ctx context.Context, name, role string, now time.Time) (string, error) {
+func (s *Store) MakeKey(ctx context.Context, name, role string, now time.Time) (KeyRow, string, error) {
 	if err := CheckKey(name, role); err != nil {
-		return "", err
+		return KeyRow{}, "", err
 	}
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
-		return "", errors.New("could not make a key")
+		return KeyRow{}, "", errors.New("could not make a key")
 	}
 	key := base64.RawURLEncoding.EncodeToString(b)
-	if err := s.AddKey(ctx, name, role, httpx.TokenHash(key), now); err != nil {
-		return "", err
+	row, err := s.addKey(ctx, name, role, httpx.TokenHash(key), now)
+	if err != nil {
+		return KeyRow{}, "", err
 	}
-	return key, nil
+	return row, key, nil
 }
 
 // KeyRow is a key without its hash.
@@ -67,11 +68,20 @@ type KeyRow struct {
 
 // AddKey stores the hash of a key under a name; ErrKeyExists when the name is taken.
 func (s *Store) AddKey(ctx context.Context, name, role, hash string, now time.Time) error {
-	_, err := s.q.AddKey(ctx, dbq.AddKeyParams{Name: name, Role: role, KeyHash: hash, CreatedAt: now.Truncate(time.Millisecond)})
+	_, err := s.addKey(ctx, name, role, hash, now)
+	return err
+}
+
+// addKey is AddKey answering the row as stored.
+func (s *Store) addKey(ctx context.Context, name, role, hash string, now time.Time) (KeyRow, error) {
+	r, err := s.q.AddKey(ctx, dbq.AddKeyParams{Name: name, Role: role, KeyHash: hash, CreatedAt: now.Truncate(time.Millisecond)})
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrKeyExists
+		return KeyRow{}, ErrKeyExists
 	}
-	return db.CleanError(err)
+	if err != nil {
+		return KeyRow{}, db.CleanError(err)
+	}
+	return KeyRow{Name: r.Name, Role: r.Role, CreatedAt: r.CreatedAt}, nil
 }
 
 // RemoveKey deletes the key; ErrNotFound when there is none of that name.

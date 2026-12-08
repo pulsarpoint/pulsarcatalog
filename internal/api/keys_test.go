@@ -101,14 +101,15 @@ func TestKeysAreManagedFromTheAdmin(t *testing.T) {
 	if ks, raw := e.keys(c); len(ks) != 0 || raw != `{"items":[]}`+"\n" {
 		t.Fatalf("before any key: %s", raw)
 	}
+	e.clk.add(123456789 * time.Nanosecond) // the answer is the time as stored (milliseconds), not the clock's
 	pp := e.addKey(c, "pp-prod", "client")
-	if pp.Name != "pp-prod" || pp.Role != "client" || len(pp.Key) != 43 || !pp.CreatedAt.Equal(e.clk.now()) {
+	if pp.Name != "pp-prod" || pp.Role != "client" || len(pp.Key) != 43 || !pp.CreatedAt.Equal(e.clk.now().Truncate(time.Millisecond)) {
 		t.Fatalf("made: %+v", pp)
 	}
 	bot := e.addKey(c, "bot", "agent")
 	ks, raw := e.keys(c)
 	if len(ks) != 2 || ks[0].Name != "bot" || ks[0].Role != "agent" || ks[1].Name != "pp-prod" || ks[1].Role != "client" ||
-		!ks[1].CreatedAt.Equal(e.clk.now()) || ks[0].Key != "" || ks[1].Key != "" {
+		!ks[1].CreatedAt.Equal(pp.CreatedAt) || ks[0].Key != "" || ks[1].Key != "" {
 		t.Fatalf("list: %s", raw)
 	}
 	secrets := []string{pp.Key, bot.Key, httpx.TokenHash(pp.Key), httpx.TokenHash(bot.Key)}
@@ -172,11 +173,11 @@ func TestKeyRefusals(t *testing.T) {
 // request with nothing.
 func TestAKeyCannotManageKeys(t *testing.T) {
 	e := newEnv(t)
-	client, err := e.st.MakeKey(t.Context(), "pp-prod", "client", e.clk.now())
+	_, client, err := e.st.MakeKey(t.Context(), "pp-prod", "client", e.clk.now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, err := e.st.MakeKey(t.Context(), "bot", "agent", e.clk.now())
+	_, agent, err := e.st.MakeKey(t.Context(), "bot", "agent", e.clk.now())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -50,29 +50,32 @@ func TestKeysStoreAndRemove(t *testing.T) {
 // the role, makes 32 random bytes, stores only their hash and answers the key once.
 func TestMakeKeyStoresOnlyTheHash(t *testing.T) {
 	st := newStore(t)
-	now := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
-	key, err := st.MakeKey(t.Context(), "pp-prod", "client", now)
+	now := time.Date(2026, 12, 8, 9, 0, 0, 123456789, time.UTC)
+	row, key, err := st.MakeKey(t.Context(), "pp-prod", "client", now)
 	if err != nil || len(key) != 43 || strings.ContainsAny(key, " +/=") {
 		t.Fatalf("key %q %v", key, err)
 	}
 	k, err := st.KeyByHash(t.Context(), httpx.TokenHash(key))
-	if err != nil || k.Name != "pp-prod" || k.Role != "client" || !k.CreatedAt.Equal(now) {
+	if err != nil || k.Name != "pp-prod" || k.Role != "client" || !k.CreatedAt.Equal(now.Truncate(time.Millisecond)) {
 		t.Fatalf("by hash: %+v %v", k, err)
 	}
-	if _, err := st.MakeKey(t.Context(), "pp-prod", "agent", now); !errors.Is(err, store.ErrKeyExists) {
+	if row.Name != k.Name || row.Role != k.Role || !row.CreatedAt.Equal(k.CreatedAt) {
+		t.Fatalf("the answered row %+v is not the stored %+v", row, k)
+	}
+	if _, _, err := st.MakeKey(t.Context(), "pp-prod", "agent", now); !errors.Is(err, store.ErrKeyExists) {
 		t.Fatalf("same name: %v", err)
 	}
-	other, err := st.MakeKey(t.Context(), "bot", "agent", now)
+	_, other, err := st.MakeKey(t.Context(), "bot", "agent", now)
 	if err != nil || other == key {
 		t.Fatalf("second key %q %v", other, err)
 	}
 	for _, name := range []string{"", "Bad", "bad name", "-x", "a/b", strings.Repeat("a", 41)} {
-		if _, err := st.MakeKey(t.Context(), name, "client", now); !errors.Is(err, store.ErrBadKeyName) {
+		if _, _, err := st.MakeKey(t.Context(), name, "client", now); !errors.Is(err, store.ErrBadKeyName) {
 			t.Errorf("name %q: %v", name, err)
 		}
 	}
 	for _, role := range []string{"", "admin", "Client"} {
-		if _, err := st.MakeKey(t.Context(), "x", role, now); !errors.Is(err, store.ErrBadKeyRole) {
+		if _, _, err := st.MakeKey(t.Context(), "x", role, now); !errors.Is(err, store.ErrBadKeyRole) {
 			t.Errorf("role %q: %v", role, err)
 		}
 	}

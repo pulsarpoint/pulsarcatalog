@@ -39,7 +39,7 @@ func runKeyAdd(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return fail(stderr, err)
 	}
 	defer closeDB()
-	key, err := st.MakeKey(ctx, name, *role, time.Now())
+	_, key, err := st.MakeKey(ctx, name, *role, time.Now())
 	if err != nil {
 		if errors.Is(err, store.ErrKeyExists) {
 			return fail(stderr, fmt.Errorf("key %s exists", name))

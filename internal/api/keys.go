@@ -87,8 +87,7 @@ func (s *Server) addKey(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "the body must be {name, role}")
 		return
 	}
-	now := s.clock()
-	key, err := s.st.MakeKey(r.Context(), b.Name, b.Role, now)
+	row, key, err := s.st.MakeKey(r.Context(), b.Name, b.Role, s.clock())
 	switch {
 	case errors.Is(err, store.ErrBadKeyName), errors.Is(err, store.ErrBadKeyRole):
 		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", capitalized(err.Error()))
@@ -101,7 +100,7 @@ func (s *Server) addKey(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not make the key")
 		return
 	}
-	httpx.WriteJSON(w, http.StatusCreated, keyView{Name: b.Name, Role: b.Role, CreatedAt: now.Truncate(time.Millisecond).UTC(), Key: key})
+	httpx.WriteJSON(w, http.StatusCreated, keyView{Name: row.Name, Role: row.Role, CreatedAt: row.CreatedAt.UTC(), Key: key})
 }
 
 // removeKey answers DELETE /api/keys/{name}: the key is refused from the next request on (a
