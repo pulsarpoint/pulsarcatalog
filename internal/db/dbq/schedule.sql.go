@@ -61,7 +61,7 @@ func (q *Queries) ScheduleRun(ctx context.Context, name string) (ScheduleRun, er
 
 const scheduleStarted = `-- name: ScheduleStarted :exec
 INSERT INTO schedule_runs (name, last_started) VALUES ($1, $2)
-ON CONFLICT (name) DO UPDATE SET last_started = EXCLUDED.last_started
+ON CONFLICT (name) DO UPDATE SET last_started = EXCLUDED.last_started, last_result = ''
 `
 
 type ScheduleStartedParams struct {
@@ -69,6 +69,7 @@ type ScheduleStartedParams struct {
 	At   sql.NullTime
 }
 
+// The result of the run before is cleared: a running run shows its own steps, not that.
 func (q *Queries) ScheduleStarted(ctx context.Context, arg ScheduleStartedParams) error {
 	_, err := q.db.ExecContext(ctx, scheduleStarted, arg.Name, arg.At)
 	return err

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -68,6 +69,7 @@ func (s *Schedules) StartRestore(ctx context.Context, name, by string) (func(), 
 		l.Release()
 		return nil, err
 	}
+	r.step(ctx, "starting")
 	return func() { r.run(ctx, l) }, nil
 }
 
@@ -134,6 +136,7 @@ func (r *restoreRun) step(ctx context.Context, text string) {
 func (r *restoreRun) run(ctx context.Context, l *store.SessionLock) {
 	s := r.s
 	defer r.maint.Close()
+	r.removeLeftFiles()
 	err := r.build(ctx)
 	r.removeFile()
 	if err != nil {
@@ -175,7 +178,7 @@ func (r *restoreRun) build(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("restore: the backup before it failed, nothing was restored: %w", err)
 	}
-	if _, err := s.prune(ctx, set.Keep, r.name); err != nil {
+	if _, err := s.prune(ctx, set.Keep, first, r.name); err != nil {
 		s.c.Logf("schedule restore: %s is written; %v", first, err)
 	}
 	r.step(ctx, "downloading "+r.name)
@@ -186,7 +189,8 @@ func (r *restoreRun) build(ctx context.Context) error {
 		return err
 	}
 	r.step(ctx, "restoring "+r.name+" into "+r.work)
-	if _, err := r.maint.ExecContext(ctx, `CREATE DATABASE `+pgx.Identifier{r.work}.Sanitize()); err != nil {
+	// template0: nothing added to template1 on this server comes into the restored database
+	if _, err := r.maint.ExecContext(ctx, `CREATE DATABASE `+pgx.Identifier{r.work}.Sanitize()+` TEMPLATE template0`); err != nil {
 		return fmt.Errorf("restore: creating %s: %w", r.work, db.CleanError(err))
 	}
 	r.workCreated = true
@@ -215,7 +219,7 @@ func (r *restoreRun) build(ctx context.Context) error {
 
 // download copies the dump into a temporary file.
 func (r *restoreRun) download(ctx context.Context) error {
-	f, err := os.CreateTemp(r.s.c.TempDir, "pulsarcatalog-restore-*.dump")
+	f, err := os.CreateTemp(r.s.c.TempDir, tempPattern)
 	if err != nil {
 		return errors.New("restore: the temporary file cannot be made")
 	}
@@ -290,11 +294,16 @@ func (r *restoreRun) check(ctx context.Context, workDSN string) error {
 
 // record writes into the restored database what the page shows after the restart: the
 // restores row, the live database's record of the backup (the dump's is of the moment it was
-// taken) and the restore's own run, finished; and signs everybody out (the dump's sessions
-// are not the people's of now).
+// taken), the live backup settings (a dump's keep or "off" must not prune the shared bucket
+// or stop the backups) and the restore's own run, finished; and signs everybody out (the
+// dump's sessions are not the people's of now).
 func (r *restoreRun) record(ctx context.Context, workDSN string) error {
 	s := r.s
 	liveBackup, hasBackup, err := s.c.Store.ScheduleRun(ctx, "backup")
+	if err != nil {
+		return err
+	}
+	liveSettings, err := s.c.Store.BackupSettings(ctx)
 	if err != nil {
 		return err
 	}
@@ -316,6 +325,9 @@ func (r *restoreRun) record(ctx context.Context, workDSN string) error {
 	if err != nil {
 		return err
 	}
+	if err := ws.SaveBackupSettings(ctx, liveSettings); err != nil {
+		return err
+	}
 	if err := ws.SetScheduleRun(ctx, store.ScheduleRun{Name: "restore", LastStarted: r.started, LastFinished: now,
 		LastResult: "restored from " + r.name + "; the previous database is kept as " + r.before}); err != nil {
 		return err
@@ -325,8 +337,10 @@ func (r *restoreRun) record(ctx context.Context, workDSN string) error {
 
 // swap ends the other sessions of the live database and renames it and the restored one, in
 // one transaction: a failure renames neither. Postgres waits a few seconds for the ended
-// sessions to go before it refuses a rename.
+// sessions to go before it refuses a rename. It is not cancelled with ctx: a stop during the
+// commit would leave its outcome unknown, and the record would say "as it was" wrongly.
 func (r *restoreRun) swap(ctx context.Context) error {
+	ctx = context.WithoutCancel(ctx)
 	c, err := r.maint.Conn(ctx)
 	if err != nil {
 		return db.CleanError(err)
@@ -359,6 +373,27 @@ func (r *restoreRun) dropWork() {
 	ctx := context.WithoutCancel(context.Background())
 	if _, err := r.maint.ExecContext(ctx, `DROP DATABASE IF EXISTS `+pgx.Identifier{r.work}.Sanitize()+` WITH (FORCE)`); err != nil {
 		r.s.c.Logf("schedule restore: dropping %s failed, drop it by hand: %v", r.work, db.CleanError(err))
+	}
+}
+
+// tempPattern is the name of a restore's temporary dump file.
+const tempPattern = "pulsarcatalog-restore-*.dump"
+
+// removeLeftFiles removes the dump files a restore that was killed left in the temporary
+// directory (they hold password and key hashes); no other restore runs, the backup lock is held.
+func (r *restoreRun) removeLeftFiles() {
+	dir := r.s.c.TempDir
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	left, err := filepath.Glob(filepath.Join(dir, tempPattern))
+	if err != nil {
+		return
+	}
+	for _, p := range left {
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			r.s.c.Logf("schedule restore: a dump file an earlier restore left could not be removed")
+		}
 	}
 }
 

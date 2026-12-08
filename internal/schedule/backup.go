@@ -121,7 +121,7 @@ func (s *Schedules) Backup(ctx context.Context) {
 		return
 	}
 	s.run(ctx, "backup", hours(set.EveryHours), func(ctx context.Context) (string, error) {
-		return s.backup(ctx, KindScheduled, set.Keep, "")
+		return s.backup(ctx, KindScheduled, set.Keep)
 	})
 }
 
@@ -149,7 +149,7 @@ func (s *Schedules) StartBackup(ctx context.Context) (func(), error) {
 		result := ""
 		set, err := s.c.Store.BackupSettings(ctx)
 		if err == nil {
-			result, err = s.backup(ctx, KindManual, set.Keep, "")
+			result, err = s.backup(ctx, KindManual, set.Keep)
 		}
 		s.finished(ctx, "backup", result, err)
 	}, nil
@@ -171,15 +171,18 @@ func (s *Schedules) begin(ctx context.Context, name string) (*store.SessionLock,
 	return l, nil
 }
 
-// backup writes a dump of the kind and then removes all but the newest keep dumps (protect,
-// the dump a restore is about to read, is never removed). It says what it did.
-func (s *Schedules) backup(ctx context.Context, kind string, keep int32, protect string) (string, error) {
+// backup is the run "backup": it writes a dump of the kind and then removes all but the
+// newest keep dumps (never the one it wrote). It says what it did.
+func (s *Schedules) backup(ctx context.Context, kind string, keep int32) (string, error) {
+	if err := s.c.Store.ScheduleStep(ctx, "backup", "writing the dump"); err != nil {
+		s.c.Logf("schedule backup: recording its step: %v", err)
+	}
 	name, err := s.dump(ctx, kind)
 	if err != nil {
 		return "", err
 	}
 	result := "wrote " + name
-	n, err := s.prune(ctx, keep, protect)
+	n, err := s.prune(ctx, keep, name)
 	if n > 0 {
 		result += fmt.Sprintf("; removed %d older", n)
 	}
@@ -227,16 +230,18 @@ func (s *Schedules) dump(ctx context.Context, kind string) (string, error) {
 	return name, nil
 }
 
-// prune deletes every dump of the prefix but the newest keep (all kinds count) and protect.
-// It never touches an object whose name is not a dump's. It says how many it deleted.
-func (s *Schedules) prune(ctx context.Context, keep int32, protect string) (int, error) {
+// prune deletes every dump of the prefix but the newest keep (all kinds count) and the ones
+// named in protect (the dump just written, which a name stamped later must not push out, and
+// the dump a restore is about to read). It never touches an object whose name is not a
+// dump's. It says how many it deleted.
+func (s *Schedules) prune(ctx context.Context, keep int32, protect ...string) (int, error) {
 	dumps, err := s.Dumps(ctx)
 	if err != nil {
 		return 0, err
 	}
 	n := 0
 	for i, d := range dumps {
-		if i < int(keep) || d.Name == protect {
+		if i < int(keep) || slices.Contains(protect, d.Name) {
 			continue
 		}
 		if err := s.c.BackupBucket.Delete(ctx, s.c.BackupPrefix+d.Name); err != nil {

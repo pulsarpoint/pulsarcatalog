@@ -1,6 +1,7 @@
 -- name: ScheduleStarted :exec
+-- The result of the run before is cleared: a running run shows its own steps, not that.
 INSERT INTO schedule_runs (name, last_started) VALUES (@name, @at)
-ON CONFLICT (name) DO UPDATE SET last_started = EXCLUDED.last_started;
+ON CONFLICT (name) DO UPDATE SET last_started = EXCLUDED.last_started, last_result = '';
 
 -- name: ScheduleFinished :exec
 INSERT INTO schedule_runs (name, last_finished, last_result, last_error) VALUES (@name, @at, @result, @error)

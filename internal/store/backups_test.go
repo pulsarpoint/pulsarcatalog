@@ -189,3 +189,18 @@ func TestOldDatabasesAreThisDatabasesBeforeCopies(t *testing.T) {
 		t.Errorf("dropped twice: %v", err)
 	}
 }
+
+// A run that starts does not show the result of the run before it.
+func TestAStartClearsThePreviousResult(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	if err := st.SetScheduleRun(ctx, store.ScheduleRun{Name: "backup", LastStarted: at, LastFinished: at.Add(time.Minute), LastResult: "wrote old.dump"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ScheduleStarted(ctx, "backup", at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if r, _, _ := st.ScheduleRun(ctx, "backup"); r.LastResult != "" {
+		t.Errorf("a started run shows %q", r.LastResult)
+	}
+}

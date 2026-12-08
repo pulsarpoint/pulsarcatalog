@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -392,5 +393,119 @@ func TestTheOverviewShowsTheRunThatHoldsTheLock(t *testing.T) {
 	ov, _ = s.BackupOverview(t.Context(), 1)
 	if ov.Restore.Running || ov.Restore.Error == "" {
 		t.Errorf("after: %+v", ov.Restore)
+	}
+}
+
+// The backup's settings are the live database's after a restore, not the dump's: a dump taken
+// with keep 1 and the backup off must not prune the shared bucket or stop the backups.
+func TestARestoreKeepsTheLiveBackupSettings(t *testing.T) {
+	rr := newRestoreRig(t)
+	ctx := t.Context()
+	if err := rr.st.SaveBackupSettings(ctx, store.BackupSettings{Enabled: false, EveryHours: 1, Keep: 1, UpdatedBy: "then", UpdatedAt: rr.clk.now()}); err != nil {
+		t.Fatal(err)
+	}
+	rr.addUser("kept")
+	name := rr.backup(rr.s)
+	rr.clk.add(time.Hour)
+	live := store.BackupSettings{Enabled: true, EveryHours: 6, Keep: 5, UpdatedBy: "now", UpdatedAt: rr.clk.now()}
+	if err := rr.st.SaveBackupSettings(ctx, live); err != nil {
+		t.Fatal(err)
+	}
+	rr.clk.add(time.Hour)
+	run, err := rr.s.StartRestore(ctx, name, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if rr.restarts != 1 {
+		t.Fatalf("no swap; log: %s", rr.log.String())
+	}
+	d, err := db.Open(ctx, rr.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	got, err := store.New(d).BackupSettings(ctx)
+	if err != nil || !got.UpdatedAt.Equal(live.UpdatedAt) {
+		t.Fatalf("%+v %v", got, err)
+	}
+	got.UpdatedAt = live.UpdatedAt
+	if got != live {
+		t.Errorf("settings after the restore %+v, want the live ones %+v", got, live)
+	}
+}
+
+// A swap that fails (here: the name the live database would be kept under is taken) renames
+// nothing: the live database and the database already under that name are as they were, the
+// restore's database is gone, the failure is recorded in the live database on a connection of
+// its own (the pool is closed), and the service restarts once.
+func TestASwapThatFailsLeavesTheLiveDatabase(t *testing.T) {
+	rr := newRestoreRig(t)
+	ctx := t.Context()
+	rr.addUser("kept")
+	name := rr.backup(rr.s)
+	rr.addUser("later")
+	rr.clk.add(time.Hour)
+	taken := store.BeforeName(rr.live, rr.clk.now())
+	if _, err := rr.srv.ExecContext(ctx, `CREATE DATABASE `+pgx.Identifier{taken}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rr.srv.ExecContext(ctx, `COMMENT ON DATABASE `+pgx.Identifier{taken}.Sanitize()+` IS 'made by the test'`); err != nil {
+		t.Fatal(err)
+	}
+	run, err := rr.s.StartRestore(ctx, name, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if rr.restarts != 1 {
+		t.Errorf("%d restarts, want 1", rr.restarts)
+	}
+	if got := users(t, rr.dsn); strings.Join(got, ",") != "kept,later" {
+		t.Errorf("the live database's users are %v", got)
+	}
+	if left := databases(t, rr.srv, rr.live+"\\_restore\\_%"); len(left) != 0 {
+		t.Errorf("the restore's database is left: %v", left)
+	}
+	var comment string
+	if err := rr.srv.QueryRowContext(ctx, `SELECT coalesce(shobj_description(oid, 'pg_database'), '') FROM pg_database WHERE datname = $1`, taken).Scan(&comment); err != nil || comment != "made by the test" {
+		t.Errorf("the database under the taken name: %q %v", comment, err)
+	}
+	d, err := db.Open(ctx, rr.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	res, ok, err := store.New(d).ScheduleRun(ctx, "restore")
+	if err != nil || !ok || res.LastFinished.IsZero() || !strings.Contains(res.LastError, "it is as it was") {
+		t.Errorf("the failure is not recorded: %+v %v %v", res, ok, err)
+	}
+	emptyDir(t, rr.cfg.TempDir)
+}
+
+// A dump file a kill left in the temporary directory (it holds password and key hashes) is
+// removed by the next restore; other files are not touched.
+func TestARestoreRemovesTheDumpFilesAStopLeft(t *testing.T) {
+	rr := newRestoreRig(t)
+	rr.addUser("kept")
+	left := filepath.Join(rr.cfg.TempDir, "pulsarcatalog-restore-123456.dump")
+	other := filepath.Join(rr.cfg.TempDir, "notes.txt")
+	for _, p := range []string{left, other} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name := "20261207T020000Z-manual.dump"
+	put(t, rr.bk, prefix+name, "PGDMP this is not a dump")
+	run, err := rr.s.StartRestore(t.Context(), name, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the left dump file is still there: %v", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("another file was removed: %v", err)
 	}
 }

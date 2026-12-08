@@ -41,7 +41,8 @@ type ScheduleRun struct {
 	LastError    string
 }
 
-// ScheduleStarted records the start of a run, in a transaction of its own.
+// ScheduleStarted records the start of a run, in a transaction of its own, and clears the
+// result of the run before (the error stays until the run ends).
 func (s *Store) ScheduleStarted(ctx context.Context, name string, at time.Time) error {
 	return db.CleanError(s.q.ScheduleStarted(ctx, dbq.ScheduleStartedParams{Name: name, At: sql.NullTime{Time: at.UTC().Truncate(time.Millisecond), Valid: true}}))
 }

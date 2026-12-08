@@ -435,3 +435,43 @@ func TestNoBucketOrDatabaseSecretReachesARecordOrALog(t *testing.T) {
 	noSecret(t, "the restore's error with an unreachable database", err.Error())
 	noSecret(t, "the log", r.log.String())
 }
+
+// A running backup shows what it does, not the result of the run before it.
+func TestARunningBackupShowsItsStep(t *testing.T) {
+	r := newRig(t)
+	if err := r.st.SetScheduleRun(t.Context(), store.ScheduleRun{Name: "backup", LastStarted: r.clk.now().Add(-48 * time.Hour),
+		LastFinished: r.clk.now().Add(-47 * time.Hour), LastResult: "wrote old.dump"}); err != nil {
+		t.Fatal(err)
+	}
+	git, calls, release := blockingGit(t)
+	s := schedule.New(r.backupConfig(memBucket(t), git))
+	done := make(chan struct{})
+	go func() { defer close(done); s.Backup(context.Background()) }()
+	waitFor(t, "pg_dump to start", exists(calls))
+	ov, err := s.BackupOverview(t.Context(), 1)
+	if err != nil || !ov.Backup.Running || ov.Backup.Result != "writing the dump" {
+		t.Errorf("while it runs: %+v %v", ov.Backup, err)
+	}
+	if err := os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+}
+
+// The dump just written is never removed, even when names stamped later (a clock that went
+// back, a dump copied in) fill keep.
+func TestRetentionKeepsTheDumpJustWritten(t *testing.T) {
+	r := newRig(t)
+	bk := memBucket(t)
+	later := prefix + "20991231T000000Z-manual.dump"
+	put(t, bk, later, "x")
+	if err := r.st.SaveBackupSettings(t.Context(), store.BackupSettings{Enabled: true, EveryHours: 24, Keep: 1}); err != nil {
+		t.Fatal(err)
+	}
+	pgDump, _, _ := fakeDump(t)
+	schedule.New(r.backupConfig(bk, pgDump)).Backup(t.Context())
+	want := []string{prefix + "20261207T030000Z-scheduled.dump", later}
+	if got := keys(t, bk); !slices.Equal(got, want) {
+		t.Errorf("objects %v, want %v; log: %s", got, want, r.log.String())
+	}
+}
