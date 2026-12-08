@@ -48,11 +48,19 @@ func TestBuildPublishedFixtures(t *testing.T) {
 	if baseline == "" {
 		t.Fatal("PC_FIXTURE_BASELINE is not set: the path of PulsarProtect's internal/provrecon/baseline/provider-recon-baseline.json.gz")
 	}
+	// the icon objects of both fixtures, written again by each fixture's publish
+	icons := testdata.Path("published", "icons")
+	if err := os.RemoveAll(icons); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(icons, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	t.Run("small", func(t *testing.T) {
 		b := newFixture(t)
-		fork, _, err := wappalyzer.Read(os.DirFS(testdata.Path("fork-mini", "src")), forkCommit)
-		if err != nil {
-			t.Fatal(err)
+		fork, warnings, err := wappalyzer.Read(os.DirFS(testdata.Path("fork-mini", "src")), forkCommit)
+		if err != nil || len(warnings) != 0 {
+			t.Fatal(err, warnings)
 		}
 		// the fork once had a technology it dropped: its product is retired by the next import
 		withLegacy := fork
@@ -128,9 +136,9 @@ func (f *fixture) importBatch(b source.Batch) {
 
 func (f *fixture) companyCollect() {
 	f.t.Helper()
-	b, _, err := companycollect.Read(testdata.Path("companycollect"))
-	if err != nil {
-		f.t.Fatal(err)
+	b, warnings, err := companycollect.Read(testdata.Path("companycollect"))
+	if err != nil || len(warnings) != 0 {
+		f.t.Fatal(err, warnings)
 	}
 	f.importBatch(b)
 }
@@ -156,7 +164,8 @@ func (f *fixture) definitions() {
 }
 
 // publish makes version 1, pushes it to a fileblob target and copies its two files to
-// testdata/published/<name>.json.gz and <name>.latest.json.
+// testdata/published/<name>.json.gz and <name>.latest.json, and its icon objects
+// (v1/icons/<sha256>.<ext>) to testdata/published/icons/<sha256>.<ext>.
 func (f *fixture) publish(name string) {
 	f.t.Helper()
 	ctx := f.t.Context()
@@ -186,6 +195,19 @@ func (f *fixture) publish(name string) {
 			f.t.Fatal(err)
 		}
 		if err := os.WriteFile(testdata.Path("published", file), data, 0o644); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	listed, err := publish.ListIcons(ctx, bk)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for key := range listed {
+		data, err := bk.ReadAll(ctx, key)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		if err := os.WriteFile(testdata.Path("published", "icons", strings.TrimPrefix(key, publish.IconsPrefix)), data, 0o644); err != nil {
 			f.t.Fatal(err)
 		}
 	}
