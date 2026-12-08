@@ -31,6 +31,11 @@ dumps are under `PC_BACKUP_S3_PREFIX`. R2 keys are per bucket, so PulsarCatalog'
 also read (and write) PulsarProtect's dumps: the owner accepted that (2026-12-08). PulsarCatalog
 itself only lists, writes and deletes names of its own pattern under its prefix (below).
 
+A development instance (`make up`, a bare `serve`) gets no backup bucket, or its own
+`PC_BACKUP_S3_PREFIX` (for example `pulsarcatalog-dev/`): with the default prefix its dumps
+would sit among production's, be pruned by production's `keep`, and be offered on production's
+page for a restore.
+
 ## First deploy, in this order
 
 1. In `pulsarprotectmail`: `make catalog-pull-prod`, then commit.
@@ -99,6 +104,11 @@ of another name or prefix is never touched, so the bucket needs no lifecycle rul
 
 ### Restore from the page (first choice)
 
+Before a restore, check the free disk space of the Postgres volume and of the service's
+temporary directory: at least twice the database's size plus the dump's (the before-restore
+dump is streamed to the bucket; the dump is downloaded to a temporary file, and the restored
+database stands beside the live one until the old one is deleted).
+
 Restore on a dump's row, and type its name. In the background the service:
 
 1. takes a backup first (kind `before-restore`), so the restore can be undone;
@@ -113,7 +123,17 @@ Restore on a dump's row, and type its name. In the background the service:
 
 A failure before the swap drops the restore's database and leaves `pc` as it was; the page shows
 the error. The replaced database stays as `pc_before_<stamp>` (listed on the page) until a person
-deletes it there. After a restore everybody is signed out, and users and keys made after the
+deletes it there. Changes made while the restore ran (after its before-restore dump, before the
+swap) exist only in that replaced database, in no dump: delete it only when they are no longer
+needed.
+
+Outside Docker (the bare binary, `go run`) nothing starts the service again after a restore: it
+exits with status 75; start it again by hand.
+
+A failed `pg_dump` or `pg_restore` shows only its exit status (its output can hold addresses
+and keys). To see its message, run the same command by hand on the server, for example
+`docker compose -f /opt/pulsarcatalog/compose.yml exec -T postgres pg_restore -U pc -d scratch --no-owner --exit-on-error < the.dump`
+into a scratch database (below). After a restore everybody is signed out, and users and keys made after the
 dump are gone. The database user must be allowed to create and rename databases: the compose's
 `pc` is the superuser of its own Postgres.
 
