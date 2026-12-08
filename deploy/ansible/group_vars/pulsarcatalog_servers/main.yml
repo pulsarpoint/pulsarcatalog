@@ -1,0 +1,31 @@
+# Settings of the PulsarCatalog deploy that are no secret. The secrets (bucket keys) are in
+# vault.yml beside this file (ansible-vault; vault.yml.example lists the names). A bucket group
+# left empty switches its job off: the registry poll, the backup. The buckets the catalogue is
+# pushed to (publish targets) are set up in the admin, not here.
+
+pulsarcatalog_dir: /opt/pulsarcatalog
+pulsarcatalog_port: 9020
+
+# TLS in front of the admin: `tailscale serve` on the machine (https://<machine>.<tailnet>.ts.net).
+pulsarcatalog_tls: true
+
+# The container's user (the image's `pulsarcatalog`, uid 10001): owner of the folder that
+# companycollect's files are copied into (`make import-companycollect`).
+pulsarcatalog_uid: 10001
+
+# Buckets (endpoint, region, bucket, access key, secret key each). The names of the vault's
+# variables are in vault.yml.example.
+pulsarcatalog_registry_s3:
+  endpoint: "{{ vault_pulsarcatalog_registry_s3_endpoint | default('') }}"
+  region: "{{ vault_pulsarcatalog_registry_s3_region | default('') }}"
+  bucket: "{{ vault_pulsarcatalog_registry_s3_bucket | default('') }}"
+  access_key: "{{ vault_pulsarcatalog_registry_s3_access_key | default('') }}"
+  secret_key: "{{ vault_pulsarcatalog_registry_s3_secret_key | default('') }}"
+pulsarcatalog_backup_s3:
+  endpoint: "{{ vault_pulsarcatalog_backup_s3_endpoint | default('') }}"
+  region: "{{ vault_pulsarcatalog_backup_s3_region | default('') }}"
+  bucket: "{{ vault_pulsarcatalog_backup_s3_bucket | default('') }}"
+  access_key: "{{ vault_pulsarcatalog_backup_s3_access_key | default('') }}"
+  secret_key: "{{ vault_pulsarcatalog_backup_s3_secret_key | default('') }}"
+# The prefix of the dumps in the backup bucket (shared with PulsarProtect's backups).
+pulsarcatalog_backup_s3_prefix: pulsarcatalog/

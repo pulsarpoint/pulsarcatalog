@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
@@ -264,10 +263,9 @@ func TestReplacedByIsPublishedAtOnce(t *testing.T) {
 	e := newEnv(t)
 	c := e.signedIn()
 	e.retireApache()
-	cat := catalog.New(e.st, e.bucket, e.clk.now)
-	before, err := cat.Publish(t.Context())
+	before, err := e.cat.Make(t.Context())
 	if err != nil || before == 0 {
-		t.Fatalf("published %d: %v", before, err)
+		t.Fatalf("made %d: %v", before, err)
 	}
 	w := e.do("PUT", "/api/entries/apache/replaced-by", `{"target":"nginx"}`, "", c)
 	if w.Code != 200 {
@@ -280,19 +278,11 @@ func TestReplacedByIsPublishedAtOnce(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil || !b.OK || b.Published <= before {
 		t.Fatalf("%s", w.Body)
 	}
-	raw, err := e.bucket.ReadAll(t.Context(), publish.LatestKey)
-	if err != nil {
-		t.Fatal(err)
+	f, ok, err := e.st.PublishedFile(t.Context())
+	if err != nil || !ok || f.Version != b.Published {
+		t.Fatalf("the kept file is version %d (%v)", f.Version, err)
 	}
-	var p publish.Pointer
-	if err := json.Unmarshal(raw, &p); err != nil || p.Version != b.Published {
-		t.Fatalf("latest.json %s", raw)
-	}
-	gz, err := e.bucket.ReadAll(t.Context(), publish.VersionKey(p.Version))
-	if err != nil {
-		t.Fatal(err)
-	}
-	zr, err := gzip.NewReader(bytes.NewReader(gz))
+	zr, err := gzip.NewReader(bytes.NewReader(f.File))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,10 +304,9 @@ func TestReplacedByDoesNotWaitForThePublishLock(t *testing.T) {
 	e := newEnv(t)
 	c := e.signedIn()
 	e.retireApache()
-	cat := catalog.New(e.st, e.bucket, e.clk.now)
-	before, err := cat.Publish(t.Context())
+	before, err := e.cat.Make(t.Context())
 	if err != nil || before == 0 {
-		t.Fatalf("published %d: %v", before, err)
+		t.Fatalf("made %d: %v", before, err)
 	}
 	lock, err := e.st.LockPublish(t.Context())
 	if err != nil {

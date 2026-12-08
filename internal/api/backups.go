@@ -36,7 +36,8 @@ func viewRun(r schedule.Run) *runView {
 	return v
 }
 
-// backupsPage answers GET /api/backups: whether the bucket is set (never its address), the
+// backupsPage answers GET /api/backups: whether the bucket is set (never its address) and why
+// it may not be used now (blocked: it is a publish target's bucket; "" when it may), the
 // settings, the last backup and restore runs, the newest restore, the dumps (read from the
 // bucket, newest first, bounded by keep; a failure to list them is items_error, its class
 // only) and a page (?opage=) of the databases restores replaced.
@@ -94,6 +95,7 @@ func (s *Server) backupsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"configured": o.Configured,
+		"blocked":    o.Blocked,
 		"settings":   set,
 		"last_run":   viewRun(o.Backup),
 		"restore": map[string]any{
@@ -181,7 +183,8 @@ func (s *Server) refusedBackup(w http.ResponseWriter, err error, what string) bo
 	switch {
 	case err == nil:
 		return false
-	case errors.Is(err, schedule.ErrBusy), errors.Is(err, schedule.ErrNotConfigured), errors.Is(err, schedule.ErrNotAllowed):
+	case errors.Is(err, schedule.ErrBusy), errors.Is(err, schedule.ErrNotConfigured), errors.Is(err, schedule.ErrNotAllowed),
+		errors.Is(err, schedule.ErrBlocked):
 		httpx.WriteErr(w, http.StatusConflict, "conflict", err.Error())
 	default:
 		slog.Error(what, "err", err)

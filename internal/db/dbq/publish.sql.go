@@ -556,18 +556,19 @@ func (q *Queries) PublishSourceVersions(ctx context.Context) ([]PublishSourceVer
 }
 
 const publishState = `-- name: PublishState :one
-SELECT pending, last_error FROM publish_state
+SELECT pending, last_error, version_floor FROM publish_state
 `
 
 type PublishStateRow struct {
-	Pending   bool
-	LastError string
+	Pending      bool
+	LastError    string
+	VersionFloor int64
 }
 
 func (q *Queries) PublishState(ctx context.Context) (PublishStateRow, error) {
 	row := q.db.QueryRowContext(ctx, publishState)
 	var i PublishStateRow
-	err := row.Scan(&i.Pending, &i.LastError)
+	err := row.Scan(&i.Pending, &i.LastError, &i.VersionFloor)
 	return i, err
 }
 
@@ -625,6 +626,89 @@ func (q *Queries) PublishVendors(ctx context.Context) ([]PublishVendorsRow, erro
 		return nil, err
 	}
 	return items, nil
+}
+
+const publishedFile = `-- name: PublishedFile :one
+SELECT f.version, f.file, f.sha256, f.bytes, v.created_at FROM published_file f JOIN published_versions v ON v.version = f.version
+`
+
+type PublishedFileRow struct {
+	Version   int64
+	File      []byte
+	Sha256    string
+	Bytes     int64
+	CreatedAt time.Time
+}
+
+func (q *Queries) PublishedFile(ctx context.Context) (PublishedFileRow, error) {
+	row := q.db.QueryRowContext(ctx, publishedFile)
+	var i PublishedFileRow
+	err := row.Scan(
+		&i.Version,
+		&i.File,
+		&i.Sha256,
+		&i.Bytes,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const publishedFileInfo = `-- name: PublishedFileInfo :one
+SELECT f.version, f.sha256, f.bytes, v.created_at FROM published_file f JOIN published_versions v ON v.version = f.version
+`
+
+type PublishedFileInfoRow struct {
+	Version   int64
+	Sha256    string
+	Bytes     int64
+	CreatedAt time.Time
+}
+
+// What the page shows of the newest version: the file's row without its bytes.
+func (q *Queries) PublishedFileInfo(ctx context.Context) (PublishedFileInfoRow, error) {
+	row := q.db.QueryRowContext(ctx, publishedFileInfo)
+	var i PublishedFileInfoRow
+	err := row.Scan(
+		&i.Version,
+		&i.Sha256,
+		&i.Bytes,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const putPublishedFile = `-- name: PutPublishedFile :exec
+INSERT INTO published_file (version, file, sha256, bytes) VALUES ($1, $2, $3, $4)
+ON CONFLICT ("only") DO UPDATE SET version = EXCLUDED.version, file = EXCLUDED.file, sha256 = EXCLUDED.sha256, bytes = EXCLUDED.bytes
+WHERE EXCLUDED.version > published_file.version
+`
+
+type PutPublishedFileParams struct {
+	Version int64
+	File    []byte
+	Sha256  string
+	Bytes   int64
+}
+
+// The file of the newest version; replaced only by a newer version's.
+func (q *Queries) PutPublishedFile(ctx context.Context, arg PutPublishedFileParams) error {
+	_, err := q.db.ExecContext(ctx, putPublishedFile,
+		arg.Version,
+		arg.File,
+		arg.Sha256,
+		arg.Bytes,
+	)
+	return err
+}
+
+const raisePublishFloor = `-- name: RaisePublishFloor :exec
+UPDATE publish_state SET version_floor = GREATEST(version_floor, $1::bigint), pending = true
+`
+
+// A target names a version above the database's (a restore): the next version is above it.
+func (q *Queries) RaisePublishFloor(ctx context.Context, floor int64) error {
+	_, err := q.db.ExecContext(ctx, raisePublishFloor, floor)
+	return err
 }
 
 const setPublishPending = `-- name: SetPublishPending :exec

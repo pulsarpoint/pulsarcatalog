@@ -1,5 +1,7 @@
-// Package catalog is what follows a change of the catalogue: an import is merged, and a
-// merge or a replacement that changed something is published to the bucket.
+// Package catalog is what follows a change of the catalogue: an import is merged, a merge or
+// a replacement that changed something makes a new published version (database only, under
+// the publish lock), and each version is pushed to every publish target (a bucket set up in
+// the admin), one target at a time under a lock of its own and never under the publish lock.
 package catalog
 
 import (
@@ -8,42 +10,111 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"gocloud.dev/blob"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/merge"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
+	"github.com/pulsarpoint/pulsarcatalog/internal/secret"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
-// ErrNotPublished is wrapped by Import's error when the import and the merge are committed
-// and only the publish failed; the publish is retried while pending.
-var ErrNotPublished = errors.New("imported and merged, not published (retried while pending)")
+// ErrNotPublished is wrapped by Import's and Merge's error when the import and the merge are
+// committed and only the make of the version failed; it is retried while pending.
+var ErrNotPublished = errors.New("imported and merged, no version made (retried while pending)")
 
-// beforeRelease is a test seam: called with the lock held, after the last check of pending and
-// before the unlock. Nil in production.
-var beforeRelease func()
+// Test seams, nil in production: beforeRelease is called with the publish lock held, after
+// the last check of pending and before the unlock; afterBuild after a make has built the
+// snapshot and before it takes a number; beforeTargetsRead when CheckFirst is about to read
+// the targets.
+var (
+	beforeRelease     func()
+	afterBuild        func()
+	beforeTargetsRead func()
+)
 
-// ErrPublishBusy is returned by PublishNow and Accept when another publish holds the publish
-// lock: the change is committed and pending, and that publish includes it.
+// ErrPublishBusy is returned by MakeNow and Accept when another make holds the publish lock:
+// the change is committed and pending, and that make includes it.
 var ErrPublishBusy = errors.New("another publish is running")
 
-// Service publishes the catalogue to bucket; a nil bucket is publishing off.
+// Service makes the published versions and pushes them to the publish targets.
 type Service struct {
-	st     *store.Store
-	bucket *blob.Bucket
-	clock  func() time.Time
+	st    *store.Store
+	clock func() time.Time
+	key   *secret.Key
+	open  func(publish.S3) (*blob.Bucket, error)
+	logf  func(format string, args ...any)
+
+	// the backup bucket, which is never a target
+	backupEndpoint, backupBucket string
+
+	// bg is the context the background pushes run with (serve's, so a stop ends them); nil:
+	// no background push, the caller pushes (the commands). wg waits for them.
+	bgMu sync.Mutex
+	bg   context.Context
+	wg   sync.WaitGroup
+
+	// waiting is the targets (id → name) whose first check after the start has not returned;
+	// nil: no make waits (CheckFirst).
+	gateMu  sync.Mutex
+	waiting map[int32]string
 }
 
-// New returns the service. bucket nil turns publishing off.
-func New(st *store.Store, bucket *blob.Bucket, clock func() time.Time) *Service {
-	return &Service{st: st, bucket: bucket, clock: clock}
+// Option changes a Service.
+type Option func(*Service)
+
+// WithKey gives the machine's key (PC_SECRET_KEY): without it no target can be saved and
+// none is pushed.
+func WithKey(k *secret.Key) Option { return func(s *Service) { s.key = k } }
+
+// WithOpener replaces how a target's bucket is opened (publish.OpenBucket; tests open
+// memblob or fileblob buckets). The service puts the target's prefix on top of it.
+func WithOpener(open func(publish.S3) (*blob.Bucket, error)) Option {
+	return func(s *Service) { s.open = open }
 }
 
-// Publishing says whether a bucket is configured.
-func (s *Service) Publishing() bool { return s.bucket != nil }
+// WithBackupBucket names the backup bucket (PC_BACKUP_S3_ENDPOINT and _BUCKET), which is
+// refused as a target: readers read the targets, and the dumps hold password and key hashes.
+func WithBackupBucket(endpoint, bucket string) Option {
+	return func(s *Service) { s.backupEndpoint, s.backupBucket = endpoint, bucket }
+}
+
+// WithLog sets where the background pushes log (serve's log); slog by default.
+func WithLog(logf func(format string, args ...any)) Option { return func(s *Service) { s.logf = logf } }
+
+// New returns the service on st.
+func New(st *store.Store, clock func() time.Time, opts ...Option) *Service {
+	s := &Service{st: st, clock: clock, open: publish.OpenBucket,
+		logf: func(format string, args ...any) { slog.Error(fmt.Sprintf(format, args...)) }}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
+}
+
+// HasKey says whether the machine has its secret key.
+func (s *Service) HasKey() bool { return s.key != nil }
+
+// Background makes every version made from now on be pushed at once, in the background, with
+// ctx (serve's: a stop ends the pushes); Wait waits for them. Without it the caller pushes
+// (PushAll; the commands).
+func (s *Service) Background(ctx context.Context) {
+	s.bgMu.Lock()
+	s.bg = ctx
+	s.bgMu.Unlock()
+}
+
+// Wait waits for the background pushes to end.
+func (s *Service) Wait() { s.wg.Wait() }
+
+func (s *Service) background() context.Context {
+	s.bgMu.Lock()
+	defer s.bgMu.Unlock()
+	return s.bg
+}
 
 // ImportOption changes how Import stores the batch.
 type ImportOption func(*importOptions)
@@ -55,9 +126,10 @@ type importOptions struct{ into int64 }
 func Into(id int64) ImportOption { return func(o *importOptions) { o.into = id } }
 
 // Import stores b (Store.Import), merges it (Store.Merge, which sets pending in its
-// transaction), and then publishes. A failed publish does not undo the import or the merge:
-// the error wraps ErrNotPublished and the results are returned with it. With publishing off
-// it publishes nothing and returns 0.
+// transaction), and then makes a version (Make), whose pushes run in the background when
+// Background is set. A failed make does not undo the import or the merge: the error wraps
+// ErrNotPublished and the results are returned with it. It returns the version made (0:
+// nothing changed).
 func (s *Service) Import(ctx context.Context, b source.Batch, warnings []string, by string, opts ...ImportOption) (store.ImportResult, merge.Report, int64, error) {
 	var o importOptions
 	for _, f := range opts {
@@ -77,7 +149,10 @@ func (s *Service) Import(ctx context.Context, b source.Batch, warnings []string,
 	if err != nil {
 		return res, merge.Report{}, 0, err
 	}
-	v, err := s.Publish(ctx)
+	v, err := s.Make(ctx)
+	if errors.Is(err, ErrChecksPending) {
+		return res, rep, 0, nil // pending stays set; the end of the first checks makes it
+	}
 	if err != nil {
 		return res, rep, 0, fmt.Errorf("%w: %w", ErrNotPublished, err)
 	}
@@ -85,13 +160,16 @@ func (s *Service) Import(ctx context.Context, b source.Batch, warnings []string,
 }
 
 // Merge merges the stored import id again (one whose merge failed, or did not run) and then
-// publishes, as Import does after its store: a failed publish wraps ErrNotPublished.
+// makes a version, as Import does after its store: a failed make wraps ErrNotPublished.
 func (s *Service) Merge(ctx context.Context, id int64) (merge.Report, int64, error) {
 	rep, err := s.st.Merge(ctx, id, s.clock())
 	if err != nil {
 		return merge.Report{}, 0, err
 	}
-	v, err := s.Publish(ctx)
+	v, err := s.Make(ctx)
+	if errors.Is(err, ErrChecksPending) {
+		return rep, 0, nil
+	}
 	if err != nil {
 		return rep, 0, fmt.Errorf("%w: %w", ErrNotPublished, err)
 	}
@@ -101,8 +179,8 @@ func (s *Service) Merge(ctx context.Context, id int64) (merge.Report, int64, err
 // MergeUnmerged merges the newest import of every source that is not merged (its merge
 // failed, or a stop came between the store and the merge; Store.UnmergedImports), each in a
 // merge of its own, and returns how many were merged. A failed merge is recorded on its row
-// (Store.Merge) and the others still run; the errors are returned joined. It does not
-// publish: a merge sets pending, and serve's start and tick publish after it.
+// (Store.Merge) and the others still run; the errors are returned joined. It makes no
+// version: a merge sets pending, and serve's start and tick make one after it.
 func (s *Service) MergeUnmerged(ctx context.Context) (int, error) {
 	ids, err := s.st.UnmergedImports(ctx)
 	if err != nil {
@@ -124,36 +202,34 @@ func (s *Service) MergeUnmerged(ctx context.Context) (int, error) {
 	return merged, errors.Join(errs...)
 }
 
-// PublishIfPending publishes when a merge or a change set pending since the last publish
+// MakeIfPending makes a version when a merge or a change set pending since the last make
 // (serve's ticker); otherwise it does nothing and returns 0.
-func (s *Service) PublishIfPending(ctx context.Context) (int64, error) {
-	if s.bucket == nil {
-		return 0, nil
+func (s *Service) MakeIfPending(ctx context.Context) (int64, error) {
+	if s.checking() {
+		return 0, nil // the end of the first checks makes it
 	}
 	pending, _, err := s.st.PublishState(ctx)
 	if err != nil || !pending {
 		return 0, err
 	}
-	return s.Publish(ctx)
+	return s.Make(ctx)
 }
 
-// Publish publishes the catalogue when its content differs from the newest published
-// version, and returns the newest version it published (0: nothing changed, or publishing is
-// off). It waits for the publish lock: it is for serve's ticker and the CLI, never for a
-// request (PublishNow). The whole cycle holds the lock, so two publishes never interleave and
-// latest.json never moves back: take pending, build the snapshot, read latest.json, compare
-// the content hash with the newest published version's (the same only when latest.json names
-// that version), and when it differs take a new number above both latest.json's and the
-// newest row's (a restored database's sequence is moved past them), write the snapshot (never
-// over an existing file), then latest.json, then the published_versions row. pending is taken
-// before the build, so a change committed while the build runs leaves it set; the holder of
-// the lock then runs another cycle (a cycle with nothing new publishes nothing), so a change
-// made by a request that found the lock held is published before the lock is released. A
-// failure sets pending again and keeps the error (without bucket or endpoint) in last_error;
-// a failed cycle is not repeated here, the ticker retries.
-func (s *Service) Publish(ctx context.Context) (int64, error) {
-	if s.bucket == nil {
-		return 0, nil
+// Make makes a new published version when the catalogue's content differs from the newest
+// version's, or the floor is not below the newest version (a target was found ahead of the
+// database), and returns it (0: nothing to make). It touches no bucket: the snapshot is
+// built, numbered above the newest version and the floor, and its file is stored with the
+// published_versions row in one transaction; the pushes follow (in the background when
+// Background is set). It waits for the publish lock: it is for serve's ticker and the
+// commands, never for a request (MakeNow). The whole cycle holds the lock, so two makes never
+// interleave: take pending, build, compare, number, record. pending is taken before the
+// build, so a change committed while the build runs leaves it set; the holder of the lock
+// then runs another cycle, so a change made by a request that found the lock held is made
+// before the lock is released. A failure sets pending again and keeps the error in
+// last_error; a failed cycle is not repeated here, the ticker retries.
+func (s *Service) Make(ctx context.Context) (int64, error) {
+	if s.checking() {
+		return 0, ErrChecksPending
 	}
 	lock, err := s.st.LockPublish(ctx)
 	if err != nil {
@@ -162,14 +238,12 @@ func (s *Service) Publish(ctx context.Context) (int64, error) {
 	return s.hold(ctx, lock)
 }
 
-// PublishNow is Publish for a request: it takes the publish lock without waiting. When
-// another publish holds it, nothing is published, the change's pending flag stays set, and
-// the error is ErrPublishBusy: the holder publishes what is pending before it lets go. A
-// request that wins the lock may run more than one cycle when a merge commits during its own
-// cycle; that is accepted (changes come at a person's pace).
-func (s *Service) PublishNow(ctx context.Context) (int64, error) {
-	if s.bucket == nil {
-		return 0, nil
+// MakeNow is Make for a request: it takes the publish lock without waiting. When another
+// make holds it, nothing is made, the change's pending flag stays set, and the error is
+// ErrPublishBusy: the holder makes what is pending before it lets go.
+func (s *Service) MakeNow(ctx context.Context) (int64, error) {
+	if s.checking() {
+		return 0, ErrPublishBusy // pending stays set; the end of the first checks makes it
 	}
 	lock, taken, err := s.st.TryLockPublish(ctx)
 	if err != nil {
@@ -184,10 +258,19 @@ func (s *Service) PublishNow(ctx context.Context) (int64, error) {
 // hold runs the cycles under the lock it is given and releases it. A change commits its
 // pending flag before the request that made it tries the lock, so after the unlock a read of
 // pending sees every change whose request found this lock held: when it is set, the lock is
-// taken again without waiting and drained (when another publish took it first, that one
-// drains). It returns the newest version published; a cycle that fails after one published
-// is logged, not returned: the callers' "will be retried" would be wrong for what is out.
+// taken again without waiting and drained (when another make took it first, that one
+// drains). It returns the newest version made; a cycle that fails after one made a version is
+// logged, not returned: the callers' "will be retried" would be wrong for what is made. A
+// version made is pushed in the background when Background is set.
 func (s *Service) hold(ctx context.Context, lock *store.PublishLock) (int64, error) {
+	newest, err := s.rounds(ctx, lock)
+	if newest != 0 {
+		s.pushInBackground(true)
+	}
+	return newest, err
+}
+
+func (s *Service) rounds(ctx context.Context, lock *store.PublishLock) (int64, error) {
 	var newest int64
 	for {
 		v, err := func() (int64, error) { // a round: the lock is released even when it panics
@@ -203,7 +286,7 @@ func (s *Service) hold(ctx context.Context, lock *store.PublishLock) (int64, err
 		}
 		if err != nil {
 			if newest != 0 {
-				slog.Error("a publish cycle failed after a version was published; retried while pending", "version", newest, "err", err)
+				s.logf("a publish cycle failed after version %d was made; retried while pending: %v", newest, err)
 				return newest, nil
 			}
 			return 0, err
@@ -226,7 +309,7 @@ func (s *Service) hold(ctx context.Context, lock *store.PublishLock) (int64, err
 }
 
 // drain runs cycles under the held lock while pending is set after a successful one, and
-// returns the newest version published.
+// returns the newest version made.
 func (s *Service) drain(ctx context.Context, lock *store.PublishLock) (int64, error) {
 	var newest int64
 	for {
@@ -247,12 +330,12 @@ func (s *Service) drain(ctx context.Context, lock *store.PublishLock) (int64, er
 	}
 }
 
-// cycle is one publish under the held lock.
+// cycle is one make under the held lock.
 func (s *Service) cycle(ctx context.Context, lock *store.PublishLock) (int64, error) {
 	if err := s.st.TakePublishPending(ctx); err != nil {
 		return 0, fmt.Errorf("publish: %w", err)
 	}
-	v, err := s.publish(ctx, lock)
+	v, err := s.make(ctx, lock)
 	if err != nil {
 		// recorded even when ctx has ended: the next tick must try again
 		if ferr := s.st.PublishFailed(context.WithoutCancel(ctx), err.Error()); ferr != nil {
@@ -261,30 +344,36 @@ func (s *Service) cycle(ctx context.Context, lock *store.PublishLock) (int64, er
 		return 0, err
 	}
 	if err := s.st.PublishSucceeded(ctx); err != nil {
-		return v, fmt.Errorf("publish: version %d published, clearing the last error failed: %w", v, err)
+		return v, fmt.Errorf("publish: version %d made, clearing the last error failed: %w", v, err)
 	}
 	return v, nil
 }
 
-func (s *Service) publish(ctx context.Context, lock *store.PublishLock) (int64, error) {
+func (s *Service) make(ctx context.Context, lock *store.PublishLock) (int64, error) {
 	snap, rep, err := s.st.PublishSnapshot(ctx)
 	if err != nil {
 		return 0, err
 	}
-	hash := snap.ContentHash()
-	// What the bucket names now, read under the lock: after a restore of an older backup (or a
-	// published_versions row whose insert failed) latest.json is ahead of the newest row.
-	ptr, havePtr, err := publish.ReadPointer(ctx, s.bucket)
-	if err != nil {
-		return 0, err
+	if afterBuild != nil {
+		afterBuild()
 	}
+	hash := snap.ContentHash()
 	newestVersion, newest, err := s.st.NewestPublished(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("publish: %w", err)
 	}
-	// Unchanged only when latest.json names the newest recorded version and the content is
-	// that version's; otherwise what latest.json names is not known to be this content.
-	if havePtr && ptr.Version == newestVersion && hash == newest {
+	floor, err := s.st.VersionFloor(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("publish: %w", err)
+	}
+	file, haveFile, err := s.st.PublishedFileInfo(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("publish: %w", err)
+	}
+	// Unchanged only when the content is the newest version's, no target was found ahead of
+	// it, and the file kept is that version's (a database whose newest version has no file,
+	// made before the files were kept, makes a new version, so every target gets one).
+	if hash == newest && floor < newestVersion && haveFile && file.Version == newestVersion {
 		return 0, nil
 	}
 	if rep.LeftOut == nil {
@@ -294,49 +383,41 @@ func (s *Service) publish(ctx context.Context, lock *store.PublishLock) (int64, 
 	if err != nil {
 		return 0, fmt.Errorf("publish: %w", err)
 	}
-	v, err := s.st.NextPublishedVersion(ctx, max(ptr.Version, newestVersion))
+	v, err := s.st.NextPublishedVersion(ctx, max(floor, newestVersion))
 	if err != nil {
 		return 0, fmt.Errorf("publish: %w", err)
 	}
 	at := s.clock().UTC().Truncate(time.Millisecond)
 	snap.Version, snap.CreatedAt, snap.ContentSHA256 = v, at.Format(publish.TimeFormat), hash
-	p, err := publish.WriteSnapshot(ctx, s.bucket, snap)
+	gz, p, err := publish.File(snap)
 	if err != nil {
 		return 0, err
 	}
-	// The lock may have been lost while the build and the upload ran (its session ended):
-	// another publisher could then hold a higher number, and this pointer would move
-	// latest.json back. The snapshot file stays (a number is never reused).
-	if err := lock.Held(ctx); err != nil {
-		return 0, fmt.Errorf("publish: version %d written, latest.json not: %w", v, err)
-	}
-	if err := publish.WritePointer(ctx, s.bucket, p); err != nil {
-		return 0, err
-	}
-	if err := s.st.InsertPublished(ctx, store.PublishedVersion{Version: v, ContentSHA256: hash, FileSHA256: p.SHA256, Bytes: p.Bytes,
-		CreatedAt: at, Report: report}); err != nil {
-		return 0, fmt.Errorf("publish: version %d written, recording it failed: %w", v, err)
+	// on the lock's own session: committed only while the lock is held
+	if err := s.st.RecordVersion(ctx, lock, store.PublishedVersion{Version: v, ContentSHA256: hash, FileSHA256: p.SHA256, Bytes: p.Bytes,
+		CreatedAt: at, Report: report}, gz); err != nil {
+		return 0, fmt.Errorf("publish: recording version %d failed: %w", v, err)
 	}
 	return v, nil
 }
 
 // ErrAcceptedNotPublished is wrapped by Accept's error when the accept is committed and only
-// the publish failed.
+// the make of the version failed.
 var ErrAcceptedNotPublished = errors.New("accepted; publishing will be retried")
 
 // Accept accepts the open proposal id for the person by (Store.AcceptProposal: the write,
-// the decision and the merge in one transaction) and then publishes, outside that
-// transaction. A bucket outage never rolls back a person's accept: a failed publish leaves
-// pending set for serve's ticker, and the error wraps ErrAcceptedNotPublished. It never waits
-// for the publish lock: when another publish holds it the accept is committed, pending stays
-// set, the error is ErrPublishBusy (the accept is not lost: the holder publishes it before it
-// lets go), and the version is 0. It returns the new published version (0: nothing new, or
-// publishing is off).
+// the decision and the merge in one transaction) and then makes the version, outside that
+// transaction; its pushes run in the background, so the request never waits for a bucket. A
+// failed make never rolls back a person's accept: pending stays set for serve's ticker, and
+// the error wraps ErrAcceptedNotPublished. It never waits for the publish lock: when another
+// make holds it the accept is committed, pending stays set, the error is ErrPublishBusy (the
+// holder makes it before it lets go), and the version is 0. It returns the new version (0:
+// nothing new).
 func (s *Service) Accept(ctx context.Context, id int64, by string) (int64, error) {
 	if err := s.st.AcceptProposal(ctx, id, by, s.clock()); err != nil {
 		return 0, err
 	}
-	v, err := s.PublishNow(ctx)
+	v, err := s.MakeNow(ctx)
 	if errors.Is(err, ErrPublishBusy) {
 		return 0, err
 	}

@@ -1,0 +1,19 @@
+# Copy to vault.yml, fill in, then: ansible-vault encrypt vault.yml
+# (the vault password in .vault_pass at the repository root or beside this folder's ansible.cfg;
+# neither file is ever committed unencrypted). A group left out or empty switches its job off.
+
+# The registry's bucket (provider-recon's, read key): the registry import.
+vault_pulsarcatalog_registry_s3_endpoint: ""
+vault_pulsarcatalog_registry_s3_region: ""
+vault_pulsarcatalog_registry_s3_bucket: ""
+vault_pulsarcatalog_registry_s3_access_key: ""
+vault_pulsarcatalog_registry_s3_secret_key: ""
+
+# The backup bucket (R2, the one PulsarProtect's database backups use; never a bucket the
+# catalogue is pushed to: the admin refuses it as a publish target, and serve switches the
+# backup off when it is one). PulsarCatalog's dumps go under the prefix pulsarcatalog/.
+vault_pulsarcatalog_backup_s3_endpoint: ""
+vault_pulsarcatalog_backup_s3_region: "auto"
+vault_pulsarcatalog_backup_s3_bucket: ""
+vault_pulsarcatalog_backup_s3_access_key: ""
+vault_pulsarcatalog_backup_s3_secret_key: ""

@@ -4,7 +4,7 @@ package catalog_test
 
 // The builder of testdata/published/ (make fixtures BASELINE=...): each fixture is built in a
 // throwaway database of the tests' Postgres, its imports merged and definitions/ applied and
-// merged as serve does, then published once (version 1) into a fileblob bucket, whose two
+// merged as serve does, then made once (version 1) and pushed to a fileblob target, whose two
 // files are copied out. The clock is fixed, so the same inputs give the same bytes.
 
 import (
@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"gocloud.dev/blob"
 	"gocloud.dev/blob/fileblob"
 
 	"github.com/pulsarpoint/pulsarcatalog/definitions"
@@ -22,6 +23,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
+	"github.com/pulsarpoint/pulsarcatalog/internal/secret"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
@@ -147,26 +149,37 @@ func (f *fixture) definitions() {
 	if _, err := f.st.ApplyLocal(f.t.Context(), b, pulled, b.Version, fixtureTime); err != nil {
 		f.t.Fatal(err)
 	}
-	svc := catalog.New(f.st, nil, func() time.Time { return fixtureTime })
+	svc := catalog.New(f.st, func() time.Time { return fixtureTime })
 	if _, err := svc.MergeUnmerged(f.t.Context()); err != nil {
 		f.t.Fatal(err)
 	}
 }
 
-// publish publishes version 1 into a fileblob bucket and copies its two files to
+// publish makes version 1, pushes it to a fileblob target and copies its two files to
 // testdata/published/<name>.json.gz and <name>.latest.json.
 func (f *fixture) publish(name string) {
 	f.t.Helper()
 	ctx := f.t.Context()
-	bk, err := fileblob.OpenBucket(f.t.TempDir(), nil)
+	dir := f.t.TempDir()
+	open := func(publish.S3) (*blob.Bucket, error) { return fileblob.OpenBucket(dir, nil) }
+	key, err := secret.ParseKey(strings.Repeat("0a", 32))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	svc := catalog.New(f.st, func() time.Time { return fixtureTime }, catalog.WithKey(key), catalog.WithOpener(open))
+	if _, err := svc.AddTarget(ctx, catalog.TargetInput{Name: "fixture", Endpoint: "https://fixture.example", Bucket: "fixture",
+		AccessKey: "a", SecretKey: "s", Enabled: true}, "fixture"); err != nil {
+		f.t.Fatal(err)
+	}
+	v, res, err := svc.MakeAndPush(ctx)
+	if err != nil || v != 1 || len(res) != 1 || res[0].Outcome != catalog.Pushed {
+		f.t.Fatalf("made %d, pushed %+v: %v", v, res, err)
+	}
+	bk, err := fileblob.OpenBucket(dir, nil)
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	defer bk.Close()
-	v, err := catalog.New(f.st, bk, func() time.Time { return fixtureTime }).Publish(ctx)
-	if err != nil || v != 1 {
-		f.t.Fatalf("published %d: %v", v, err)
-	}
 	for key, file := range map[string]string{publish.VersionKey(1): name + ".json.gz", publish.LatestKey: name + ".latest.json"} {
 		data, err := bk.ReadAll(ctx, key)
 		if err != nil {

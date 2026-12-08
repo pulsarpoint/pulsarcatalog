@@ -73,7 +73,7 @@ func openStore(t *testing.T, dsn string) (*sql.DB, *store.Store) {
 }
 
 func (r *rig) config(st *store.Store) schedule.Config {
-	return schedule.Config{Store: st, Catalog: catalog.New(st, nil, r.clk.now), Clock: r.clk.now, Logf: r.log.logf}
+	return schedule.Config{Store: st, Catalog: catalog.New(st, r.clk.now), Clock: r.clk.now, Logf: r.log.logf}
 }
 
 func (r *rig) count(query string, args ...any) int {

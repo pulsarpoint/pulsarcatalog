@@ -1,0 +1,8 @@
+# The machine PulsarCatalog runs on: its own server, reached over the tailnet by its name.
+all:
+  children:
+    pulsarcatalog_servers:
+      hosts:
+        pulsarcatalog:
+          ansible_host: pulsarcatalog
+          ansible_user: root

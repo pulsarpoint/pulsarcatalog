@@ -52,6 +52,9 @@ func (s *Schedules) StartRestore(ctx context.Context, name, by string) (func(), 
 	if s.c.BackupBucket == nil {
 		return nil, ErrNotConfigured
 	}
+	if err := s.blocked(ctx); err != nil { // a restore writes a dump first
+		return nil, err
+	}
 	l, taken, err := s.c.Store.TryLockSchedule(ctx, "backup")
 	if err != nil {
 		return nil, err
@@ -295,11 +298,21 @@ func (r *restoreRun) check(ctx context.Context, workDSN string) error {
 // record writes into the restored database what the page shows after the restart: the
 // restores row, the live database's record of the backup (the dump's is of the moment it was
 // taken), the live backup settings (a dump's keep or "off" must not prune the shared bucket
-// or stop the backups) and the restore's own run, finished; and signs everybody out (the
-// dump's sessions are not the people's of now).
+// or stop the backups) and the restore's own run, finished; the live newest published version
+// (or the live floor, when higher) as the restored database's version floor, with pending set,
+// so no number at or below the live newest is made again, whatever a target that is off or down
+// holds; and signs everybody out (the dump's sessions are not the people's of now).
 func (r *restoreRun) record(ctx context.Context, workDSN string) error {
 	s := r.s
 	liveBackup, hasBackup, err := s.c.Store.ScheduleRun(ctx, "backup")
+	if err != nil {
+		return err
+	}
+	liveNewest, _, err := s.c.Store.NewestPublished(ctx)
+	if err != nil {
+		return err
+	}
+	liveFloor, err := s.c.Store.VersionFloor(ctx)
 	if err != nil {
 		return err
 	}
@@ -326,6 +339,9 @@ func (r *restoreRun) record(ctx context.Context, workDSN string) error {
 		return err
 	}
 	if err := ws.SaveBackupSettings(ctx, liveSettings); err != nil {
+		return err
+	}
+	if err := ws.RaisePublishFloor(ctx, max(liveNewest, liveFloor)); err != nil {
 		return err
 	}
 	if err := ws.SetScheduleRun(ctx, store.ScheduleRun{Name: "restore", LastStarted: r.started, LastFinished: now,

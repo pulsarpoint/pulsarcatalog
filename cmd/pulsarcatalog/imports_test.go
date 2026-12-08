@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -17,20 +18,24 @@ import (
 	"testing"
 	"time"
 
-	"gocloud.dev/blob/memblob"
-
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
+	"github.com/pulsarpoint/pulsarcatalog/internal/config"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
+	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
+	"github.com/pulsarpoint/pulsarcatalog/internal/secret"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 	"github.com/pulsarpoint/pulsarcatalog/testdata"
+	"gocloud.dev/blob"
+	"gocloud.dev/blob/fileblob"
 )
 
 var s3Settings = []string{"PC_REGISTRY_S3_ENDPOINT", "PC_REGISTRY_S3_REGION", "PC_REGISTRY_S3_BUCKET",
-	"PC_REGISTRY_S3_ACCESS_KEY", "PC_REGISTRY_S3_SECRET_KEY",
-	"PC_PUBLISH_S3_ENDPOINT", "PC_PUBLISH_S3_REGION", "PC_PUBLISH_S3_BUCKET", "PC_PUBLISH_S3_ACCESS_KEY", "PC_PUBLISH_S3_SECRET_KEY"}
+	"PC_REGISTRY_S3_ACCESS_KEY", "PC_REGISTRY_S3_SECRET_KEY", "PC_SECRET_KEY",
+	"PC_BACKUP_S3_ENDPOINT", "PC_BACKUP_S3_REGION", "PC_BACKUP_S3_BUCKET", "PC_BACKUP_S3_ACCESS_KEY", "PC_BACKUP_S3_SECRET_KEY"}
 
 // cli is a fresh database the commands use through PC_DATABASE_URL.
 type cli struct {
@@ -86,20 +91,24 @@ func (c *cli) count(query string) int {
 }
 
 var (
-	mergedLine = regexp.MustCompile(`^merged: (\d+) products, \d+ vendors, \d+ services, \d+ evaluated detections and \d+ not evaluated$`)
-	listLine   = regexp.MustCompile(`^[a-z_]+: [1-9]\d*$`)
+	versionLine = regexp.MustCompile(`^(made version [1-9]\d*|no change, no new version)$`)
+	mergedLine  = regexp.MustCompile(`^merged: (\d+) products, \d+ vendors, \d+ services, \d+ evaluated detections and \d+ not evaluated$`)
+	listLine    = regexp.MustCompile(`^[a-z_]+: [1-9]\d*$`)
 )
 
 // checkOutput checks an import's output: the imported line, the merged line, then report
 // lists, each a "<name>: <count>" line and at most 5 indented compact JSON items, and last
-// the publishing line (the tests' publishing is off).
+// the version line and the line that no target is on (the tests set none up).
 func checkOutput(t *testing.T, out, imported string) {
 	t.Helper()
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	if last := lines[len(lines)-1]; last != publishingOff {
-		t.Fatalf("last line %q, want %q\n%s", last, publishingOff, out)
+	if last := lines[len(lines)-1]; last != noTargetOn {
+		t.Fatalf("last line %q, want %q\n%s", last, noTargetOn, out)
 	}
-	lines = lines[:len(lines)-1]
+	if v := lines[len(lines)-2]; !versionLine.MatchString(v) {
+		t.Fatalf("version line %q\n%s", v, out)
+	}
+	lines = lines[:len(lines)-2]
 	if imported != "" {
 		if lines[0] != imported {
 			t.Fatalf("first line %q, want %q\n%s", lines[0], imported, out)
@@ -364,35 +373,125 @@ func TestAMergeSkipsARecordItCannotRead(t *testing.T) {
 	}
 }
 
-func TestAPublishBucketNotFullyConfiguredStopsTheImport(t *testing.T) {
+// The commands make the version, push it to every target that is on and print each target's
+// result; a push that fails does not fail the command. Nothing printed names an endpoint, a
+// bucket or a key.
+func TestTheCommandsPrintEachTargetsResult(t *testing.T) {
 	c := newCLI(t)
-	t.Setenv("PC_PUBLISH_S3_ENDPOINT", "https://s3-endpoint-value.example")
-	t.Setenv("PC_PUBLISH_S3_BUCKET", "bucket-name-value")
+	t.Setenv("PC_SECRET_KEY", strings.Repeat("0a", 32))
+	dirs := map[string]string{"good-bucket-value": t.TempDir()}
+	reset := setOpenTarget(func(s3 publish.S3) (*blob.Bucket, error) {
+		if s3.AccessKey != "access-key-value" || s3.SecretKey != "secret-key-value" {
+			t.Errorf("opened with other keys")
+		}
+		dir, ok := dirs[s3.Bucket]
+		if !ok {
+			return nil, errors.New("dial tcp https://dead-endpoint-value.example/dead-bucket-value: refused")
+		}
+		return fileblob.OpenBucket(dir, nil)
+	})
+	defer reset()
+	if err := db.Migrate(t.Context(), c.dsn); err != nil {
+		t.Fatal(err)
+	}
+	key, err := secret.ParseKey(strings.Repeat("0a", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := catalog.New(store.New(c.db()), time.Now, catalog.WithKey(key))
+	for name, bucket := range map[string]string{"good": "good-bucket-value", "dead": "dead-bucket-value"} {
+		if _, err := svc.AddTarget(t.Context(), catalog.TargetInput{Name: name, Endpoint: "https://" + name + "-endpoint-value.example",
+			Bucket: bucket, AccessKey: "access-key-value", SecretKey: "secret-key-value", Enabled: true}, "owner"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	code, out, errb := c.run("import", "companycollect", "-dir", testdata.Path("companycollect"))
-	if code != 1 || out != "" || !strings.Contains(errb, "publish bucket: not configured") ||
-		strings.Contains(errb, "s3-endpoint-value") || strings.Contains(errb, "bucket-name-value") {
+	if code != 0 || !strings.HasSuffix(out, "made version 1\ntarget dead: not pushed: opening its bucket failed\ntarget good: pushed version 1\n") {
 		t.Fatalf("exit %d: %q %q", code, out, errb)
 	}
-	if c.count(`SELECT count(*) FROM imports`) != 0 {
-		t.Fatal("imported without a usable publish bucket")
+	code, out, errb = c.run("merge")
+	if code != 0 || !strings.HasSuffix(out, "no change, no new version\ntarget dead: not pushed: opening its bucket failed\ntarget good: holds version 1 already\n") {
+		t.Fatalf("exit %d: %q %q", code, out, errb)
+	}
+	for _, s := range []string{"endpoint-value", "bucket-value", "access-key-value", "secret-key-value"} {
+		if strings.Contains(out+errb, s) {
+			t.Errorf("%q is printed: %q %q", s, out, errb)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dirs["good-bucket-value"], "v1", "latest.json")); err != nil {
+		t.Fatalf("the good target holds no latest.json: %v", err)
 	}
 }
 
 func TestPrintPublished(t *testing.T) {
-	on := catalog.New(nil, memblob.OpenBucket(nil), time.Now)
 	for _, c := range []struct {
-		svc  *catalog.Service
 		v    int64
+		res  []catalog.PushResult
 		want string
 	}{
-		{catalog.New(nil, nil, time.Now), 0, publishingOff + "\n"},
-		{on, 0, "no change, nothing published\n"},
-		{on, 12, "published version 12\n"},
+		{0, nil, "no change, no new version\n" + noTargetOn + "\n"},
+		{12, nil, "made version 12\n" + noTargetOn + "\n"},
+		{12, []catalog.PushResult{{Name: "r2", Outcome: catalog.Pushed, Version: 12}}, "made version 12\ntarget r2: pushed version 12\n"},
 	} {
 		var b bytes.Buffer
-		printPublished(&b, c.svc, c.v)
+		printVersion(&b, c.v)
+		printTargets(&b, c.res)
 		if b.String() != c.want {
 			t.Errorf("%q, want %q", b.String(), c.want)
 		}
+	}
+}
+
+// The commands check every target before they make the version: a target ahead (a restore of
+// an older dump) makes the first number taken above it, so no lower number is made at all.
+// The version line is printed before the pushes start.
+func TestTheCommandsCheckTheTargetsBeforeTheMake(t *testing.T) {
+	c := newCLI(t)
+	t.Setenv("PC_SECRET_KEY", strings.Repeat("0a", 32))
+	dir := t.TempDir()
+	var out bytes.Buffer
+	var printedBeforePush []bool
+	reset := setOpenTarget(func(publish.S3) (*blob.Bucket, error) {
+		printedBeforePush = append(printedBeforePush, strings.Contains(out.String(), "made version"))
+		return fileblob.OpenBucket(dir, nil)
+	})
+	defer reset()
+	bk, err := fileblob.OpenBucket(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bk.WriteAll(t.Context(), publish.VersionKey(7), []byte("seven"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := publish.WritePointer(t.Context(), bk, publish.Pointer{Version: 7, SHA256: "x", Bytes: 5, CreatedAt: "2026-12-07T10:00:00.000Z"}); err != nil {
+		t.Fatal(err)
+	}
+	bk.Close()
+	if err := db.Migrate(t.Context(), c.dsn); err != nil {
+		t.Fatal(err)
+	}
+	key, err := secret.ParseKey(strings.Repeat("0a", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.New(store.New(c.db()), time.Now, catalog.WithKey(key)).AddTarget(t.Context(), catalog.TargetInput{Name: "r2",
+		Endpoint: "https://s3.example", Bucket: "b", AccessKey: "a", SecretKey: "s", Enabled: true}, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	code, o, errb := c.run("import", "companycollect", "-dir", testdata.Path("companycollect"))
+	if code != 0 || !strings.HasSuffix(o, "made version 8\ntarget r2: pushed version 8\n") {
+		t.Fatalf("exit %d: %q %q", code, o, errb)
+	}
+	if n := c.count(`SELECT count(*) FROM published_versions WHERE version <> 8`); n != 0 {
+		t.Fatalf("%d versions below the target's were made", n)
+	}
+	// the version line comes before the first push opens a bucket
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := openCatalog(cfg, store.New(c.db()))
+	if code := pushAndPrint(t.Context(), &out, &out, svc, 8); code != 0 || len(printedBeforePush) == 0 || !printedBeforePush[len(printedBeforePush)-1] {
+		t.Fatalf("exit %d, printed before the push: %v; %q", code, printedBeforePush, out.String())
 	}
 }

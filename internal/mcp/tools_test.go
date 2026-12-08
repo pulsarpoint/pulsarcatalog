@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"gocloud.dev/blob/memblob"
-
 	"github.com/pulsarpoint/pulsarcatalog/internal/api"
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
@@ -71,7 +69,7 @@ func newEnv(t *testing.T) *env {
 	if err := st.ReplaceUnknownNames(ctx, "client1", names, now); err != nil {
 		t.Fatal(err)
 	}
-	srv := api.New(st, catalog.New(st, memblob.OpenBucket(nil), func() time.Time { return now }), func() time.Time { return now })
+	srv := api.New(st, catalog.New(st, func() time.Time { return now }), func() time.Time { return now })
 	return &env{t: t, st: st, h: srv.Handler()}
 }
 

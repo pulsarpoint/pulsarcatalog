@@ -435,6 +435,61 @@ func TestARestoreKeepsTheLiveBackupSettings(t *testing.T) {
 	}
 }
 
+// A restore from the page carries the live database's newest published version (and its floor)
+// into the restored one as its floor, and sets pending: no number at or below the live newest is
+// made again, also for a target that is off or down at the next start.
+func TestARestoreCarriesTheLiveNewestVersionAsTheFloor(t *testing.T) {
+	for _, c := range []struct {
+		name                     string
+		dumpFloor, live, liveFlr int64
+		want                     int64
+	}{
+		{"the live newest above the dump's", 0, 7, 0, 7},
+		{"the live floor above its newest", 0, 7, 9, 9},
+		{"the dump's floor above both", 12, 7, 0, 12},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rr := newRestoreRig(t)
+			ctx := t.Context()
+			exec := func(q string, args ...any) {
+				t.Helper()
+				if _, err := rr.d.ExecContext(ctx, q, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exec(`UPDATE publish_state SET pending = false, version_floor = $1`, c.dumpFloor)
+			name := rr.backup(rr.s)
+			// after the dump the live database made versions up to c.live
+			for v := int64(1); v <= c.live; v++ {
+				exec(`INSERT INTO published_versions (version, content_sha256, file_sha256, bytes, created_at, report)
+					VALUES ($1, 'c', 'f', 1, now(), '{}')`, v)
+			}
+			exec(`UPDATE publish_state SET version_floor = $1`, c.liveFlr)
+			run, err := rr.s.StartRestore(ctx, name, "owner")
+			if err != nil {
+				t.Fatal(err)
+			}
+			run()
+			if rr.restarts != 1 {
+				t.Fatalf("no swap; log: %s", rr.log.String())
+			}
+			d, err := db.Open(ctx, rr.dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			var floor int64
+			var pending bool
+			if err := d.QueryRowContext(ctx, `SELECT version_floor, pending FROM publish_state`).Scan(&floor, &pending); err != nil {
+				t.Fatal(err)
+			}
+			if floor != c.want || !pending {
+				t.Fatalf("restored floor %d pending %v, want %d and pending", floor, pending, c.want)
+			}
+		})
+	}
+}
+
 // A swap that fails (here: the name the live database would be kept under is taken) renames
 // nothing: the live database and the database already under that name are as they were, the
 // restore's database is gone, the failure is recorded in the live database on a connection of

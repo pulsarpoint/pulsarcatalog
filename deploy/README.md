@@ -1,96 +1,142 @@
 # Deploying PulsarCatalog
 
-PulsarCatalog runs on the companycollect server, in Docker (`deploy/compose.yml`: the service and
-Postgres 18). The service uses the host's network and listens only on the server's tailnet
-address; `tailscale serve` puts TLS in front of it. Everything below is run by the owner;
-nothing in the repository connects to a server by itself.
+PulsarCatalog runs on a machine of its own (`pulsarcatalog` on the tailnet), in Docker
+(`deploy/compose.yml`: the service and Postgres 18). The service uses the host's network and
+listens only on the machine's tailnet address; `tailscale serve` puts TLS in front of it.
 
-`PROD` is the ssh target of the server (for example `PROD=user@host`). It comes from your
-environment and is never written into a file.
+The deploy is Ansible (`deploy/ansible`), run with `make deploy` from this repository:
 
-On the server, `/opt/pulsarcatalog` holds `compose.yml` (this folder's file), `src/` (the source
-the image is built from) and `.env` (the settings, mode 600).
+    make deploy
 
-## Settings (`/opt/pulsarcatalog/.env`)
+It deploys the committed `HEAD` (work that is not committed is not shipped) to the machine in
+`deploy/ansible/inventory.yml`, as root over ssh. In order, it:
 
-    PC_LISTEN=100.x.y.z:9020                  # the server's tailnet address (tailscale ip -4); loopback or tailnet, else serve warns
-    PC_POSTGRES_PASSWORD=...                  # a new random password; URL-safe (hex or base64url), it is put into PC_DATABASE_URL
-    PC_COMPANYCOLLECT_HOST_DIR=/srv/companycollect   # the checkout the daily import pulls (git pull --ff-only)
-    PC_REGISTRY_S3_ENDPOINT=...  PC_REGISTRY_S3_REGION=...  PC_REGISTRY_S3_BUCKET=...  PC_REGISTRY_S3_ACCESS_KEY=...  PC_REGISTRY_S3_SECRET_KEY=...
-    PC_PUBLISH_S3_*=...                       # the bucket PulsarProtect reads (same five names)
-    PC_BACKUP_S3_*=...                        # the bucket of the dumps (same five names); never the publish bucket
-    PC_BACKUP_S3_PREFIX=pulsarcatalog/        # optional; the prefix of PulsarCatalog's dumps in that bucket (this is the default)
+1. stops when `definitions/` has uncommitted changes (`make guard-committed`), and, when a
+   service already runs, when production holds a definition edited in the admin that this
+   checkout does not have (`make guard-prod`; pull it first, below);
+2. installs Docker and Compose;
+3. makes the Postgres password once, on the machine (`/opt/pulsarcatalog/postgres.password`,
+   mode 600; it is never on the control machine or in git);
+4. ships the source into `/opt/pulsarcatalog/src` (unpacked beside it and swapped in only when
+   complete) and writes `/opt/pulsarcatalog/DEPLOYED` (the commit);
+5. writes `/opt/pulsarcatalog/.env` (mode 600) from `group_vars` and the vault, and copies
+   `compose.yml`;
+6. runs `docker compose up -d --build --wait` and waits until the admin answers;
+7. runs `tailscale serve --bg --https=443` in front of it;
+8. says what is deployed, the admin's address, and what is left for a person (no user yet, which
+   jobs are off).
 
-A group left empty switches its job off (the registry poll, publishing, the backup); `serve`
-says so once at start. Nothing prints a setting. A backup bucket that is the publish bucket (the
-same endpoint and bucket) is refused at start: PulsarProtect reads the publish bucket, and the
-dumps hold password and key hashes.
+Nothing it prints holds a secret.
 
-The backup bucket is the R2 bucket PulsarProtect's database backups already use; PulsarCatalog's
-dumps are under `PC_BACKUP_S3_PREFIX`. R2 keys are per bucket, so PulsarCatalog's key on it can
-also read (and write) PulsarProtect's dumps: the owner accepted that (2026-12-08). PulsarCatalog
-itself only lists, writes and deletes names of its own pattern under its prefix (below).
+## Settings
 
-A development instance (`make up`, a bare `serve`) gets no backup bucket, or its own
-`PC_BACKUP_S3_PREFIX` (for example `pulsarcatalog-dev/`): with the default prefix its dumps
-would sit among production's, be pruned by production's `keep`, and be offered on production's
-page for a restore.
+What is no secret is in `deploy/ansible/group_vars/pulsarcatalog_servers/main.yml`. The bucket
+settings are secrets and come from `vault.yml` beside it:
+
+    cd deploy/ansible/group_vars/pulsarcatalog_servers
+    cp vault.yml.example vault.yml      # fill in
+    ansible-vault encrypt vault.yml
+
+The vault password is read from `.vault_pass` (at the repository root or in `deploy/ansible`;
+git ignores both). Two groups of five (endpoint, region, bucket, access key, secret key):
+
+- the registry's bucket (provider-recon's, a read key): the registry import;
+- the backup bucket (R2, the one PulsarProtect's database backups use): the dumps go under
+  `pulsarcatalog/` (`pulsarcatalog_backup_s3_prefix`).
+
+A group left empty switches its job off (the registry poll, the backup); the deploy says which
+are off, and `serve` says so once at start. Without a `vault.yml` both are off and the service
+still runs.
+
+### The secret key of the machine
+
+The deploy makes `/opt/pulsarcatalog/secret.key` once (64 hex characters, mode 600, written
+whole or not at all, as `postgres.password`) and writes it into `.env` as `PC_SECRET_KEY`. It
+seals the access and secret keys of the publish targets in the database (AES-256-GCM). It is
+never in git, the vault or a database dump: keep it with the machine. A deploy that finds the
+file cut short stops and says so; look at it before anything else, the stored keys are sealed
+with the key it had.
+
+### Publish targets (the buckets the catalogue is pushed to)
+
+They are set up in the admin, on the Publishing page, not in the vault: a name, the endpoint,
+the region (`auto` on R2), the bucket, an optional prefix (the files then sit under it), the
+access key and the secret key (written there, stored sealed, never shown again; an edit with the
+keys left empty keeps them), and on or off. Each version is pushed to every target that is on,
+each on its own: a target that fails or hangs holds back neither the others nor an import, a
+merge or a person's request; it shows its last error and is tried again on every 5-minute tick
+and by its Push now button.
+
+- The key a target is given needs to read and write under its prefix (`v1/latest.json`,
+  `v1/versions/`). Readers get keys of their own: PulsarProtect a read-only key on the R2
+  target, companycollect's services one on the RustFS target.
+- The backup bucket is refused as a target (readers read the targets; the dumps hold password
+  and key hashes), and serve switches the backup off when a later backup setting names a
+  target's bucket.
+- Removing a target only takes it off the list: its bucket keeps every file, so its readers keep
+  the last version pushed there until the files are deleted in the store itself.
 
 ## First deploy, in this order
 
-1. In `pulsarprotectmail`: `make catalog-pull-prod`, then commit.
-2. Copy `catalogue/products/*.json` from that commit into `definitions/products/` here again (and
-   the Tomcat and protocol files if they changed); commit.
-3. First start on the server (`make deploy` cannot be used yet: its guard asks the running
-   service, and none runs):
+1. `make deploy`. At its end it prints the admin's address and what is left.
+2. Import companycollect's files (below): `make import-companycollect COMPANYCOLLECT=<checkout>`.
+3. Make the first user and the keys; each key is printed once:
 
-        ssh $PROD 'mkdir -p /opt/pulsarcatalog/src'
-        git archive HEAD | ssh $PROD 'tar -x -C /opt/pulsarcatalog/src'
-        scp deploy/compose.yml $PROD:/opt/pulsarcatalog/compose.yml
-        # write /opt/pulsarcatalog/.env (above), then
-        ssh $PROD 'cd /opt/pulsarcatalog && docker compose up -d --build --wait'
-
-   Later deploys are `make deploy` (below).
-4. TLS: on the server, `sudo tailscale serve --bg --https=443 http://<PC_LISTEN address>:9020`
-   (the admin is then `https://<machine>.<tailnet>.ts.net`; `tailscale serve status` shows it).
-5. Make the first user and the keys; each key is printed once:
-
-        ssh -t $PROD 'cd /opt/pulsarcatalog && docker compose exec pulsarcatalog pulsarcatalog user-add NAME'
-        ssh $PROD 'cd /opt/pulsarcatalog && docker compose exec -T pulsarcatalog pulsarcatalog key-add pulsarprotect -role client'
-        ssh $PROD 'cd /opt/pulsarcatalog && docker compose exec -T pulsarcatalog pulsarcatalog key-add AGENT-NAME -role agent'
+        ssh -t root@pulsarcatalog 'cd /opt/pulsarcatalog && docker compose exec pulsarcatalog pulsarcatalog user-add NAME'
+        ssh root@pulsarcatalog 'cd /opt/pulsarcatalog && docker compose exec -T pulsarcatalog pulsarcatalog key-add pulsarprotect -role client'
+        ssh root@pulsarcatalog 'cd /opt/pulsarcatalog && docker compose exec -T pulsarcatalog pulsarcatalog key-add AGENT-NAME -role agent'
 
    The client key goes into PulsarProtect's settings; the agent key into the agent's MCP
    settings (`/api/mcp`). `key-list` shows the keys, never the key itself.
-6. In the admin, press the Wappalyzer import. Then wait for the schedules' first registry and
-   companycollect imports; confirm version 1 in the publish bucket (`v1/latest.json`).
-7. On the admin's Backups page, press "Back up now" and see the dump in the list. Try a restore
-   into a scratch database once by hand (below).
+4. Fill in the vault (above) and `make deploy` again: the registry import and the backup are on.
+5. On the Publishing page add the targets (R2 for PulsarProtect, RustFS for companycollect's
+   services) with their keys. The newest version is pushed to each at once.
+6. In the admin, press the Wappalyzer import. Then wait for the schedule's first registry
+   import; the Publishing page shows the newest version and that each target holds it
+   (`v1/latest.json` in each bucket).
+7. On the Backups page press "Back up now", then try a restore once (below).
+
+When HTTPS certificates are not switched on for the tailnet, the deploy does not start
+`tailscale serve` (it would wait for a person) and says so; the service still runs on
+`http://<tailnet address>:9020`. Switch the certificates on in the tailnet's admin and deploy
+again.
+
+A machine that was deployed before but whose service is not running cannot be asked for
+definitions edited in the admin, so the deploy stops there; start the service, or deploy with
+`ANSIBLE_ARGS='-e pulsarcatalog_skip_guard=true'` when you know there are none.
 
 ## Later deploys
 
-    PROD=user@host make deploy
+    make deploy
 
-`make deploy` runs `make guard-committed` and `make guard-prod` first. `guard-committed` fails
-when `definitions/` differs from `HEAD` (a change not committed, or a file git does not track):
-the deploy ships `HEAD`, and the guard below reads the working tree, so they must be the same.
-`guard-prod` fails, and nothing is copied, when production holds a definition edited in the
-admin that this checkout does not have. Pull it
-first, commit, and deploy again:
+When the guard stops it, production holds a definition edited in the admin that this checkout
+does not have. Pull it, commit, and deploy again:
 
-    PROD=user@host make pull-prod     # writes the definitions edited in production into this checkout
+    make pull-prod     # writes the definitions edited in production into this checkout
     git add definitions && git commit
 
-Then `deploy` copies the source of `HEAD` (committed work only) and `deploy/compose.yml`, and
-runs `docker compose up -d --build --wait`. On start the service applies `definitions/` and
-merges, so what was pulled and committed comes back unchanged.
+On start the service applies `definitions/` and merges, so what was pulled and committed comes
+back unchanged. `PROD=user@host` overrides the machine `pull-prod` and `guard-prod` ask
+(default `root@pulsarcatalog`); the machine the deploy itself goes to is the inventory's.
+`make deploy` is the way in: it runs `guard-committed` first and refuses a `vault.yml` that is
+not encrypted, which a bare `ansible-playbook` does not.
 
-## The companycollect checkout
+## companycollect's files (temporary)
 
-The daily import runs `git pull --ff-only` in the mounted checkout as uid 10001 inside the
-container. `compose.yml` sets git's `safe.directory` for it (`GIT_CONFIG_*`), so a checkout
-owned by another user is accepted; it also has to be writable, so give it to the container's
-user: `sudo chown -R 10001 $PC_COMPANYCOLLECT_HOST_DIR`. The remote must be readable without a
-prompt (a public URL or a deploy key that the container can use).
+One of the catalogue's sources is six files of the companycollect repository (its custom
+technologies, categories, vendors, vendor links and aliases, and the DNS label signals). The
+machine has no checkout of that private repository, so the daily import is off
+(`PC_COMPANYCOLLECT_DIR` is empty). Until PulsarCatalog owns these files itself, they are
+copied from a local checkout and imported by hand:
+
+    make import-companycollect COMPANYCOLLECT=/path/to/companycollect
+
+It copies the six files into `/opt/pulsarcatalog/companycollect` and runs
+`pulsarcatalog import companycollect` in the container (every target that is on is checked, then
+import, merge and the version made, whose number is printed, then the push to every target that is
+on, each target's result printed; a target that fails does not fail the import). Ctrl-C during the
+pushes is safe: the import and the version are committed, and serve's tick pushes them. Run it
+again when one of the files changes.
 
 ## Backups and restore
 
@@ -119,7 +165,8 @@ Restore on a dump's row, and type its name. In the background the service:
 4. closes its own connections, ends the other sessions of `pc`, and renames `pc` to
    `pc_before_<stamp>` and the restored database to `pc`, both in one transaction;
 5. exits with status 75; compose's `restart: unless-stopped` starts it again on the restored
-   database, which applies `definitions/`, merges and publishes as on every start.
+   database, which applies `definitions/`, merges, makes a version and checks every target as on
+   every start.
 
 A failure before the swap drops the restore's database and leaves `pc` as it was; the page shows
 the error. The replaced database stays as `pc_before_<stamp>` (listed on the page) until a person
@@ -150,12 +197,33 @@ To restore for real: `docker compose stop pulsarcatalog`, drop and create `pc`, 
 -d pc --no-owner` the same way, `docker compose start pulsarcatalog`. The service migrates
 forward on start if the dump is older than the code.
 
-A restored dump is older than the publish bucket: its `published_versions` rows and its version
-sequence end before the versions published after the dump. Nothing has to be done about it by
-hand. Every publish reads `v1/latest.json` first and takes a number above the version it names
-(and above the newest row), so a number already in the bucket is never given again and
-`latest.json` never moves back; the first publish after the restore writes a new version even
-when the content is the one `latest.json` names. A version file is only written when it does
-not exist yet: a publish that would write over one fails, leaves the publish pending, and the
-next tick takes the next number. Leave the bucket's files as they are (do not delete
-`latest.json` or versions to "match" the restored database).
+A restored dump is older than the publish targets: its `published_versions` rows, its kept
+file and its version sequence end before the versions pushed after the dump. Nothing has to be
+done about it by hand. What keeps a version number from being given twice with other bytes:
+
+- A restore from the Backups page writes the live database's newest version (or its floor,
+  when higher) into the restored database as its floor: no number at or below it is made
+  again, whatever any target holds, also one that is off or unreachable.
+- On every start (and before the commands make a version) each target that is on is checked
+  first: its `latest.json` is read, and one that names a version above the database's newest
+  (or the same number with another file, or holds a file of that number with other bytes) is
+  ahead. Nothing is written there, the floor rises to it, and no version is made until every
+  target that is on was checked; then the next version is made above all of them and pushed
+  everywhere. Until then the admin's changes are kept (pending) and made right after. A
+  target whose check never answers holds that first version (there is no timeout): the
+  Publishing page names it; switch it off or remove it to go on without it.
+- A version file is only written when the target does not hold that number yet (it is looked
+  at first, and written with If-None-Match as well), and `latest.json` never moves back.
+
+The limit: after a restore done outside the admin page (by hand, below), a target that is
+switched off, removed or unreachable when the targets are checked is not accounted for. Its
+`latest.json` may name a number the restored database then makes again with other bytes;
+switching it on later finds it ahead (nothing is written there, a version above it follows),
+but the number it holds is then held by other targets with other bytes. Before switching such a
+target on, compare its `latest.json` with the Publishing page's newest version. Leave the
+buckets' files as they are (do not delete `latest.json` or versions to "match" the restored
+database).
+
+On another machine (a restore after the machine was lost) the database comes without its
+`secret.key`: every target shows "Enter both keys again" and is not pushed until both its keys
+are typed in again on the Publishing page.

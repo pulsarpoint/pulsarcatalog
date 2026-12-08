@@ -63,19 +63,24 @@ no scanner evaluates.
 
 Settings come from the environment: `PC_DATABASE_URL` (a `postgres://` or `postgresql://`
 URL; a key/value setting is refused), `PC_LISTEN` (default `127.0.0.1:9020`),
-`PC_TEST_DATABASE_URL` (tests only), `PC_REGISTRY_S3_*` and `PC_PUBLISH_S3_*` (the bucket every
-merge that changed something is published to as `v1/versions/<n>.json.gz` plus `v1/latest.json`;
-all empty: publishing is off, and `serve` says so once at start). `serve` also runs the registry
+`PC_TEST_DATABASE_URL` (tests only), `PC_REGISTRY_S3_*` and `PC_SECRET_KEY` (64 hex
+characters, the machine's key that seals the publish targets' keys in the database; not set: no
+target can be saved, and `serve` says so once at start). Every merge that changed something
+makes a new version in the database (the snapshot's gzip file is kept there), which is pushed to
+every publish target that is on, each on its own, as `v1/versions/<n>.json.gz` plus
+`v1/latest.json` (under the target's prefix). The targets (S3 buckets: R2, RustFS, …) are set up
+on the admin's Publishing page, with a push button each and one for all. `serve` also runs the registry
 poll (every 5 minutes, with `PC_REGISTRY_S3_*`), the daily companycollect import
 (`PC_COMPANYCOLLECT_DIR`, a git checkout it pulls with `git pull --ff-only`) and the database
 backup (`pg_dump` 18 to `<PC_BACKUP_S3_PREFIX><time>-<kind>.dump` in the `PC_BACKUP_S3_*` bucket,
 as often and with as many kept as the admin's Backups page says; the page also backs up now and
 restores, see `deploy/README.md`); each is off, and says so once at start, when its setting is
 empty. Nothing prints a database
-address, a bucket, an endpoint, a key or a token.
+address, a key or a token; a bucket or an endpoint appears only on the Publishing page (a
+target's, to signed-in admins); logs and errors name a target by its name.
 
 The HTTP server's timeouts are measured values (see `cmd/pulsarcatalog/serve.go`). `serve` warns when `PC_LISTEN` is neither
-loopback nor a tailnet address. The deployment on the companycollect server is in `deploy/README.md` (`make deploy`).
+loopback nor a tailnet address. The deployment (Ansible, on a machine of its own) is in `deploy/README.md` (`make deploy`).
 
 Commands: `serve`, `import`, `merge`, `user-add`, `user-password`.
 

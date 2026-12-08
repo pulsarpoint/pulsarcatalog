@@ -148,6 +148,8 @@
 
 	{#if !v.configured}
 		<Alert><AlertDescription>{NOT_CONFIGURED}</AlertDescription></Alert>
+	{:else if v.blocked}
+		<Alert variant="destructive"><AlertDescription>{v.blocked}</AlertDescription></Alert>
 	{/if}
 	{#if restarting}
 		<Alert><AlertDescription>The service does not answer: it is starting again. This page looks again every few seconds.</AlertDescription></Alert>
@@ -193,7 +195,7 @@
 					{runLine(v.last_run, when)}
 				</p>
 				<div class="flex flex-wrap items-center gap-3">
-					<Button onclick={backUpNow} disabled={!v.configured || starting || running}>
+					<Button onclick={backUpNow} disabled={!v.configured || !!v.blocked || starting || running}>
 						{v.last_run?.running ? 'Backing up...' : 'Back up now'}
 					</Button>
 					{#if startError}<span class="text-destructive" role="alert">{startError}</span>{/if}

@@ -1,0 +1,313 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { goto, invalidateAll } from '$app/navigation';
+	import { api, ApiError } from '#lib/api.js';
+	import {
+		NO_SECRET_KEY, POLLS_AFTER_PUSH, anyRunning, canAdd, keepLooking, credentialsLine, emptyForm, formError, keyLabel, nextPoll, publishingHref, stateLine,
+		targetBody, targetForm, waitingLine, type TargetForm
+	} from '#lib/publishing.js';
+	import { formatBytes } from '#lib/lists.js';
+	import type { PublishTarget, PublishTargetsView } from '#lib/types.js';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import Sheet from '#lib/components/Sheet.svelte';
+	import { Alert, AlertDescription } from '#lib/components/ui/alert';
+	import { Badge } from '#lib/components/ui/badge';
+	import { Button } from '#lib/components/ui/button';
+	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
+	import { Checkbox } from '#lib/components/ui/checkbox';
+	import { Input } from '#lib/components/ui/input';
+	import { Label } from '#lib/components/ui/label';
+	import * as Table from '#lib/components/ui/table';
+
+	let { data } = $props();
+
+	// what the page polled while a push runs; a load (a navigation, a Save) starts afresh
+	let polled = $state<PublishTargetsView | null>(null);
+	const v = $derived(polled ?? data.view);
+	$effect(() => {
+		void data.view;
+		polled = null;
+	});
+	const running = $derived(anyRunning(v));
+	const when = (t: string) => new Date(t).toLocaleString();
+
+	// the sheet: Add (editing null) or Edit (editing the target); saved only with Save
+	let sheetOpen = $state(false);
+	let editing = $state<PublishTarget | null>(null);
+	let form = $state<TargetForm>(emptyForm());
+	let tried = $state(false);
+	let saving = $state(false);
+	let saveError = $state('');
+	const error = $derived(formError(form, editing === null, editing?.credentials === 'unreadable'));
+
+	function openAdd() {
+		editing = null;
+		form = emptyForm();
+		tried = false;
+		saveError = '';
+		sheetOpen = true;
+	}
+	function openEdit(t: PublishTarget) {
+		editing = t;
+		form = targetForm(t); // the keys are never filled in
+		tried = false;
+		saveError = '';
+		sheetOpen = true;
+	}
+	async function save(ev: SubmitEvent) {
+		ev.preventDefault();
+		tried = true;
+		if (saving || error) return;
+		saving = true;
+		saveError = '';
+		try {
+			if (editing) await api.savePublishTarget(editing.id, targetBody(form));
+			else await api.addPublishTarget(targetBody(form));
+			sheetOpen = false;
+			form = emptyForm(); // the keys typed leave the page
+			await invalidateAll();
+		} catch (e) {
+			saveError = e instanceof ApiError ? e.message : 'The target could not be saved.';
+		} finally {
+			saving = false;
+		}
+	}
+
+	// the buttons that push: the push runs in the background and the page follows it, a few
+	// looks even before it shows as running
+	let pushError = $state('');
+	let pollsLeft = $state(0);
+	async function push(run: () => Promise<unknown>) {
+		pushError = '';
+		try {
+			await run();
+			pollsLeft = POLLS_AFTER_PUSH;
+			await invalidateAll();
+		} catch (e) {
+			pushError = e instanceof ApiError ? e.message : 'The push could not be started.';
+		}
+	}
+
+	// the removal, behind a confirmation
+	let removing = $state<PublishTarget | null>(null);
+	let removeBusy = $state(false);
+	let removeError = $state('');
+	async function remove() {
+		if (!removing) return;
+		removeBusy = true;
+		removeError = '';
+		try {
+			await api.removePublishTarget(removing.id);
+			removing = null;
+			await invalidateAll();
+		} catch (e) {
+			removeError = e instanceof ApiError ? e.message : 'The target could not be removed.';
+		} finally {
+			removeBusy = false;
+		}
+	}
+
+	// while a push runs, the first make waits for a check, or just after a push was started, the
+	// page looks again every few seconds
+	onMount(() => {
+		const t = setInterval(async () => {
+			const next = nextPoll(keepLooking(v), pollsLeft);
+			pollsLeft = next.left;
+			if (!next.poll) return;
+			try {
+				polled = await api.publishTargets(data.page);
+			} catch (e) {
+				if (e instanceof ApiError && e.status === 401) await goto('/login');
+			}
+		}, 3000);
+		return () => clearInterval(t);
+	});
+</script>
+
+<svelte:head><title>Publishing - PulsarCatalog</title></svelte:head>
+
+<div class="space-y-6">
+	<div class="flex flex-wrap items-start justify-between gap-3">
+		<div>
+			<h1 class="text-xl font-semibold">Publishing</h1>
+			<p class="mt-1 text-sm text-muted-foreground">
+				Every version of the catalogue is made in this service's database and pushed to each bucket below, each on its own:
+				<code class="font-mono">v1/versions/&lt;n&gt;.json.gz</code> and <code class="font-mono">v1/latest.json</code> (under the prefix, when one is
+				set).
+			</p>
+		</div>
+		<div class="flex gap-2">
+			<Button variant="outline" disabled={v.items.length === 0} onclick={() => push(api.pushAllPublishTargets)}>Push to all</Button>
+			{#if canAdd(v)}<Button onclick={openAdd}>Add target</Button>{/if}
+		</div>
+	</div>
+
+	{#if !canAdd(v)}
+		<Alert><AlertDescription>{NO_SECRET_KEY}</AlertDescription></Alert>
+	{/if}
+	{#if waitingLine(v.waiting_for)}
+		<Alert><AlertDescription>{waitingLine(v.waiting_for)}</AlertDescription></Alert>
+	{/if}
+	{#if pushError}<p class="text-sm text-destructive" role="alert">{pushError}</p>{/if}
+
+	<Card>
+		<CardHeader><CardTitle>Newest version</CardTitle></CardHeader>
+		<CardContent class="text-sm">
+			{#if v.newest}
+				<p>
+					Version <span class="font-medium">{v.newest.version}</span>, made {when(v.newest.created_at)}, {formatBytes(v.newest.bytes)}.
+				</p>
+				<p class="mt-1 font-mono text-xs break-all text-muted-foreground">sha256 {v.newest.sha256}</p>
+			{:else}
+				<p class="text-muted-foreground">No version is made yet: the first import or merge makes one.</p>
+			{/if}
+		</CardContent>
+	</Card>
+
+	<Card class="p-0">
+		<CardHeader><CardTitle>Targets</CardTitle></CardHeader>
+		<CardContent class="p-0">
+			{#if v.items.length === 0}
+				<p class="px-6 pb-6 text-sm text-muted-foreground">No target yet: versions are kept in the database and pushed when one is added.</p>
+			{:else}
+				<Table.Root>
+					<Table.Header>
+						<Table.Row>
+							<Table.Head>Target</Table.Head>
+							<Table.Head>Bucket</Table.Head>
+							<Table.Head>State</Table.Head>
+							<Table.Head></Table.Head>
+						</Table.Row>
+					</Table.Header>
+					<Table.Body>
+						{#each v.items as t (t.id)}
+							<Table.Row>
+								<Table.Cell class="align-top">
+									<div class="font-medium">{t.name}</div>
+									<div class="mt-1 flex flex-wrap gap-1">
+										<Badge variant={t.enabled ? 'secondary' : 'outline'}>{t.enabled ? 'On' : 'Off'}</Badge>
+										{#if t.credentials === 'unreadable'}<Badge variant="destructive">Enter the keys again</Badge>{/if}
+									</div>
+								</Table.Cell>
+								<Table.Cell class="align-top text-xs">
+									<div class="font-mono break-all">{t.endpoint}</div>
+									<div class="font-mono break-all">{t.bucket}{t.prefix ? '/' + t.prefix : ''}</div>
+									{#if t.region}<div class="text-muted-foreground">region {t.region}</div>{/if}
+								</Table.Cell>
+								<Table.Cell class="align-top text-sm whitespace-normal">
+									<p>{stateLine(t, v.newest, when)}</p>
+									{#if t.credentials === 'unreadable'}<p class="text-destructive">{credentialsLine(t)}</p>{/if}
+									{#if t.last_error}<p class="text-destructive">Last push failed: {t.last_error}</p>{/if}
+								</Table.Cell>
+								<Table.Cell class="text-right align-top">
+									<div class="flex flex-wrap justify-end gap-2">
+										<Button
+											variant="outline"
+											size="sm"
+											disabled={!t.enabled || t.running}
+											onclick={() => push(() => api.pushPublishTarget(t.id))}>Push now</Button
+										>
+										<Button variant="outline" size="sm" disabled={!canAdd(v)} onclick={() => openEdit(t)}>Edit</Button>
+										<Button
+											variant="outline"
+											size="sm"
+											onclick={() => {
+												removeError = '';
+												removing = t;
+											}}>Remove…</Button
+										>
+									</div>
+								</Table.Cell>
+							</Table.Row>
+						{/each}
+					</Table.Body>
+				</Table.Root>
+			{/if}
+		</CardContent>
+	</Card>
+	{#if data.page > 1 || v.has_more}
+		<div class="flex items-center justify-between text-sm">
+			<Button variant="outline" disabled={data.page <= 1} href={publishingHref(data.page - 1)}>Previous</Button>
+			<span class="text-muted-foreground">Page {data.page}</span>
+			<Button variant="outline" disabled={!v.has_more} href={publishingHref(data.page + 1)}>Next</Button>
+		</div>
+	{/if}
+</div>
+
+<Sheet
+	open={sheetOpen}
+	title={editing ? 'Edit ' + editing.name : 'Add a target'}
+	onclose={() => {
+		sheetOpen = false;
+		form = emptyForm();
+	}}
+>
+	<form class="space-y-4 text-sm" onsubmit={save} autocomplete="off">
+		<label class="block space-y-1">
+			<span>Name (logs and errors name the target by it)</span>
+			<Input bind:value={form.name} />
+		</label>
+		<label class="block space-y-1">
+			<span>Endpoint</span>
+			<Input bind:value={form.endpoint} placeholder="https://<account>.r2.cloudflarestorage.com" spellcheck={false} />
+		</label>
+		<div class="grid grid-cols-2 gap-3">
+			<label class="block space-y-1">
+				<span>Bucket</span>
+				<Input bind:value={form.bucket} spellcheck={false} />
+			</label>
+			<label class="block space-y-1">
+				<span>Region</span>
+				<Input bind:value={form.region} placeholder="auto" spellcheck={false} />
+			</label>
+		</div>
+		<label class="block space-y-1">
+			<span>Prefix (optional: the files go under it)</span>
+			<Input bind:value={form.prefix} spellcheck={false} />
+		</label>
+		<label class="block space-y-1">
+			<span>Access key {keyLabel(editing)}</span>
+			<Input type="password" bind:value={form.access_key} autocomplete="new-password" spellcheck={false} />
+		</label>
+		<label class="block space-y-1">
+			<span>Secret key {keyLabel(editing)}</span>
+			<Input type="password" bind:value={form.secret_key} autocomplete="new-password" spellcheck={false} />
+		</label>
+		<p class="text-muted-foreground">
+			The keys are stored encrypted with this machine's key and never shown again. The target needs to read and write
+			<code class="font-mono">v1/</code> under its prefix; readers get a read-only key of their own.
+		</p>
+		<div class="flex items-center gap-2">
+			<Checkbox id="target-enabled" checked={form.enabled} onCheckedChange={(c) => (form.enabled = c === true)} />
+			<Label for="target-enabled">Push to this target</Label>
+		</div>
+		{#if tried && error}<p class="text-destructive">{error}</p>{/if}
+		{#if saveError}<p class="text-destructive" role="alert">{saveError}</p>{/if}
+		<div class="flex justify-end gap-2">
+			<Button
+				type="button"
+				variant="outline"
+				onclick={() => {
+					sheetOpen = false;
+					form = emptyForm();
+				}}>Cancel</Button
+			>
+			<Button type="submit" disabled={saving || (tried && !!error)}>Save</Button>
+		</div>
+	</form>
+</Sheet>
+
+<ConfirmDialog
+	open={removing !== null}
+	title={'Remove ' + (removing?.name ?? '')}
+	action="Remove"
+	busy={removeBusy}
+	error={removeError}
+	onconfirm={remove}
+	onclose={() => (removing = null)}
+>
+	<p>
+		The target leaves this list and is no longer pushed to. Its bucket keeps every file it holds, <code class="font-mono">v1/latest.json</code> among
+		them: readers of that bucket keep reading the last version pushed there until the files are deleted in the store itself.
+	</p>
+</ConfirmDialog>

@@ -280,6 +280,7 @@ export type OldDatabase = { name: string; bytes: number };
 /** GET /api/backups: never the bucket's address, only whether it is set. */
 export type BackupsView = {
 	configured: boolean;
+	blocked: string; // why the backup bucket may not be used now (it is a publish target's); "" when it may
 	settings: BackupSettings;
 	last_run: BackupRun | null;
 	restore: { run: BackupRun | null; last: RestoreRow | null };
@@ -288,4 +289,33 @@ export type BackupsView = {
 	old_databases: OldDatabase[];
 	old_databases_page: number;
 	old_databases_more: boolean;
+};
+
+/** A publish target as GET /api/publish-targets shows it: never a key, only whether the keys open on this machine. */
+export type PublishTarget = {
+	id: number;
+	name: string;
+	endpoint: string;
+	region: string;
+	bucket: string;
+	prefix: string;
+	enabled: boolean;
+	credentials: 'set' | 'unreadable';
+	pushed_version: number; // 0: none yet
+	pushed_at: string | null;
+	last_error: string;
+	running: boolean; // a push of it runs now
+};
+/** The newest published version (null before the first). */
+export type NewestVersion = { version: number; created_at: string; bytes: number; sha256: string };
+/** GET /api/publish-targets: machine_key is whether this machine has its secret key (without it no target can be saved). */
+export type PublishTargetsView = {
+	machine_key: boolean;
+	waiting_for: string[]; // the targets whose first check after the start the first make waits for
+	newest: NewestVersion | null;
+	items: PublishTarget[];
+	page: number;
+	page_size: number;
+	has_more: boolean;
+	total: number;
 };

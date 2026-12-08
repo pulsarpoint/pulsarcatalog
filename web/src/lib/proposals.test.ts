@@ -40,10 +40,10 @@ describe('proposal texts', () => {
 		expect(prettyDefinition('')).toBe('');
 	});
 	it('words the answer of an accept', () => {
-		expect(acceptMessage({ ok: true, published: 7 })).toBe('Accepted; published as version 7.');
-		expect(acceptMessage({ ok: true, published: 0 })).toBe('Accepted; no new version was published.');
+		expect(acceptMessage({ ok: true, published: 7 })).toBe('Accepted; version 7 is made, and its push to the publish targets runs.');
+		expect(acceptMessage({ ok: true, published: 0 })).toBe('Accepted; no new version was made.');
 		expect(acceptMessage({ ok: true, published: 0, note: 'accepted; publishing will be retried' })).toBe(
-			'Accepted; publishing failed and will be retried.'
+			'Accepted; making the version failed and will be retried.'
 		);
 		expect(acceptMessage({ ok: true, published: 0, busy: true, note: 'accepted; another publish is running and includes it' })).toBe(
 			'Accepted; another publish is running and includes it.'

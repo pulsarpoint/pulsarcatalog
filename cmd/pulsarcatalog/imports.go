@@ -47,7 +47,8 @@ func (u usageError) Error() string { return string(u) }
 // reader reads one source's batch; the warnings are printed, the batch is imported.
 type reader func(ctx context.Context, cfg *config.Config) (source.Batch, []string, error)
 
-// runImport is `import <source> [flags]`: read the source, store its records, merge, publish.
+// runImport is `import <source> [flags]`: read the source, store its records, merge, make the
+// version, push it to every target that is on and print each target's result.
 func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	read, err := importReader(args)
 	if err != nil {
@@ -58,17 +59,16 @@ func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return fail(stderr, err)
 	}
 	defer closeDB()
-	svc, closeBucket, err := openCatalog(cfg, st)
-	if err != nil {
-		return fail(stderr, err)
-	}
-	defer closeBucket()
+	svc := openCatalog(cfg, st)
 	b, warnings, err := read(ctx, cfg)
 	if err != nil {
 		return fail(stderr, err)
 	}
 	for _, w := range warnings {
 		fmt.Fprintf(stderr, "warning: %s\n", w)
+	}
+	if err := checkTargets(ctx, svc); err != nil {
+		return fail(stderr, err)
 	}
 	res, rep, v, err := svc.Import(ctx, b, warnings, importedBy)
 	if res.ID != 0 { // the import is stored, whatever happened after it
@@ -81,11 +81,11 @@ func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	if err != nil {
 		return fail(stderr, err)
 	}
-	printPublished(stdout, svc, v)
-	return 0
+	return pushAndPrint(ctx, stdout, stderr, svc, v)
 }
 
-// runMerge is `merge`: merge the stored records again, then publish.
+// runMerge is `merge`: merge the stored records again, then make the version and push it as
+// runImport does.
 func runMerge(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) != 0 {
 		return fail(stderr, usageError(mergeUsage))
@@ -95,52 +95,80 @@ func runMerge(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return fail(stderr, err)
 	}
 	defer closeDB()
-	svc, closeBucket, err := openCatalog(cfg, st)
-	if err != nil {
-		return fail(stderr, err)
-	}
-	defer closeBucket()
+	svc := openCatalog(cfg, st)
 	rep, err := st.Merge(ctx, 0, time.Now())
 	if err != nil {
 		return fail(stderr, err)
 	}
 	printReport(stdout, rep)
-	v, err := svc.Publish(ctx)
-	if err != nil {
-		return fail(stderr, fmt.Errorf("%w: %w", errMergedNotPublished, err))
+	if err := checkTargets(ctx, svc); err != nil {
+		return fail(stderr, err)
 	}
-	printPublished(stdout, svc, v)
+	v, err := svc.Make(ctx)
+	if err != nil {
+		return fail(stderr, fmt.Errorf("%w: %w", errMergedNotMade, err))
+	}
+	return pushAndPrint(ctx, stdout, stderr, svc, v)
+}
+
+// errMergedNotMade is the merge command's error when only the make of the version failed.
+var errMergedNotMade = errors.New("merged, no version made (retried while pending)")
+
+// openTarget opens a publish target's bucket; tests replace it.
+var openTarget = publish.OpenBucket
+
+// openCatalog returns the catalogue service on st: the machine's key, the backup bucket (never
+// a target) and the targets' buckets.
+func openCatalog(cfg *config.Config, st *store.Store, opts ...catalog.Option) *catalog.Service {
+	return catalog.New(st, time.Now, append([]catalog.Option{catalog.WithKey(cfg.SecretKey), catalog.WithOpener(openTarget),
+		catalog.WithBackupBucket(cfg.BackupS3.Endpoint, cfg.BackupS3.Bucket)}, opts...)...)
+}
+
+// checkTargets is the first check of every target that is on, before the command makes a
+// version: a target ahead of the database (a restore of an older dump) raises the floor first,
+// so no number at or below the one it names is made. A check that fails does not stop the
+// command (its push will say so).
+func checkTargets(ctx context.Context, svc *catalog.Service) error {
+	_, err := svc.CheckTargets(ctx)
+	return err
+}
+
+// pushAndPrint prints the version the command made (before the pushes: a stop during them
+// leaves the import and the version committed, and serve's tick pushes), pushes the newest
+// version to every target that is on, waits for the pushes and prints each target's result. A
+// push that fails is printed and does not fail the command.
+func pushAndPrint(ctx context.Context, stdout, stderr io.Writer, svc *catalog.Service, v int64) int {
+	printVersion(stdout, v)
+	res, made, err := svc.PushEverywhere(ctx)
+	if made != 0 {
+		fmt.Fprintf(stdout, "made version %d above a target that was ahead\n", made)
+	}
+	printTargets(stdout, res)
+	if err != nil {
+		return fail(stderr, err)
+	}
 	return 0
 }
 
-// errMergedNotPublished is the merge command's error when only the publish failed.
-var errMergedNotPublished = errors.New("merged, not published (retried while pending)")
+// noTargetOn is the line printed when no publish target is on.
+const noTargetOn = "no publish target is on: the version is kept in the database and pushed when one is"
 
-// openCatalog opens the publish bucket (none when PC_PUBLISH_S3_* are all empty: publishing
-// is off) and returns the catalogue service on st and the bucket's close.
-func openCatalog(cfg *config.Config, st *store.Store) (*catalog.Service, func(), error) {
-	if !cfg.PublishS3.Set() {
-		return catalog.New(st, nil, time.Now), func() {}, nil
+// printVersion prints the version a command made (0: none).
+func printVersion(w io.Writer, v int64) {
+	if v == 0 {
+		fmt.Fprintln(w, "no change, no new version")
+	} else {
+		fmt.Fprintf(w, "made version %d\n", v)
 	}
-	b, err := publish.OpenBucket(cfg.PublishS3)
-	if err != nil {
-		return nil, nil, err
-	}
-	return catalog.New(st, b, time.Now), func() { b.Close() }, nil
 }
 
-// publishingOff is the line printed when no publish bucket is configured.
-const publishingOff = "publishing is off (PC_PUBLISH_S3_* not set), nothing published"
-
-// printPublished prints what the publish after a merge did.
-func printPublished(w io.Writer, svc *catalog.Service, v int64) {
-	switch {
-	case !svc.Publishing():
-		fmt.Fprintln(w, publishingOff)
-	case v == 0:
-		fmt.Fprintln(w, "no change, nothing published")
-	default:
-		fmt.Fprintf(w, "published version %d\n", v)
+// printTargets prints each target's result.
+func printTargets(w io.Writer, res []catalog.PushResult) {
+	if len(res) == 0 {
+		fmt.Fprintln(w, noTargetOn)
+	}
+	for _, r := range res {
+		fmt.Fprintf(w, "target %s\n", r.Line())
 	}
 }
 

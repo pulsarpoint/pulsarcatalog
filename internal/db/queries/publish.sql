@@ -87,7 +87,24 @@ UPDATE publish_state SET pending = true, last_error = @last_error;
 UPDATE publish_state SET last_error = '';
 
 -- name: PublishState :one
-SELECT pending, last_error FROM publish_state;
+SELECT pending, last_error, version_floor FROM publish_state;
+
+-- A target names a version above the database's (a restore): the next version is above it.
+-- name: RaisePublishFloor :exec
+UPDATE publish_state SET version_floor = GREATEST(version_floor, @floor::bigint), pending = true;
+
+-- The file of the newest version; replaced only by a newer version's.
+-- name: PutPublishedFile :exec
+INSERT INTO published_file (version, file, sha256, bytes) VALUES (@version, @file, @sha256, @bytes)
+ON CONFLICT ("only") DO UPDATE SET version = EXCLUDED.version, file = EXCLUDED.file, sha256 = EXCLUDED.sha256, bytes = EXCLUDED.bytes
+WHERE EXCLUDED.version > published_file.version;
+
+-- name: PublishedFile :one
+SELECT f.version, f.file, f.sha256, f.bytes, v.created_at FROM published_file f JOIN published_versions v ON v.version = f.version;
+
+-- What the page shows of the newest version: the file's row without its bytes.
+-- name: PublishedFileInfo :one
+SELECT f.version, f.sha256, f.bytes, v.created_at FROM published_file f JOIN published_versions v ON v.version = f.version;
 
 -- The published versions, newest first, with how many rules the Go check left out (from the
 -- build's report).

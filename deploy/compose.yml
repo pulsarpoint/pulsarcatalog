@@ -1,7 +1,8 @@
-# PulsarCatalog on the companycollect server. Copied by `make deploy` to
+# PulsarCatalog on its own machine. Copied by the deploy (deploy/ansible, `make deploy`) to
 # /opt/pulsarcatalog/compose.yml (the path `make pull-prod` and `make guard-prod` use), next to
-# /opt/pulsarcatalog/.env (the settings, see README.md) and /opt/pulsarcatalog/src (the source
-# the image is built from).
+# /opt/pulsarcatalog/.env (the settings, written by the deploy), /opt/pulsarcatalog/src (the
+# source the image is built from) and /opt/pulsarcatalog/companycollect (companycollect's six
+# files, copied there by hand with `make import-companycollect`).
 #
 # No port is published for the service: it uses the host's network and listens only on the
 # tailnet address in PC_LISTEN (TLS comes from `tailscale serve`, README.md). Postgres is
@@ -14,17 +15,15 @@ services:
     network_mode: host
     # also how a restore from the admin comes back: the process ends after the swap
     restart: unless-stopped
-    env_file: .env # PC_LISTEN (tailnet address:9020), PC_REGISTRY_S3_*, PC_PUBLISH_S3_*, PC_BACKUP_S3_* and _PREFIX
+    # PC_LISTEN (tailnet address:9020), PC_SECRET_KEY (the machine's key, secret.key beside it),
+    # PC_COMPANYCOLLECT_DIR (empty: the daily import of a checkout is off), PC_REGISTRY_S3_*,
+    # PC_BACKUP_S3_* and _PREFIX; the publish targets are set up in the admin
+    env_file: .env
     environment:
       PC_DATABASE_URL: postgres://pc:${PC_POSTGRES_PASSWORD:?set PC_POSTGRES_PASSWORD in .env}@127.0.0.1:55453/pc?sslmode=disable
-      PC_COMPANYCOLLECT_DIR: /data/companycollect
-      # git runs as uid 10001 in the container; the mounted checkout belongs to someone else
-      GIT_CONFIG_COUNT: "1"
-      GIT_CONFIG_KEY_0: safe.directory
-      GIT_CONFIG_VALUE_0: /data/companycollect
     volumes:
-      # the companycollect checkout; the daily import runs `git pull --ff-only` in it, so it is writable
-      - ${PC_COMPANYCOLLECT_HOST_DIR:?set PC_COMPANYCOLLECT_HOST_DIR in .env}:/data/companycollect
+      # companycollect's six files (`make import-companycollect` copies and imports them)
+      - ./companycollect:/data/companycollect
     depends_on:
       postgres:
         condition: service_healthy
@@ -43,7 +42,8 @@ services:
       # 18+ image layout: the volume is on /var/lib/postgresql, never on .../data
       - pgdata18:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pc -d pc"]
+      # over TCP: the socket answers already while the image's first start is still setting up
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pc -d pc"]
       interval: 5s
       timeout: 3s
       retries: 30

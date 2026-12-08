@@ -3,25 +3,29 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 	"time"
-
-	"gocloud.dev/blob/memblob"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
+	"github.com/pulsarpoint/pulsarcatalog/internal/secret"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 	"github.com/pulsarpoint/pulsarcatalog/testdata"
+	"gocloud.dev/blob"
+	"gocloud.dev/blob/fileblob"
 )
 
-// A registry import whose merge failed is merged by the next tick (not imported again), and
-// the snapshot that tick publishes names its version as the registry's.
+// A registry import whose merge failed is merged by the next tick (not imported again), the
+// version that tick makes names its version as the registry's, and the tick pushes it to the
+// target that is behind.
 func TestATickMergesAnImportWhoseMergeFailed(t *testing.T) {
 	ctx := t.Context()
 	d, err := db.Open(ctx, dbtest.New(t))
@@ -30,10 +34,24 @@ func TestATickMergesAnImportWhoseMergeFailed(t *testing.T) {
 	}
 	t.Cleanup(func() { d.Close() })
 	st := store.New(d)
-	bk := memblob.OpenBucket(nil)
-	t.Cleanup(func() { bk.Close() })
+	dir := t.TempDir()
+	open := func() *blob.Bucket {
+		b, err := fileblob.OpenBucket(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	key, err := secret.ParseKey(strings.Repeat("0a", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
 	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
-	svc := catalog.New(st, bk, func() time.Time { return now })
+	svc := catalog.New(st, func() time.Time { return now }, catalog.WithKey(key),
+		catalog.WithOpener(func(publish.S3) (*blob.Bucket, error) { return open(), nil }))
+	bg, stop := context.WithCancel(ctx)
+	svc.Background(bg)
+	t.Cleanup(func() { stop(); svc.Wait() })
 
 	b, err := registry.ReadFile(testdata.Path("registry", "small.json"))
 	if err != nil {
@@ -41,6 +59,14 @@ func TestATickMergesAnImportWhoseMergeFailed(t *testing.T) {
 	}
 	b.Version = "run-1"
 	if _, _, _, err := svc.Import(ctx, b, nil, "test"); err != nil {
+		t.Fatal(err)
+	}
+	// the target is added after version 1: only the tick pushes to it
+	if _, err := svc.AddTarget(ctx, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "catalog",
+		AccessKey: "a", SecretKey: "s"}, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ExecContext(ctx, `UPDATE publish_targets SET enabled = true`); err != nil {
 		t.Fatal(err)
 	}
 	b.Version = "run-2"
@@ -67,9 +93,16 @@ func TestATickMergesAnImportWhoseMergeFailed(t *testing.T) {
 	if err := d.QueryRowContext(ctx, `SELECT count(*) FROM imports WHERE source = 'registry'`).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("%d registry imports (%v)", n, err)
 	}
-	raw, err := bk.ReadAll(ctx, publish.LatestKey)
-	if err != nil {
-		t.Fatalf("latest.json: %v; log %q", err, logs.String())
+	bk := open()
+	defer bk.Close()
+	var raw []byte
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) { // the bound only keeps a broken test from hanging
+		if raw, err = bk.ReadAll(ctx, publish.LatestKey); err == nil {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("latest.json: %v; log %q", err, logs.String())
+		}
 	}
 	var p publish.Pointer
 	if err := json.Unmarshal(raw, &p); err != nil {

@@ -180,8 +180,8 @@ func (s *Server) runWappalyzer(id int64, ref, by string) {
 	}
 }
 
-// publishedVersions answers GET /api/published-versions: the versions published to the
-// bucket, newest first, with the size and the number of rules the Go check left out.
+// publishedVersions answers GET /api/published-versions: the versions made (each pushed to the
+// publish targets), newest first, with the size and the number of rules the Go check left out.
 func (s *Server) publishedVersions(w http.ResponseWriter, r *http.Request) {
 	page := pageParam(r)
 	rows, more, err := s.st.PublishedVersions(r.Context(), page)

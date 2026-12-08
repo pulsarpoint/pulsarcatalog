@@ -32,25 +32,6 @@ func TestLoadNeedsDatabaseURL(t *testing.T) {
 	}
 }
 
-func TestLoadPublishS3(t *testing.T) {
-	t.Setenv("PC_DATABASE_URL", "postgres://x")
-	for _, k := range []string{"ENDPOINT", "REGION", "BUCKET", "ACCESS_KEY", "SECRET_KEY"} {
-		t.Setenv("PC_PUBLISH_S3_"+k, "")
-	}
-	c, err := config.Load()
-	if err != nil || c.PublishS3.Set() {
-		t.Fatalf("nothing set: publishing on (%v)", err)
-	}
-	t.Setenv("PC_PUBLISH_S3_ENDPOINT", "e")
-	t.Setenv("PC_PUBLISH_S3_REGION", "r")
-	t.Setenv("PC_PUBLISH_S3_BUCKET", "b")
-	t.Setenv("PC_PUBLISH_S3_ACCESS_KEY", "a")
-	t.Setenv("PC_PUBLISH_S3_SECRET_KEY", "s")
-	if c, _ = config.Load(); !c.PublishS3.Set() || c.PublishS3 != (config.PublishS3{Endpoint: "e", Region: "r", Bucket: "b", AccessKey: "a", SecretKey: "s"}) {
-		t.Fatal("the publish settings are not read")
-	}
-}
-
 func TestLoadScheduleSettings(t *testing.T) {
 	t.Setenv("PC_DATABASE_URL", "postgres://x")
 	for _, k := range []string{"ENDPOINT", "REGION", "BUCKET", "ACCESS_KEY", "SECRET_KEY"} {
@@ -70,40 +51,50 @@ func TestLoadScheduleSettings(t *testing.T) {
 	}
 }
 
-// The dumps hold password and key hashes; the publish bucket is read with PulsarProtect's
-// read-only key, so the backup never goes to the publish bucket.
-func TestLoadRefusesTheBackupInThePublishBucket(t *testing.T) {
+// PC_SECRET_KEY is the machine's key for the targets' keys: none set is no key (no target can
+// be saved), a set one must be 64 hex characters, and a bad one is refused without repeating it.
+func TestLoadSecretKey(t *testing.T) {
 	t.Setenv("PC_DATABASE_URL", "postgres://x")
-	for _, k := range []string{"ENDPOINT", "REGION", "BUCKET", "ACCESS_KEY", "SECRET_KEY"} {
-		t.Setenv("PC_PUBLISH_S3_"+k, "")
-		t.Setenv("PC_BACKUP_S3_"+k, "")
+	t.Setenv("PC_SECRET_KEY", "")
+	c, err := config.Load()
+	if err != nil || c.SecretKey != nil {
+		t.Fatalf("no key set: %v %v", c, err)
 	}
-	set := func(prefix, endpoint, bucket string) {
-		t.Setenv(prefix+"ENDPOINT", endpoint)
-		t.Setenv(prefix+"BUCKET", bucket)
-		t.Setenv(prefix+"ACCESS_KEY", "key-"+prefix)
-		t.Setenv(prefix+"SECRET_KEY", "secret-"+prefix)
+	t.Setenv("PC_SECRET_KEY", strings.Repeat("0a", 32))
+	if c, err = config.Load(); err != nil || c.SecretKey == nil {
+		t.Fatalf("a key set is not read: %v", err)
 	}
-	set("PC_PUBLISH_S3_", "https://s3-endpoint-value.example", "bucket-name-value")
-	for _, endpoint := range []string{"https://s3-endpoint-value.example", "HTTPS://S3-endpoint-value.example/"} {
-		set("PC_BACKUP_S3_", endpoint, "bucket-name-value")
-		_, err := config.Load()
-		if err == nil {
-			t.Fatalf("backup endpoint %q in the publish bucket: loaded", endpoint)
+	bad := strings.Repeat("0a", 31) + "zz"
+	t.Setenv("PC_SECRET_KEY", bad)
+	_, err = config.Load()
+	if err == nil || strings.Contains(err.Error(), bad) || !strings.Contains(err.Error(), "PC_SECRET_KEY") {
+		t.Fatalf("a bad key: %v", err)
+	}
+}
+
+// A publish target that is the backup bucket is refused: SameBucket compares the endpoint
+// without case and a trailing slash, and the bucket's name.
+func TestSameBucket(t *testing.T) {
+	for _, c := range []struct {
+		ea, ba, eb, bb string
+		same           bool
+	}{
+		{"https://s3.example", "b", "https://s3.example", "b", true},
+		{"https://s3.example", "b", "HTTPS://S3.example/", "b", true},
+		{" https://s3.example ", "b", "https://s3.example", " b ", true},
+		{"https://h", "b", "https://h:443/", "b", true},
+		{"http://h", "b", "https://h", "b", true},
+		{"http://h:80", "b", "https://H", "b", true},
+		{"https://h:9000", "b", "https://h", "b", false},
+		{"http://h:443", "b", "http://h", "b", false},
+		{"https://s3.example", "b", "https://s3.example", "c", false},
+		{"https://s3.example", "b", "https://other.example", "b", false},
+		{"", "b", "", "b", false},
+		{"https://s3.example", "", "https://s3.example", "", false},
+	} {
+		if got := config.SameBucket(c.ea, c.ba, c.eb, c.bb); got != c.same {
+			t.Errorf("%q %q vs %q %q: %v", c.ea, c.ba, c.eb, c.bb, got)
 		}
-		for _, s := range []string{"s3-endpoint-value", "bucket-name-value", "key-PC", "secret-PC"} {
-			if strings.Contains(strings.ToLower(err.Error()), strings.ToLower(s)) {
-				t.Errorf("%q is in the error %q", s, err)
-			}
-		}
-	}
-	set("PC_BACKUP_S3_", "https://s3-endpoint-value.example", "another-bucket")
-	if _, err := config.Load(); err != nil {
-		t.Fatalf("another bucket on the same endpoint: %v", err)
-	}
-	set("PC_BACKUP_S3_", "https://other-endpoint.example", "bucket-name-value")
-	if _, err := config.Load(); err != nil {
-		t.Fatalf("the same bucket name on another endpoint: %v", err)
 	}
 }
 
