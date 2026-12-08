@@ -1,0 +1,326 @@
+---
+# The deploy of PulsarCatalog on its machine, in this order: the guard against edits not pulled
+# (when the service already runs), Docker, the folders, the Postgres password (made once on
+# the machine and kept there), the companycollect checkout and its deploy key, the committed
+# source, the settings, `docker compose up`, TLS with `tailscale serve`, and a summary of what
+# is left for a person. Nothing here prints a secret: the tasks that hold one are no_log.
+
+- name: Set the paths
+  ansible.builtin.set_fact:
+    pc_repo_root: "{{ playbook_dir }}/../.."
+    pc_ssh_dir: "{{ pulsarcatalog_dir }}/ssh"
+    pc_cc_dir: "{{ pulsarcatalog_dir }}/companycollect"
+    pc_tar: "/tmp/pulsarcatalog-src-{{ ansible_facts.date_time.epoch }}.tar"
+
+- name: Require a machine with apt (Ubuntu or Debian)
+  ansible.builtin.assert:
+    that: ansible_facts.pkg_mgr == "apt"
+    fail_msg: "This role installs Docker with apt; the machine has {{ ansible_facts.pkg_mgr }}."
+
+- name: Require bucket settings an env file reads as they are written
+  ansible.builtin.assert:
+    that: (item.value | string) is not search("[\\s'\"$#\\\\]")
+    fail_msg: "A bucket setting holds a space, a quote, $, # or a backslash: the env file would read it differently."
+    quiet: true
+  loop: "{{ (pulsarcatalog_registry_s3 | dict2items) + (pulsarcatalog_publish_s3 | dict2items) + (pulsarcatalog_backup_s3 | dict2items) }}"
+  no_log: true
+
+- name: Require a backup bucket that is not the publish bucket
+  ansible.builtin.assert:
+    that: >-
+      pulsarcatalog_backup_s3.endpoint | length == 0
+      or pulsarcatalog_backup_s3.endpoint != pulsarcatalog_publish_s3.endpoint
+      or pulsarcatalog_backup_s3.bucket != pulsarcatalog_publish_s3.bucket
+    fail_msg: >-
+      The backup bucket is the publish bucket. PulsarProtect reads the publish bucket and the dumps
+      hold password and key hashes: give the backup another bucket (the service refuses to start).
+  no_log: true
+
+# --- the guard: only when a service already runs (the first deploy has none to ask) ---
+
+- name: See whether the service already runs
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ pulsarcatalog_dir }}/compose.yml", ps, --status, running, --services]
+  register: pc_running
+  changed_when: false
+  failed_when: false
+
+- name: Stop when the running service holds a definition edited in the admin that this checkout has not pulled
+  ansible.builtin.command:
+    argv: [make, guard-prod, "PROD={{ ansible_user }}@{{ ansible_host }}"]
+    chdir: "{{ pc_repo_root }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  when: "'pulsarcatalog' in (pc_running.stdout_lines | default([]))"
+
+# --- the machine ---
+
+- name: Install Docker, Compose and git
+  ansible.builtin.apt:
+    name: [docker.io, docker-compose-v2, git, openssl, openssh-client]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Start Docker now and at boot
+  ansible.builtin.systemd:
+    name: docker
+    state: started
+    enabled: true
+
+- name: Make the folder of the deploy
+  ansible.builtin.file:
+    path: "{{ pulsarcatalog_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Make the folders the container's user owns
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ pulsarcatalog_uid }}"
+    group: "{{ pulsarcatalog_uid }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ pc_ssh_dir }}", mode: "0700" }
+    - { path: "{{ pc_cc_dir }}", mode: "0755" }
+
+# --- the Postgres password: made once on the machine, never on the control machine or in git ---
+
+- name: Make the Postgres password once
+  ansible.builtin.shell: umask 077 && openssl rand -hex 24 > {{ pulsarcatalog_dir }}/postgres.password
+  args:
+    creates: "{{ pulsarcatalog_dir }}/postgres.password"
+
+- name: Read the Postgres password
+  ansible.builtin.slurp:
+    src: "{{ pulsarcatalog_dir }}/postgres.password"
+  register: pc_pg_file
+  no_log: true
+
+- name: Keep the Postgres password for the settings
+  ansible.builtin.set_fact:
+    pc_postgres_password: "{{ pc_pg_file.content | b64decode | trim }}"
+  no_log: true
+
+# --- the companycollect checkout: a read-only deploy key made on the machine ---
+
+- name: Make the deploy key of the companycollect checkout once
+  ansible.builtin.command:
+    argv: [ssh-keygen, -q, -t, ed25519, -N, "", -C, "pulsarcatalog@{{ inventory_hostname }}", -f, "{{ pc_ssh_dir }}/id_ed25519"]
+    creates: "{{ pc_ssh_dir }}/id_ed25519"
+
+- name: Give the key to the container's user
+  ansible.builtin.file:
+    path: "{{ pc_ssh_dir }}/{{ item.name }}"
+    owner: "{{ pulsarcatalog_uid }}"
+    group: "{{ pulsarcatalog_uid }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { name: id_ed25519, mode: "0600" }
+    - { name: id_ed25519.pub, mode: "0644" }
+
+- name: Pin GitHub's host key
+  ansible.builtin.copy:
+    content: "{{ pulsarcatalog_github_host_key }}\n"
+    dest: "{{ pc_ssh_dir }}/known_hosts"
+    owner: "{{ pulsarcatalog_uid }}"
+    group: "{{ pulsarcatalog_uid }}"
+    mode: "0644"
+
+- name: Set how git reaches the repository from the machine
+  ansible.builtin.set_fact:
+    pc_git_env:
+      GIT_SSH_COMMAND: >-
+        ssh -i {{ pc_ssh_dir }}/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20
+        -o UserKnownHostsFile={{ pc_ssh_dir }}/known_hosts -o StrictHostKeyChecking=yes
+      GIT_TERMINAL_PROMPT: "0"
+
+- name: Ask GitHub whether the deploy key may read companycollect
+  ansible.builtin.command:
+    argv: [git, ls-remote, --heads, "{{ pulsarcatalog_companycollect_repo }}"]
+  environment: "{{ pc_git_env }}"
+  register: pc_cc_access
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Clone the paths the import reads (shallow and sparse)
+  ansible.builtin.shell: |
+    set -e
+    rm -rf {{ pc_cc_dir }}.new
+    git clone --depth 1 --filter=blob:none --sparse {{ pulsarcatalog_companycollect_repo }} {{ pc_cc_dir }}.new
+    git -C {{ pc_cc_dir }}.new sparse-checkout set {{ pulsarcatalog_companycollect_paths | join(' ') }}
+    rm -rf {{ pc_cc_dir }}
+    mv {{ pc_cc_dir }}.new {{ pc_cc_dir }}
+  args:
+    creates: "{{ pc_cc_dir }}/.git"
+    executable: /bin/bash
+  environment: "{{ pc_git_env }}"
+  when: pc_cc_access.rc == 0
+
+- name: See whether the checkout is there
+  ansible.builtin.stat:
+    path: "{{ pc_cc_dir }}/.git"
+  register: pc_cc_git
+
+- name: Keep whether the daily companycollect import is on
+  ansible.builtin.set_fact:
+    pc_companycollect_ready: "{{ pc_cc_git.stat.exists }}"
+
+- name: Give the checkout to the container's user
+  ansible.builtin.file:
+    path: "{{ pc_cc_dir }}"
+    state: directory
+    owner: "{{ pulsarcatalog_uid }}"
+    group: "{{ pulsarcatalog_uid }}"
+    recurse: true
+  when: pc_companycollect_ready
+
+# --- the address the service listens on: the machine's tailnet address ---
+
+- name: Read the machine's tailnet address
+  ansible.builtin.command:
+    argv: [tailscale, ip, "-4"]
+  register: pc_tailscale_ip
+  changed_when: false
+
+- name: Keep the tailnet address
+  ansible.builtin.set_fact:
+    pc_listen_ip: "{{ pc_tailscale_ip.stdout_lines | first }}"
+
+# --- the source: HEAD of the control machine's checkout, complete or not at all ---
+
+- name: Read the commit that is deployed
+  ansible.builtin.command:
+    argv: [git, rev-parse, HEAD]
+    chdir: "{{ pc_repo_root }}"
+  delegate_to: localhost
+  become: false
+  register: pc_commit
+  changed_when: false
+
+- name: Pack the committed source (work that is not committed is not shipped)
+  ansible.builtin.command:
+    argv: [git, archive, --format=tar, -o, "{{ pc_tar }}", HEAD]
+    chdir: "{{ pc_repo_root }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+
+- name: Clear the folder the source is unpacked into
+  ansible.builtin.file:
+    path: "{{ pulsarcatalog_dir }}/src.new"
+    state: absent
+
+- name: Make the folder the source is unpacked into
+  ansible.builtin.file:
+    path: "{{ pulsarcatalog_dir }}/src.new"
+    state: directory
+    mode: "0755"
+
+- name: Unpack the source
+  ansible.builtin.unarchive:
+    src: "{{ pc_tar }}"
+    dest: "{{ pulsarcatalog_dir }}/src.new"
+
+- name: Put the new source in place (only when it is complete)
+  ansible.builtin.shell: rm -rf src && mv src.new src
+  args:
+    chdir: "{{ pulsarcatalog_dir }}"
+
+- name: Remove the packed source from the control machine
+  ansible.builtin.file:
+    path: "{{ pc_tar }}"
+    state: absent
+  delegate_to: localhost
+  become: false
+
+- name: Write down the commit that is deployed
+  ansible.builtin.copy:
+    content: "{{ pc_commit.stdout }}\n"
+    dest: "{{ pulsarcatalog_dir }}/DEPLOYED"
+    mode: "0644"
+
+- name: Copy the Compose file
+  ansible.builtin.copy:
+    src: "{{ pc_repo_root }}/deploy/compose.yml"
+    dest: "{{ pulsarcatalog_dir }}/compose.yml"
+    mode: "0644"
+
+- name: Write the settings
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ pulsarcatalog_dir }}/.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+
+# --- start ---
+
+- name: Build the image and start the service and its Postgres
+  ansible.builtin.command:
+    argv: [docker, compose, up, -d, --build, --wait]
+    chdir: "{{ pulsarcatalog_dir }}"
+  changed_when: true
+
+- name: Wait until the admin answers
+  ansible.builtin.uri:
+    url: "http://{{ pc_listen_ip }}:{{ pulsarcatalog_port }}/"
+    status_code: 200
+  register: pc_up
+  retries: 30
+  delay: 2
+  until: pc_up.status == 200
+
+# --- TLS: tailscale serve in front of the tailnet address ---
+
+- name: Put TLS in front of the admin with tailscale serve
+  ansible.builtin.command:
+    argv: [tailscale, serve, --bg, --https=443, "http://{{ pc_listen_ip }}:{{ pulsarcatalog_port }}"]
+  register: pc_serve
+  changed_when: false
+  failed_when: false
+  when: pulsarcatalog_tls
+
+- name: Read the machine's tailnet name
+  ansible.builtin.command:
+    argv: [tailscale, status, --json]
+  register: pc_ts_status
+  changed_when: false
+  no_log: true
+
+- name: Count the users
+  ansible.builtin.command:
+    argv: [docker, compose, exec, -T, postgres, psql, -U, pc, -d, pc, -Atc, "select count(*) from users"]
+    chdir: "{{ pulsarcatalog_dir }}"
+  register: pc_users
+  changed_when: false
+  failed_when: false
+
+- name: Read the deploy key's public half
+  ansible.builtin.slurp:
+    src: "{{ pc_ssh_dir }}/id_ed25519.pub"
+  register: pc_pub
+  when: not pc_companycollect_ready
+
+- name: Say what is deployed and what is left for a person
+  ansible.builtin.debug:
+    msg: >-
+      {{
+        [ 'Deployed commit ' ~ pc_commit.stdout[:7] ~ '. The admin: https://' ~ ((pc_ts_status.stdout | from_json).Self.DNSName | regex_replace('\.$', '')) ]
+        + ( [ 'TLS is NOT up: tailscale serve answered: ' ~ (pc_serve.stderr | default('') | trim) ~ ' ' ~ (pc_serve.stdout | default('') | trim) ]
+            if (pulsarcatalog_tls and (pc_serve.rc | default(0)) != 0) else [] )
+        + ( [ 'No user yet. Make the first one (it asks for a password): ssh -t ' ~ ansible_user ~ '@' ~ ansible_host ~ " 'cd " ~ pulsarcatalog_dir ~ " && docker compose exec pulsarcatalog pulsarcatalog user-add NAME'" ]
+            if (pc_users.stdout | default('') | trim) == '0' else [] )
+        + ( [ 'The daily companycollect import is OFF: add this public key to the companycollect repository as a read-only deploy key, then deploy again: ' ~ (pc_pub.content | b64decode | trim) ]
+            if not pc_companycollect_ready else [] )
+        + ( [ 'The registry import is off (no registry bucket in the vault).' ] if pulsarcatalog_registry_s3.endpoint | length == 0 else [] )
+        + ( [ 'Publishing is off (no publish bucket in the vault).' ] if pulsarcatalog_publish_s3.endpoint | length == 0 else [] )
+        + ( [ 'The backup is off (no backup bucket in the vault).' ] if pulsarcatalog_backup_s3.endpoint | length == 0 else [] )
+      }}

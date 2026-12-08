@@ -62,7 +62,9 @@ check: fmt-check sqlc-check test-db
 	pnpm --dir web test
 	@echo "check: all passed"
 
-# PROD (ssh target of the production host) comes from the environment.
+# PROD is the ssh target of the machine PulsarCatalog runs on (deploy/ansible/inventory.yml
+# names the same machine); PROD=user@host overrides it.
+PROD ?= root@pulsarcatalog
 EXPORT_PROD := ssh $(PROD) 'docker compose -f /opt/pulsarcatalog/compose.yml exec -T pulsarcatalog pulsarcatalog export-local'
 
 # copy the definitions edited in production into this checkout
@@ -80,15 +82,15 @@ guard-committed:
 	@git diff --quiet HEAD -- definitions/ || { echo "definitions/ has changes not committed: commit them (deploy ships HEAD)"; exit 1; }
 	@test -z "$$(git ls-files --others --exclude-standard -- definitions/)" || { echo "definitions/ has files git does not track: commit or remove them (deploy ships HEAD)"; exit 1; }
 
-# Build and start the committed HEAD on the production host (PROD from the environment; the
-# owner runs it, see deploy/README.md). guard-committed and guard-prod run first: a failure
-# of either stops the deploy, nothing is copied. The source of HEAD (git archive, extracted on the server into a fresh directory and swapped in only when complete) and deploy/compose.yml go to /opt/pulsarcatalog.
-DEPLOY_TAR := /tmp/pulsarcatalog-src.tar
+# Deploy the committed HEAD to the machine (deploy/ansible; see deploy/README.md). The playbook
+# installs what the machine needs, ships the source of HEAD (complete or not at all), writes the
+# settings from the vault and starts the service. guard-committed runs first here; the playbook
+# runs guard-prod itself when a service already runs (the first deploy has none to ask). A
+# failure of either stops the deploy before anything is copied. ANSIBLE_ARGS adds arguments
+# to ansible-playbook.
+ANSIBLE_DIR := deploy/ansible
+VAULT_PASS  := $(firstword $(wildcard $(CURDIR)/.vault_pass $(CURDIR)/$(ANSIBLE_DIR)/.vault_pass))
+VAULT_ARG   := $(if $(VAULT_PASS),--vault-password-file $(VAULT_PASS),)
 
-deploy: guard-committed guard-prod
-	git archive HEAD > $(DEPLOY_TAR)
-	scp $(DEPLOY_TAR) $(PROD):/opt/pulsarcatalog/src.tar
-	rm -f $(DEPLOY_TAR)
-	ssh $(PROD) 'set -e; cd /opt/pulsarcatalog && rm -rf src.new && mkdir src.new && tar -x -C src.new -f src.tar && rm -rf src && mv src.new src && rm src.tar'
-	scp deploy/compose.yml $(PROD):/opt/pulsarcatalog/compose.yml
-	ssh $(PROD) 'cd /opt/pulsarcatalog && docker compose -f compose.yml up -d --build --wait'
+deploy: guard-committed
+	cd $(ANSIBLE_DIR) && ansible-playbook site.yml $(VAULT_ARG) $(ANSIBLE_ARGS)

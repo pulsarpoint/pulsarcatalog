@@ -6,3 +6,5 @@ internal/webui/dist/*
 .env
 .superpowers/
 .worktrees/
+.vault_pass
+deploy/ansible/.vault_pass

@@ -1,0 +1,6 @@
+# Deploys PulsarCatalog: `make deploy` (the Makefile runs the guards first). See ../README.md.
+- name: PulsarCatalog
+  hosts: pulsarcatalog_servers
+  gather_facts: true
+  roles:
+    - pulsarcatalog

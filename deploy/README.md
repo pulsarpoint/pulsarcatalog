@@ -1,96 +1,105 @@
 # Deploying PulsarCatalog
 
-PulsarCatalog runs on the companycollect server, in Docker (`deploy/compose.yml`: the service and
-Postgres 18). The service uses the host's network and listens only on the server's tailnet
-address; `tailscale serve` puts TLS in front of it. Everything below is run by the owner;
-nothing in the repository connects to a server by itself.
+PulsarCatalog runs on a machine of its own (`pulsarcatalog` on the tailnet), in Docker
+(`deploy/compose.yml`: the service and Postgres 18). The service uses the host's network and
+listens only on the machine's tailnet address; `tailscale serve` puts TLS in front of it.
 
-`PROD` is the ssh target of the server (for example `PROD=user@host`). It comes from your
-environment and is never written into a file.
+The deploy is Ansible (`deploy/ansible`), run with `make deploy` from this repository:
 
-On the server, `/opt/pulsarcatalog` holds `compose.yml` (this folder's file), `src/` (the source
-the image is built from) and `.env` (the settings, mode 600).
+    make deploy
 
-## Settings (`/opt/pulsarcatalog/.env`)
+It deploys the committed `HEAD` (work that is not committed is not shipped) to the machine in
+`deploy/ansible/inventory.yml`, as root over ssh. In order, it:
 
-    PC_LISTEN=100.x.y.z:9020                  # the server's tailnet address (tailscale ip -4); loopback or tailnet, else serve warns
-    PC_POSTGRES_PASSWORD=...                  # a new random password; URL-safe (hex or base64url), it is put into PC_DATABASE_URL
-    PC_COMPANYCOLLECT_HOST_DIR=/srv/companycollect   # the checkout the daily import pulls (git pull --ff-only)
-    PC_REGISTRY_S3_ENDPOINT=...  PC_REGISTRY_S3_REGION=...  PC_REGISTRY_S3_BUCKET=...  PC_REGISTRY_S3_ACCESS_KEY=...  PC_REGISTRY_S3_SECRET_KEY=...
-    PC_PUBLISH_S3_*=...                       # the bucket PulsarProtect reads (same five names)
-    PC_BACKUP_S3_*=...                        # the bucket of the dumps (same five names); never the publish bucket
-    PC_BACKUP_S3_PREFIX=pulsarcatalog/        # optional; the prefix of PulsarCatalog's dumps in that bucket (this is the default)
+1. stops when `definitions/` has uncommitted changes (`make guard-committed`), and, when a
+   service already runs, when production holds a definition edited in the admin that this
+   checkout does not have (`make guard-prod`; pull it first, below);
+2. installs Docker and Compose;
+3. makes the Postgres password once, on the machine (`/opt/pulsarcatalog/postgres.password`,
+   mode 600; it is never on the control machine or in git);
+4. makes a read-only deploy key for the companycollect checkout once
+   (`/opt/pulsarcatalog/ssh/`), and, when GitHub accepts it, clones the paths the daily import
+   reads (shallow and sparse) into `/opt/pulsarcatalog/companycollect`;
+5. ships the source into `/opt/pulsarcatalog/src` (unpacked beside it and swapped in only when
+   complete) and writes `/opt/pulsarcatalog/DEPLOYED` (the commit);
+6. writes `/opt/pulsarcatalog/.env` (mode 600) from `group_vars` and the vault, and copies
+   `compose.yml`;
+7. runs `docker compose up -d --build --wait` and waits until the admin answers;
+8. runs `tailscale serve --bg --https=443` in front of it;
+9. says what is deployed, the admin's address, and what is left for a person (no user yet, the
+   deploy key not yet added, which jobs are off).
 
-A group left empty switches its job off (the registry poll, publishing, the backup); `serve`
-says so once at start. Nothing prints a setting. A backup bucket that is the publish bucket (the
-same endpoint and bucket) is refused at start: PulsarProtect reads the publish bucket, and the
-dumps hold password and key hashes.
+Nothing it prints holds a secret.
 
-The backup bucket is the R2 bucket PulsarProtect's database backups already use; PulsarCatalog's
-dumps are under `PC_BACKUP_S3_PREFIX`. R2 keys are per bucket, so PulsarCatalog's key on it can
-also read (and write) PulsarProtect's dumps: the owner accepted that (2026-12-08). PulsarCatalog
-itself only lists, writes and deletes names of its own pattern under its prefix (below).
+## Settings
 
-A development instance (`make up`, a bare `serve`) gets no backup bucket, or its own
-`PC_BACKUP_S3_PREFIX` (for example `pulsarcatalog-dev/`): with the default prefix its dumps
-would sit among production's, be pruned by production's `keep`, and be offered on production's
-page for a restore.
+What is no secret is in `deploy/ansible/group_vars/pulsarcatalog_servers/main.yml`. The bucket
+settings are secrets and come from `vault.yml` beside it:
+
+    cd deploy/ansible/group_vars/pulsarcatalog_servers
+    cp vault.yml.example vault.yml      # fill in
+    ansible-vault encrypt vault.yml
+
+The vault password is read from `.vault_pass` (at the repository root or in `deploy/ansible`;
+git ignores both). Three groups of five (endpoint, region, bucket, access key, secret key):
+
+- the registry's bucket (provider-recon's, a read key): the registry import;
+- the publish bucket (R2): PulsarCatalog writes versions and reads `v1/latest.json`;
+  PulsarProtect reads it with a read-only key of its own;
+- the backup bucket (R2, the one PulsarProtect's database backups use): the dumps go under
+  `pulsarcatalog/` (`pulsarcatalog_backup_s3_prefix`). It must not be the publish bucket: the
+  deploy stops, and the service would refuse to start.
+
+A group left empty switches its job off (the registry poll, publishing, the backup); the deploy
+says which are off, and `serve` says so once at start. Without a `vault.yml` all three are off
+and the service still runs.
 
 ## First deploy, in this order
 
-1. In `pulsarprotectmail`: `make catalog-pull-prod`, then commit.
-2. Copy `catalogue/products/*.json` from that commit into `definitions/products/` here again (and
-   the Tomcat and protocol files if they changed); commit.
-3. First start on the server (`make deploy` cannot be used yet: its guard asks the running
-   service, and none runs):
+1. `make deploy`. At its end it prints the admin's address and what is left.
+2. Add the deploy key it prints to the companycollect repository on GitHub (Settings, Deploy
+   keys, read-only), then `make deploy` again: the checkout is cloned and the daily
+   companycollect import is on.
+3. Make the first user and the keys; each key is printed once:
 
-        ssh $PROD 'mkdir -p /opt/pulsarcatalog/src'
-        git archive HEAD | ssh $PROD 'tar -x -C /opt/pulsarcatalog/src'
-        scp deploy/compose.yml $PROD:/opt/pulsarcatalog/compose.yml
-        # write /opt/pulsarcatalog/.env (above), then
-        ssh $PROD 'cd /opt/pulsarcatalog && docker compose up -d --build --wait'
-
-   Later deploys are `make deploy` (below).
-4. TLS: on the server, `sudo tailscale serve --bg --https=443 http://<PC_LISTEN address>:9020`
-   (the admin is then `https://<machine>.<tailnet>.ts.net`; `tailscale serve status` shows it).
-5. Make the first user and the keys; each key is printed once:
-
-        ssh -t $PROD 'cd /opt/pulsarcatalog && docker compose exec pulsarcatalog pulsarcatalog user-add NAME'
-        ssh $PROD 'cd /opt/pulsarcatalog && docker compose exec -T pulsarcatalog pulsarcatalog key-add pulsarprotect -role client'
-        ssh $PROD 'cd /opt/pulsarcatalog && docker compose exec -T pulsarcatalog pulsarcatalog key-add AGENT-NAME -role agent'
+        ssh -t root@pulsarcatalog 'cd /opt/pulsarcatalog && docker compose exec pulsarcatalog pulsarcatalog user-add NAME'
+        ssh root@pulsarcatalog 'cd /opt/pulsarcatalog && docker compose exec -T pulsarcatalog pulsarcatalog key-add pulsarprotect -role client'
+        ssh root@pulsarcatalog 'cd /opt/pulsarcatalog && docker compose exec -T pulsarcatalog pulsarcatalog key-add AGENT-NAME -role agent'
 
    The client key goes into PulsarProtect's settings; the agent key into the agent's MCP
    settings (`/api/mcp`). `key-list` shows the keys, never the key itself.
-6. In the admin, press the Wappalyzer import. Then wait for the schedules' first registry and
+4. Fill in the vault (above) and `make deploy` again: the registry import, publishing and the
+   backup are on.
+5. In the admin, press the Wappalyzer import. Then wait for the schedules' first registry and
    companycollect imports; confirm version 1 in the publish bucket (`v1/latest.json`).
-7. On the admin's Backups page, press "Back up now" and see the dump in the list. Try a restore
-   into a scratch database once by hand (below).
+6. On the Backups page press "Back up now", then try a restore once (below).
+
+If `tailscale serve` cannot start (HTTPS certificates are not switched on for the tailnet), the
+deploy says so and the service still runs on `http://<tailnet address>:9020`; switch the
+certificates on in the tailnet's admin and deploy again.
 
 ## Later deploys
 
-    PROD=user@host make deploy
+    make deploy
 
-`make deploy` runs `make guard-committed` and `make guard-prod` first. `guard-committed` fails
-when `definitions/` differs from `HEAD` (a change not committed, or a file git does not track):
-the deploy ships `HEAD`, and the guard below reads the working tree, so they must be the same.
-`guard-prod` fails, and nothing is copied, when production holds a definition edited in the
-admin that this checkout does not have. Pull it
-first, commit, and deploy again:
+When the guard stops it, production holds a definition edited in the admin that this checkout
+does not have. Pull it, commit, and deploy again:
 
-    PROD=user@host make pull-prod     # writes the definitions edited in production into this checkout
+    make pull-prod     # writes the definitions edited in production into this checkout
     git add definitions && git commit
 
-Then `deploy` copies the source of `HEAD` (committed work only) and `deploy/compose.yml`, and
-runs `docker compose up -d --build --wait`. On start the service applies `definitions/` and
-merges, so what was pulled and committed comes back unchanged.
+On start the service applies `definitions/` and merges, so what was pulled and committed comes
+back unchanged. `PROD=user@host` overrides the machine `pull-prod` and `guard-prod` ask
+(default `root@pulsarcatalog`).
 
 ## The companycollect checkout
 
-The daily import runs `git pull --ff-only` in the mounted checkout as uid 10001 inside the
-container. `compose.yml` sets git's `safe.directory` for it (`GIT_CONFIG_*`), so a checkout
-owned by another user is accepted; it also has to be writable, so give it to the container's
-user: `sudo chown -R 10001 $PC_COMPANYCOLLECT_HOST_DIR`. The remote must be readable without a
-prompt (a public URL or a deploy key that the container can use).
+The daily import runs `git pull --ff-only` in `/opt/pulsarcatalog/companycollect` as uid 10001
+inside the container. The repository is private, so the pull goes over ssh with the deploy key
+in `/opt/pulsarcatalog/ssh` (mounted read-only; GitHub's host key is pinned there, and the
+image has an ssh client for it). The checkout holds only the paths the import reads
+(`pulsarcatalog_companycollect_paths`) and belongs to the container's user. Until the key is
+added to the repository, `PC_COMPANYCOLLECT_DIR` is empty and the import is off.
 
 ## Backups and restore
 

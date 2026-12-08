@@ -1,7 +1,8 @@
-# PulsarCatalog on the companycollect server. Copied by `make deploy` to
+# PulsarCatalog on its own machine. Copied by the deploy (deploy/ansible, `make deploy`) to
 # /opt/pulsarcatalog/compose.yml (the path `make pull-prod` and `make guard-prod` use), next to
-# /opt/pulsarcatalog/.env (the settings, see README.md) and /opt/pulsarcatalog/src (the source
-# the image is built from).
+# /opt/pulsarcatalog/.env (the settings, written by the deploy), /opt/pulsarcatalog/src (the
+# source the image is built from), /opt/pulsarcatalog/companycollect (the checkout of the daily
+# import) and /opt/pulsarcatalog/ssh (the read-only deploy key that checkout is pulled with).
 #
 # No port is published for the service: it uses the host's network and listens only on the
 # tailnet address in PC_LISTEN (TLS comes from `tailscale serve`, README.md). Postgres is
@@ -14,17 +15,22 @@ services:
     network_mode: host
     # also how a restore from the admin comes back: the process ends after the swap
     restart: unless-stopped
-    env_file: .env # PC_LISTEN (tailnet address:9020), PC_REGISTRY_S3_*, PC_PUBLISH_S3_*, PC_BACKUP_S3_* and _PREFIX
+    # PC_LISTEN (tailnet address:9020), PC_COMPANYCOLLECT_DIR (/data/companycollect, or empty:
+    # the daily import is off), PC_REGISTRY_S3_*, PC_PUBLISH_S3_*, PC_BACKUP_S3_* and _PREFIX
+    env_file: .env
     environment:
       PC_DATABASE_URL: postgres://pc:${PC_POSTGRES_PASSWORD:?set PC_POSTGRES_PASSWORD in .env}@127.0.0.1:55453/pc?sslmode=disable
-      PC_COMPANYCOLLECT_DIR: /data/companycollect
-      # git runs as uid 10001 in the container; the mounted checkout belongs to someone else
+      # git runs as uid 10001 in the container: the checkout is accepted whoever owns it, and
+      # it is pulled over ssh with the deploy key and GitHub's pinned host key in /ssh
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: safe.directory
       GIT_CONFIG_VALUE_0: /data/companycollect
+      GIT_SSH_COMMAND: ssh -i /ssh/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=/ssh/known_hosts -o StrictHostKeyChecking=yes
     volumes:
       # the companycollect checkout; the daily import runs `git pull --ff-only` in it, so it is writable
-      - ${PC_COMPANYCOLLECT_HOST_DIR:?set PC_COMPANYCOLLECT_HOST_DIR in .env}:/data/companycollect
+      - ./companycollect:/data/companycollect
+      # the deploy key and known_hosts of that pull
+      - ./ssh:/ssh:ro
     depends_on:
       postgres:
         condition: service_healthy

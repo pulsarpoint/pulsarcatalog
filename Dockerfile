@@ -27,9 +27,10 @@ RUN CGO_ENABLED=0 go build -trimpath -o /out/pulsarcatalog ./cmd/pulsarcatalog
 # TestBackupWritesADump fails when the pg_dump on PATH is not 18.
 FROM alpine:3.23
 # ca-certificates: the Wappalyzer import downloads from GitHub over HTTPS
-# git: the daily companycollect import runs `git pull --ff-only` in PC_COMPANYCOLLECT_DIR
+# git, openssh-client: the daily companycollect import runs `git pull --ff-only` in
+# PC_COMPANYCOLLECT_DIR, over ssh with a deploy key (deploy/compose.yml)
 # postgresql18-client: pg_dump 18 for the daily backup
-RUN apk add --no-cache ca-certificates git postgresql18-client && adduser -D -u 10001 pulsarcatalog
+RUN apk add --no-cache ca-certificates git openssh-client postgresql18-client && adduser -D -u 10001 pulsarcatalog
 COPY --from=build /out/pulsarcatalog /usr/local/bin/pulsarcatalog
 USER pulsarcatalog
 EXPOSE 9020

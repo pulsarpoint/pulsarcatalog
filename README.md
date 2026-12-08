@@ -75,7 +75,7 @@ empty. Nothing prints a database
 address, a bucket, an endpoint, a key or a token.
 
 The HTTP server's timeouts are measured values (see `cmd/pulsarcatalog/serve.go`). `serve` warns when `PC_LISTEN` is neither
-loopback nor a tailnet address. The deployment on the companycollect server is in `deploy/README.md` (`make deploy`).
+loopback nor a tailnet address. The deployment (Ansible, on a machine of its own) is in `deploy/README.md` (`make deploy`).
 
 Commands: `serve`, `import`, `merge`, `user-add`, `user-password`.
 
