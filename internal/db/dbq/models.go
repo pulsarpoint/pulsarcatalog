@@ -181,6 +181,36 @@ type Proposal struct {
 	ImportedID     sql.NullInt64
 }
 
+type ProviderRange struct {
+	Provider      string
+	Ord           int32
+	ServiceKey    string
+	Cidr          string
+	Region        string
+	FeedTag       string
+	Confidence    float64
+	Note          string
+	Source        string
+	Collector     string
+	SourceUrl     string
+	SourceVersion string
+	Status        string
+	FirstSeen     sql.NullTime
+	LastSeen      sql.NullTime
+	MissingSince  sql.NullTime
+	RemovedAt     sql.NullTime
+	RemovalAction string
+	RestoredAt    sql.NullTime
+}
+
+type ProviderRangeSet struct {
+	Source     string
+	Kind       string
+	Provider   string
+	RangesHash string
+	Skipped    int32
+}
+
 type PublishState struct {
 	Only         bool
 	Pending      bool

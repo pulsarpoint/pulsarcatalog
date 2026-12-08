@@ -1,0 +1,363 @@
+package store_test
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/netip"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/db"
+	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
+	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
+	"github.com/pulsarpoint/pulsarcatalog/testdata"
+)
+
+func newStoreDB(t *testing.T) (*store.Store, *sql.DB) {
+	t.Helper()
+	d, err := db.Open(t.Context(), dbtest.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	return store.New(d), d
+}
+
+// storedRanges reads a provider's stored ranges back in the document's order, as a document
+// writes them.
+func storedRanges(t *testing.T, d *sql.DB, provider string) []source.Range {
+	t.Helper()
+	rows, err := d.QueryContext(t.Context(), `SELECT service_key, cidr::text, region, feed_tag, confidence, note, source, collector,
+		source_url, source_version, status, COALESCE(first_seen::text, ''), COALESCE(last_seen::text, ''),
+		COALESCE(missing_since::text, ''), COALESCE(removed_at::text, ''), removal_action, COALESCE(restored_at::text, '')
+		FROM provider_ranges WHERE provider = $1 ORDER BY ord`, provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	out := []source.Range{}
+	for rows.Next() {
+		var r source.Range
+		if err := rows.Scan(&r.Service, &r.CIDR, &r.Region, &r.FeedTag, &r.Confidence, &r.Note, &r.Source, &r.Collector, &r.SourceURL,
+			&r.SourceVersion, &r.Status, &r.FirstSeen, &r.LastSeen, &r.MissingSince, &r.RemovedAt, &r.RemovalAction, &r.RestoredAt); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func countOf(t *testing.T, d *sql.DB, q string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := d.QueryRowContext(t.Context(), q, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// registryFixture is the real snapshot (185 providers) with the small fixture (acme, whose
+// service has four ranges, and beta).
+func registryFixture(t *testing.T) source.Batch {
+	t.Helper()
+	snap, err := registry.ReadFile(testdata.Path("registry", "snapshot.json.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	small, err := registry.ReadFile(testdata.Path("registry", "small.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := source.Batch{Source: source.Registry, Version: snap.Version, Records: append(snap.Records, small.Records...), Ranges: snap.Ranges}
+	for k, v := range small.Ranges {
+		b.Ranges[k] = v
+	}
+	slices.SortFunc(b.Records, func(x, y source.Record) int { return strings.Compare(x.Key, y.Key) })
+	return b
+}
+
+// genProvider is a registry provider record with one service per entry of perService, and
+// that many ranges each: IPv4 /24 blocks counted up from base, every seventh an IPv6 /48, every
+// fifth removed and every eleventh missing.
+func genProvider(t *testing.T, slug string, base int, lastSeen string, perService ...int) (source.Record, []source.Range) {
+	t.Helper()
+	var services []registry.Service
+	var ranges []source.Range
+	n := base
+	for i, count := range perService {
+		key := fmt.Sprintf("%s.s%d", slug, i)
+		services = append(services, registry.Service{Key: key, DisplayName: key, ServiceTypes: []string{"iaas"}, Traits: []string{}})
+		for j := 0; j < count; j++ {
+			r := source.Range{Service: key, Confidence: 1, Source: "official_feed", Collector: slug, Status: "active",
+				Region: fmt.Sprintf("region-%d", j%13), FeedTag: fmt.Sprintf("Tag%d", j%5), FirstSeen: "2026-01-01", LastSeen: lastSeen}
+			if n%7 == 0 {
+				a := [16]byte{0x20, 0x01, 0x10, byte(n >> 16), byte(n >> 8), byte(n)}
+				r.CIDR = netip.PrefixFrom(netip.AddrFrom16(a), 48).String()
+			} else {
+				r.CIDR = fmt.Sprintf("%d.%d.%d.0/24", 20+n/65536, (n/256)%256, n%256)
+			}
+			switch {
+			case n%5 == 0:
+				r.Status, r.RemovedAt, r.RemovalAction = "removed", "2026-06-01", "grace_expired"
+			case n%11 == 0:
+				r.Status, r.MissingSince = "missing", "2026-11-30"
+			}
+			ranges = append(ranges, r)
+			n++
+		}
+	}
+	active := map[string]registry.RangeSummary{}
+	for _, r := range ranges {
+		s := active[r.Service]
+		if r.Status != registry.Removed {
+			s.Active++
+		}
+		s.Feeds = []string{slug}
+		active[r.Service] = s
+	}
+	doc, err := json.Marshal(registry.Provider{Document: registry.Document{Version: registry.ContractVersion, Slug: slug, DisplayName: strings.ToUpper(slug),
+		Category: "cloud", Aliases: []string{}, ProviderKeys: []string{}, Services: services}, Ranges: active})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return source.Record{Kind: "provider", Key: slug, Document: doc}, ranges
+}
+
+func regBatch(version string, provs map[string][]source.Range, recs ...source.Record) source.Batch {
+	return source.Batch{Source: source.Registry, Version: version, Records: recs, Ranges: provs}
+}
+
+func importCounts(t *testing.T, st *store.Store, id int64) map[string]int {
+	t.Helper()
+	row, err := st.ImportByID(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c map[string]int
+	if err := json.Unmarshal(row.Counts, &c); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// The import keeps exactly the document's ranges, every field, per service; every provider
+// has its set, the ones without ranges an empty one.
+func TestImportKeepsTheDocumentsRanges(t *testing.T) {
+	st, d := newStoreDB(t)
+	b := registryFixture(t)
+	res, err := st.Import(t.Context(), b, nil, "cli", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := storedRanges(t, d, "acme"); !reflect.DeepEqual(got, b.Ranges["acme"]) {
+		t.Fatalf("acme's stored ranges\n%+v\nwant\n%+v", got, b.Ranges["acme"])
+	}
+	if n := countOf(t, d, `SELECT count(*) FROM provider_ranges`); n != 4 {
+		t.Errorf("%d ranges stored, want 4", n)
+	}
+	if n := countOf(t, d, `SELECT count(*) FROM provider_range_sets`); n != len(b.Records) {
+		t.Errorf("%d sets for %d providers", n, len(b.Records))
+	}
+	c := importCounts(t, st, res.ID)
+	if c["ranges"] != 4 || c["ranges_providers"] != len(b.Records) || c["ranges_skipped"] != 0 {
+		t.Errorf("counts %v", c)
+	}
+}
+
+// A provider whose record and ranges did not change keeps its rows (the same row versions); one
+// whose ranges changed (even only last_seen, which the record does not show) or whose record
+// changed is written again; one that left loses its ranges with its record.
+func TestAnUnchangedProviderKeepsItsRowsAndTheOthersAreReplaced(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	same, sameR := genProvider(t, "same", 0, "2026-12-01", 30, 20)
+	seen, seenR := genProvider(t, "seen", 1000, "2026-12-01", 40)
+	grown, grownR := genProvider(t, "grown", 2000, "2026-12-01", 10)
+	gone, goneR := genProvider(t, "gone", 3000, "2026-12-01", 25)
+	if _, err := st.Import(ctx, regBatch("v1", map[string][]source.Range{"same": sameR, "seen": seenR, "grown": grownR, "gone": goneR},
+		same, seen, grown, gone), nil, "cli", at); err != nil {
+		t.Fatal(err)
+	}
+	versions := func(p string) string {
+		var v string
+		if err := d.QueryRowContext(ctx, `SELECT string_agg(xmin::text, ',' ORDER BY ord) FROM provider_ranges WHERE provider = $1`, p).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	before := versions("same")
+
+	_, seenR2 := genProvider(t, "seen", 1000, "2026-12-02", 40)
+	grown2, grownR2 := genProvider(t, "grown", 2000, "2026-12-01", 10, 5)
+	res, err := st.Import(ctx, regBatch("v2", map[string][]source.Range{"same": sameR, "seen": seenR2, "grown": grownR2},
+		same, seen, grown2), nil, "cli", at.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Unchanged != 2 || res.Changed != 1 || res.Removed != 1 {
+		t.Fatalf("records %+v", res)
+	}
+	if after := versions("same"); after != before {
+		t.Error("the unchanged provider's rows were written again")
+	}
+	if got := storedRanges(t, d, "seen"); !reflect.DeepEqual(got, seenR2) {
+		t.Error("the provider whose last_seen moved keeps the old ranges")
+	}
+	if got := storedRanges(t, d, "grown"); !reflect.DeepEqual(got, grownR2) || len(got) != 15 {
+		t.Errorf("the changed provider has %d ranges, want 15", len(got))
+	}
+	if n := countOf(t, d, `SELECT count(*) FROM provider_ranges WHERE provider = 'gone'`) +
+		countOf(t, d, `SELECT count(*) FROM provider_range_sets WHERE provider = 'gone'`); n != 0 {
+		t.Errorf("the provider that left keeps %d rows", n)
+	}
+	if c := importCounts(t, st, res.ID); c["ranges_providers"] != 2 || c["ranges"] != 55 {
+		t.Errorf("counts %v, want 2 providers and 55 ranges written", c)
+	}
+	_ = goneR
+}
+
+// An import that fails part way leaves every range (and every record) as it was.
+func TestAFailedImportLeavesTheRangesAsTheyWere(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	a, aR := genProvider(t, "a", 0, "2026-12-01", 10)
+	z, zR := genProvider(t, "z", 100, "2026-12-01", 10)
+	if _, err := st.Import(ctx, regBatch("v1", map[string][]source.Range{"a": aR, "z": zR}, a, z), nil, "cli", at); err != nil {
+		t.Fatal(err)
+	}
+	// the second provider's ranges fail in the database, after the first one's are written
+	for _, q := range []string{
+		`CREATE FUNCTION refuse_z() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`,
+		`CREATE TRIGGER refuse_z BEFORE INSERT ON provider_ranges FOR EACH ROW WHEN (NEW.provider = 'z') EXECUTE FUNCTION refuse_z()`,
+	} {
+		if _, err := d.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a2, aR2 := genProvider(t, "a", 500, "2026-12-02", 12)
+	_, zR2 := genProvider(t, "z", 600, "2026-12-02", 10)
+	if _, err := st.Import(ctx, regBatch("v2", map[string][]source.Range{"a": aR2, "z": zR2}, a2, z), nil, "cli", at.Add(time.Hour)); err == nil {
+		t.Fatal("the import did not fail")
+	}
+	if got := storedRanges(t, d, "a"); !reflect.DeepEqual(got, aR) {
+		t.Error("the failed import changed a's ranges")
+	}
+	if got := storedRanges(t, d, "z"); !reflect.DeepEqual(got, zR) {
+		t.Error("the failed import changed z's ranges")
+	}
+	recs, err := st.Records(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(recs[source.Registry][0].Document) == string(a2.Document) {
+		t.Error("the failed import changed a's record")
+	}
+}
+
+// An entry whose CIDR (or a date) does not parse is skipped, counted on the import and on the
+// provider's set, and named in a warning; the import itself succeeds.
+func TestABadRangeIsSkippedAndReported(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	rec, good := genProvider(t, "acme", 0, "2026-12-01", 3)
+	bad := []source.Range{
+		{Service: "acme.s0", CIDR: "not-a-cidr", Status: "active"},
+		{Service: "acme.s0", CIDR: "10.0.0.1/24", Status: "active"}, // host bits set: no CIDR block
+		{Service: "acme.s0", CIDR: "10.0.0.0/33", Status: "active"},
+		{Service: "acme.s0", CIDR: "", Status: "active"},
+		{Service: "acme.s0", CIDR: "10.9.0.0/16", Status: "active", FirstSeen: "2026-13-01"},
+	}
+	all := append(append([]source.Range{}, good[:1]...), bad...)
+	all = append(all, good[1:]...)
+	res, err := st.Import(ctx, regBatch("v1", map[string][]source.Range{"acme": all}, rec), []string{"from the reader"}, "cli", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := storedRanges(t, d, "acme"); !reflect.DeepEqual(got, good) {
+		t.Errorf("stored %+v, want the three good ones", got)
+	}
+	if c := importCounts(t, st, res.ID); c["ranges_skipped"] != 5 || c["ranges"] != 3 {
+		t.Errorf("counts %v", c)
+	}
+	if n := countOf(t, d, `SELECT skipped FROM provider_range_sets WHERE provider = 'acme'`); n != 5 {
+		t.Errorf("the set says %d skipped", n)
+	}
+	row, err := st.ImportByID(ctx, res.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(row.Warnings) != 2 || row.Warnings[0] != "from the reader" || !strings.Contains(row.Warnings[1], `"acme"`) ||
+		!strings.Contains(row.Warnings[1], "5 address ranges skipped") || !strings.Contains(row.Warnings[1], "not-a-cidr") {
+		t.Errorf("warnings %q", row.Warnings)
+	}
+}
+
+// realSized is a registry batch the size of the real one's ranges (measured 2026-12-09: the six
+// providers with the most ranges), every range in the generator's pattern: 57,538 ranges.
+func realSized(t *testing.T, lastSeen string) source.Batch {
+	t.Helper()
+	b := source.Batch{Source: source.Registry, Version: "big " + lastSeen, Ranges: map[string][]source.Range{}}
+	base := 0
+	for _, p := range []struct {
+		slug     string
+		services []int
+	}{
+		{"akamai", []int{6526}}, {"aws", []int{9000, 3500}}, {"digitalocean", []int{1245}}, {"google", []int{1001, 300}},
+		{"linode", []int{5511}}, {"microsoft", []int{20000, 10000, 455}},
+	} {
+		rec, rs := genProvider(t, p.slug, base, lastSeen, p.services...)
+		b.Records = append(b.Records, rec)
+		b.Ranges[p.slug] = rs
+		base += len(rs)
+	}
+	return b
+}
+
+// The measurement behind writing a provider's ranges in one statement with no batch size: the
+// first import of the real-sized set, and the import after every range's last_seen moved
+// (every provider is replaced, Microsoft's 30,455 ranges among them). The times are logged
+// (go test -v -run TestImportOfTheRealSizedRangesIsMeasured ./internal/store/) and written
+// beside InsertProviderRanges; the test asserts the rows, not the time.
+func TestImportOfTheRealSizedRangesIsMeasured(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	first := realSized(t, "2026-12-01")
+	t0 := time.Now()
+	if _, err := st.Import(ctx, first, nil, "cli", at); err != nil {
+		t.Fatal(err)
+	}
+	firstTook := time.Since(t0)
+	next := realSized(t, "2026-12-02")
+	t0 = time.Now()
+	res, err := st.Import(ctx, next, nil, "cli", at.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	againTook := time.Since(t0)
+	if n := countOf(t, d, `SELECT count(*) FROM provider_ranges`); n != 57538 || res.Ranges != 57538 || res.RangeProviders != 6 {
+		t.Fatalf("%d rows; result %+v", n, res)
+	}
+	if n := countOf(t, d, `SELECT count(*) FROM provider_ranges WHERE provider = 'microsoft' AND last_seen = '2026-12-02'`); n != 30455 {
+		t.Fatalf("microsoft has %d ranges of the second import", n)
+	}
+	// Microsoft alone: its ranges replaced, the others unchanged.
+	ms := realSized(t, "2026-12-02")
+	_, msR := genProvider(t, "microsoft", 57538-30455, "2026-12-03", 20000, 10000, 455)
+	ms.Ranges["microsoft"] = msR
+	t0 = time.Now()
+	if res, err = st.Import(ctx, ms, nil, "cli", at.Add(2*time.Hour)); err != nil || res.RangeProviders != 1 || res.Ranges != 30455 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	msTook := time.Since(t0)
+	t.Logf("57,538 ranges of 6 providers: first import %v, every provider replaced %v; Microsoft's 30,455 replaced alone %v",
+		firstTook.Round(time.Millisecond), againTook.Round(time.Millisecond), msTook.Round(time.Millisecond))
+}
