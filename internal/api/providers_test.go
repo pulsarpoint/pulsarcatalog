@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -53,6 +54,13 @@ func sumRules(ev registry.Evidence) int {
 	return t
 }
 
+// removedRules counts a service's rules that are removed.
+func removedRules(ev registry.Evidence) int {
+	all := len(ev.ASNs) + len(ev.DNSRules) + len(ev.HTTPRules) + len(ev.PTRRules) + len(ev.CertificateIdentities) +
+		len(ev.EnvFromRules) + len(ev.BannerRules) + len(ev.ProbeRules)
+	return all - sumRules(ev)
+}
+
 // providersSignedIn imports the registry's real snapshot (185 providers) together with the
 // small fixture (acme, the one provider with address ranges, and beta, which has no
 // service), merges, and signs in. It returns the decoded providers by slug and the batch's
@@ -97,6 +105,7 @@ type providerItem struct {
 	Country      string   `json:"country"`
 	ServiceCount int      `json:"service_count"`
 	RuleCount    int      `json:"rule_count"`
+	Removed      int      `json:"removed_rule_count"`
 	ActiveRanges int      `json:"active_ranges"`
 	Feeds        []string `json:"feeds"`
 	VendorKey    *string  `json:"vendor_key"`
@@ -135,6 +144,7 @@ type serviceItem struct {
 	} `json:"provider"`
 	ServiceTypes []string `json:"service_types"`
 	RuleCount    int      `json:"rule_count"`
+	RemovedRules int      `json:"removed_rule_count"`
 	ActiveRanges int      `json:"active_ranges"`
 	Removed      bool     `json:"removed"`
 	Entry        *struct {
@@ -276,9 +286,10 @@ func TestProvidersList(t *testing.T) {
 		if !ok {
 			t.Fatalf("unknown provider %q", it.Slug)
 		}
-		rules, active, feeds := 0, 0, []string{}
+		rules, removed, active, feeds := 0, 0, 0, []string{}
 		for _, s := range p.Document.Services {
 			rules += sumRules(s.Evidence)
+			removed += removedRules(s.Evidence)
 		}
 		for _, r := range p.Ranges {
 			active += r.Active
@@ -287,7 +298,7 @@ func TestProvidersList(t *testing.T) {
 		slices.Sort(feeds)
 		feeds = slices.Compact(feeds)
 		if it.DisplayName != p.Document.DisplayName || it.Category != p.Document.Category || it.Country != p.Document.Country ||
-			it.ServiceCount != len(p.Document.Services) || it.RuleCount != rules || it.ActiveRanges != active ||
+			it.ServiceCount != len(p.Document.Services) || it.RuleCount != rules || it.Removed != removed || it.ActiveRanges != active ||
 			!slices.Equal(it.Feeds, feeds) || it.Feeds == nil {
 			t.Errorf("%s: %+v; want services %d rules %d ranges %d feeds %v", it.Slug, it, len(p.Document.Services), rules, active, feeds)
 		}
@@ -388,6 +399,7 @@ type providerDetail struct {
 	VendorKey    *string         `json:"vendor_key"`
 	ServiceCount int             `json:"service_count"`
 	RuleCount    int             `json:"rule_count"`
+	RemovedRules int             `json:"removed_rule_count"`
 	ActiveRanges int             `json:"active_ranges"`
 	Source       *providerSource `json:"source"`
 	Services     []struct {
@@ -402,6 +414,7 @@ type providerDetail struct {
 		ActiveRanges int                         `json:"active_ranges"`
 		Feeds        []string                    `json:"feeds"`
 		RuleCount    int                         `json:"rule_count"`
+		RemovedRules int                         `json:"removed_rule_count"`
 		Rules        map[string][]map[string]any `json:"rules"`
 		Entry        *struct {
 			Key  string `json:"key"`
@@ -414,9 +427,10 @@ func TestProviderDetail(t *testing.T) {
 	e := newEnv(t)
 	c, provs, version := e.providersSignedIn()
 	list := allProviders(t, e, c, "")
-	ruleCount := map[string]int{}
+	ruleCount, removedCount := map[string]int{}, map[string]int{}
 	for _, it := range list {
 		ruleCount[it.Slug] = it.RuleCount
+		removedCount[it.Slug] = it.Removed
 	}
 	removedSeen, entries := 0, 0
 	for slug, p := range provs {
@@ -438,7 +452,7 @@ func TestProviderDetail(t *testing.T) {
 			t.Errorf("%s: %d services, rules %d, want %d and %d", slug, len(d.Services), d.RuleCount, len(doc.Services), ruleCount[slug])
 			continue
 		}
-		total := 0
+		total, totalRemoved := 0, 0
 		for i, s := range d.Services {
 			ws := doc.Services[i] // the document's order
 			if s.ServiceKey != ws.Key || s.DisplayName != ws.DisplayName || !slices.Equal(s.ServiceTypes, ws.ServiceTypes) ||
@@ -491,10 +505,11 @@ func TestProviderDetail(t *testing.T) {
 			for _, v := range live {
 				n += v
 			}
-			if s.RuleCount != n {
-				t.Errorf("%s/%s rule count %d, want %d", slug, ws.Key, s.RuleCount, n)
+			if s.RuleCount != n || s.RemovedRules != removedRules(ws.Evidence) {
+				t.Errorf("%s/%s rule count %d removed %d, want %d and %d", slug, ws.Key, s.RuleCount, s.RemovedRules, n, removedRules(ws.Evidence))
 			}
 			total += n
+			totalRemoved += s.RemovedRules
 			if s.Entry != nil {
 				entries++
 				// the entry holds the service in the catalogue (the entry's page lists it from there)
@@ -508,8 +523,9 @@ func TestProviderDetail(t *testing.T) {
 				t.Errorf("%s/%s: a living service has no entry", slug, ws.Key)
 			}
 		}
-		if total != d.RuleCount {
-			t.Errorf("%s: the services' rules add up to %d, the provider says %d", slug, total, d.RuleCount)
+		if total != d.RuleCount || totalRemoved != d.RemovedRules || d.RemovedRules != removedCount[slug] {
+			t.Errorf("%s: the services' rules add up to %d (%d removed), the provider says %d (%d removed), the list %d removed",
+				slug, total, totalRemoved, d.RuleCount, d.RemovedRules, removedCount[slug])
 		}
 	}
 	if removedSeen != 9 || entries == 0 {
@@ -530,13 +546,14 @@ func TestProviderServicesList(t *testing.T) {
 	type want struct {
 		name, provider, providerName string
 		types                        []string
-		rules, ranges                int
+		rules, removed, ranges       int
 	}
 	wants := map[string]want{} // by provider slug + "/" + service key
 	types := map[string]int{}
 	for slug, p := range provs {
 		for _, s := range p.Document.Services {
-			wants[slug+"/"+s.Key] = want{s.DisplayName, slug, p.Document.DisplayName, s.ServiceTypes, sumRules(s.Evidence), p.Ranges[s.Key].Active}
+			wants[slug+"/"+s.Key] = want{s.DisplayName, slug, p.Document.DisplayName, s.ServiceTypes, sumRules(s.Evidence),
+				removedRules(s.Evidence), p.Ranges[s.Key].Active}
 			for _, ty := range s.ServiceTypes {
 				types[ty]++
 			}
@@ -573,7 +590,7 @@ func TestProviderServicesList(t *testing.T) {
 		}
 		seen[id] = true
 		if it.DisplayName != w.name || it.Provider.Name != w.providerName || !slices.Equal(it.ServiceTypes, w.types) ||
-			it.ServiceTypes == nil || it.RuleCount != w.rules || it.ActiveRanges != w.ranges || it.Removed {
+			it.ServiceTypes == nil || it.RuleCount != w.rules || it.RemovedRules != w.removed || it.ActiveRanges != w.ranges || it.Removed {
 			t.Errorf("%s: %+v, want %+v", id, it, w)
 		}
 		if it.Entry == nil || it.Entry.Key == "" {
@@ -670,5 +687,89 @@ func TestNoProviderAnswerHasABucketOrAKey(t *testing.T) {
 				t.Errorf("%s has %q", p, f)
 			}
 		}
+	}
+}
+
+// gammaRecord is a provider that lists one service key twice: the service in use, then a removed
+// one. The merge keeps the first; the removed one became no entry.
+func gammaRecord(t *testing.T) source.Record {
+	t.Helper()
+	svc := func(name, removedAt string) registry.Service {
+		return registry.Service{Key: "gamma.mail", DisplayName: name, ServiceTypes: []string{"email"}, Traits: []string{}, RemovedAt: removedAt,
+			Evidence: registry.Evidence{DNSRules: []registry.DNSRule{{RecordType: "MX", MatchField: "target", MatcherType: "suffix",
+				Pattern: "gamma.example", Confidence: 1, Priority: 100, Lifecycle: registry.Lifecycle{Status: "active"}}}}}
+	}
+	doc, err := json.Marshal(registry.Provider{Document: registry.Document{Version: registry.ContractVersion, Slug: "gamma",
+		DisplayName: "Gamma", Category: "email", Services: []registry.Service{svc("Gamma Mail", ""), svc("Gamma Mail (old)", "2026-11-01")}},
+		Ranges: map[string]registry.RangeSummary{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return source.Record{Kind: "provider", Key: "gamma", Document: doc}
+}
+
+// A removed service has no entry in either list, and a key listed twice is two services.
+func TestARemovedServiceHasNoEntry(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	if _, err := e.st.Import(ctx, source.Batch{Source: source.Registry, Version: "v", Records: []source.Record{gammaRecord(t)}}, nil, "cli", e.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.Merge(ctx, 0, e.clk.now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	c := e.owner()
+	got := allServices(t, e, c, "provider=gamma")
+	if len(got) != 2 {
+		t.Fatalf("%d services", len(got))
+	}
+	for _, it := range got {
+		if it.Removed != (it.DisplayName == "Gamma Mail (old)") || (it.Entry == nil) != it.Removed {
+			t.Errorf("%+v (entry %+v)", it, it.Entry)
+		}
+	}
+	var d providerDetail
+	get(t, e, c, "/api/providers/gamma", &d)
+	if len(d.Services) != 2 || d.Services[0].Entry == nil || d.Services[1].Entry != nil || d.Services[1].RemovedAt == "" {
+		t.Errorf("detail %+v", d.Services)
+	}
+}
+
+// The active ranges of a provider are its services' ranges, in the list and on its page alike: a
+// range summary under a key no service has is not counted, and an "active" that is not a whole
+// number counts 0 and breaks nothing.
+func TestActiveRangesAreTheServices(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	doc := `{"document":{"version":"provider-recon/v1","slug":"delta","display_name":"Delta","category":"cloud","aliases":[],"provider_keys":[],
+		"services":[{"service_key":"delta.a","display_name":"A","service_types":["iaas"],"traits":[],"evidence":{}},
+		            {"service_key":"delta.b","display_name":"B","service_types":["iaas"],"traits":[],"evidence":{}}],
+		"collection":{"collected_at":"2026-12-01T00:00:00Z","collectors":{},"content_hash":"x"},"candidates":[]},
+		"ranges":{"delta.a":{"active":2,"feeds":["x"]},"delta.b":{"active":2.5,"feeds":["y"]},"stray":{"active":7,"feeds":["z"]}}}`
+	rec := source.Record{Kind: "provider", Key: "delta", Document: json.RawMessage(doc)}
+	if _, err := e.st.Import(ctx, source.Batch{Source: source.Registry, Version: "v", Records: []source.Record{rec}}, nil, "cli", e.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	c := e.owner()
+	var l providerList
+	get(t, e, c, "/api/providers", &l)
+	if len(l.Items) != 1 || l.Items[0].ActiveRanges != 2 || !slices.Equal(l.Items[0].Feeds, []string{"x", "y"}) || l.Totals.ActiveRanges != 2 {
+		t.Errorf("list %+v, totals %+v", l.Items, l.Totals)
+	}
+	ranges := map[string]int{}
+	for _, it := range allServices(t, e, c, "") {
+		ranges[it.ServiceKey] = it.ActiveRanges
+	}
+	if ranges["delta.a"] != 2 || ranges["delta.b"] != 0 || len(ranges) != 2 {
+		t.Errorf("services %v", ranges)
+	}
+	var d providerDetail
+	get(t, e, c, "/api/providers/delta", &d)
+	if d.ActiveRanges != 2 || len(d.Services) != 2 || d.Services[0].ActiveRanges != 2 || d.Services[1].ActiveRanges != 0 ||
+		!slices.Equal(d.Services[1].Feeds, []string{"y"}) {
+		t.Errorf("detail %d %+v", d.ActiveRanges, d.Services)
+	}
+	if got := allProviders(t, e, c, "has_ranges=1"); len(got) != 1 {
+		t.Errorf("has_ranges=1: %v", slugsOf(got))
 	}
 }

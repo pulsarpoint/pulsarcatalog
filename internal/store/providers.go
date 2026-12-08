@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
@@ -28,18 +30,20 @@ type ProviderFilter struct {
 }
 
 // ProviderRow is one item of the providers list. RuleCount counts the rules of every kind
-// that are not removed; ActiveRanges the address ranges that are not removed; Feeds the
-// collectors that supplied them. VendorKey is the vendor the merge made of the provider.
+// that are not removed (the merge leaves removed rules out), RemovedRuleCount the removed
+// ones; ActiveRanges the services' address ranges that are not removed; Feeds the collectors
+// that supplied them. VendorKey is the vendor the merge made of the provider.
 type ProviderRow struct {
-	Slug         string   `json:"slug"`
-	DisplayName  string   `json:"display_name"`
-	Category     string   `json:"category"`
-	Country      string   `json:"country"`
-	ServiceCount int      `json:"service_count"`
-	RuleCount    int      `json:"rule_count"`
-	ActiveRanges int      `json:"active_ranges"`
-	Feeds        []string `json:"feeds"`
-	VendorKey    *string  `json:"vendor_key"`
+	Slug             string   `json:"slug"`
+	DisplayName      string   `json:"display_name"`
+	Category         string   `json:"category"`
+	Country          string   `json:"country"`
+	ServiceCount     int      `json:"service_count"`
+	RuleCount        int      `json:"rule_count"`
+	RemovedRuleCount int      `json:"removed_rule_count"`
+	ActiveRanges     int      `json:"active_ranges"`
+	Feeds            []string `json:"feeds"`
+	VendorKey        *string  `json:"vendor_key"`
 }
 
 // ProviderTotals are the KPIs of the Providers pages: every provider, whatever the filter.
@@ -96,7 +100,8 @@ func (s *Store) Providers(ctx context.Context, f ProviderFilter, page int64) ([]
 	out := make([]ProviderRow, len(rows))
 	for i, r := range rows {
 		out[i] = ProviderRow{Slug: r.Slug, DisplayName: r.DisplayName, Category: r.Category, Country: r.Country,
-			ServiceCount: int(r.ServiceCount), RuleCount: int(r.RuleCount), ActiveRanges: int(r.ActiveRanges), Feeds: strs(r.Feeds)}
+			ServiceCount: int(r.ServiceCount), RuleCount: int(r.RuleCount), RemovedRuleCount: int(r.RemovedRuleCount),
+			ActiveRanges: int(r.ActiveRanges), Feeds: strs(r.Feeds)}
 		if r.VendorKey.Valid {
 			out[i].VendorKey = &r.VendorKey.String
 		}
@@ -163,14 +168,15 @@ type ProviderServiceFilter struct {
 // service became; nil when it became none (a removed service, or a key another provider
 // keeps).
 type ProviderServiceRow struct {
-	ServiceKey   string      `json:"service_key"`
-	DisplayName  string      `json:"display_name"`
-	Provider     ProviderRef `json:"provider"`
-	ServiceTypes []string    `json:"service_types"`
-	RuleCount    int         `json:"rule_count"`
-	ActiveRanges int         `json:"active_ranges"`
-	Removed      bool        `json:"removed"`
-	Entry        *ProductRef `json:"entry"`
+	ServiceKey       string      `json:"service_key"`
+	DisplayName      string      `json:"display_name"`
+	Provider         ProviderRef `json:"provider"`
+	ServiceTypes     []string    `json:"service_types"`
+	RuleCount        int         `json:"rule_count"`
+	RemovedRuleCount int         `json:"removed_rule_count"`
+	ActiveRanges     int         `json:"active_ranges"`
+	Removed          bool        `json:"removed"`
+	Entry            *ProductRef `json:"entry"`
 }
 
 func (f ProviderServiceFilter) check() error {
@@ -205,7 +211,7 @@ func (s *Store) ProviderServices(ctx context.Context, f ProviderServiceFilter, p
 	for i, r := range rows {
 		out[i] = ProviderServiceRow{ServiceKey: r.ServiceKey, DisplayName: r.DisplayName,
 			Provider: ProviderRef{Slug: r.ProviderSlug, Name: r.ProviderName}, ServiceTypes: strs(r.ServiceTypes),
-			RuleCount: int(r.RuleCount), ActiveRanges: int(r.ActiveRanges), Removed: r.Removed}
+			RuleCount: int(r.RuleCount), RemovedRuleCount: int(r.RemovedRuleCount), ActiveRanges: int(r.ActiveRanges), Removed: r.Removed}
 		if r.EntryKey != "" {
 			out[i].Entry = &ProductRef{Key: r.EntryKey, Name: r.EntryName}
 		}
@@ -244,36 +250,38 @@ type ProviderRules struct {
 
 // ProviderService is one service of a provider's page.
 type ProviderService struct {
-	ServiceKey   string                    `json:"service_key"`
-	DisplayName  string                    `json:"display_name"`
-	ServiceTypes []string                  `json:"service_types"`
-	Traits       []string                  `json:"traits"`
-	Technology   string                    `json:"technology"`
-	LegacyKeys   []string                  `json:"legacy_keys"`
-	Guidance     *registry.ServiceGuidance `json:"guidance"`
-	RemovedAt    string                    `json:"removed_at"`
-	ActiveRanges int                       `json:"active_ranges"`
-	Feeds        []string                  `json:"feeds"`
-	RuleCount    int                       `json:"rule_count"`
-	Rules        ProviderRules             `json:"rules"`
-	Entry        *ProductRef               `json:"entry"`
+	ServiceKey       string                    `json:"service_key"`
+	DisplayName      string                    `json:"display_name"`
+	ServiceTypes     []string                  `json:"service_types"`
+	Traits           []string                  `json:"traits"`
+	Technology       string                    `json:"technology"`
+	LegacyKeys       []string                  `json:"legacy_keys"`
+	Guidance         *registry.ServiceGuidance `json:"guidance"`
+	RemovedAt        string                    `json:"removed_at"`
+	ActiveRanges     int                       `json:"active_ranges"`
+	Feeds            []string                  `json:"feeds"`
+	RuleCount        int                       `json:"rule_count"`
+	RemovedRuleCount int                       `json:"removed_rule_count"`
+	Rules            ProviderRules             `json:"rules"`
+	Entry            *ProductRef               `json:"entry"`
 }
 
 // ProviderDetail is one provider: its header, the vendor the merge made of it and every
 // service in the document's order.
 type ProviderDetail struct {
-	Slug         string            `json:"slug"`
-	DisplayName  string            `json:"display_name"`
-	Category     string            `json:"category"`
-	Website      string            `json:"website"`
-	Country      string            `json:"country"`
-	Aliases      []string          `json:"aliases"`
-	ProviderKeys []string          `json:"provider_keys"`
-	VendorKey    *string           `json:"vendor_key"`
-	ServiceCount int               `json:"service_count"`
-	RuleCount    int               `json:"rule_count"`
-	ActiveRanges int               `json:"active_ranges"`
-	Services     []ProviderService `json:"services"`
+	Slug             string            `json:"slug"`
+	DisplayName      string            `json:"display_name"`
+	Category         string            `json:"category"`
+	Website          string            `json:"website"`
+	Country          string            `json:"country"`
+	Aliases          []string          `json:"aliases"`
+	ProviderKeys     []string          `json:"provider_keys"`
+	VendorKey        *string           `json:"vendor_key"`
+	ServiceCount     int               `json:"service_count"`
+	RuleCount        int               `json:"rule_count"`
+	RemovedRuleCount int               `json:"removed_rule_count"`
+	ActiveRanges     int               `json:"active_ranges"`
+	Services         []ProviderService `json:"services"`
 }
 
 // Provider returns one provider by its slug, or ErrNotFound.
@@ -285,10 +293,17 @@ func (s *Store) Provider(ctx context.Context, slug string) (ProviderDetail, erro
 	if err != nil {
 		return ProviderDetail{}, db.CleanError(err)
 	}
-	p, err := registry.Decode(rec.Document)
-	if err != nil {
+	// The document is read as registry.Provider is, but the range summaries leniently, as the
+	// lists' SQL reads them (rangeSummary), so a summary the import would never write breaks nothing.
+	var p struct {
+		Document registry.Document `json:"document"`
+		Ranges   json.RawMessage   `json:"ranges"`
+	}
+	if err := json.Unmarshal(rec.Document, &p); err != nil {
 		return ProviderDetail{}, errors.New("a provider record is not readable")
 	}
+	var ranges map[string]json.RawMessage
+	_ = json.Unmarshal(p.Ranges, &ranges) // not an object: no ranges
 	ents, err := s.q.ProviderServiceEntries(ctx, slug)
 	if err != nil {
 		return ProviderDetail{}, db.CleanError(err)
@@ -306,10 +321,10 @@ func (s *Store) Provider(ctx context.Context, slug string) (ProviderDetail, erro
 	}
 	for i, sv := range d.Services {
 		ev := sv.Evidence
-		r := p.Ranges[sv.Key]
+		active, feeds := rangeSummary(ranges[sv.Key])
 		ps := ProviderService{ServiceKey: sv.Key, DisplayName: sv.DisplayName, ServiceTypes: orEmpty(sv.ServiceTypes),
 			Traits: orEmpty(sv.Traits), Technology: sv.Technology, LegacyKeys: orEmpty(sv.LegacyKeys), Guidance: sv.Guidance,
-			RemovedAt: sv.RemovedAt, ActiveRanges: r.Active, Feeds: orEmpty(r.Feeds),
+			RemovedAt: sv.RemovedAt, ActiveRanges: active, Feeds: feeds,
 			Rules: ProviderRules{ASNs: orEmpty(ev.ASNs), DNSRules: orEmpty(ev.DNSRules), HTTPRules: orEmpty(ev.HTTPRules),
 				PTRRules: orEmpty(ev.PTRRules), CertificateIdentities: orEmpty(ev.CertificateIdentities),
 				EnvFromRules: orEmpty(ev.EnvFromRules), BannerRules: orEmpty(ev.BannerRules), ProbeRules: orEmpty(ev.ProbeRules)}}
@@ -324,11 +339,45 @@ func (s *Store) Provider(ctx context.Context, slug string) (ProviderDetail, erro
 			live(ev.EnvFromRules, func(x registry.EnvFromRule) string { return x.Status }) +
 			live(ev.BannerRules, func(x registry.BannerRule) string { return x.Status }) +
 			live(ev.ProbeRules, func(x registry.ProbeRule) string { return x.Status })
+		ps.RemovedRuleCount = len(ev.ASNs) + len(ev.DNSRules) + len(ev.HTTPRules) + len(ev.PTRRules) +
+			len(ev.CertificateIdentities) + len(ev.EnvFromRules) + len(ev.BannerRules) + len(ev.ProbeRules) - ps.RuleCount
 		out.RuleCount += ps.RuleCount
-		out.ActiveRanges += r.Active
+		out.RemovedRuleCount += ps.RemovedRuleCount
+		out.ActiveRanges += active
 		out.Services[i] = ps
 	}
 	return out, nil
+}
+
+// wholeRE is an "active" the lists' SQL counts: a whole number that fits an int.
+var wholeRE = regexp.MustCompile(`^[0-9]{1,9}$`)
+
+// rangeSummary reads one service's range summary as the lists' SQL does: "active" counts when
+// it is a whole number (else 0), and the feeds are its strings (a lone string is one feed).
+func rangeSummary(raw json.RawMessage) (int, []string) {
+	var r struct {
+		Active json.RawMessage `json:"active"`
+		Feeds  json.RawMessage `json:"feeds"`
+	}
+	if json.Unmarshal(raw, &r) != nil {
+		return 0, []string{}
+	}
+	active := 0
+	if a := string(r.Active); wholeRE.MatchString(a) {
+		active, _ = strconv.Atoi(a)
+	}
+	feeds := []string{}
+	var list []json.RawMessage
+	if json.Unmarshal(r.Feeds, &list) != nil {
+		list = []json.RawMessage{r.Feeds}
+	}
+	for _, f := range list {
+		var s string
+		if json.Unmarshal(f, &s) == nil {
+			feeds = append(feeds, s)
+		}
+	}
+	return active, feeds
 }
 
 // orEmpty gives an empty list for nil, so the answer has [] and never null.
