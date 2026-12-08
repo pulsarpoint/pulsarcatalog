@@ -80,3 +80,21 @@ func TestATailnetAddressIsNotWarnedAbout(t *testing.T) {
 		}
 	}
 }
+
+// After a restore swapped the databases, serve stops as on a signal and exits with
+// exitRestart, so its supervisor (restart: unless-stopped) starts it on the restored database.
+func TestARestartStopsServeWithItsOwnExitStatus(t *testing.T) {
+	ctx, r := newRestarter(t.Context())
+	if r.exitCode(0) != 0 || ctx.Err() != nil {
+		t.Fatal("stopped before a restart was asked")
+	}
+	r.Restart()
+	select {
+	case <-ctx.Done():
+	default:
+		t.Fatal("a restart does not end serve's context")
+	}
+	if got := r.exitCode(0); got != exitRestart || exitRestart == 0 || exitRestart == 1 || exitRestart == 2 {
+		t.Errorf("exit status %d after a restart (exitRestart %d): it must differ from success, failure and usage", got, exitRestart)
+	}
+}

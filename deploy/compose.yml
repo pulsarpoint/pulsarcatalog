@@ -12,8 +12,9 @@ services:
   pulsarcatalog:
     build: ./src
     network_mode: host
+    # also how a restore from the admin comes back: the process ends after the swap
     restart: unless-stopped
-    env_file: .env # PC_LISTEN (tailnet address:9020), PC_REGISTRY_S3_*, PC_PUBLISH_S3_*, PC_BACKUP_S3_*
+    env_file: .env # PC_LISTEN (tailnet address:9020), PC_REGISTRY_S3_*, PC_PUBLISH_S3_*, PC_BACKUP_S3_* and _PREFIX
     environment:
       PC_DATABASE_URL: postgres://pc:${PC_POSTGRES_PASSWORD:?set PC_POSTGRES_PASSWORD in .env}@127.0.0.1:55453/pc?sslmode=disable
       PC_COMPANYCOLLECT_DIR: /data/companycollect
