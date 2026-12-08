@@ -9,7 +9,9 @@ export type ProviderRow = {
 	category: string;
 	country: string;
 	service_count: number;
+	/** the rules that are not removed; the removed ones are removed_rule_count */
 	rule_count: number;
+	removed_rule_count: number;
 	active_ranges: number;
 	feeds: string[];
 	vendor_key: string | null;
@@ -33,6 +35,7 @@ export type ProviderServiceRow = {
 	provider: { slug: string; name: string };
 	service_types: string[];
 	rule_count: number;
+	removed_rule_count: number;
 	active_ranges: number;
 	removed: boolean;
 	entry: EntryRef | null;
@@ -63,6 +66,7 @@ export type ProviderService = {
 	active_ranges: number;
 	feeds: string[];
 	rule_count: number;
+	removed_rule_count: number;
 	rules: Record<string, ProviderRule[]>;
 	entry: EntryRef | null;
 };
@@ -77,6 +81,7 @@ export type ProviderDetail = {
 	vendor_key: string | null;
 	service_count: number;
 	rule_count: number;
+	removed_rule_count: number;
 	active_ranges: number;
 	services: ProviderService[];
 	source: ProviderSource | null;
@@ -244,4 +249,32 @@ export function sourceLine(src: ProviderSource | null, when: (t: string) => stri
 	const head = 'Read-only. This data is imported from the provider bucket; ';
 	if (!src) return head + 'nothing has been imported yet.';
 	return head + `the last import was on ${when(src.imported_at)} (version ${src.version}).`;
+}
+
+/** A provider's rules in words: the active ones, and the removed ones apart ("45 active rules (2 removed)"). */
+export function rulesTotal(active: number, removed: number): string {
+	const line = `${active} active ${active === 1 ? 'rule' : 'rules'}`;
+	return removed > 0 ? `${line} (${removed} removed)` : line;
+}
+
+/** A rules section's count: its active rows, then the removed ones ("(7) · 2 removed"), so the sections add up to the totals. */
+export function ruleSectionCount(rules: ProviderRule[]): string {
+	const removed = rules.filter((r) => r.status === 'removed').length;
+	const line = `(${rules.length - removed})`;
+	return removed > 0 ? `${line} · ${removed} removed` : line;
+}
+
+/**
+ * One anchor per service, in order. The first service of a key has the plain anchor the services list
+ * links to; a key the document lists again gets "service/<index>", which no plain anchor can be (the
+ * key is URI-encoded, so it has no "/"). The anchors are also the services' keys in the page's loops.
+ */
+export function serviceAnchors(keys: string[]): string[] {
+	const seen = new Set<string>();
+	return keys.map((k, i) => {
+		const plain = 'service-' + encodeURIComponent(k);
+		if (seen.has(plain)) return 'service/' + i;
+		seen.add(plain);
+		return plain;
+	});
 }

@@ -154,13 +154,13 @@
 						<Table.Head>Service</Table.Head>
 						<Table.Head>Provider</Table.Head>
 						<Table.Head>Types</Table.Head>
-						<Table.Head class="text-right">Rules</Table.Head>
+						<Table.Head class="text-right">Active rules</Table.Head>
 						<Table.Head class="text-right">Active ranges</Table.Head>
 						<Table.Head>Catalogue entry</Table.Head>
 					</Table.Row>
 				</Table.Header>
 				<Table.Body>
-					{#each data.services.items as s (s.provider.slug + '/' + s.service_key)}
+					{#each data.services.items as s, i (i + ':' + s.provider.slug + '/' + s.service_key)}
 						<Table.Row>
 							<Table.Cell class="whitespace-normal">
 								<a class="font-medium text-primary hover:underline" href={providerHref(s.provider.slug) + '#service-' + encodeURIComponent(s.service_key)}
@@ -194,7 +194,7 @@
 						<Table.Head>Category</Table.Head>
 						<Table.Head>Country</Table.Head>
 						<Table.Head class="text-right">Services</Table.Head>
-						<Table.Head class="text-right">Rules</Table.Head>
+						<Table.Head class="text-right">Active rules</Table.Head>
 						<Table.Head class="text-right">Active ranges</Table.Head>
 						<Table.Head>Vendor</Table.Head>
 					</Table.Row>

@@ -3,12 +3,13 @@
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
 	import { safeLink } from '#lib/entries.js';
-	import { RULE_KINDS, ruleCells, sourceLine } from '#lib/providers.js';
+	import { RULE_KINDS, ruleCells, ruleSectionCount, rulesTotal, serviceAnchors, sourceLine } from '#lib/providers.js';
 
 	let { data } = $props();
 	const p = $derived(data.provider);
 
-	const anchor = (key: string) => 'service-' + encodeURIComponent(key);
+	// one anchor per service, unique even when the document lists a key twice; also the loops' keys
+	const anchors = $derived(serviceAnchors(p.services.map((s) => s.service_key)));
 	const text = (v: unknown) => (v === undefined || v === null || v === '' ? '' : String(v));
 	const statusVariant = (s: string) => (s === 'removed' ? 'destructive' : s === 'active' ? 'outline' : 'secondary');
 </script>
@@ -62,8 +63,8 @@
 						<Table.Cell class="align-top font-medium">Totals</Table.Cell>
 						<Table.Cell class="tabular">
 							{p.service_count}
-							{p.service_count === 1 ? 'service' : 'services'}, {p.rule_count}
-							{p.rule_count === 1 ? 'rule' : 'rules'}, {p.active_ranges} active address {p.active_ranges === 1 ? 'range' : 'ranges'}
+							{p.service_count === 1 ? 'service' : 'services'}, {rulesTotal(p.rule_count, p.removed_rule_count)}, {p.active_ranges} active address
+							{p.active_ranges === 1 ? 'range' : 'ranges'}
 						</Table.Cell>
 					</Table.Row>
 				</Table.Body>
@@ -82,16 +83,16 @@
 						<Table.Row>
 							<Table.Head>Service</Table.Head>
 							<Table.Head>Types</Table.Head>
-							<Table.Head class="text-right">Rules</Table.Head>
+							<Table.Head class="text-right">Active rules</Table.Head>
 							<Table.Head class="text-right">Active ranges</Table.Head>
 							<Table.Head>Catalogue entry</Table.Head>
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
-						{#each p.services as s (s.service_key)}
+						{#each p.services as s, i (anchors[i])}
 							<Table.Row>
 								<Table.Cell class="whitespace-normal">
-									<a class="font-medium text-primary hover:underline" href={'#' + anchor(s.service_key)}>{s.display_name || s.service_key}</a>
+									<a class="font-medium text-primary hover:underline" href={'#' + anchors[i]}>{s.display_name || s.service_key}</a>
 									{#if s.removed_at}<Badge class="ml-2" variant="destructive">Removed</Badge>{/if}
 									<div class="font-mono text-xs text-muted-foreground">{s.service_key}</div>
 								</Table.Cell>
@@ -111,9 +112,9 @@
 		</CardContent>
 	</Card>
 
-	{#each p.services as s (s.service_key)}
+	{#each p.services as s, i (anchors[i])}
 		{@const kinds = RULE_KINDS.filter((k) => (s.rules[k.key] ?? []).length > 0)}
-		<Card id={anchor(s.service_key)} class="scroll-mt-4">
+		<Card id={anchors[i]} class="scroll-mt-4">
 			<CardHeader>
 				<CardTitle class="flex flex-wrap items-center gap-2">
 					{s.display_name || s.service_key}
@@ -165,7 +166,7 @@
 				{#each kinds as k (k.key)}
 					{@const rules = s.rules[k.key]}
 					<section class="space-y-2">
-						<h3 class="text-sm font-medium">{k.label} <span class="text-muted-foreground">({rules.length})</span></h3>
+						<h3 class="text-sm font-medium">{k.label} <span class="text-muted-foreground">{ruleSectionCount(rules)}</span></h3>
 						<div class="rounded-md border">
 							<Table.Root>
 								<Table.Header>

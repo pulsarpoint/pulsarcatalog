@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import layout from '../routes/+layout.svelte?raw';
 import {
 	emptyProviderFilters, emptyServiceFilters, providerFiltersFromURL, providerParams, providersHref, providerServicesHref, providersView,
-	RULE_KINDS, ruleCells, serviceFiltersFromURL, serviceParams, sourceLine
+	RULE_KINDS, ruleCells, ruleSectionCount, rulesTotal, serviceAnchors, serviceFiltersFromURL, serviceParams, sourceLine
 } from './providers';
 
 const u = (href: string) => new URL('http://x' + href);
@@ -69,5 +69,28 @@ describe('navigation', () => {
 		const providers = layout.indexOf("{ href: '/providers', label: 'Providers' }");
 		expect(vendors).toBeGreaterThan(0);
 		expect(providers).toBeGreaterThan(vendors);
+	});
+});
+
+describe('active and removed rules', () => {
+	it('says the totals as active rules, with the removed ones apart', () => {
+		expect(rulesTotal(45, 2)).toBe('45 active rules (2 removed)');
+		expect(rulesTotal(1, 0)).toBe('1 active rule');
+		expect(rulesTotal(0, 1)).toBe('0 active rules (1 removed)');
+	});
+	it('heads a rules section with its active rows and the removed ones', () => {
+		const r = (status: string) => ({ status });
+		expect(ruleSectionCount([r('active'), r('removed'), r('missing'), r('removed')])).toBe('(2) · 2 removed');
+		expect(ruleSectionCount([r('active')])).toBe('(1)');
+		expect(ruleSectionCount([r('removed')])).toBe('(0) · 1 removed');
+		expect(ruleSectionCount([{}])).toBe('(1)');
+	});
+});
+
+describe('service anchors', () => {
+	it('gives every service its own anchor, the first of a key the plain one', () => {
+		const a = serviceAnchors(['m.dns', 'm.mail', 'm.dns', 'm.dns', 'a b']);
+		expect(a).toEqual(['service-m.dns', 'service-m.mail', 'service/2', 'service/3', 'service-a%20b']);
+		expect(new Set(serviceAnchors(['x', 'x', 'service/1'])).size).toBe(3);
 	});
 });
