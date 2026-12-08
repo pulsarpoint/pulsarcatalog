@@ -17,17 +17,14 @@ It deploys the committed `HEAD` (work that is not committed is not shipped) to t
 2. installs Docker and Compose;
 3. makes the Postgres password once, on the machine (`/opt/pulsarcatalog/postgres.password`,
    mode 600; it is never on the control machine or in git);
-4. makes a read-only deploy key for the companycollect checkout once
-   (`/opt/pulsarcatalog/ssh/`), and, when GitHub accepts it, clones the paths the daily import
-   reads (shallow and sparse) into `/opt/pulsarcatalog/companycollect`;
-5. ships the source into `/opt/pulsarcatalog/src` (unpacked beside it and swapped in only when
+4. ships the source into `/opt/pulsarcatalog/src` (unpacked beside it and swapped in only when
    complete) and writes `/opt/pulsarcatalog/DEPLOYED` (the commit);
-6. writes `/opt/pulsarcatalog/.env` (mode 600) from `group_vars` and the vault, and copies
+5. writes `/opt/pulsarcatalog/.env` (mode 600) from `group_vars` and the vault, and copies
    `compose.yml`;
-7. runs `docker compose up -d --build --wait` and waits until the admin answers;
-8. runs `tailscale serve --bg --https=443` in front of it;
-9. says what is deployed, the admin's address, and what is left for a person (no user yet, the
-   deploy key not yet added, which jobs are off).
+6. runs `docker compose up -d --build --wait` and waits until the admin answers;
+7. runs `tailscale serve --bg --https=443` in front of it;
+8. says what is deployed, the admin's address, and what is left for a person (no user yet, which
+   jobs are off).
 
 Nothing it prints holds a secret.
 
@@ -57,9 +54,7 @@ and the service still runs.
 ## First deploy, in this order
 
 1. `make deploy`. At its end it prints the admin's address and what is left.
-2. Add the deploy key it prints to the companycollect repository on GitHub (Settings, Deploy
-   keys, read-only), then `make deploy` again: the checkout is cloned and the daily
-   companycollect import is on.
+2. Import companycollect's files (below): `make import-companycollect COMPANYCOLLECT=<checkout>`.
 3. Make the first user and the keys; each key is printed once:
 
         ssh -t root@pulsarcatalog 'cd /opt/pulsarcatalog && docker compose exec pulsarcatalog pulsarcatalog user-add NAME'
@@ -70,8 +65,8 @@ and the service still runs.
    settings (`/api/mcp`). `key-list` shows the keys, never the key itself.
 4. Fill in the vault (above) and `make deploy` again: the registry import, publishing and the
    backup are on.
-5. In the admin, press the Wappalyzer import. Then wait for the schedules' first registry and
-   companycollect imports; confirm version 1 in the publish bucket (`v1/latest.json`).
+5. In the admin, press the Wappalyzer import. Then wait for the schedule's first registry
+   import; confirm version 1 in the publish bucket (`v1/latest.json`).
 6. On the Backups page press "Back up now", then try a restore once (below).
 
 When HTTPS certificates are not switched on for the tailnet, the deploy does not start
@@ -99,14 +94,19 @@ back unchanged. `PROD=user@host` overrides the machine `pull-prod` and `guard-pr
 `make deploy` is the way in: it runs `guard-committed` first and refuses a `vault.yml` that is
 not encrypted, which a bare `ansible-playbook` does not.
 
-## The companycollect checkout
+## companycollect's files (temporary)
 
-The daily import runs `git pull --ff-only` in `/opt/pulsarcatalog/companycollect` as uid 10001
-inside the container. The repository is private, so the pull goes over ssh with the deploy key
-in `/opt/pulsarcatalog/ssh` (mounted read-only; GitHub's host key is pinned there, and the
-image has an ssh client for it). The checkout holds only the paths the import reads
-(`pulsarcatalog_companycollect_paths`) and belongs to the container's user. Until the key is
-added to the repository, `PC_COMPANYCOLLECT_DIR` is empty and the import is off.
+One of the catalogue's sources is six files of the companycollect repository (its custom
+technologies, categories, vendors, vendor links and aliases, and the DNS label signals). The
+machine has no checkout of that private repository, so the daily import is off
+(`PC_COMPANYCOLLECT_DIR` is empty). Until PulsarCatalog owns these files itself, they are
+copied from a local checkout and imported by hand:
+
+    make import-companycollect COMPANYCOLLECT=/path/to/companycollect
+
+It copies the six files into `/opt/pulsarcatalog/companycollect` and runs
+`pulsarcatalog import companycollect` in the container (import, merge, publish). Run it again
+when one of the files changes.
 
 ## Backups and restore
 
