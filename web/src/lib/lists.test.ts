@@ -91,6 +91,13 @@ describe('importCounts', () => {
 		expect(importCounts(merge)).toHaveLength(1);
 		expect(importCounts(merge)[0]).toMatch(/^After the merge: 7,836 entries/);
 		expect(importCounts({})).toEqual([]);
+		expect(importCounts({ ...rec, ranges_providers: 2, ranges: 30455, ranges_skipped: 0 })).toEqual([
+			'Records: 0 added, 0 changed, 0 removed, 28 unchanged',
+			'Address ranges: 30,455 written for 2 providers (the others unchanged), 0 skipped'
+		]);
+		expect(importCounts({ ranges_providers: 1, ranges: 3, ranges_skipped: 5 })).toEqual([
+			'Address ranges: 3 written for 1 provider (the others unchanged), 5 skipped'
+		]);
 	});
 });
 

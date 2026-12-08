@@ -1,4 +1,4 @@
-/** The Providers page: its two lists' addresses, the answers' types and the rules' columns. */
+/** The Providers pages: their lists' addresses, the answers' types and the rules' columns. */
 
 export type ProviderSource = { version: string; imported_at: string };
 export type ProviderTotals = { providers: number; services: number; active_ranges: number };
@@ -65,6 +65,8 @@ export type ProviderService = {
 	removed_at: string;
 	active_ranges: number;
 	feeds: string[];
+	/** the stored address ranges by status; null when the service has none */
+	ranges: RangeCounts | null;
 	rule_count: number;
 	removed_rule_count: number;
 	rules: Record<string, ProviderRule[]>;
@@ -83,6 +85,7 @@ export type ProviderDetail = {
 	rule_count: number;
 	removed_rule_count: number;
 	active_ranges: number;
+	ranges: RangeCounts;
 	services: ProviderService[];
 	source: ProviderSource | null;
 };
@@ -142,8 +145,11 @@ export function providerServicesHref(f: ServiceFilters, page: number): string {
 	return '/providers?view=services' + (q ? '&' + q : '');
 }
 
-export function providersView(url: URL): 'providers' | 'services' {
-	return url.searchParams.get('view') === 'services' ? 'services' : 'providers';
+export type ProvidersView = 'providers' | 'services' | 'ranges';
+
+export function providersView(url: URL): ProvidersView {
+	const v = url.searchParams.get('view');
+	return v === 'services' || v === 'ranges' ? v : 'providers';
 }
 
 const known = (v: string, opts: { value: string }[]) => (opts.some((o) => o.value === v) ? v : '');
@@ -277,4 +283,157 @@ export function serviceAnchors(keys: string[]): string[] {
 		seen.add(plain);
 		return plain;
 	});
+}
+
+export type RangeCounts = { active: number; missing: number; removed: number };
+
+/** One address range with every field the provider document gives it; provider is there in the search across providers. */
+export type RangeRow = {
+	provider?: { slug: string; name: string };
+	service_key: string;
+	cidr: string;
+	region: string;
+	feed_tag: string;
+	confidence: number;
+	note: string;
+	source: string;
+	collector: string;
+	source_url: string;
+	source_version: string;
+	status: string;
+	first_seen: string;
+	last_seen: string;
+	missing_since: string;
+	removed_at: string;
+	removal_action: string;
+	restored_at: string;
+};
+
+/** How the API read the search: an address, a block (net is the block it searched), text, or none (''). */
+export type RangeQuery = { kind: '' | 'address' | 'block' | 'text'; net: string };
+
+export type ProviderRangeList = {
+	items: RangeRow[];
+	page: number;
+	page_size: number;
+	has_more: boolean;
+	total: number;
+	provider: { slug: string; name: string };
+	totals: RangeCounts;
+	skipped: number;
+	query: RangeQuery;
+	filters: { services: string[]; sources: string[] };
+	source: ProviderSource | null;
+};
+
+export type RangeSearchList = {
+	items: RangeRow[];
+	page: number;
+	page_size: number;
+	has_more: boolean;
+	total: number;
+	totals: RangeCounts;
+	query: RangeQuery;
+	filters: { providers: { slug: string; name: string }[] };
+	source: ProviderSource | null;
+};
+
+export type RangeFilters = { q: string; service: string; status: string; source: string; sort: string };
+export type RangeSearchFilters = { q: string; provider: string; status: string };
+
+export const emptyRangeFilters: RangeFilters = { q: '', service: '', status: '', source: '', sort: '' };
+export const emptyRangeSearchFilters: RangeSearchFilters = { q: '', provider: '', status: '' };
+
+export const RANGE_STATUSES = [
+	{ value: '', label: 'Any status' },
+	{ value: 'active', label: 'Active' },
+	{ value: 'missing', label: 'Missing' },
+	{ value: 'removed', label: 'Removed' }
+];
+export const RANGE_SORTS = [
+	{ value: '', label: 'Address block' },
+	{ value: 'service', label: 'Service' },
+	{ value: 'first_seen', label: 'First seen (newest)' },
+	{ value: 'last_seen', label: 'Last seen (newest)' },
+	{ value: 'removed_at', label: 'Removed (newest)' }
+];
+
+/** A plain word, as the API takes a service key or a source in a filter; anything else is dropped. */
+const wordRE = /^[A-Za-z0-9_.-]+$/;
+const word = (v: string) => (wordRE.test(v) ? v : '');
+
+/** The query a provider's ranges API takes: the address's, without the view. */
+export function rangeParams(f: RangeFilters, page: number): URLSearchParams {
+	const p = new URLSearchParams();
+	if (f.q) p.set('q', f.q);
+	if (f.service) p.set('service', f.service);
+	if (f.status) p.set('status', f.status);
+	if (f.source) p.set('source', f.source);
+	if (f.sort) p.set('sort', f.sort);
+	return finish(p, page);
+}
+
+/** A provider's ranges are its page with view=ranges, so no slug can hide them. */
+export function providerRangesHref(slug: string, f: RangeFilters, page: number): string {
+	const q = rangeParams(f, page).toString();
+	return '/providers/' + encodeURIComponent(slug) + '?view=ranges' + (q ? '&' + q : '');
+}
+
+export function providerView(url: URL): 'overview' | 'ranges' {
+	return url.searchParams.get('view') === 'ranges' ? 'ranges' : 'overview';
+}
+
+export function rangeFiltersFromURL(url: URL): RangeFilters {
+	const g = (k: string) => url.searchParams.get(k) ?? '';
+	return { q: g('q'), service: word(g('service')), status: known(g('status'), RANGE_STATUSES), source: word(g('source')), sort: known(g('sort'), RANGE_SORTS) };
+}
+
+/** The query the search across providers takes: the address's, without the view. */
+export function rangeSearchParams(f: RangeSearchFilters, page: number): URLSearchParams {
+	const p = new URLSearchParams();
+	if (f.q) p.set('q', f.q);
+	if (f.provider) p.set('provider', f.provider);
+	if (f.status) p.set('status', f.status);
+	return finish(p, page);
+}
+
+/** The "Address ranges" tab is the providers page with view=ranges. */
+export function rangeSearchHref(f: RangeSearchFilters, page: number): string {
+	const q = rangeSearchParams(f, page).toString();
+	return '/providers?view=ranges' + (q ? '&' + q : '');
+}
+
+export function rangeSearchFiltersFromURL(url: URL): RangeSearchFilters {
+	const g = (k: string) => url.searchParams.get(k) ?? '';
+	return { q: g('q'), provider: word(g('provider')), status: known(g('status'), RANGE_STATUSES) };
+}
+
+/** The tabs of the providers page, each opening its list without filters. */
+export function providerTabs(current: ProvidersView): { view: ProvidersView; label: string; href: string; current: boolean }[] {
+	return [
+		{ view: 'providers' as const, label: 'Providers', href: providersHref(emptyProviderFilters, 1) },
+		{ view: 'services' as const, label: 'All services', href: providerServicesHref(emptyServiceFilters, 1) },
+		{ view: 'ranges' as const, label: 'Address ranges', href: rangeSearchHref(emptyRangeSearchFilters, 1) }
+	].map((t) => ({ ...t, current: t.view === current }));
+}
+
+const count = (n: number) => n.toLocaleString('en-US');
+
+/** Ranges by status in words: "1,200 active · 1 missing · 0 removed". */
+export function rangeCountsLine(c: RangeCounts): string {
+	return `${count(c.active)} active · ${count(c.missing)} missing · ${count(c.removed)} removed`;
+}
+
+/** What a search looked for, as the API read it ('' without a search). */
+export function rangeQueryLine(query: RangeQuery, typed: string): string {
+	switch (query.kind) {
+		case 'address':
+			return 'Ranges that contain the address ' + query.net.replace(/\/(32|128)$/, '');
+		case 'block':
+			return `Ranges that contain the block ${query.net} or lie inside it`;
+		case 'text':
+			return `Ranges whose region or feed tag has “${typed.trim()}”`;
+		default:
+			return '';
+	}
 }

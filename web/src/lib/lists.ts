@@ -151,12 +151,19 @@ export const IMPORT_COMMANDS: Record<string, string> = {
 
 const num = (n: number) => n.toLocaleString('en-US');
 
-/** An import's counts as up to two short lines: its records, and the merge's totals. */
+/** An import's counts as up to three short lines: its records, the registry's address ranges, and the merge's totals. */
 export function importCounts(counts: Record<string, number> | null | undefined): string[] {
 	const c = counts ?? {};
 	const out: string[] = [];
 	if (['added', 'changed', 'removed', 'unchanged'].some((k) => k in c)) {
 		out.push(`Records: ${num(c.added ?? 0)} added, ${num(c.changed ?? 0)} changed, ${num(c.removed ?? 0)} removed, ${num(c.unchanged ?? 0)} unchanged`);
+	}
+	if ('ranges' in c) {
+		const n = c.ranges_providers ?? 0;
+		out.push(
+			`Address ranges: ${num(c.ranges)} written for ${num(n)} ${n === 1 ? 'provider' : 'providers'} (the others unchanged), ` +
+				`${num(c.ranges_skipped ?? 0)} skipped`
+		);
 	}
 	if (['products', 'vendors', 'services', 'detections', 'not_evaluated'].some((k) => k in c)) {
 		out.push(

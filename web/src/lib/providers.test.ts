@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-	emptyProviderFilters, emptyServiceFilters, providerFiltersFromURL, providerParams, providersHref, providerServicesHref, providersView,
-	RULE_KINDS, ruleCells, ruleSectionCount, rulesTotal, serviceAnchors, serviceFiltersFromURL, serviceParams, sourceLine
+	emptyProviderFilters, emptyRangeFilters, emptyRangeSearchFilters, emptyServiceFilters, providerFiltersFromURL, providerParams,
+	providerRangesHref, providersHref, providerServicesHref, providersView, providerTabs, providerView, rangeCountsLine, rangeFiltersFromURL,
+	rangeParams, rangeQueryLine, rangeSearchFiltersFromURL, rangeSearchHref, rangeSearchParams, RULE_KINDS, ruleCells, ruleSectionCount,
+	rulesTotal, serviceAnchors, serviceFiltersFromURL, serviceParams, sourceLine
 } from './providers';
 
 const u = (href: string) => new URL('http://x' + href);
@@ -82,5 +84,51 @@ describe('service anchors', () => {
 		const a = serviceAnchors(['m.dns', 'm.mail', 'm.dns', 'm.dns', 'a b']);
 		expect(a).toEqual(['service-m.dns', 'service-m.mail', 'service/2', 'service/3', 'service-a%20b']);
 		expect(new Set(serviceAnchors(['x', 'x', 'service/1'])).size).toBe(3);
+	});
+});
+
+describe('address ranges', () => {
+	it('builds the address-ranges search under the providers page and reads it back', () => {
+		const f = { q: '20.50.2.1', provider: 'microsoft', status: 'active' };
+		const href = rangeSearchHref(f, 2);
+		expect(href).toBe('/providers?view=ranges&q=20.50.2.1&provider=microsoft&status=active&page=2');
+		expect(providersView(u(href))).toBe('ranges');
+		expect(rangeSearchFiltersFromURL(u(href))).toEqual(f);
+		expect(rangeSearchHref(emptyRangeSearchFilters, 1)).toBe('/providers?view=ranges');
+		// the API takes the filters without the view
+		expect(rangeSearchParams(f, 1).toString()).toBe('q=20.50.2.1&provider=microsoft&status=active');
+		expect(rangeSearchFiltersFromURL(u('/providers?view=ranges&status=odd')).status).toBe('');
+	});
+	it('has three tabs, each with its own address', () => {
+		for (const view of ['providers', 'services', 'ranges'] as const) {
+			const tabs = providerTabs(view);
+			expect(tabs.map((t) => t.label)).toEqual(['Providers', 'All services', 'Address ranges']);
+			expect(tabs.map((t) => t.href)).toEqual(['/providers', '/providers?view=services', '/providers?view=ranges']);
+			expect(tabs.filter((t) => t.current).map((t) => t.view)).toEqual([view]);
+			for (const t of tabs) expect(providersView(u(t.href))).toBe(t.view);
+		}
+	});
+	it("builds a provider's ranges view beside its page, so no slug can hide it", () => {
+		const f = { q: '10.0.0.0/8', service: 'azure.cloud', status: 'removed', source: 'official_feed', sort: 'last_seen' };
+		const href = providerRangesHref('micro soft', f, 3);
+		expect(href).toBe('/providers/micro%20soft?view=ranges&q=10.0.0.0%2F8&service=azure.cloud&status=removed&source=official_feed&sort=last_seen&page=3');
+		expect(providerView(u(href))).toBe('ranges');
+		expect(providerView(u('/providers/x'))).toBe('overview');
+		expect(providerView(u('/providers/x?view=odd'))).toBe('overview');
+		expect(rangeFiltersFromURL(u(href))).toEqual(f);
+		expect(rangeParams(f, 1).toString()).toBe('q=10.0.0.0%2F8&service=azure.cloud&status=removed&source=official_feed&sort=last_seen');
+		expect(providerRangesHref('a', emptyRangeFilters, 1)).toBe('/providers/a?view=ranges');
+		expect(rangeFiltersFromURL(u('/providers/a?view=ranges&sort=odd&status=gone'))).toEqual(emptyRangeFilters);
+		expect(providerRangesHref('a', { ...emptyRangeFilters, service: 'a.b' }, 1)).toBe('/providers/a?view=ranges&service=a.b');
+	});
+	it('says the counts and what the search read', () => {
+		expect(rangeCountsLine({ active: 1200, missing: 1, removed: 0 })).toBe('1,200 active · 1 missing · 0 removed');
+		expect(rangeQueryLine({ kind: 'address', net: '20.50.2.1/32' }, '20.50.2.1')).toBe('Ranges that contain the address 20.50.2.1');
+		expect(rangeQueryLine({ kind: 'address', net: '2001:db8::1/128' }, '2001:DB8::1')).toBe('Ranges that contain the address 2001:db8::1');
+		expect(rangeQueryLine({ kind: 'block', net: '10.0.0.0/8' }, '10.1.2.3/8')).toBe(
+			'Ranges that contain the block 10.0.0.0/8 or lie inside it'
+		);
+		expect(rangeQueryLine({ kind: 'text', net: '' }, 'eu-west')).toBe('Ranges whose region or feed tag has “eu-west”');
+		expect(rangeQueryLine({ kind: '', net: '' }, '')).toBe('');
 	});
 });

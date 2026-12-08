@@ -1,23 +1,24 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import FilterSelect from '#lib/components/FilterSelect.svelte';
+	import RangesTable from '#lib/components/RangesTable.svelte';
 	import { Badge } from '#lib/components/ui/badge';
 	import { Button } from '#lib/components/ui/button';
 	import { Card } from '#lib/components/ui/card';
 	import { Input } from '#lib/components/ui/input';
 	import * as Table from '#lib/components/ui/table';
 	import {
-		emptyProviderFilters, emptyServiceFilters, PROVIDER_SORTS, providersHref, providerServicesHref, SERVICE_SORTS, sourceLine,
-		type ProviderFilters, type ServiceFilters
+		emptyProviderFilters, emptyRangeSearchFilters, emptyServiceFilters, PROVIDER_SORTS, providersHref, providerServicesHref, providerTabs,
+		RANGE_STATUSES, rangeQueryLine, rangeSearchHref, SERVICE_SORTS, sourceLine, type ProviderFilters, type RangeSearchFilters,
+		type ServiceFilters
 	} from '#lib/providers.js';
 
 	let { data } = $props();
 
-	const frame = $derived(data.view === 'services' ? data.services : data.providers);
-	const totals = $derived(frame.totals);
+	const frame = $derived(data.view === 'services' ? data.services : data.view === 'ranges' ? data.ranges : data.providers);
 	let q = $state('');
 	$effect(() => {
-		q = data.view === 'services' ? data.serviceFilters.q : data.providerFilters.q;
+		q = data.view === 'services' ? data.serviceFilters.q : data.view === 'ranges' ? data.rangeFilters.q : data.providerFilters.q;
 	});
 
 	const num = (n: number) => n.toLocaleString('en-US');
@@ -29,18 +30,36 @@
 	function goServices(next: Partial<ServiceFilters>, page = 1) {
 		if (data.view === 'services') void goto(providerServicesHref({ ...data.serviceFilters, ...next }, page));
 	}
+	function goRanges(next: Partial<RangeSearchFilters>, page = 1) {
+		if (data.view === 'ranges') void goto(rangeSearchHref({ ...data.rangeFilters, ...next }, page));
+	}
 	function search() {
 		if (data.view === 'services') goServices({ q: q.trim() });
+		else if (data.view === 'ranges') goRanges({ q: q.trim() });
 		else goProviders({ q: q.trim() });
 	}
 	const pageHref = (page: number) =>
-		data.view === 'services' ? providerServicesHref(data.serviceFilters, page) : providersHref(data.providerFilters, page);
+		data.view === 'services'
+			? providerServicesHref(data.serviceFilters, page)
+			: data.view === 'ranges'
+				? rangeSearchHref(data.rangeFilters, page)
+				: providersHref(data.providerFilters, page);
 	const filtered = $derived(
 		data.view === 'services'
 			? providerServicesHref(data.serviceFilters, 1) !== providerServicesHref(emptyServiceFilters, 1)
-			: providersHref(data.providerFilters, 1) !== '/providers'
+			: data.view === 'ranges'
+				? rangeSearchHref(data.rangeFilters, 1) !== rangeSearchHref(emptyRangeSearchFilters, 1)
+				: providersHref(data.providerFilters, 1) !== '/providers'
 	);
-	const clearHref = $derived(data.view === 'services' ? providerServicesHref(emptyServiceFilters, 1) : providersHref(emptyProviderFilters, 1));
+	const clearHref = $derived(
+		data.view === 'services'
+			? providerServicesHref(emptyServiceFilters, 1)
+			: data.view === 'ranges'
+				? rangeSearchHref(emptyRangeSearchFilters, 1)
+				: providersHref(emptyProviderFilters, 1)
+	);
+	const noun = (n: number) =>
+		data.view === 'services' ? (n === 1 ? 'service' : 'services') : data.view === 'ranges' ? (n === 1 ? 'range' : 'ranges') : n === 1 ? 'provider' : 'providers';
 
 	const tabClass = (on: boolean) =>
 		'rounded-md px-3 py-1.5 text-sm ' + (on ? 'bg-background font-medium shadow-xs' : 'text-muted-foreground hover:text-foreground');
@@ -55,27 +74,41 @@
 	</div>
 
 	<div class="grid grid-cols-3 gap-3 sm:max-w-xl">
-		<Card class="gap-1 p-4">
-			<span class="text-xs text-muted-foreground">Providers</span>
-			<span class="text-2xl font-semibold tabular">{num(totals.providers)}</span>
-		</Card>
-		<Card class="gap-1 p-4">
-			<span class="text-xs text-muted-foreground">Services</span>
-			<span class="text-2xl font-semibold tabular">{num(totals.services)}</span>
-		</Card>
-		<Card class="gap-1 p-4">
-			<span class="text-xs text-muted-foreground">Active address ranges</span>
-			<span class="text-2xl font-semibold tabular">{num(totals.active_ranges)}</span>
-		</Card>
+		{#if data.view === 'ranges'}
+			{@const t = data.ranges.totals}
+			<Card class="gap-1 p-4">
+				<span class="text-xs text-muted-foreground">Active ranges</span>
+				<span class="text-2xl font-semibold tabular">{num(t.active)}</span>
+			</Card>
+			<Card class="gap-1 p-4">
+				<span class="text-xs text-muted-foreground">Missing ranges</span>
+				<span class="text-2xl font-semibold tabular">{num(t.missing)}</span>
+			</Card>
+			<Card class="gap-1 p-4">
+				<span class="text-xs text-muted-foreground">Removed ranges</span>
+				<span class="text-2xl font-semibold tabular">{num(t.removed)}</span>
+			</Card>
+		{:else}
+			{@const t = data.view === 'services' ? data.services.totals : data.providers.totals}
+			<Card class="gap-1 p-4">
+				<span class="text-xs text-muted-foreground">Providers</span>
+				<span class="text-2xl font-semibold tabular">{num(t.providers)}</span>
+			</Card>
+			<Card class="gap-1 p-4">
+				<span class="text-xs text-muted-foreground">Services</span>
+				<span class="text-2xl font-semibold tabular">{num(t.services)}</span>
+			</Card>
+			<Card class="gap-1 p-4">
+				<span class="text-xs text-muted-foreground">Active address ranges</span>
+				<span class="text-2xl font-semibold tabular">{num(t.active_ranges)}</span>
+			</Card>
+		{/if}
 	</div>
 
 	<nav class="inline-flex gap-1 rounded-lg bg-muted p-1" aria-label="Lists">
-		<a href={providersHref(emptyProviderFilters, 1)} class={tabClass(data.view === 'providers')} aria-current={data.view === 'providers' ? 'page' : undefined}
-			>Providers</a
-		>
-		<a href={providerServicesHref(emptyServiceFilters, 1)} class={tabClass(data.view === 'services')} aria-current={data.view === 'services' ? 'page' : undefined}
-			>All services</a
-		>
+		{#each providerTabs(data.view) as t (t.view)}
+			<a href={t.href} class={tabClass(t.current)} aria-current={t.current ? 'page' : undefined}>{t.label}</a>
+		{/each}
 	</nav>
 
 	<Card class="space-y-4 p-4">
@@ -86,16 +119,44 @@
 				search();
 			}}
 		>
-			<Input
-				class="max-w-sm"
-				placeholder={data.view === 'services' ? 'Search service, key or provider' : 'Search name, slug, alias or provider key'}
-				aria-label="Search"
-				bind:value={q}
-			/>
-			<Button type="submit">Search</Button>
+			{#if data.view === 'ranges'}
+				<label class="w-full space-y-1 text-sm">
+					<span class="block font-medium">Whose range is it?</span>
+					<span class="flex flex-wrap gap-2">
+						<Input
+							class="h-11 max-w-lg font-mono text-base"
+							placeholder="An address or a range, e.g. 20.50.2.1 or 20.50.0.0/16"
+							aria-label="An address or a range"
+							bind:value={q}
+						/>
+						<Button type="submit" class="h-11">Search</Button>
+					</span>
+					<span class="block text-xs text-muted-foreground"
+						>An address finds the ranges that contain it, the most specific first; a range also finds the ranges inside it. Other text
+						searches the region and the feed tag.</span
+					>
+				</label>
+			{:else}
+				<Input
+					class="max-w-sm"
+					placeholder={data.view === 'services' ? 'Search service, key or provider' : 'Search name, slug, alias or provider key'}
+					aria-label="Search"
+					bind:value={q}
+				/>
+				<Button type="submit">Search</Button>
+			{/if}
 		</form>
 		<div class="flex flex-wrap items-end gap-4">
-			{#if data.view === 'services'}
+			{#if data.view === 'ranges'}
+				{@const f = data.rangeFilters}
+				<FilterSelect
+					label="Provider"
+					value={f.provider}
+					options={[{ value: '', label: 'Any provider' }, ...data.ranges.filters.providers.map((p) => ({ value: p.slug, label: p.name || p.slug }))]}
+					onchange={(v) => goRanges({ provider: v })}
+				/>
+				<FilterSelect label="Status" value={f.status} options={RANGE_STATUSES} onchange={(v) => goRanges({ status: v })} />
+			{:else if data.view === 'services'}
 				{@const f = data.serviceFilters}
 				<FilterSelect
 					label="Service type"
@@ -134,19 +195,33 @@
 	</Card>
 
 	<div class="flex items-baseline justify-between text-sm text-muted-foreground">
-		<span>{num(frame.total)} {data.view === 'services' ? (frame.total === 1 ? 'service' : 'services') : frame.total === 1 ? 'provider' : 'providers'}</span>
+		<span>
+			{num(frame.total)}
+			{noun(frame.total)}{#if data.view === 'ranges' && rangeQueryLine(data.ranges.query, data.rangeFilters.q)}
+				· {rangeQueryLine(data.ranges.query, data.rangeFilters.q)}{/if}
+		</span>
 	</div>
 
 	<Card class="p-0">
 		{#if frame.items.length === 0}
 			<div class="space-y-2 p-6 text-sm">
-				{#if totals.providers === 0}
+				{#if data.view === 'ranges'}
+					{@const t = data.ranges.totals}
+					{#if t.active + t.missing + t.removed === 0}
+						<p>No address range has been imported yet.</p>
+					{:else}
+						<p>No range matches.</p>
+						{#if filtered}<a class="text-primary underline underline-offset-2" href={clearHref}>Clear the search and the filters</a>{/if}
+					{/if}
+				{:else if (data.view === 'services' ? data.services.totals : data.providers.totals).providers === 0}
 					<p>No provider data has been imported yet.</p>
 				{:else}
 					<p>{data.view === 'services' ? 'No service matches.' : 'No provider matches.'}</p>
 					{#if filtered}<a class="text-primary underline underline-offset-2" href={clearHref}>Clear the filters</a>{/if}
 				{/if}
 			</div>
+		{:else if data.view === 'ranges'}
+			<RangesTable rows={data.ranges.items} withProvider />
 		{:else if data.view === 'services'}
 			<Table.Root>
 				<Table.Header>
