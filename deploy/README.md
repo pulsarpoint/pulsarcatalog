@@ -38,18 +38,43 @@ settings are secrets and come from `vault.yml` beside it:
     ansible-vault encrypt vault.yml
 
 The vault password is read from `.vault_pass` (at the repository root or in `deploy/ansible`;
-git ignores both). Three groups of five (endpoint, region, bucket, access key, secret key):
+git ignores both). Two groups of five (endpoint, region, bucket, access key, secret key):
 
 - the registry's bucket (provider-recon's, a read key): the registry import;
-- the publish bucket (R2): PulsarCatalog writes versions and reads `v1/latest.json`;
-  PulsarProtect reads it with a read-only key of its own;
 - the backup bucket (R2, the one PulsarProtect's database backups use): the dumps go under
-  `pulsarcatalog/` (`pulsarcatalog_backup_s3_prefix`). It must not be the publish bucket: the
-  deploy stops, and the service would refuse to start.
+  `pulsarcatalog/` (`pulsarcatalog_backup_s3_prefix`).
 
-A group left empty switches its job off (the registry poll, publishing, the backup); the deploy
-says which are off, and `serve` says so once at start. Without a `vault.yml` all three are off
-and the service still runs.
+A group left empty switches its job off (the registry poll, the backup); the deploy says which
+are off, and `serve` says so once at start. Without a `vault.yml` both are off and the service
+still runs.
+
+### The secret key of the machine
+
+The deploy makes `/opt/pulsarcatalog/secret.key` once (64 hex characters, mode 600, written
+whole or not at all, as `postgres.password`) and writes it into `.env` as `PC_SECRET_KEY`. It
+seals the access and secret keys of the publish targets in the database (AES-256-GCM). It is
+never in git, the vault or a database dump: keep it with the machine. A deploy that finds the
+file cut short stops and says so; look at it before anything else, the stored keys are sealed
+with the key it had.
+
+### Publish targets (the buckets the catalogue is pushed to)
+
+They are set up in the admin, on the Publishing page, not in the vault: a name, the endpoint,
+the region (`auto` on R2), the bucket, an optional prefix (the files then sit under it), the
+access key and the secret key (written there, stored sealed, never shown again; an edit with the
+keys left empty keeps them), and on or off. Each version is pushed to every target that is on,
+each on its own: a target that fails or hangs holds back neither the others nor an import, a
+merge or a person's request; it shows its last error and is tried again on every 5-minute tick
+and by its Push now button.
+
+- The key a target is given needs to read and write under its prefix (`v1/latest.json`,
+  `v1/versions/`). Readers get keys of their own: PulsarProtect a read-only key on the R2
+  target, companycollect's services one on the RustFS target.
+- The backup bucket is refused as a target (readers read the targets; the dumps hold password
+  and key hashes), and serve switches the backup off when a later backup setting names a
+  target's bucket.
+- Removing a target only takes it off the list: its bucket keeps every file, so its readers keep
+  the last version pushed there until the files are deleted in the store itself.
 
 ## First deploy, in this order
 
@@ -63,11 +88,13 @@ and the service still runs.
 
    The client key goes into PulsarProtect's settings; the agent key into the agent's MCP
    settings (`/api/mcp`). `key-list` shows the keys, never the key itself.
-4. Fill in the vault (above) and `make deploy` again: the registry import, publishing and the
-   backup are on.
-5. In the admin, press the Wappalyzer import. Then wait for the schedule's first registry
-   import; confirm version 1 in the publish bucket (`v1/latest.json`).
-6. On the Backups page press "Back up now", then try a restore once (below).
+4. Fill in the vault (above) and `make deploy` again: the registry import and the backup are on.
+5. On the Publishing page add the targets (R2 for PulsarProtect, RustFS for companycollect's
+   services) with their keys. The newest version is pushed to each at once.
+6. In the admin, press the Wappalyzer import. Then wait for the schedule's first registry
+   import; the Publishing page shows the newest version and that each target holds it
+   (`v1/latest.json` in each bucket).
+7. On the Backups page press "Back up now", then try a restore once (below).
 
 When HTTPS certificates are not switched on for the tailnet, the deploy does not start
 `tailscale serve` (it would wait for a person) and says so; the service still runs on
@@ -105,8 +132,9 @@ copied from a local checkout and imported by hand:
     make import-companycollect COMPANYCOLLECT=/path/to/companycollect
 
 It copies the six files into `/opt/pulsarcatalog/companycollect` and runs
-`pulsarcatalog import companycollect` in the container (import, merge, publish). Run it again
-when one of the files changes.
+`pulsarcatalog import companycollect` in the container (import, merge, the version made and pushed
+to every target that is on; each target's result is printed, and a target that fails does not
+fail the import). Run it again when one of the files changes.
 
 ## Backups and restore
 
@@ -135,7 +163,8 @@ Restore on a dump's row, and type its name. In the background the service:
 4. closes its own connections, ends the other sessions of `pc`, and renames `pc` to
    `pc_before_<stamp>` and the restored database to `pc`, both in one transaction;
 5. exits with status 75; compose's `restart: unless-stopped` starts it again on the restored
-   database, which applies `definitions/`, merges and publishes as on every start.
+   database, which applies `definitions/`, merges, makes a version and checks every target as on
+   every start.
 
 A failure before the swap drops the restore's database and leaves `pc` as it was; the page shows
 the error. The replaced database stays as `pc_before_<stamp>` (listed on the page) until a person
@@ -166,12 +195,16 @@ To restore for real: `docker compose stop pulsarcatalog`, drop and create `pc`, 
 -d pc --no-owner` the same way, `docker compose start pulsarcatalog`. The service migrates
 forward on start if the dump is older than the code.
 
-A restored dump is older than the publish bucket: its `published_versions` rows and its version
-sequence end before the versions published after the dump. Nothing has to be done about it by
-hand. Every publish reads `v1/latest.json` first and takes a number above the version it names
-(and above the newest row), so a number already in the bucket is never given again and
-`latest.json` never moves back; the first publish after the restore writes a new version even
-when the content is the one `latest.json` names. A version file is only written when it does
-not exist yet: a publish that would write over one fails, leaves the publish pending, and the
-next tick takes the next number. Leave the bucket's files as they are (do not delete
+A restored dump is older than the publish targets: its `published_versions` rows, its kept
+file and its version sequence end before the versions pushed after the dump. Nothing has to be
+done about it by hand. On start the service checks every target: a target whose `latest.json`
+names a version above the database's newest (or the same number with another file) is ahead,
+nothing is written there, and the next version is made above it and pushed to every target, so
+a number already in a bucket is never given again with other bytes and no `latest.json` moves
+back. A version file is only written when it does not exist yet; one that exists with other
+bytes is the same "ahead" case. Leave the buckets' files as they are (do not delete
 `latest.json` or versions to "match" the restored database).
+
+On another machine (a restore after the machine was lost) the database comes without its
+`secret.key`: every target shows "Enter the keys again" and is not pushed until its two keys are
+typed in again on the Publishing page.

@@ -9,16 +9,9 @@ vault_pulsarcatalog_registry_s3_bucket: ""
 vault_pulsarcatalog_registry_s3_access_key: ""
 vault_pulsarcatalog_registry_s3_secret_key: ""
 
-# The publish bucket (R2): PulsarCatalog writes versions here and reads v1/latest.json;
-# PulsarProtect reads it with a read-only key of its own. Region "auto" on R2.
-vault_pulsarcatalog_publish_s3_endpoint: ""
-vault_pulsarcatalog_publish_s3_region: "auto"
-vault_pulsarcatalog_publish_s3_bucket: ""
-vault_pulsarcatalog_publish_s3_access_key: ""
-vault_pulsarcatalog_publish_s3_secret_key: ""
-
-# The backup bucket (R2, the one PulsarProtect's database backups use; never the publish
-# bucket). PulsarCatalog's dumps go under the prefix pulsarcatalog/.
+# The backup bucket (R2, the one PulsarProtect's database backups use; never a bucket the
+# catalogue is pushed to: the admin refuses it as a publish target, and serve switches the
+# backup off when it is one). PulsarCatalog's dumps go under the prefix pulsarcatalog/.
 vault_pulsarcatalog_backup_s3_endpoint: ""
 vault_pulsarcatalog_backup_s3_region: "auto"
 vault_pulsarcatalog_backup_s3_bucket: ""

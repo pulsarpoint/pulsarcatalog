@@ -1,0 +1,32 @@
+---
+# The checks of the bucket settings in the vault (the registry's and the backup's; the buckets the
+# catalogue is pushed to are set up in the admin). They name the setting, never its value.
+
+- name: Look at the bucket settings
+  ansible.builtin.set_fact:
+    pc_bad_settings: >-
+      {%- set bad = [] -%}
+      {%- for g, s3 in [('registry', pulsarcatalog_registry_s3), ('backup', pulsarcatalog_backup_s3)] -%}
+      {%- for k, v in s3.items() -%}
+      {%- if (v | string) is search("[\\s'\"$#\\\\]") -%}{%- set _ = bad.append(g ~ '.' ~ k) -%}{%- endif -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ bad }}
+    pc_half_groups: >-
+      {%- set half = [] -%}
+      {%- for g, s3 in [('registry', pulsarcatalog_registry_s3), ('backup', pulsarcatalog_backup_s3)] -%}
+      {%- set filled = [s3.endpoint, s3.bucket, s3.access_key, s3.secret_key] | select('string') | reject('equalto', '') | list | length -%}
+      {%- if filled not in [0, 4] -%}{%- set _ = half.append(g) -%}{%- endif -%}
+      {%- endfor -%}
+      {{ half }}
+  no_log: true
+
+- name: Require bucket settings an env file reads as they are written
+  ansible.builtin.assert:
+    that: pc_bad_settings | length == 0
+    fail_msg: "These bucket settings hold a space, a quote, $, # or a backslash, which the env file would read differently: {{ pc_bad_settings | join(', ') }}"
+
+- name: Require each bucket group whole or empty
+  ansible.builtin.assert:
+    that: pc_half_groups | length == 0
+    fail_msg: "These bucket groups are half filled (a group needs its endpoint, bucket and both keys, or none of them): {{ pc_half_groups | join(', ') }}"

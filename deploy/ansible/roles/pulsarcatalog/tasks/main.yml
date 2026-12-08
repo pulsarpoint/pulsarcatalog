@@ -1,8 +1,10 @@
 ---
-# The deploy of PulsarCatalog on its machine, in this order: the guard against edits not pulled
-# (when the service already runs), Docker, the folders, the Postgres password (made once on
-# the machine and kept there), the committed source, the settings, `docker compose up`, TLS with `tailscale serve`, and a summary of what
-# is left for a person. Nothing here prints a secret: the tasks that hold one are no_log.
+# The deploy of PulsarCatalog on its machine, in this order: the checks of the settings, the
+# guard against edits not pulled (when the service already runs), Docker, the folders, the
+# Postgres password and the secret key of the machine (each made once on the machine and kept
+# there), the committed source, the settings, `docker compose up`, TLS with `tailscale serve`,
+# and a summary of what is left for a person. Nothing here prints a secret: the tasks that
+# hold one are no_log.
 
 - name: Set the paths
   ansible.builtin.set_fact:
@@ -15,46 +17,9 @@
     that: ansible_facts.pkg_mgr == "apt"
     fail_msg: "This role installs Docker with apt; the machine has {{ ansible_facts.pkg_mgr }}."
 
-# The checks of the bucket settings name the setting, never its value.
-- name: Look at the bucket settings
-  ansible.builtin.set_fact:
-    pc_bad_settings: >-
-      {%- set bad = [] -%}
-      {%- for g, s3 in [('registry', pulsarcatalog_registry_s3), ('publish', pulsarcatalog_publish_s3), ('backup', pulsarcatalog_backup_s3)] -%}
-      {%- for k, v in s3.items() -%}
-      {%- if (v | string) is search("[\\s'\"$#\\\\]") -%}{%- set _ = bad.append(g ~ '.' ~ k) -%}{%- endif -%}
-      {%- endfor -%}
-      {%- endfor -%}
-      {{ bad }}
-    pc_half_groups: >-
-      {%- set half = [] -%}
-      {%- for g, s3 in [('registry', pulsarcatalog_registry_s3), ('publish', pulsarcatalog_publish_s3), ('backup', pulsarcatalog_backup_s3)] -%}
-      {%- set filled = [s3.endpoint, s3.bucket, s3.access_key, s3.secret_key] | select('string') | reject('equalto', '') | list | length -%}
-      {%- if filled not in [0, 4] -%}{%- set _ = half.append(g) -%}{%- endif -%}
-      {%- endfor -%}
-      {{ half }}
-    pc_backup_is_publish: >-
-      {{ (pulsarcatalog_backup_s3.endpoint | length > 0)
-         and (pulsarcatalog_backup_s3.endpoint | lower | regex_replace('/+$', '')) == (pulsarcatalog_publish_s3.endpoint | lower | regex_replace('/+$', ''))
-         and pulsarcatalog_backup_s3.bucket == pulsarcatalog_publish_s3.bucket }}
-  no_log: true
-
-- name: Require bucket settings an env file reads as they are written
-  ansible.builtin.assert:
-    that: pc_bad_settings | length == 0
-    fail_msg: "These bucket settings hold a space, a quote, $, # or a backslash, which the env file would read differently: {{ pc_bad_settings | join(', ') }}"
-
-- name: Require each bucket group whole or empty
-  ansible.builtin.assert:
-    that: pc_half_groups | length == 0
-    fail_msg: "These bucket groups are half filled (a group needs its endpoint, bucket and both keys, or none of them): {{ pc_half_groups | join(', ') }}"
-
-- name: Require a backup bucket that is not the publish bucket
-  ansible.builtin.assert:
-    that: not pc_backup_is_publish
-    fail_msg: >-
-      The backup bucket is the publish bucket. PulsarProtect reads the publish bucket and the dumps
-      hold password and key hashes: give the backup another bucket (the service refuses to start).
+# The checks of the bucket settings (settings_checks.yml) name the setting, never its value.
+- name: Check the bucket settings
+  ansible.builtin.import_tasks: settings_checks.yml
 
 # --- the guard: only when a service already runs (the first deploy has none to ask) ---
 
@@ -150,6 +115,12 @@
   ansible.builtin.assert:
     that: pc_postgres_password_whole | bool
     fail_msg: "{{ pulsarcatalog_dir }}/postgres.password is not the 48 characters the deploy wrote. Look at it on the machine before anything else: the database was made with the password it had."
+
+# --- the secret key of the machine: made once on the machine, never on the control machine, in
+# git or in a database dump (secret_key.yml) ---
+
+- name: Make and read the secret key of the machine
+  ansible.builtin.import_tasks: secret_key.yml
 
 # --- the address the service listens on: the machine's tailnet address ---
 
@@ -298,6 +269,6 @@
         + ( [ 'No user yet. Make the first one (it asks for a password): ssh -t ' ~ ansible_user ~ '@' ~ ansible_host ~ " 'cd " ~ pulsarcatalog_dir ~ " && docker compose exec pulsarcatalog pulsarcatalog user-add NAME'" ]
             if (pc_users.stdout | default('') | trim) == '0' else [] )
         + ( [ 'The registry import is off (no registry bucket in the vault).' ] if pulsarcatalog_registry_s3.endpoint | length == 0 else [] )
-        + ( [ 'Publishing is off (no publish bucket in the vault).' ] if pulsarcatalog_publish_s3.endpoint | length == 0 else [] )
+        + [ 'Publishing: the buckets the catalogue is pushed to are set up in the admin (Publishing); each reader gets a read-only key of its own.' ]
         + ( [ 'The backup is off (no backup bucket in the vault).' ] if pulsarcatalog_backup_s3.endpoint | length == 0 else [] )
       }}

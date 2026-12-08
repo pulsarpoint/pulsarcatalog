@@ -1,6 +1,7 @@
 # Settings of the PulsarCatalog deploy that are no secret. The secrets (bucket keys) are in
 # vault.yml beside this file (ansible-vault; vault.yml.example lists the names). A bucket group
-# left empty switches its job off: the registry poll, publishing, the backup.
+# left empty switches its job off: the registry poll, the backup. The buckets the catalogue is
+# pushed to (publish targets) are set up in the admin, not here.
 
 pulsarcatalog_dir: /opt/pulsarcatalog
 pulsarcatalog_port: 9020
@@ -20,12 +21,6 @@ pulsarcatalog_registry_s3:
   bucket: "{{ vault_pulsarcatalog_registry_s3_bucket | default('') }}"
   access_key: "{{ vault_pulsarcatalog_registry_s3_access_key | default('') }}"
   secret_key: "{{ vault_pulsarcatalog_registry_s3_secret_key | default('') }}"
-pulsarcatalog_publish_s3:
-  endpoint: "{{ vault_pulsarcatalog_publish_s3_endpoint | default('') }}"
-  region: "{{ vault_pulsarcatalog_publish_s3_region | default('') }}"
-  bucket: "{{ vault_pulsarcatalog_publish_s3_bucket | default('') }}"
-  access_key: "{{ vault_pulsarcatalog_publish_s3_access_key | default('') }}"
-  secret_key: "{{ vault_pulsarcatalog_publish_s3_secret_key | default('') }}"
 pulsarcatalog_backup_s3:
   endpoint: "{{ vault_pulsarcatalog_backup_s3_endpoint | default('') }}"
   region: "{{ vault_pulsarcatalog_backup_s3_region | default('') }}"
