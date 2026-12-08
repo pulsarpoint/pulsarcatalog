@@ -3,7 +3,8 @@
 // Every error answers {"error": text, "code": code} with one of the codes: unauthorized
 // (401), forbidden (403, another Origin), bad_request (400), not_found (404), rate_limited
 // (429), conflict (409, an import of the source is running, a backup or a restore is running,
-// or the backup is not set up), internal (500) and unavailable (503, the sign-in limit's store failed).
+// the backup is not set up, a publish target's name or place is taken, the machine has no
+// secret key, or the target is off), internal (500) and unavailable (503, the sign-in limit's store failed).
 package api
 
 import (
@@ -50,7 +51,8 @@ type Server struct {
 	backups *schedule.Schedules
 }
 
-// New returns the API on the store; cat publishes what a request changed.
+// New returns the API on the store; cat makes the version of what a request changed (its
+// pushes run in the background) and holds the publish targets.
 func New(st *store.Store, cat *catalog.Service, clock func() time.Time) *Server {
 	return &Server{st: st, cat: cat, clock: clock, userByName: st.UserByName, bg: context.Background(), wappalyzer: downloadWappalyzer,
 		mcp:     mcp.Handler(mcp.Deps{Store: st, KeyName: KeyName}),
@@ -100,6 +102,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/backups", s.authed(s.backUpNow))
 	mux.Handle("POST /api/backups/restore", s.authed(s.restore))
 	mux.Handle("DELETE /api/backups/old-databases/{name}", s.authed(s.deleteOldDatabase))
+	mux.Handle("GET /api/publish-targets", s.authed(s.publishTargets))
+	mux.Handle("POST /api/publish-targets", s.authed(s.addPublishTarget))
+	mux.Handle("PUT /api/publish-targets/{id}", s.authed(s.savePublishTarget))
+	mux.Handle("DELETE /api/publish-targets/{id}", s.authed(s.removePublishTarget))
+	mux.Handle("POST /api/publish-targets/{id}/push", s.authed(s.pushPublishTarget))
+	mux.Handle("POST /api/publish-targets/push", s.authed(s.pushAllPublishTargets))
 	mux.Handle("/api/mcp", s.keyed("agent", s.mcp.ServeHTTP))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such API path")
