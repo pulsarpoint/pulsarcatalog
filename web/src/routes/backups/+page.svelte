@@ -3,7 +3,7 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { api, ApiError } from '#lib/api.js';
 	import {
-		NOT_CONFIGURED, anyRunning, backupsHref, kindLabel, lastRestoreLine, runLine, settingsBody, settingsError, settingsForm
+		NOT_CONFIGURED, anyRunning, backupsHref, kindLabel, lastRestoreLine, reseedSettings, runLine, settingsBody, settingsError, settingsForm
 	} from '#lib/backups.js';
 	import { formatBytes } from '#lib/lists.js';
 	import type { BackupsView } from '#lib/types.js';
@@ -32,8 +32,18 @@
 
 	const when = (t: string) => new Date(t).toLocaleString();
 
-	// settings, saved only with Save
+	// settings, saved only with Save; when the server's settings change (a Save, another admin,
+	// a restore) the form follows them unless something was typed
+	let seededFrom = $state(untrack(() => data.view.settings));
 	let form = $state(settingsForm(untrack(() => data.view.settings)));
+	$effect(() => {
+		const next = v.settings;
+		untrack(() => {
+			if (JSON.stringify(next) === JSON.stringify(seededFrom)) return;
+			form = reseedSettings(form, seededFrom, next);
+			seededFrom = next;
+		});
+	});
 	const formError = $derived(settingsError(form));
 	let saving = $state(false);
 	let saveMessage = $state('');
@@ -307,6 +317,10 @@
 		<li>The live database is kept under a dated name (listed below, until you delete it) and the restored one takes its place.</li>
 		<li>The service then starts again: the page is away for a moment, and everybody is signed out.</li>
 		<li>Users and keys made after the dump are gone, as is every other change after it.</li>
+		<li>
+			Changes made while the restore runs (after its first backup, before the swap) are only in the replaced database: delete that one only when
+			they are no longer needed.
+		</li>
 	</ul>
 </TypedNameDialog>
 
@@ -319,5 +333,8 @@
 	onconfirm={deleteOld}
 	onclose={() => (deleteName = '')}
 >
-	<p>The database a restore replaced is dropped for good, with the data it held before that restore. Nothing else uses it.</p>
+	<p>
+		The database a restore replaced is dropped for good, with the data it held before that restore, including changes made while that restore ran
+		(after its first backup), which no dump has. Nothing else uses it.
+	</p>
 </TypedNameDialog>

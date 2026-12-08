@@ -12,6 +12,20 @@ export function settingsForm(s: BackupSettings): SettingsForm {
 	return { enabled: s.enabled, every_hours: String(s.every_hours), keep: String(s.keep) };
 }
 
+/** Whether the form differs from the settings it was filled from. */
+export function isDirty(f: SettingsForm, from: BackupSettings): boolean {
+	const s = settingsForm(from);
+	return f.enabled !== s.enabled || f.every_hours !== s.every_hours || f.keep !== s.keep;
+}
+
+/**
+ * The form after the server's settings changed from `from` to `next` (a Save, another admin, a
+ * restore): the new settings when nothing was typed, what was typed otherwise.
+ */
+export function reseedSettings(f: SettingsForm, from: BackupSettings, next: BackupSettings): SettingsForm {
+	return isDirty(f, from) ? f : settingsForm(next);
+}
+
 // the column is a 32-bit integer
 const MAX = 2147483647;
 

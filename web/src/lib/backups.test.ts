@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	NOT_CONFIGURED, anyRunning, backupsHref, confirmError, kindLabel, lastRestoreLine, runLine, settingsBody, settingsError, settingsForm
+	NOT_CONFIGURED, anyRunning, backupsHref, confirmError, isDirty, kindLabel, lastRestoreLine, reseedSettings, runLine, settingsBody, settingsError, settingsForm
 } from './backups';
 import type { BackupRun, BackupsView } from './types';
 
@@ -75,5 +75,21 @@ describe('the page texts', () => {
 	it('builds the page address', () => {
 		expect(backupsHref(1)).toBe('/backups');
 		expect(backupsHref(3)).toBe('/backups?opage=3');
+	});
+});
+
+describe('the settings form follows the server', () => {
+	const saved = { enabled: true, every_hours: 24, keep: 30, updated_by: '', updated_at: null };
+	const changed = { enabled: false, every_hours: 6, keep: 3, updated_by: 'other', updated_at: '2026-12-08T04:00:00Z' };
+	it('takes the server settings when nothing was typed', () => {
+		expect(reseedSettings(settingsForm(saved), saved, changed)).toEqual(settingsForm(changed));
+	});
+	it('keeps what was typed', () => {
+		const typed = { enabled: true, every_hours: '12', keep: '30' };
+		expect(reseedSettings(typed, saved, changed)).toEqual(typed);
+	});
+	it('counts only the fields the form has', () => {
+		expect(isDirty({ enabled: true, every_hours: '24', keep: '30' }, saved)).toBe(false);
+		expect(isDirty({ enabled: false, every_hours: '24', keep: '30' }, saved)).toBe(true);
 	});
 });
