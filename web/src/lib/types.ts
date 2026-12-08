@@ -264,3 +264,28 @@ export type ProposalDetail = ProposalRow & {
 };
 /** The answer of an accept: the new published version (0: none), a note when publishing failed, and busy when another publish is running and includes the accept. */
 export type AcceptResult = { ok: boolean; published: number; note?: string; busy?: boolean };
+
+/** A backup's or a restore's last run; null when it never ran. While a restore runs, result is its step. */
+export type BackupRun = {
+	started_at: string;
+	finished_at: string | null; // null while running, or when a stop cut it off
+	running: boolean;
+	result: string;
+	error: string;
+};
+export type BackupSettings = { enabled: boolean; every_hours: number; keep: number; updated_by: string; updated_at: string | null };
+export type RestoreRow = { restored_from: string; restored_at: string; restored_by: string; previous_database: string };
+export type Dump = { name: string; kind: 'scheduled' | 'manual' | 'before-restore'; at: string; bytes: number };
+export type OldDatabase = { name: string; bytes: number };
+/** GET /api/backups: never the bucket's address, only whether it is set. */
+export type BackupsView = {
+	configured: boolean;
+	settings: BackupSettings;
+	last_run: BackupRun | null;
+	restore: { run: BackupRun | null; last: RestoreRow | null };
+	items: Dump[];
+	items_error: string;
+	old_databases: OldDatabase[];
+	old_databases_page: number;
+	old_databases_more: boolean;
+};
