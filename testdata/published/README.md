@@ -8,8 +8,8 @@ those of its snapshot file, and every listed icon's object is here with the list
 `bytes` (`internal/publish/fixtures_test.go` checks both, and that `small` holds a retired
 product with a `replaced_by`).
 
-Built by `make fixtures` at commit `c8577bf` (icons: the commit before the one that adds these
-files). Do not edit them by hand; build them again:
+Built by `make fixtures` at commit `de385e8` (icons, merged with main `e6ae326`: the commit before
+the one that adds these files). Do not edit them by hand; build them again:
 
     make fixtures BASELINE=/path/to/pulsarprotectmail/internal/provrecon/baseline/provider-recon-baseline.json.gz
 
@@ -22,8 +22,8 @@ give the same bytes.
 
 | fixture | built from | products | retired | rules | page technologies | icons |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `small` | `testdata/fork-mini` as the Wappalyzer fork (with its icon files `src/images/icons/`), first at commit `000...0` with one more technology (`Acme Legacy`), then at commit `aaa...a` without it; `testdata/registry/snapshot.json.gz`; `testdata/companycollect` (with its logo `custom/icons/vendors/microsoft.svg`); `definitions/`; then `acme-legacy` (retired by the second fork import) replaced by `acme` | 263 | 1 | 510 | 8 | 4 |
-| `baseline` | `BASELINE` (PulsarProtect's registry baseline) as the registry; `testdata/companycollect`; `definitions/` (no Wappalyzer) | 255 | 0 | 510 | 1 | 1 |
+| `small` | `testdata/fork-mini` as the Wappalyzer fork (with its icon files `src/images/icons/`), first at commit `000...0` with one more technology (`Acme Legacy`), then at commit `aaa...a` without it; `testdata/registry/snapshot.json.gz`; `testdata/companycollect` (with its logo `custom/icons/vendors/microsoft.svg`); `definitions/`; then `acme-legacy` (retired by the second fork import) replaced by `acme` | 320 | 1 | 510 | 8 | 4 |
+| `baseline` | `BASELINE` (PulsarProtect's registry baseline) as the registry; `testdata/companycollect`; `definitions/` (no Wappalyzer) | 312 | 0 | 510 | 1 | 1 |
 
 Counts are read from the decoded snapshot: products is `len(products)` (retired is how many of
 them have `retired: true`; `small`'s one has `replaced_by: "acme"`), rules is `len(rules)` (the
@@ -33,8 +33,8 @@ Go-evaluated rules only; the page methods' rules are in `page_rules`), page tech
 
 | fixture | version | file bytes | file sha256 |
 | --- | ---: | ---: | --- |
-| `small.json.gz` | 1 | 26,983 | `fc8bd7cde5cf9288f318a80ffd3f92fe06499cc7bf4dccfb72ff02e30b764d58` |
-| `baseline.json.gz` | 1 | 26,113 | `76cdd80bcbed779a0ad014ce8652a56191ddbc37e8787ec1c54c942b31550e8f` |
+| `small.json.gz` | 1 | 41,792 | `decc3d4af14c120f4b1677e8197d694162e0348f925209b87ca2d6eaa58425d0` |
+| `baseline.json.gz` | 1 | 40,874 | `ddf41c243f47d2eeb3d6469443d05e6b37988d2c565fc871c2b43c99b0e1dd80` |
 
 ## The icons (the contract)
 
@@ -53,7 +53,12 @@ Order: by `kind`, then by `name`, comparing the UTF-8 bytes (Go's `strings.Compa
 `kind` and `name` pair is listed once. A reader joins a product to its icon by (`"product"`, the
 product's `icon`) and a vendor by (`"vendor"`, the vendor's `icon`); a product or vendor whose
 `icon` has no entry has no file. The list is part of `content_sha256`, so a changed icon makes a
-new version. Every other field of the snapshot is written as before, in the same order.
+new version. Every other field of the snapshot is written exactly as without the icons, in the
+same order: `format`, `version`, `created_at`, `content_sha256`, `sources`, `vendors`,
+`categories`, `products`, `services`, `network_services`, `rules`, `page_rules`, then `icons`.
+Compared with the same fixtures built from main (`e6ae326`) without the icons, these differ only
+by the `icons` list, by the inputs the icons need (fork-mini's `Beta` and `Cobalt` name an icon;
+companycollect's version covers its logo) and so by `content_sha256`.
 
 Each file is the object `v1/icons/<sha256>.svg` (for `image/svg+xml`) or
 `v1/icons/<sha256>.png` (for `image/png`) beside `v1/versions/`, under the target's prefix when

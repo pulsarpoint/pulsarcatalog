@@ -95,8 +95,8 @@ func TestTheIconListIsTheLastFieldAndNeverNull(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want := []string{"format", "version", "created_at", "content_sha256", "sources", "vendors", "categories", "products", "services", "rules",
-		"page_rules", "icons"}
+	want := []string{"format", "version", "created_at", "content_sha256", "sources", "vendors", "categories", "products", "services",
+		"network_services", "rules", "page_rules", "icons"}
 	if !slices.Equal(order, want) || !strings.HasSuffix(string(js), `,"icons":[]}`) {
 		t.Fatalf("%v\n%s", order, js[max(0, len(js)-60):])
 	}
