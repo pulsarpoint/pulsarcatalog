@@ -459,3 +459,21 @@ func TestAnAddressSearchUsesTheIndex(t *testing.T) {
 		}
 	}
 }
+
+// A registry batch without its ranges (Ranges nil) is refused: taken as "no provider has a
+// range" it would delete every stored range.
+func TestARegistryBatchWithoutRangesIsRefused(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	a, aR := genProvider(t, "a", 0, "2026-12-01", 10)
+	if _, err := st.Import(ctx, regBatch("v1", map[string][]source.Range{"a": aR}, a), nil, "cli", at); err != nil {
+		t.Fatal(err)
+	}
+	_, err := st.Import(ctx, source.Batch{Source: source.Registry, Version: "v2", Records: []source.Record{a}}, nil, "cli", at)
+	if err == nil || !strings.Contains(err.Error(), "address ranges") {
+		t.Fatalf("err %v", err)
+	}
+	if n := countOf(t, d, `SELECT count(*) FROM provider_ranges WHERE provider = 'a'`); n != 10 {
+		t.Errorf("%d ranges left", n)
+	}
+}

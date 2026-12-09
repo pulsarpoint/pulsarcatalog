@@ -26,7 +26,7 @@ func TestKeepingTheRangesChangesNoByteOfTheSnapshot(t *testing.T) {
 		reg.Ranges = maps.Clone(reg.Ranges)
 		maps.Copy(reg.Ranges, small.Ranges)
 		if !keep {
-			reg.Ranges = nil
+			reg.Ranges = map[string][]source.Range{} // as before: no range stored
 		}
 		batches[1] = reg
 		e.load(t, batches...)

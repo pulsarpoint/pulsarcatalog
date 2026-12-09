@@ -714,7 +714,7 @@ func gammaRecord(t *testing.T) source.Record {
 func TestARemovedServiceHasNoEntry(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	if _, err := e.st.Import(ctx, source.Batch{Source: source.Registry, Version: "v", Records: []source.Record{gammaRecord(t)}}, nil, "cli", e.clk.now()); err != nil {
+	if _, err := e.st.Import(ctx, source.Batch{Source: source.Registry, Version: "v", Ranges: map[string][]source.Range{}, Records: []source.Record{gammaRecord(t)}}, nil, "cli", e.clk.now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.st.Merge(ctx, 0, e.clk.now().Add(time.Second)); err != nil {
@@ -749,7 +749,7 @@ func TestActiveRangesAreTheServices(t *testing.T) {
 		"collection":{"collected_at":"2026-12-01T00:00:00Z","collectors":{},"content_hash":"x"},"candidates":[]},
 		"ranges":{"delta.a":{"active":2,"feeds":["x"]},"delta.b":{"active":2.5,"feeds":["y"]},"stray":{"active":7,"feeds":["z"]}}}`
 	rec := source.Record{Kind: "provider", Key: "delta", Document: json.RawMessage(doc)}
-	if _, err := e.st.Import(ctx, source.Batch{Source: source.Registry, Version: "v", Records: []source.Record{rec}}, nil, "cli", e.clk.now()); err != nil {
+	if _, err := e.st.Import(ctx, source.Batch{Source: source.Registry, Version: "v", Ranges: map[string][]source.Range{}, Records: []source.Record{rec}}, nil, "cli", e.clk.now()); err != nil {
 		t.Fatal(err)
 	}
 	c := e.owner()

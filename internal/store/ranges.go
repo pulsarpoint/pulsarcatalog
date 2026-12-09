@@ -74,9 +74,13 @@ func checkRange(r source.Range) string {
 	return ""
 }
 
-// prepareRanges reads each record's ranges out of the batch (a record with none has an empty
-// set) and gives the warnings for the entries it skips: one per provider.
+// prepareRanges reads each record's ranges out of the batch (a record the map does not name
+// has an empty set; a batch without the map is refused) and gives the warnings for the entries it skips: one per provider.
 func prepareRanges(b source.Batch) ([]rangeSet, []string, error) {
+	if b.Ranges == nil {
+		// a reader that gave no ranges at all; taken as "none" it would delete every stored range
+		return nil, nil, errors.New("the batch carries no address ranges (a registry batch must have them, even empty)")
+	}
 	sets := make([]rangeSet, 0, len(b.Records))
 	var warnings []string
 	for _, rec := range b.Records {

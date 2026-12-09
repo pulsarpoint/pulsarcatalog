@@ -41,7 +41,7 @@ func TestImportReplacesTheSourcesRecords(t *testing.T) {
 	if err != nil || first.Added != 3 {
 		t.Fatalf("first: %+v %v", first, err)
 	}
-	other, _ := st.Import(ctx, source.Batch{Source: source.Registry, Version: "r1", Records: []source.Record{rec("provider", "acme", `{}`)}}, nil, "cli", at)
+	other, _ := st.Import(ctx, source.Batch{Source: source.Registry, Version: "r1", Ranges: map[string][]source.Range{}, Records: []source.Record{rec("provider", "acme", `{}`)}}, nil, "cli", at)
 	second, err := st.Import(ctx, source.Batch{Source: source.Wappalyzer, Version: "c2", Records: []source.Record{
 		rec("technology", "Nginx", `{"cats":[22,64]}`), rec("technology", "New", `{}`), rec("category", "22", `{ "name": "Web servers" }`)}}, nil, "cli", at)
 	if err != nil || second.Added != 1 || second.Changed != 1 || second.Removed != 1 || second.Unchanged != 1 {
@@ -163,7 +163,7 @@ func TestImportsListAndByID(t *testing.T) {
 	ctx := t.Context()
 	var last store.ImportResult
 	for i, v := range []string{"a", "b", "c"} {
-		r, err := st.Import(ctx, source.Batch{Source: source.Registry, Version: v, Records: []source.Record{rec("provider", "acme", `{"n":`+string(rune('0'+i))+`}`)}}, nil, "cli", at)
+		r, err := st.Import(ctx, source.Batch{Source: source.Registry, Version: v, Ranges: map[string][]source.Range{}, Records: []source.Record{rec("provider", "acme", `{"n":`+string(rune('0'+i))+`}`)}}, nil, "cli", at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -200,7 +200,7 @@ func TestAnImportKeepsItsReadersWarningsAndAMergeLeavesThem(t *testing.T) {
 	if _, err := st.Merge(ctx, with.ID, at); err != nil {
 		t.Fatal(err)
 	}
-	without, err := st.Import(ctx, source.Batch{Source: source.Registry, Version: "r1", Records: []source.Record{rec("provider", "acme", `{}`)}}, nil, "cli", at)
+	without, err := st.Import(ctx, source.Batch{Source: source.Registry, Version: "r1", Ranges: map[string][]source.Range{}, Records: []source.Record{rec("provider", "acme", `{}`)}}, nil, "cli", at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestAnImportKeepsItsReadersWarningsAndAMergeLeavesThem(t *testing.T) {
 func TestImportsMorePagesFollow(t *testing.T) {
 	st := newStore(t)
 	for i := 0; i < store.PageSize+1; i++ {
-		if _, err := st.Import(t.Context(), source.Batch{Source: source.Registry, Version: "v", Records: []source.Record{rec("provider", "a", `{}`)}}, nil, "cli", at); err != nil {
+		if _, err := st.Import(t.Context(), source.Batch{Source: source.Registry, Version: "v", Ranges: map[string][]source.Range{}, Records: []source.Record{rec("provider", "a", `{}`)}}, nil, "cli", at); err != nil {
 			t.Fatal(err)
 		}
 	}
