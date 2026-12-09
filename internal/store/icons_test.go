@@ -118,3 +118,42 @@ func TestALargeIconIsStoredWhole(t *testing.T) {
 	}
 }
 
+// Icons and address ranges live side by side, each source touching only its own: a Wappalyzer
+// or companycollect import keeps the registry's ranges, and a registry import keeps every icon
+// and ref (it neither replaces nor prunes them).
+func TestIconsAndRangesEachStayWithTheirOwnSource(t *testing.T) {
+	st, d := newStoreDB(t)
+	if _, err := st.Import(t.Context(), registryFixture(t), nil, "cli", at); err != nil {
+		t.Fatal(err)
+	}
+	ranges := countRows(t, d, `SELECT count(*) FROM provider_ranges`)
+	if ranges == 0 {
+		t.Fatal("no ranges stored")
+	}
+	if _, err := st.Import(t.Context(), iconBatch(source.Wappalyzer, svg("product", "A.svg", "a")), nil, "cli", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Import(t.Context(), iconBatch(source.CompanyCollect, svg("vendor", "b.svg", "b")), nil, "cli", at); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, d, `SELECT count(*) FROM provider_ranges`); n != ranges {
+		t.Fatalf("an icon source's import changed the ranges: %d of %d", n, ranges)
+	}
+	// an unreferenced blob is left for the registry's import to (not) prune
+	if _, err := d.ExecContext(t.Context(), `INSERT INTO icon_blobs (sha256, bytes, content_type, data) VALUES ($1, 6, 'image/svg+xml', '<svg/>')`,
+		strings.Repeat("0", 64)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Import(t.Context(), registryFixture(t), nil, "cli", at.Add(1)); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, d, `SELECT count(*) FROM icon_refs`); n != 2 {
+		t.Fatalf("the registry's import changed the icon refs: %d", n)
+	}
+	if n := countRows(t, d, `SELECT count(*) FROM icon_blobs`); n != 3 {
+		t.Fatalf("the registry's import pruned icons: %d blobs", n)
+	}
+	if n := countRows(t, d, `SELECT count(*) FROM provider_ranges`); n != ranges {
+		t.Fatalf("%d ranges of %d", n, ranges)
+	}
+}
