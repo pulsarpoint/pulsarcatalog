@@ -1,0 +1,27 @@
+{
+  "name": "XMPP (Jabber)",
+  "category": "messaging",
+  "exposure": "restricted",
+  "summary": "Extensible Messaging and Presence Protocol used for instant messaging and federation.",
+  "nmap_names": [
+    "jabber",
+    "xmpp",
+    "xmpp-client",
+    "xmpp-server"
+  ],
+  "default_ports": [
+    {
+      "port": 5222,
+      "transport": "tcp",
+      "tls": "starttls"
+    },
+    {
+      "port": 5269,
+      "transport": "tcp",
+      "tls": "starttls"
+    }
+  ],
+  "security_notes": [
+    "Require STARTTLS for client (5222) and server-to-server (5269) connections and disable in-band public registration if this is a private server."
+  ]
+}

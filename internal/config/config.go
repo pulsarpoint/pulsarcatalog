@@ -3,9 +3,11 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/secret"
@@ -47,6 +49,11 @@ type Config struct {
 	// CompanyCollectDir is PC_COMPANYCOLLECT_DIR, a git checkout of companycollect's data;
 	// empty: the daily companycollect import is off.
 	CompanyCollectDir string
+
+	// PublishNetworkServices is PC_PUBLISH_NETWORK_SERVICES (default false): when true,
+	// published snapshots include the top-level network_services list. Kept false until
+	// every reader accepts the field.
+	PublishNetworkServices bool
 }
 
 // DefaultBackupPrefix is the prefix of the dumps when PC_BACKUP_S3_PREFIX is not set.
@@ -92,6 +99,13 @@ func Load() (*Config, error) {
 			return nil, err
 		}
 		c.SecretKey = k
+	}
+	if v := strings.TrimSpace(os.Getenv("PC_PUBLISH_NETWORK_SERVICES")); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("PC_PUBLISH_NETWORK_SERVICES: %w", err)
+		}
+		c.PublishNetworkServices = b
 	}
 	return c, nil
 }

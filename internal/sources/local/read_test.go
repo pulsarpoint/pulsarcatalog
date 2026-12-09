@@ -52,6 +52,10 @@ func TestReadTheDefinitions(t *testing.T) {
 	if n := len(keys(b, local.KindProtocolMark)); n != 12 {
 		t.Errorf("%d protocol_mark records", n)
 	}
+	nsKeys := keys(b, local.KindNetworkService)
+	if len(nsKeys) < 60 {
+		t.Errorf("got %d network_service records, want >= 60", len(nsKeys))
+	}
 	raw, err := fs.ReadFile(definitions.FS(), "products/exim.json")
 	if err != nil {
 		t.Fatal(err)
@@ -153,14 +157,178 @@ func TestFingerprintChangesWithAFile(t *testing.T) {
 }
 
 func TestReadPulled(t *testing.T) {
+	// Legacy flat format maps into Products.
 	got, err := local.ReadPulled(fstest.MapFS{"pulled.json": {Data: []byte(`{"exim":["m1","m2"]}`)}})
-	if err != nil || len(got["exim"]) != 2 {
-		t.Fatalf("%v %v", got, err)
+	if err != nil || len(got.Products["exim"]) != 2 || !got.Has(local.KindProduct, "exim", "m1") {
+		t.Fatalf("legacy flat: %+v %v", got, err)
 	}
-	if got, err := local.ReadPulled(fstest.MapFS{}); err != nil || len(got) != 0 {
-		t.Fatalf("missing: %v %v", got, err)
+	// Structured format scopes marks by kind (same key "redis" in both kinds).
+	structured := `{"products":{"redis":["p1"]},"network_services":{"redis":["ns1","ns2"]}}`
+	got, err = local.ReadPulled(fstest.MapFS{"pulled.json": {Data: []byte(structured)}})
+	if err != nil {
+		t.Fatalf("structured: %v", err)
+	}
+	if !got.Has(local.KindProduct, "redis", "p1") || got.Has(local.KindProduct, "redis", "ns1") {
+		t.Fatalf("product redis marks leaked: %+v", got)
+	}
+	if !got.Has(local.KindNetworkService, "redis", "ns2") || got.Has(local.KindNetworkService, "redis", "p1") {
+		t.Fatalf("network_service redis marks leaked: %+v", got)
+	}
+	if got, err := local.ReadPulled(fstest.MapFS{}); err != nil || !got.Empty() {
+		t.Fatalf("missing: %+v %v", got, err)
 	}
 	if _, err := local.ReadPulled(fstest.MapFS{"pulled.json": {Data: []byte(`[1]`)}}); err == nil {
 		t.Fatal("a list is not pulled.json")
+	}
+}
+
+func TestSeedCoversPortscanCatalogAliases(t *testing.T) {
+	b, err := local.Read(definitions.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliasToKey := map[string]string{}
+	implicitTLS := map[string]bool{}
+	for _, r := range b.Records {
+		if r.Kind != local.KindNetworkService {
+			continue
+		}
+		ns, err := local.DecodeNetworkService(r.Document)
+		if err != nil {
+			t.Fatalf("%s: %v", r.Key, err)
+		}
+		for _, a := range ns.NmapNames {
+			aliasToKey[a] = r.Key
+		}
+		for _, n := range ns.ImplicitTLSNames {
+			implicitTLS[n] = true
+		}
+	}
+
+	// Exact copy of PulsarProtect internal/proberpc/portscan/catalog.go serviceAliases.
+	wantAliases := map[string]string{
+		"http": "http", "http-proxy": "http", "http-alt": "http",
+		"https": "https", "https-alt": "https", "ssl/http": "https", "ssl/http-proxy": "https",
+		"ssh": "ssh", "ssh-hostkey": "ssh",
+		"smtp": "smtp", "submission": "smtp", "smtps": "smtp", "ssl/smtp": "smtp",
+		"imap": "imap", "imaps": "imap", "imap4-ssl": "imap", "ssl/imap": "imap",
+		"pop3": "pop3", "pop3s": "pop3", "ssl/pop3": "pop3",
+		"dns": "dns", "domain": "dns", "domain-s": "dns",
+		"redis": "redis", "redis-server": "redis",
+		"mysql":      "mysql",
+		"postgresql": "postgresql", "postgres": "postgresql",
+		"ms-sql-s": "mssql", "mssql": "mssql",
+		"mongodb": "mongodb", "mongod": "mongodb",
+		"ftp": "ftp", "ftp-proxy": "ftp", "ssl/ftp": "ftp", "ftps": "ftp",
+		"smb": "smb", "microsoft-ds": "smb", "netbios-ssn": "smb", "cifs": "smb",
+		"rdp": "rdp", "ms-wbt-server": "rdp", "ms-term-serv": "rdp",
+		"vnc": "vnc", "rfb": "vnc", "vnc-http": "vnc", "realvnc": "vnc",
+		"telnet": "telnet", "telnetd": "telnet", "telnets": "telnet",
+		"ldap": "ldap", "ldaps": "ldap", "ldapssl": "ldap", "ssl/ldap": "ldap",
+		"rpcbind": "nfs", "sunrpc": "nfs", "rpc": "nfs", "nfs": "nfs", "mountd": "nfs",
+		"elasticsearch": "elasticsearch", "elastic": "elasticsearch",
+	}
+	for alias, want := range wantAliases {
+		if got := aliasToKey[alias]; got != want {
+			t.Errorf("alias %q resolved to %q, want %q", alias, got, want)
+		}
+	}
+
+	wantImplicitTLS := []string{
+		"https", "https-alt", "smtps", "imaps", "imap4-ssl", "pop3s",
+		"ftps", "ftps-data", "ldaps", "ldapssl", "snews", "telnets",
+		"ircs", "ircs-u", "domain-s", "sip-tls", "wsmans",
+	}
+	for _, name := range wantImplicitTLS {
+		if !implicitTLS[name] {
+			t.Errorf("implicit TLS name %q missing from seed", name)
+		}
+	}
+}
+
+func TestReadNetworkServiceValidation(t *testing.T) {
+	valid := `{"name":"Redis","category":"cache_queue","exposure":"avoid_public","summary":"In-memory store.","nmap_names":["redis"]}`
+	withNS := func(files map[string]string) fstest.MapFS {
+		m := defs(`{"name":"X"}`)
+		for k, v := range files {
+			m["network_services/"+k+".json"] = &fstest.MapFile{Data: []byte(v)}
+		}
+		return m
+	}
+
+	if _, err := local.Read(withNS(map[string]string{"redis": valid})); err != nil {
+		t.Fatalf("valid network service refused: %v", err)
+	}
+
+	// Fingerprint changes when a network service file changes.
+	fa, _ := local.Fingerprint(withNS(map[string]string{"redis": valid}))
+	fb, _ := local.Fingerprint(withNS(map[string]string{"redis": strings.Replace(valid, "In-memory store.", "Updated summary.", 1)}))
+	if fa == fb {
+		t.Error("fingerprint did not change when a network_service file changed")
+	}
+
+	cases := []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{
+			"duplicate nmap_names across services",
+			map[string]string{
+				"redis":  valid,
+				"redis2": `{"name":"Redis 2","category":"cache_queue","exposure":"avoid_public","summary":"Dup.","nmap_names":["redis"]}`,
+			},
+			"already claimed",
+		},
+		{
+			"reserved key unknown",
+			map[string]string{"unknown": `{"name":"Unknown","category":"other","exposure":"avoid_public","summary":"Bad.","nmap_names":["foo"]}`},
+			"reserved",
+		},
+		{
+			"reserved key tcpwrapped",
+			map[string]string{"tcpwrapped": `{"name":"TCPWrapped","category":"other","exposure":"avoid_public","summary":"Bad.","nmap_names":["foo"]}`},
+			"reserved",
+		},
+		{
+			"reserved alias unknown",
+			map[string]string{"foo": `{"name":"Foo","category":"other","exposure":"avoid_public","summary":"Bad.","nmap_names":["unknown"]}`},
+			"reserved",
+		},
+		{
+			"reserved alias tcpwrapped",
+			map[string]string{"foo": `{"name":"Foo","category":"other","exposure":"avoid_public","summary":"Bad.","nmap_names":["tcpwrapped"]}`},
+			"reserved",
+		},
+		{
+			"reserved empty alias",
+			map[string]string{"foo": `{"name":"Foo","category":"other","exposure":"avoid_public","summary":"Bad.","nmap_names":[""]}`},
+			"reserved",
+		},
+		{
+			"invalid category",
+			map[string]string{"foo": `{"name":"Foo","category":"bogus","exposure":"avoid_public","summary":"Bad.","nmap_names":["foo"]}`},
+			"category",
+		},
+		{
+			"invalid exposure",
+			map[string]string{"foo": `{"name":"Foo","category":"other","exposure":"maybe","summary":"Bad.","nmap_names":["foo"]}`},
+			"exposure",
+		},
+		{
+			"bad port zero",
+			map[string]string{"foo": `{"name":"Foo","category":"other","exposure":"avoid_public","summary":"Bad.","nmap_names":["foo"],"default_ports":[{"port":0,"transport":"tcp","tls":"none"}]}`},
+			"invalid port",
+		},
+		{
+			"bad port > 65535",
+			map[string]string{"foo": `{"name":"Foo","category":"other","exposure":"avoid_public","summary":"Bad.","nmap_names":["foo"],"default_ports":[{"port":70000,"transport":"tcp","tls":"none"}]}`},
+			"invalid port",
+		},
+	}
+	for _, c := range cases {
+		if _, err := local.Read(withNS(c.files)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got err %v, want substring %q", c.name, err, c.want)
+		}
 	}
 }

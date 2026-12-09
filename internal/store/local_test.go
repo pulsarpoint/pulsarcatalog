@@ -12,6 +12,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -55,11 +56,11 @@ func localDoc(t *testing.T, st *store.Store, key string) string {
 func TestTheFolderIsAppliedOnce(t *testing.T) {
 	st, d := localStore(t)
 	b := folder(rec("product", "exim", `{"name":"Exim"}`))
-	first, err := st.ApplyLocal(t.Context(), b, nil, "f1", at)
+	first, err := st.ApplyLocal(t.Context(), b, local.Pulled{}, "f1", at)
 	if err != nil || !first.Applied || first.Added != 1 || first.ImportID == 0 {
 		t.Fatalf("first: %+v %v", first, err)
 	}
-	second, err := st.ApplyLocal(t.Context(), b, nil, "f1", at)
+	second, err := st.ApplyLocal(t.Context(), b, local.Pulled{}, "f1", at)
 	if err != nil || second.Applied {
 		t.Fatalf("second: %+v %v", second, err)
 	}
@@ -75,20 +76,20 @@ func TestAnEarlierFolderIsAppliedAgainAfterAnother(t *testing.T) {
 	ctx := t.Context()
 	f1 := folder(rec("product", "exim", `{"name":"Exim"}`))
 	f2 := folder(rec("product", "exim", `{"name":"Exim","website":"https://exim.org"}`))
-	if res, err := st.ApplyLocal(ctx, f1, nil, "f1", at); err != nil || !res.Applied {
+	if res, err := st.ApplyLocal(ctx, f1, local.Pulled{}, "f1", at); err != nil || !res.Applied {
 		t.Fatalf("f1: %+v %v", res, err)
 	}
-	if res, err := st.ApplyLocal(ctx, f2, nil, "f2", at); err != nil || !res.Applied {
+	if res, err := st.ApplyLocal(ctx, f2, local.Pulled{}, "f2", at); err != nil || !res.Applied {
 		t.Fatalf("f2: %+v %v", res, err)
 	}
-	res, err := st.ApplyLocal(ctx, f1, nil, "f1", at)
+	res, err := st.ApplyLocal(ctx, f1, local.Pulled{}, "f1", at)
 	if err != nil || !res.Applied || res.Changed != 1 {
 		t.Fatalf("f1 again (the rollback): %+v %v", res, err)
 	}
 	if got := localDoc(t, st, "exim"); got != `{"name": "Exim"}` {
 		t.Fatalf("exim after the rollback: %s", got)
 	}
-	if res, err := st.ApplyLocal(ctx, f1, nil, "f1", at); err != nil || res.Applied {
+	if res, err := st.ApplyLocal(ctx, f1, local.Pulled{}, "f1", at); err != nil || res.Applied {
 		t.Fatalf("f1 a fourth time (it is the last one): %+v %v", res, err)
 	}
 	if n := countLocalImports(t, d); n != 3 {
@@ -100,7 +101,7 @@ func TestARestartKeepsAnUnpulledAccept(t *testing.T) {
 	st, d := localStore(t)
 	ctx := t.Context()
 	b := folder(rec("product", "exim", `{"name":"Exim"}`), rec("product", "nginx", `{"name":"nginx"}`))
-	if _, err := st.ApplyLocal(ctx, b, nil, "f1", at); err != nil {
+	if _, err := st.ApplyLocal(ctx, b, local.Pulled{}, "f1", at); err != nil {
 		t.Fatal(err)
 	}
 	// an accept: the record changes here and leaves a mark
@@ -111,7 +112,7 @@ func TestARestartKeepsAnUnpulledAccept(t *testing.T) {
 		t.Fatal(err)
 	}
 	b2 := folder(rec("product", "exim", `{"name":"Exim"}`), rec("product", "nginx", `{"name":"nginx web"}`))
-	res, err := st.ApplyLocal(ctx, b2, map[string][]string{}, "f2", at)
+	res, err := st.ApplyLocal(ctx, b2, local.Pulled{}, "f2", at)
 	if err != nil || !slices.Equal(res.LeftAlone, []string{"exim"}) || res.Changed != 1 {
 		t.Fatalf("res: %+v %v", res, err)
 	}
@@ -121,7 +122,7 @@ func TestARestartKeepsAnUnpulledAccept(t *testing.T) {
 	if got := localDoc(t, st, "nginx"); got != `{"name": "nginx web"}` {
 		t.Fatalf("nginx: %s", got)
 	}
-	res, err = st.ApplyLocal(ctx, b2, map[string][]string{"exim": {"m1"}}, "f3", at)
+	res, err = st.ApplyLocal(ctx, b2, local.Pulled{Products: map[string][]string{"exim": {"m1"}}}, "f3", at)
 	if err != nil || len(res.LeftAlone) != 0 || res.Changed != 1 {
 		t.Fatalf("pulled: %+v %v", res, err)
 	}
@@ -133,10 +134,10 @@ func TestARestartKeepsAnUnpulledAccept(t *testing.T) {
 func TestADefinitionTheFolderDoesNotNameStays(t *testing.T) {
 	st, _ := localStore(t)
 	ctx := t.Context()
-	if _, err := st.ApplyLocal(ctx, folder(rec("product", "a", `{"name":"A"}`), rec("product", "b", `{"name":"B"}`)), nil, "f1", at); err != nil {
+	if _, err := st.ApplyLocal(ctx, folder(rec("product", "a", `{"name":"A"}`), rec("product", "b", `{"name":"B"}`)), local.Pulled{}, "f1", at); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.ApplyLocal(ctx, folder(rec("product", "a", `{"name":"A2"}`)), nil, "f2", at); err != nil {
+	if _, err := st.ApplyLocal(ctx, folder(rec("product", "a", `{"name":"A2"}`)), local.Pulled{}, "f2", at); err != nil {
 		t.Fatal(err)
 	}
 	if localDoc(t, st, "b") == "" || localDoc(t, st, "a") != `{"name": "A2"}` {
@@ -153,7 +154,7 @@ func TestTwoAppliesAtOnceApplyOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			res, err := st.ApplyLocal(t.Context(), b, nil, "same", at)
+			res, err := st.ApplyLocal(t.Context(), b, local.Pulled{}, "same", at)
 			if err != nil {
 				t.Error(err)
 			}
@@ -169,7 +170,7 @@ func TestTwoAppliesAtOnceApplyOnce(t *testing.T) {
 func TestWriteLocalDefinitionGivesANewMark(t *testing.T) {
 	st, d := localStore(t)
 	ctx := t.Context()
-	if _, err := st.ApplyLocal(ctx, folder(rec("product", "exim", `{"name":"Exim"}`), rec("protocol_mark", "SMTP", `{}`)), nil, "f1", at); err != nil {
+	if _, err := st.ApplyLocal(ctx, folder(rec("product", "exim", `{"name":"Exim"}`), rec("protocol_mark", "SMTP", `{}`)), local.Pulled{}, "f1", at); err != nil {
 		t.Fatal(err)
 	}
 	write := func(doc string) (string, int64) {

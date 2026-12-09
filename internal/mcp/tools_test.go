@@ -16,6 +16,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -42,7 +43,7 @@ func newEnv(t *testing.T) *env {
 		{Kind: "product", Key: "exim", Document: json.RawMessage(`{"name":"Exim"}`)},
 		{Kind: "product", Key: "caddy", Document: json.RawMessage(`{"name":"Caddy"}`)},
 		{Kind: "product", Key: "old", Document: json.RawMessage(`{"name":"Old"}`)}}}
-	res, err := st.ApplyLocal(ctx, b, nil, "f1", now)
+	res, err := st.ApplyLocal(ctx, b, local.Pulled{}, "f1", now)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -376,7 +376,7 @@ const productLocalRecord = `-- name: ProductLocalRecord :one
 SELECT psr.record_key, sr.document::text AS document, coalesce(m.edit_mark, '')::text AS edit_mark
 FROM product_source_records psr
 JOIN source_records sr ON sr.source = psr.source AND sr.kind = psr.record_kind AND sr.key = psr.record_key
-LEFT JOIN local_marks m ON m.key = psr.record_key
+LEFT JOIN local_marks m ON m.kind = 'product' AND m.key = psr.record_key
 WHERE psr.product_key = $1 AND psr.source = 'local' AND psr.record_kind = 'product'
 ORDER BY (psr.record_key = psr.product_key) DESC, psr.record_key COLLATE "C"
 LIMIT 1

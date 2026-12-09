@@ -1,0 +1,20 @@
+{
+  "name": "UPnP / SSDP",
+  "category": "infrastructure",
+  "exposure": "avoid_public",
+  "summary": "Universal Plug and Play discovery protocol allowing LAN devices to advertise services and request router port mappings.",
+  "nmap_names": [
+    "ssdp",
+    "upnp"
+  ],
+  "default_ports": [
+    {
+      "port": 1900,
+      "transport": "udp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "UPnP must never be exposed on WAN interfaces; exposed UDP port 1900 leaks device details, is abused for SSDP DDoS amplification, and can allow unauthorized port forwarding."
+  ]
+}

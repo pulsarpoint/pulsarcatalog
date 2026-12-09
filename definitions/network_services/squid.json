@@ -1,0 +1,23 @@
+{
+  "name": "Squid / HTTP Proxy",
+  "category": "web",
+  "exposure": "avoid_public",
+  "summary": "Caching forward/reverse HTTP proxy server.",
+  "nmap_names": [
+    "squid-http"
+  ],
+  "default_ports": [
+    {
+      "port": 3128,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "products": [
+    "squid"
+  ],
+  "security_notes": [
+    "Verify the proxy is not reachable as an open proxy from the public internet; open proxies enable SSRF into internal networks and outbound abuse.",
+    "Restrict port 3128 to internal client subnets and require proxy authentication."
+  ]
+}

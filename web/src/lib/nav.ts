@@ -5,6 +5,7 @@ import CircleQuestionMarkIcon from '@lucide/svelte/icons/circle-question-mark';
 import DownloadIcon from '@lucide/svelte/icons/download';
 import FileDiffIcon from '@lucide/svelte/icons/file-diff';
 import KeyRoundIcon from '@lucide/svelte/icons/key-round';
+import NetworkIcon from '@lucide/svelte/icons/network';
 import PackageIcon from '@lucide/svelte/icons/package';
 import RadarIcon from '@lucide/svelte/icons/radar';
 import ServerIcon from '@lucide/svelte/icons/server';
@@ -38,6 +39,7 @@ export const navGroups: NavGroup[] = [
 			{ href: '/', label: 'Entries', icon: PackageIcon, also: ['/entries'] },
 			{ href: '/vendors', label: 'Vendors', icon: Building2Icon },
 			{ href: '/providers', label: 'Providers', icon: ServerIcon },
+			{ href: '/network-services', label: 'Network services', icon: NetworkIcon },
 			{ href: '/detections', label: 'Detections', icon: RadarIcon }
 		]
 	},

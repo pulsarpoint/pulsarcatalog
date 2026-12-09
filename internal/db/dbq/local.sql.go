@@ -22,11 +22,42 @@ func (q *Queries) LastLocalApply(ctx context.Context) (LocalApply, error) {
 	return i, err
 }
 
+const localMarkByKindKey = `-- name: LocalMarkByKindKey :one
+SELECT kind, key, edit_mark, edited_by, edited_at FROM local_marks WHERE kind = $1 AND key = $2
+`
+
+type LocalMarkByKindKeyParams struct {
+	Kind string
+	Key  string
+}
+
+type LocalMarkByKindKeyRow struct {
+	Kind     string
+	Key      string
+	EditMark string
+	EditedBy string
+	EditedAt time.Time
+}
+
+func (q *Queries) LocalMarkByKindKey(ctx context.Context, arg LocalMarkByKindKeyParams) (LocalMarkByKindKeyRow, error) {
+	row := q.db.QueryRowContext(ctx, localMarkByKindKey, arg.Kind, arg.Key)
+	var i LocalMarkByKindKeyRow
+	err := row.Scan(
+		&i.Kind,
+		&i.Key,
+		&i.EditMark,
+		&i.EditedBy,
+		&i.EditedAt,
+	)
+	return i, err
+}
+
 const localMarkList = `-- name: LocalMarkList :many
-SELECT key, edit_mark FROM local_marks ORDER BY key
+SELECT kind, key, edit_mark FROM local_marks ORDER BY kind, key
 `
 
 type LocalMarkListRow struct {
+	Kind     string
 	Key      string
 	EditMark string
 }
@@ -40,7 +71,7 @@ func (q *Queries) LocalMarkList(ctx context.Context) ([]LocalMarkListRow, error)
 	items := []LocalMarkListRow{}
 	for rows.Next() {
 		var i LocalMarkListRow
-		if err := rows.Scan(&i.Key, &i.EditMark); err != nil {
+		if err := rows.Scan(&i.Kind, &i.Key, &i.EditMark); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -55,10 +86,11 @@ func (q *Queries) LocalMarkList(ctx context.Context) ([]LocalMarkListRow, error)
 }
 
 const localMarks = `-- name: LocalMarks :many
-SELECT key, edit_mark FROM local_marks
+SELECT kind, key, edit_mark FROM local_marks
 `
 
 type LocalMarksRow struct {
+	Kind     string
 	Key      string
 	EditMark string
 }
@@ -72,7 +104,7 @@ func (q *Queries) LocalMarks(ctx context.Context) ([]LocalMarksRow, error) {
 	items := []LocalMarksRow{}
 	for rows.Next() {
 		var i LocalMarksRow
-		if err := rows.Scan(&i.Key, &i.EditMark); err != nil {
+		if err := rows.Scan(&i.Kind, &i.Key, &i.EditMark); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -102,11 +134,12 @@ func (q *Queries) UpsertLocalApply(ctx context.Context, arg UpsertLocalApplyPara
 }
 
 const upsertLocalMark = `-- name: UpsertLocalMark :exec
-INSERT INTO local_marks (key, edit_mark, edited_by, edited_at) VALUES ($1, $2, $3, $4)
-ON CONFLICT (key) DO UPDATE SET edit_mark = EXCLUDED.edit_mark, edited_by = EXCLUDED.edited_by, edited_at = EXCLUDED.edited_at
+INSERT INTO local_marks (kind, key, edit_mark, edited_by, edited_at) VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (kind, key) DO UPDATE SET edit_mark = EXCLUDED.edit_mark, edited_by = EXCLUDED.edited_by, edited_at = EXCLUDED.edited_at
 `
 
 type UpsertLocalMarkParams struct {
+	Kind     string
 	Key      string
 	EditMark string
 	EditedBy string
@@ -115,6 +148,7 @@ type UpsertLocalMarkParams struct {
 
 func (q *Queries) UpsertLocalMark(ctx context.Context, arg UpsertLocalMarkParams) error {
 	_, err := q.db.ExecContext(ctx, upsertLocalMark,
+		arg.Kind,
 		arg.Key,
 		arg.EditMark,
 		arg.EditedBy,

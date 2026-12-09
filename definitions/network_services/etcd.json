@@ -1,0 +1,30 @@
+{
+  "name": "etcd",
+  "category": "infrastructure",
+  "exposure": "avoid_public",
+  "summary": "Distributed key-value store backing cluster configuration and Kubernetes secrets.",
+  "nmap_names": [
+    "etcd",
+    "etcd-client",
+    "etcd-server"
+  ],
+  "default_ports": [
+    {
+      "port": 2379,
+      "transport": "tcp",
+      "tls": "implicit"
+    },
+    {
+      "port": 2380,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "products": [
+    "etcd"
+  ],
+  "security_notes": [
+    "Publicly reachable etcd instances can expose Kubernetes secrets, certificates, and service tokens.",
+    "Block ports 2379 and 2380 from untrusted networks and enforce mutual TLS client certificates."
+  ]
+}

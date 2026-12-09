@@ -1,0 +1,20 @@
+{
+  "name": "mDNS (Multicast DNS)",
+  "category": "dns",
+  "exposure": "avoid_public",
+  "summary": "Zero-configuration multicast DNS service (Bonjour/Avahi) for local-network hostname and service discovery.",
+  "nmap_names": [
+    "mdns",
+    "zeroconf"
+  ],
+  "default_ports": [
+    {
+      "port": 5353,
+      "transport": "udp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "mDNS is strictly for local link-layer discovery; public exposure leaks hostnames, operating system details, and internal service advertisements."
+  ]
+}

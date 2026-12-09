@@ -1,0 +1,30 @@
+{
+  "name": "WinRM / WS-Management",
+  "category": "remote_access",
+  "exposure": "avoid_public",
+  "summary": "Windows Remote Management protocol used for PowerShell remoting and remote server administration.",
+  "nmap_names": [
+    "winrm",
+    "wsman",
+    "wsmans"
+  ],
+  "implicit_tls_names": [
+    "wsmans"
+  ],
+  "default_ports": [
+    {
+      "port": 5985,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 5986,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "security_notes": [
+    "WinRM grants administrative command execution on Windows hosts; never expose ports 5985 or 5986 to the public internet.",
+    "Require HTTPS (5986) and Kerberos authentication inside a private management network."
+  ]
+}

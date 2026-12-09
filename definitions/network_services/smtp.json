@@ -1,0 +1,49 @@
+{
+  "name": "SMTP",
+  "category": "mail",
+  "exposure": "expected_public",
+  "summary": "Simple Mail Transfer Protocol used for server-to-server email delivery (port 25) and authenticated client mail submission (ports 587 and 465).",
+  "nmap_names": [
+    "smtp",
+    "smtps",
+    "ssl/smtp",
+    "submission"
+  ],
+  "implicit_tls_names": [
+    "smtps"
+  ],
+  "default_ports": [
+    {
+      "port": 25,
+      "transport": "tcp",
+      "tls": "starttls"
+    },
+    {
+      "port": 465,
+      "transport": "tcp",
+      "tls": "implicit"
+    },
+    {
+      "port": 587,
+      "transport": "tcp",
+      "tls": "starttls"
+    }
+  ],
+  "products": [
+    "exim",
+    "haraka",
+    "hmailserver",
+    "kerio-connect",
+    "mdaemon",
+    "microsoft-exchange",
+    "opensmtpd",
+    "postfix",
+    "sendmail",
+    "zimbra-mail-server"
+  ],
+  "security_notes": [
+    "Ensure the server does not operate as an open mail relay.",
+    "Enforce TLS (STARTTLS on ports 25/587 or implicit TLS on port 465) and require authentication on submission ports.",
+    "Keep the MTA patched; mail servers are high-value internet-facing targets."
+  ]
+}

@@ -48,20 +48,21 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 
 		ReplacedByRetiredTargets: []ReplacedLink{},
 
-		VendorsJoinedByName:         []Join{},
-		VendorDisagreements:         []Disagreement{},
-		FieldDisagreements:          []Disagreement{},
-		TechnologyOnTwoProviders:    []string{},
-		VendorLinesWithoutProduct:   []string{},
-		RegistryOnlyTechnologies:    []string{},
-		ProtocolMarksWithoutProduct: []string{},
-		UnknownVendorKeys:           []KeyNote{},
-		UnknownCategories:           []KeyNote{},
-		VendorsJoinedTwice:          []KeyNote{},
-		RulesNotUnderstood:          []string{},
-		RulesWithoutProduct:         []string{},
-		RelationsWithoutTarget:      []RelationNote{},
-		RecordsNotRead:              notRead,
+		VendorsJoinedByName:           []Join{},
+		VendorDisagreements:           []Disagreement{},
+		FieldDisagreements:            []Disagreement{},
+		TechnologyOnTwoProviders:      []string{},
+		VendorLinesWithoutProduct:     []string{},
+		RegistryOnlyTechnologies:      []string{},
+		ProtocolMarksWithoutProduct:   []string{},
+		UnknownVendorKeys:             []KeyNote{},
+		UnknownCategories:             []KeyNote{},
+		VendorsJoinedTwice:            []KeyNote{},
+		RulesNotUnderstood:            []string{},
+		RulesWithoutProduct:           []string{},
+		RelationsWithoutTarget:        []RelationNote{},
+		NetworkServiceUnknownProducts: []KeyNote{},
+		RecordsNotRead:                notRead,
 	}
 	cands := buildCandidates(decls, services, &rep)
 	keys := assignKeys(cands, known.Products, &rep)
@@ -194,8 +195,14 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 			rep.Counts["not_evaluated"]++
 		}
 	}
+	livingProduct := make(map[string]bool, len(res.Products))
+	for _, p := range res.Products {
+		livingProduct[p.Key] = true
+	}
+	res.NetworkServices = buildNetworkServices(records[source.Local], livingProduct, &rep)
 	rep.Counts["products"] = len(res.Products)
 	rep.Counts["vendors"] = len(res.Vendors)
+	rep.Counts["network_services"] = len(res.NetworkServices)
 
 	slices.SortFunc(rep.JoinedByNormalisedName, func(a, b Join) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortFunc(rep.CollisionNames, slices.Compare[[]string])
@@ -217,7 +224,7 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		slices.Sort(*l)
 		*l = slices.Compact(*l)
 	}
-	for _, l := range [][]KeyNote{rep.NumberedKeys, rep.IdentityChanged, rep.Retired, rep.New, rep.Returned, rep.UnknownVendorKeys, rep.UnknownCategories, rep.VendorsJoinedTwice} {
+	for _, l := range [][]KeyNote{rep.NumberedKeys, rep.IdentityChanged, rep.Retired, rep.New, rep.Returned, rep.UnknownVendorKeys, rep.UnknownCategories, rep.VendorsJoinedTwice, rep.NetworkServiceUnknownProducts} {
 		slices.SortFunc(l, compareNotes)
 	}
 	res.Report = rep
@@ -330,6 +337,11 @@ func unreadable(src string, r source.Record, dec *decoded) string {
 		_, _, err = companycollect.DecodeCategory(r.Document)
 	case source.Local + "/" + local.KindProduct:
 		_, err = local.DecodeProduct(r.Document)
+	case source.Local + "/" + local.KindNetworkService:
+		var ns local.NetworkService
+		if ns, err = local.DecodeNetworkService(r.Document); err == nil {
+			err = local.CheckNetworkService(r.Key, ns)
+		}
 	case source.Registry + "/" + kindRegistryProvider:
 		var p registry.Provider
 		if p, err = registry.Decode(r.Document); err == nil {
@@ -452,4 +464,41 @@ func readNames(records map[string][]source.Record, dec *decoded) ([]declared, []
 		}
 	}
 	return decls, services, dups, nil
+}
+
+// buildNetworkServices decodes the local network_service records (already validated by
+// readable), warns in rep when a linked product key is missing or retired, and returns the
+// sorted list.
+func buildNetworkServices(localRecs []source.Record, livingProduct map[string]bool, rep *Report) []NetworkService {
+	var out []NetworkService
+	for _, r := range localRecs {
+		if r.Kind != local.KindNetworkService {
+			continue
+		}
+		ns, err := local.DecodeNetworkService(r.Document)
+		if err != nil {
+			continue
+		}
+		ns = local.NormalizeNetworkService(ns)
+		for _, pk := range ns.Products {
+			if !livingProduct[pk] {
+				rep.NetworkServiceUnknownProducts = append(rep.NetworkServiceUnknownProducts, KeyNote{Key: r.Key, Name: pk})
+			}
+		}
+		out = append(out, NetworkService{
+			Key:              r.Key,
+			Name:             ns.Name,
+			Category:         ns.Category,
+			Exposure:         ns.Exposure,
+			Summary:          ns.Summary,
+			NmapNames:        ns.NmapNames,
+			ImplicitTLSNames: ns.ImplicitTLSNames,
+			DefaultPorts:     ns.DefaultPorts,
+			Products:         ns.Products,
+			SecurityNotes:    ns.SecurityNotes,
+			Notices:          ns.Notices,
+		})
+	}
+	slices.SortFunc(out, func(a, b NetworkService) int { return strings.Compare(a.Key, b.Key) })
+	return out
 }

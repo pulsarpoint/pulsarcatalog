@@ -1,0 +1,26 @@
+{
+  "name": "Apache Cassandra",
+  "category": "database",
+  "exposure": "avoid_public",
+  "summary": "Distributed wide-column NoSQL database exposing CQL client and inter-node gossip ports.",
+  "nmap_names": [
+    "cassandra",
+    "cql"
+  ],
+  "default_ports": [
+    {
+      "port": 7000,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 9042,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "Cassandra authentication and encryption are disabled in default installs; public exposure risks full read/write database compromise.",
+    "Block client (9042) and inter-node (7000/7001) ports from the internet and enable PasswordAuthenticator plus TLS."
+  ]
+}

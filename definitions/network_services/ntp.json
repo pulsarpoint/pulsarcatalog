@@ -1,0 +1,20 @@
+{
+  "name": "NTP",
+  "category": "infrastructure",
+  "exposure": "restricted",
+  "summary": "Network Time Protocol used to synchronize system clocks across hosts and networks.",
+  "nmap_names": [
+    "ntp"
+  ],
+  "default_ports": [
+    {
+      "port": 123,
+      "transport": "udp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "Verify that `monlist` and mode 6/7 control queries are disabled (`noquery`) so the server cannot be abused for NTP DDoS amplification.",
+    "Block external UDP port 123 unless this host is an intentional public time server."
+  ]
+}

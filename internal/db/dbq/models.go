@@ -86,6 +86,22 @@ type LocalMark struct {
 	EditMark string
 	EditedBy string
 	EditedAt time.Time
+	Kind     string
+}
+
+type NetworkService struct {
+	Key              string
+	Name             string
+	Category         string
+	Exposure         string
+	Summary          string
+	NmapNames        []string
+	ImplicitTlsNames []string
+	DefaultPorts     json.RawMessage
+	Products         []string
+	SecurityNotes    []string
+	Notices          json.RawMessage
+	UpdatedAt        time.Time
 }
 
 type Product struct {

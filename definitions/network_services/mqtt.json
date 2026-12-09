@@ -1,0 +1,29 @@
+{
+  "name": "MQTT",
+  "category": "messaging",
+  "exposure": "avoid_public",
+  "summary": "Lightweight publish-subscribe messaging protocol widely used by IoT devices and telemetry brokers.",
+  "nmap_names": [
+    "mqtt",
+    "mqtts"
+  ],
+  "implicit_tls_names": [
+    "mqtts"
+  ],
+  "default_ports": [
+    {
+      "port": 1883,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 8883,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "security_notes": [
+    "Public MQTT brokers frequently allow anonymous subscriptions to wildcard topics (`#`), leaking device telemetry or allowing command injection.",
+    "Disable anonymous access, enforce per-topic ACLs, and require TLS on port 8883."
+  ]
+}

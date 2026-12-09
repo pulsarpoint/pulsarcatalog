@@ -1,0 +1,30 @@
+{
+  "name": "NNTP",
+  "category": "messaging",
+  "exposure": "restricted",
+  "summary": "Network News Transfer Protocol used to read and post Usenet newsgroup articles.",
+  "nmap_names": [
+    "nntp",
+    "nntps",
+    "snews"
+  ],
+  "implicit_tls_names": [
+    "nntps",
+    "snews"
+  ],
+  "default_ports": [
+    {
+      "port": 119,
+      "transport": "tcp",
+      "tls": "starttls"
+    },
+    {
+      "port": 563,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "security_notes": [
+    "Disable NNTP if unused; if required, enforce TLS on port 563 and restrict posting to authenticated users."
+  ]
+}

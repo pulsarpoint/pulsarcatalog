@@ -1,0 +1,34 @@
+{
+  "name": "SIP (VoIP)",
+  "category": "messaging",
+  "exposure": "restricted",
+  "summary": "Session Initiation Protocol used to establish and manage VoIP voice and video calls.",
+  "nmap_names": [
+    "sip",
+    "sip-tls"
+  ],
+  "implicit_tls_names": [
+    "sip-tls"
+  ],
+  "default_ports": [
+    {
+      "port": 5060,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 5060,
+      "transport": "udp",
+      "tls": "none"
+    },
+    {
+      "port": 5061,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "security_notes": [
+    "Public SIP servers are heavily scanned for extension enumeration and toll-fraud brute-force attacks.",
+    "Require SIP over TLS (port 5061) and SRTP, restrict trunk peers by IP allowlist, and apply strict fail2ban/rate limits."
+  ]
+}

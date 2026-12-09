@@ -108,6 +108,7 @@ const SECTIONS: [string, string][] = [
 	['rules_without_product', 'Rules without a product'],
 	['rules_not_understood', 'Rules not understood'],
 	['relations_without_target', 'Relations whose target is no entry'],
+	['network_service_unknown_products', 'Network service linked products not found'],
 	['records_not_read', 'Records the merge could not read']
 ];
 

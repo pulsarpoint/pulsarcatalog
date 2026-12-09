@@ -1,0 +1,20 @@
+{
+  "name": "rsync",
+  "category": "file_sharing",
+  "exposure": "avoid_public",
+  "summary": "File synchronization daemon transferring directories and files over TCP.",
+  "nmap_names": [
+    "rsync"
+  ],
+  "default_ports": [
+    {
+      "port": 873,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "rsyncd traffic is unencrypted and misconfigured modules frequently allow anonymous read or write access to backups and source trees.",
+    "Use rsync over SSH instead of exposing port 873 publicly, or restrict access by IP allowlist."
+  ]
+}

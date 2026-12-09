@@ -1,5 +1,6 @@
 import type { AcceptResult, BackupsView, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
 import type { ProviderDetail, ProviderList, ProviderRangeList, ProviderServiceList, RangeSearchList } from './providers';
+import type { NetworkServiceDetail, NetworkServiceForm, NetworkServiceList, NetworkServiceSaveResult } from './networkServices';
 import type { TargetForm } from './publishing';
 import type { KeyForm } from './keys';
 
@@ -93,6 +94,15 @@ export const api = {
 		const q = params.toString();
 		return request<DetectionList>('GET', '/api/detections' + (q ? '?' + q : ''));
 	},
+	networkServices: (params: URLSearchParams) => {
+		const q = params.toString();
+		return request<NetworkServiceList>('GET', '/api/network-services' + (q ? '?' + q : ''));
+	},
+	networkService: (key: string) => request<NetworkServiceDetail>('GET', '/api/network-services/' + encodeURIComponent(key)),
+	createNetworkService: (body: NetworkServiceForm) =>
+		request<NetworkServiceSaveResult>('POST', '/api/network-services', body),
+	updateNetworkService: (key: string, body: NetworkServiceForm) =>
+		request<NetworkServiceSaveResult>('PUT', '/api/network-services/' + encodeURIComponent(key), body),
 	imports: (params: URLSearchParams) => {
 		const q = params.toString();
 		return request<ImportList>('GET', '/api/imports' + (q ? '?' + q : ''));

@@ -1,0 +1,21 @@
+{
+  "name": "IPMI / BMC",
+  "category": "remote_access",
+  "exposure": "avoid_public",
+  "summary": "Intelligent Platform Management Interface for out-of-band hardware power, console, and firmware management.",
+  "nmap_names": [
+    "asf-rmcp",
+    "ipmi"
+  ],
+  "default_ports": [
+    {
+      "port": 623,
+      "transport": "udp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "IPMI v2.0 RAKP authentication leaks password hashes for offline cracking, and BMC web/serial consoles provide full bare-metal control.",
+    "Never expose BMC/IPMI interfaces to the public internet; isolate them on a dedicated out-of-band management VLAN."
+  ]
+}

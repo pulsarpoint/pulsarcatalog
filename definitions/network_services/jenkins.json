@@ -1,0 +1,28 @@
+{
+  "name": "Jenkins",
+  "category": "infrastructure",
+  "exposure": "avoid_public",
+  "summary": "CI/CD automation server for building, testing, and deploying software.",
+  "nmap_names": [
+    "jenkins"
+  ],
+  "default_ports": [
+    {
+      "port": 8080,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 50000,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "products": [
+    "jenkins"
+  ],
+  "security_notes": [
+    "Compromising Jenkins typically grants access to source repositories, build secrets, and deployment pipelines.",
+    "Restrict Jenkins and agent port 50000 to private networks or VPNs, enforce SSO/MFA, and keep Jenkins core and plugins updated."
+  ]
+}

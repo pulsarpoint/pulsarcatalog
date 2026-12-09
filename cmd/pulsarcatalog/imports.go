@@ -120,8 +120,12 @@ var openTarget = publish.OpenBucket
 // openCatalog returns the catalogue service on st: the machine's key, the backup bucket (never
 // a target) and the targets' buckets.
 func openCatalog(cfg *config.Config, st *store.Store, opts ...catalog.Option) *catalog.Service {
-	return catalog.New(st, time.Now, append([]catalog.Option{catalog.WithKey(cfg.SecretKey), catalog.WithOpener(openTarget),
-		catalog.WithBackupBucket(cfg.BackupS3.Endpoint, cfg.BackupS3.Bucket)}, opts...)...)
+	return catalog.New(st, time.Now, append([]catalog.Option{
+		catalog.WithKey(cfg.SecretKey),
+		catalog.WithOpener(openTarget),
+		catalog.WithBackupBucket(cfg.BackupS3.Endpoint, cfg.BackupS3.Bucket),
+		catalog.WithPublishNetworkServices(cfg.PublishNetworkServices),
+	}, opts...)...)
 }
 
 // checkTargets is the first check of every target that is on, before the command makes a

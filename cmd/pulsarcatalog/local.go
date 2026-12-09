@@ -65,7 +65,7 @@ func runWriteLocal(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 	if err := local.WriteFolder(dir, e); err != nil {
 		return fail(stderr, err)
 	}
-	fmt.Fprintf(stdout, "wrote %d products, %d protocols\n", len(e.Definitions), len(e.Protocols))
+	fmt.Fprintf(stdout, "wrote %d products, %d network services, %d protocols\n", len(e.Definitions), len(e.NetworkServices), len(e.Protocols))
 	return 0
 }
 

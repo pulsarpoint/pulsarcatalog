@@ -1,0 +1,30 @@
+{
+  "name": "Telnet",
+  "category": "remote_access",
+  "exposure": "avoid_public",
+  "summary": "Legacy interactive command-line remote access protocol that transmits sessions and passwords in plaintext.",
+  "nmap_names": [
+    "telnet",
+    "telnetd",
+    "telnets"
+  ],
+  "implicit_tls_names": [
+    "telnets"
+  ],
+  "default_ports": [
+    {
+      "port": 23,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 992,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "security_notes": [
+    "Telnet sends credentials and session data unencrypted and is heavily targeted by botnets scanning for default passwords.",
+    "Disable Telnet and replace it with SSH; if legacy hardware requires it, isolate it on a private management network."
+  ]
+}

@@ -32,19 +32,54 @@ const Format = "pulsarcatalog/v1"
 const GzipLevel = gzip.BestCompression
 
 // Snapshot is one published version of the catalogue. Every list is sorted and is an empty
-// list, never null, in JSON. The JSON names are the contract with PulsarProtect.
+// list, never null, in JSON. NetworkServices is omitted completely when publishing is gated
+// off (omitempty) so older DisallowUnknownFields() readers keep loading snapshots cleanly.
+// The JSON names are the contract with PulsarProtect.
 type Snapshot struct {
-	Format        string            `json:"format"`
-	Version       int64             `json:"version"`        // set by the publisher
-	CreatedAt     string            `json:"created_at"`     // set by the publisher, e.g. 2026-12-07T10:00:00.000Z
-	ContentSHA256 string            `json:"content_sha256"` // ContentHash, set by the publisher
-	Sources       map[string]string `json:"sources"`        // source → the version merged
-	Vendors       []Vendor          `json:"vendors"`
-	Categories    []Category        `json:"categories"`
-	Products      []Product         `json:"products"`
-	Services      []Service         `json:"services"`
-	Rules         []Rule            `json:"rules"`
-	PageRules     PageRules         `json:"page_rules"`
+	Format          string            `json:"format"`
+	Version         int64             `json:"version"`        // set by the publisher
+	CreatedAt       string            `json:"created_at"`     // set by the publisher, e.g. 2026-12-07T10:00:00.000Z
+	ContentSHA256   string            `json:"content_sha256"` // ContentHash, set by the publisher
+	Sources         map[string]string `json:"sources"`        // source → the version merged
+	Vendors         []Vendor          `json:"vendors"`
+	Categories      []Category        `json:"categories"`
+	Products        []Product         `json:"products"`
+	Services        []Service         `json:"services"`
+	NetworkServices *[]NetworkService `json:"network_services,omitempty"`
+	Rules           []Rule            `json:"rules"`
+	PageRules       PageRules         `json:"page_rules"`
+}
+
+// NetworkService is one curated port protocol or service Nmap detects.
+type NetworkService struct {
+	Key              string        `json:"key"`
+	Name             string        `json:"name"`
+	Category         string        `json:"category"`
+	Exposure         string        `json:"exposure"`
+	Summary          string        `json:"summary"`
+	NmapNames        []string      `json:"nmap_names"`
+	ImplicitTLSNames []string      `json:"implicit_tls_names"`
+	DefaultPorts     []DefaultPort `json:"default_ports"`
+	Products         []string      `json:"products"`
+	SecurityNotes    []string      `json:"security_notes"`
+	Notices          []Notice      `json:"notices"`
+}
+
+// DefaultPort is reference port/transport/TLS metadata for display and search.
+type DefaultPort struct {
+	Port      int    `json:"port"`
+	Transport string `json:"transport"`
+	TLS       string `json:"tls"`
+}
+
+// Notice is an optional dated security notice attached to a network service.
+type Notice struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Body        string `json:"body"`
+	Severity    string `json:"severity"`
+	PublishedAt string `json:"published_at"`
+	URL         string `json:"url,omitempty"`
 }
 
 // Vendor is a living vendor. ProviderKeys are host keys (exact, or a `*` glob) that
@@ -158,10 +193,27 @@ var GoMethods = []string{"asn", "certificate", "dns_label", "dns_record", "envel
 // evaluated rules are the page rules.
 var PageMethods = []string{"cookies", "css", "dom", "headers", "html", "js", "meta", "scriptSrc", "scripts", "text", "url", "xhr"}
 
+// BuildOption changes how Build constructs a Snapshot.
+type BuildOption func(*buildOptions)
+
+type buildOptions struct {
+	includeNetworkServices bool
+}
+
+// WithNetworkServices enables or disables including network_services in the published
+// snapshot. Disabled by default until readers accept the field.
+func WithNetworkServices(include bool) BuildOption {
+	return func(o *buildOptions) { o.includeNetworkServices = include }
+}
+
 // Build reads the snapshot from the joined tables with q. For a consistent read, q works
 // in one transaction. sources (source → the version merged) is copied in as it is. Version,
 // CreatedAt and ContentSHA256 are left zero.
-func Build(ctx context.Context, q *dbq.Queries, sources map[string]string) (Snapshot, Report, error) {
+func Build(ctx context.Context, q *dbq.Queries, sources map[string]string, opts ...BuildOption) (Snapshot, Report, error) {
+	var o buildOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	s := Snapshot{Format: Format, Sources: map[string]string{}}
 	maps.Copy(s.Sources, sources)
 	fail := func(what string, err error) (Snapshot, Report, error) {
@@ -218,6 +270,56 @@ func Build(ctx context.Context, q *dbq.Queries, sources map[string]string) (Snap
 			}
 		}
 		s.Services = append(s.Services, sv)
+	}
+
+	if o.includeNetworkServices {
+		nsRows, err := q.PublishNetworkServices(ctx)
+		if err != nil {
+			return fail("network services", err)
+		}
+		list := make([]NetworkService, 0, len(nsRows))
+		for _, r := range nsRows {
+			ns := NetworkService{
+				Key:      r.Key,
+				Name:     r.Name,
+				Category: r.Category,
+				Exposure: r.Exposure,
+				Summary:  r.Summary,
+			}
+			if ns.NmapNames, err = texts(r.NmapNames); err != nil {
+				return fail("network services", err)
+			}
+			if ns.ImplicitTLSNames, err = texts(r.ImplicitTlsNames); err != nil {
+				return fail("network services", err)
+			}
+			if ns.Products, err = texts(r.Products); err != nil {
+				return fail("network services", err)
+			}
+			if err = json.Unmarshal(r.SecurityNotes, &ns.SecurityNotes); err != nil {
+				return fail("network services", err)
+			}
+			if ns.SecurityNotes == nil {
+				ns.SecurityNotes = []string{}
+			}
+			if err = json.Unmarshal(r.DefaultPorts, &ns.DefaultPorts); err != nil {
+				return fail("network services", err)
+			}
+			if ns.DefaultPorts == nil {
+				ns.DefaultPorts = []DefaultPort{}
+			}
+			slices.SortFunc(ns.DefaultPorts, func(a, b DefaultPort) int {
+				return cmp.Or(cmp.Compare(a.Port, b.Port), strings.Compare(a.Transport, b.Transport), strings.Compare(a.TLS, b.TLS))
+			})
+			if err = json.Unmarshal(r.Notices, &ns.Notices); err != nil {
+				return fail("network services", err)
+			}
+			if ns.Notices == nil {
+				ns.Notices = []Notice{}
+			}
+			list = append(list, ns)
+		}
+		slices.SortFunc(list, func(a, b NetworkService) int { return strings.Compare(a.Key, b.Key) })
+		s.NetworkServices = &list
 	}
 
 	var rep Report

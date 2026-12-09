@@ -3,7 +3,11 @@
 // reports what the decision did. It is a pure function: no database, no I/O.
 package merge
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
+)
 
 // Known is what earlier merges left: every product row ever given a key, and the vendor keys.
 type Known struct {
@@ -21,11 +25,27 @@ type KnownProduct struct {
 
 // Result is what one merge decides.
 type Result struct {
-	Vendors    []Vendor
-	Products   []Product // the living ones; a known product that is not here retires
-	Categories []Category
-	Detections []Detection
-	Report     Report
+	Vendors         []Vendor
+	Products        []Product // the living ones; a known product that is not here retires
+	Categories      []Category
+	Detections      []Detection
+	NetworkServices []NetworkService
+	Report          Report
+}
+
+// NetworkService is one curated network service materialized from the local source.
+type NetworkService struct {
+	Key              string
+	Name             string
+	Category         string
+	Exposure         string
+	Summary          string
+	NmapNames        []string
+	ImplicitTLSNames []string
+	DefaultPorts     []local.DefaultPort
+	Products         []string
+	SecurityNotes    []string
+	Notices          []local.Notice
 }
 
 type Vendor struct {
@@ -146,8 +166,9 @@ type Report struct {
 	RulesWithoutProduct         []string       `json:"rules_without_product"` // `<source> <kind> "<record key>"` of a rule no product declares, or a signal without labels
 	RulesNotUnderstood          []string       `json:"rules_not_understood"`  // "<technology>: <kind>" of a Wappalyzer rule kind that was in a shape the parser does not know
 
-	RelationsWithoutTarget []RelationNote `json:"relations_without_target"` // a product relation whose target no product of this merge declares
-	RecordsNotRead         []RecordNote   `json:"records_not_read"`         // a stored record the merge could not read; it is skipped
+	RelationsWithoutTarget        []RelationNote `json:"relations_without_target"`         // a product relation whose target no product of this merge declares
+	NetworkServiceUnknownProducts []KeyNote      `json:"network_service_unknown_products"` // Key = network service key, Name = missing or retired linked product key
+	RecordsNotRead                []RecordNote   `json:"records_not_read"`                 // a stored record the merge skipped; it is skipped
 }
 
 // RelationNote is a relation of a product whose target is no product of the merge.

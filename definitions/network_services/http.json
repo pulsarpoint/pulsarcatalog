@@ -1,0 +1,35 @@
+{
+  "name": "HTTP",
+  "category": "web",
+  "exposure": "expected_public",
+  "summary": "Unencrypted Hypertext Transfer Protocol used to serve web sites, APIs, and reverse-proxy endpoints.",
+  "nmap_names": [
+    "http",
+    "http-alt",
+    "http-proxy"
+  ],
+  "default_ports": [
+    {
+      "port": 80,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 8080,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "products": [
+    "apache-http-server",
+    "apache-tomcat",
+    "caddy",
+    "iis",
+    "nginx"
+  ],
+  "security_notes": [
+    "Traffic is sent in cleartext; redirect public HTTP traffic to HTTPS with HSTS rather than accepting credentials or sensitive data over plain HTTP.",
+    "Check alternate ports (such as 8080 or 8000) for unintended admin panels, staging environments, or debug endpoints.",
+    "Verify that an HTTP proxy listener is not configured as an open proxy."
+  ]
+}

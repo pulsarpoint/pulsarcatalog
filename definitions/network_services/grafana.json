@@ -1,0 +1,23 @@
+{
+  "name": "Grafana",
+  "category": "monitoring",
+  "exposure": "restricted",
+  "summary": "Observability and dashboarding web application for visualizing metrics, logs, and traces.",
+  "nmap_names": [
+    "grafana"
+  ],
+  "default_ports": [
+    {
+      "port": 3000,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "products": [
+    "grafana"
+  ],
+  "security_notes": [
+    "Serve Grafana behind HTTPS rather than exposing plain port 3000 directly; verify anonymous viewing and self-registration are disabled unless intended.",
+    "Keep Grafana patched against authentication bypass and path-traversal advisories."
+  ]
+}

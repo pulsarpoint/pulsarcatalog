@@ -1,0 +1,21 @@
+{
+  "name": "Microsoft SQL Server",
+  "category": "database",
+  "exposure": "avoid_public",
+  "summary": "Tabular Data Stream (TDS) database protocol used by Microsoft SQL Server.",
+  "nmap_names": [
+    "ms-sql-s",
+    "mssql"
+  ],
+  "default_ports": [
+    {
+      "port": 1433,
+      "transport": "tcp",
+      "tls": "starttls"
+    }
+  ],
+  "security_notes": [
+    "Publicly exposed SQL Server ports are heavily targeted for sa-account brute-force attacks and ransomware.",
+    "Restrict port 1433 to private networks or VPNs, disable or rename the sa account, and enforce encrypted connections."
+  ]
+}

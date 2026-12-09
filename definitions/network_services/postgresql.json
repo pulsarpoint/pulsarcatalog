@@ -1,0 +1,24 @@
+{
+  "name": "PostgreSQL",
+  "category": "database",
+  "exposure": "avoid_public",
+  "summary": "Object-relational database server protocol used by PostgreSQL and compatible services.",
+  "nmap_names": [
+    "postgres",
+    "postgresql"
+  ],
+  "default_ports": [
+    {
+      "port": 5432,
+      "transport": "tcp",
+      "tls": "starttls"
+    }
+  ],
+  "products": [
+    "postgresql"
+  ],
+  "security_notes": [
+    "Keep PostgreSQL on private networks and block public internet access at the firewall.",
+    "Review pg_hba.conf to require scram-sha-256 authentication and TLS (`hostssl`), never `trust` on network interfaces."
+  ]
+}

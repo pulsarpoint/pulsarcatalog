@@ -1,0 +1,25 @@
+{
+  "name": "Neo4j",
+  "category": "database",
+  "exposure": "avoid_public",
+  "summary": "Graph database server exposing the Bolt binary protocol and HTTP browser interface.",
+  "nmap_names": [
+    "neo4j"
+  ],
+  "default_ports": [
+    {
+      "port": 7474,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 7687,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "Block Neo4j HTTP (7474) and Bolt (7687) ports from the public internet.",
+    "Ensure default credentials have been changed and TLS is configured for Bolt connections."
+  ]
+}

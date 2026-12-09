@@ -1,0 +1,38 @@
+{
+  "name": "POP3",
+  "category": "mail",
+  "exposure": "restricted",
+  "summary": "Post Office Protocol v3 used by email clients to download messages from a mail server.",
+  "nmap_names": [
+    "pop3",
+    "pop3s",
+    "ssl/pop3"
+  ],
+  "implicit_tls_names": [
+    "pop3s"
+  ],
+  "default_ports": [
+    {
+      "port": 110,
+      "transport": "tcp",
+      "tls": "starttls"
+    },
+    {
+      "port": 995,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "products": [
+    "dovecot",
+    "hmailserver",
+    "kerio-connect",
+    "mdaemon",
+    "microsoft-exchange",
+    "zimbra-mail-server"
+  ],
+  "security_notes": [
+    "Disable POP3 if users do not require it; if enabled, require TLS (port 995 or mandatory STARTTLS on port 110) so credentials are never sent in cleartext.",
+    "Apply login rate limiting and account lockout controls against credential stuffing."
+  ]
+}

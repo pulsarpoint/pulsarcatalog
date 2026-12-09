@@ -8,6 +8,7 @@ describe('the navigation', () => {
 			'/',
 			'/vendors',
 			'/providers',
+			'/network-services',
 			'/detections',
 			'/unknown',
 			'/proposals',
@@ -27,6 +28,7 @@ describe('the navigation', () => {
 		expect(active('/', '/keys')).toBe(false);
 		expect(activeHref('/vendors/cloudflare')).toBe('/vendors');
 		expect(activeHref('/providers/aws')).toBe('/providers');
+		expect(activeHref('/network-services/redis')).toBe('/network-services');
 		expect(activeHref('/proposals/42')).toBe('/proposals');
 		expect(activeHref('/imports/7')).toBe('/imports');
 		expect(activeHref('/login')).toBeNull();
@@ -50,6 +52,10 @@ describe('the navigation', () => {
 		expect(breadcrumbFor('/providers/cloudflare')).toEqual([
 			{ label: 'Providers', href: '/providers' },
 			{ label: 'cloudflare' }
+		]);
+		expect(breadcrumbFor('/network-services/redis')).toEqual([
+			{ label: 'Network services', href: '/network-services' },
+			{ label: 'redis' }
 		]);
 		expect(breadcrumbFor('/proposals/42')).toEqual([
 			{ label: 'Proposals', href: '/proposals' },

@@ -10,6 +10,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 	"github.com/pulsarpoint/pulsarcatalog/internal/merge"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 )
 
 // Known returns what earlier merges left: every product row, living and retired, with the
@@ -264,6 +265,19 @@ type (
 		RecordKind     string          `json:"record_kind"`
 		RecordKey      string          `json:"record_key"`
 	}
+	networkServiceRow struct {
+		Key              string              `json:"key"`
+		Name             string              `json:"name"`
+		Category         string              `json:"category"`
+		Exposure         string              `json:"exposure"`
+		Summary          string              `json:"summary"`
+		NmapNames        []string            `json:"nmap_names"`
+		ImplicitTLSNames []string            `json:"implicit_tls_names"`
+		DefaultPorts     []local.DefaultPort `json:"default_ports"`
+		Products         []string            `json:"products"`
+		SecurityNotes    []string            `json:"security_notes"`
+		Notices          []local.Notice      `json:"notices"`
+	}
 )
 
 // writeResult writes one merge's result into the joined tables with q, which works in the
@@ -308,18 +322,20 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 	}
 
 	var (
-		vendors       = make([]vendorRow, 0, len(res.Vendors))
-		products      = make([]productRow, 0, len(res.Products))
-		names         = []nameRow{}
-		aliases       = []aliasRow{}
-		services      = []serviceRow{}
-		productCats   = []productCategoryRow{}
-		relations     = []relationRow{}
-		sourceRecords = []sourceRecordRow{}
-		fields        = []fieldRow{}
-		categories    = make([]categoryRow, 0, len(res.Categories))
-		detections    = make([]detectionRow, 0, len(res.Detections))
-		fingerprints  = make([]string, 0, len(res.Detections))
+		vendors         = make([]vendorRow, 0, len(res.Vendors))
+		products        = make([]productRow, 0, len(res.Products))
+		names           = []nameRow{}
+		aliases         = []aliasRow{}
+		services        = []serviceRow{}
+		productCats     = []productCategoryRow{}
+		relations       = []relationRow{}
+		sourceRecords   = []sourceRecordRow{}
+		fields          = []fieldRow{}
+		categories      = make([]categoryRow, 0, len(res.Categories))
+		detections      = make([]detectionRow, 0, len(res.Detections))
+		fingerprints    = make([]string, 0, len(res.Detections))
+		networkServices = make([]networkServiceRow, 0, len(res.NetworkServices))
+		nsKeys          = make([]string, 0, len(res.NetworkServices))
 	)
 	for _, v := range res.Vendors {
 		vendors = append(vendors, vendorRow{Key: v.Key, Name: v.Name, Description: v.Description, Website: v.Website,
@@ -376,9 +392,34 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 			VersionCapture: d.VersionCapture, Raw: d.Raw, Evaluated: d.Evaluated, RecordKind: d.RecordKind, RecordKey: d.RecordKey})
 	}
 
+	for _, ns := range res.NetworkServices {
+		nsKeys = append(nsKeys, ns.Key)
+		ports := ns.DefaultPorts
+		if ports == nil {
+			ports = []local.DefaultPort{}
+		}
+		notices := ns.Notices
+		if notices == nil {
+			notices = []local.Notice{}
+		}
+		networkServices = append(networkServices, networkServiceRow{
+			Key:              ns.Key,
+			Name:             ns.Name,
+			Category:         ns.Category,
+			Exposure:         ns.Exposure,
+			Summary:          ns.Summary,
+			NmapNames:        list(ns.NmapNames),
+			ImplicitTLSNames: list(ns.ImplicitTLSNames),
+			DefaultPorts:     ports,
+			Products:         list(ns.Products),
+			SecurityNotes:    list(ns.SecurityNotes),
+			Notices:          notices,
+		})
+	}
+
 	var docs struct {
 		vendorKeys, productKeys, vendors, products, names, aliases, services, productCats, relations,
-		sourceRecords, fields, categories, detections, fingerprints json.RawMessage
+		sourceRecords, fields, categories, detections, fingerprints, nsKeys, networkServices json.RawMessage
 	}
 	for _, e := range []struct {
 		dst *json.RawMessage
@@ -388,6 +429,7 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 		{&docs.names, names}, {&docs.aliases, aliases}, {&docs.services, services}, {&docs.productCats, productCats},
 		{&docs.relations, relations}, {&docs.sourceRecords, sourceRecords}, {&docs.fields, fields},
 		{&docs.categories, categories}, {&docs.detections, detections}, {&docs.fingerprints, fingerprints},
+		{&docs.nsKeys, nsKeys}, {&docs.networkServices, networkServices},
 	} {
 		b, err := json.Marshal(e.v)
 		if err != nil {
@@ -449,6 +491,12 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 		}},
 		{"field values", func() error { return replace(ctx, q.DeleteFieldValues, q.InsertFieldValues, docs.fields) }},
 		{"categories", func() error { return replace(ctx, q.DeleteCategories, q.InsertCategories, docs.categories) }},
+		{"network services", func() error {
+			if err := q.DeleteNetworkServicesNotIn(ctx, docs.nsKeys); err != nil {
+				return err
+			}
+			return q.UpsertNetworkServices(ctx, dbq.UpsertNetworkServicesParams{Rows: docs.networkServices, At: now})
+		}},
 	}
 	for _, st := range steps {
 		if err := st.run(); err != nil {

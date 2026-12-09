@@ -1,0 +1,20 @@
+{
+  "name": "InfluxDB",
+  "category": "database",
+  "exposure": "avoid_public",
+  "summary": "Time-series database used for metrics, telemetry, and IoT data storage.",
+  "nmap_names": [
+    "influxdb"
+  ],
+  "default_ports": [
+    {
+      "port": 8086,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "InfluxDB 1.x instances often ran without authentication; confirm authentication tokens are enforced and TLS is enabled.",
+    "Do not expose time-series metric stores directly to the public internet."
+  ]
+}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -18,7 +19,7 @@ func (e *env) proposed() (*http.Cookie, int64) {
 	ctx := e.t.Context()
 	b := source.Batch{Source: source.Local, Version: "x", Records: []source.Record{
 		{Kind: "product", Key: "exim", Document: json.RawMessage(`{"name":"Exim"}`)}}}
-	res, err := e.st.ApplyLocal(ctx, b, nil, "f1", e.clk.now())
+	res, err := e.st.ApplyLocal(ctx, b, local.Pulled{}, "f1", e.clk.now())
 	if err != nil {
 		e.t.Fatal(err)
 	}

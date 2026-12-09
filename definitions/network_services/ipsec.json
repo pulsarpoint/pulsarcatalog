@@ -1,0 +1,27 @@
+{
+  "name": "IPsec / IKE",
+  "category": "infrastructure",
+  "exposure": "restricted",
+  "summary": "Internet Key Exchange (IKE) and NAT-Traversal endpoints used to negotiate IPsec VPN tunnels.",
+  "nmap_names": [
+    "ipsec",
+    "isakmp",
+    "nat-t-ike"
+  ],
+  "default_ports": [
+    {
+      "port": 500,
+      "transport": "udp",
+      "tls": "none"
+    },
+    {
+      "port": 4500,
+      "transport": "udp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "Disable IKEv1 Aggressive Mode (which leaks pre-shared key hashes) and migrate to IKEv2 with strong ciphers or certificate authentication.",
+    "Keep VPN gateway firmware patched against pre-auth vulnerabilities."
+  ]
+}

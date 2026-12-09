@@ -1,0 +1,30 @@
+{
+  "name": "IRC",
+  "category": "messaging",
+  "exposure": "restricted",
+  "summary": "Internet Relay Chat protocol for real-time text chat and channels.",
+  "nmap_names": [
+    "irc",
+    "ircs",
+    "ircs-u"
+  ],
+  "implicit_tls_names": [
+    "ircs",
+    "ircs-u"
+  ],
+  "default_ports": [
+    {
+      "port": 6667,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 6697,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "security_notes": [
+    "Prefer TLS on port 6697 and verify whether an IRC listener on a production server is intentional (unexpected IRC ports can indicate rogue services or botnet activity)."
+  ]
+}

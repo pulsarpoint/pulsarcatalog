@@ -51,6 +51,9 @@ type Service struct {
 	// the backup bucket, which is never a target
 	backupEndpoint, backupBucket string
 
+	// publishNetworkServices gates including network_services in snapshots (off by default).
+	publishNetworkServices bool
+
 	// bg is the context the background pushes run with (serve's, so a stop ends them); nil:
 	// no background push, the caller pushes (the commands). wg waits for them.
 	bgMu sync.Mutex
@@ -84,6 +87,11 @@ func WithBackupBucket(endpoint, bucket string) Option {
 
 // WithLog sets where the background pushes log (serve's log); slog by default.
 func WithLog(logf func(format string, args ...any)) Option { return func(s *Service) { s.logf = logf } }
+
+// WithPublishNetworkServices enables or disables including network_services in snapshots.
+func WithPublishNetworkServices(include bool) Option {
+	return func(s *Service) { s.publishNetworkServices = include }
+}
 
 // New returns the service on st.
 func New(st *store.Store, clock func() time.Time, opts ...Option) *Service {
@@ -350,7 +358,7 @@ func (s *Service) cycle(ctx context.Context, lock *store.PublishLock) (int64, er
 }
 
 func (s *Service) make(ctx context.Context, lock *store.PublishLock) (int64, error) {
-	snap, rep, err := s.st.PublishSnapshot(ctx)
+	snap, rep, err := s.st.PublishSnapshot(ctx, publish.WithNetworkServices(s.publishNetworkServices))
 	if err != nil {
 		return 0, err
 	}

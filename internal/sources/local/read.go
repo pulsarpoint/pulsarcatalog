@@ -20,14 +20,16 @@ import (
 
 // The places in the definitions folder.
 const (
-	ProductsDir   = "products"
-	ProtocolsFile = "protocols.json"
+	ProductsDir        = "products"
+	NetworkServicesDir = "network_services"
+	ProtocolsFile      = "protocols.json"
 )
 
 // The kinds of record this source produces.
 const (
-	KindProduct      = "product"
-	KindProtocolMark = "protocol_mark"
+	KindProduct        = "product"
+	KindNetworkService = "network_service"
+	KindProtocolMark   = "protocol_mark"
 )
 
 // Product is a product file's document as far as the catalogue reads it; the record keeps
@@ -157,6 +159,42 @@ func Read(fsys fs.FS) (source.Batch, error) {
 			return fail(rel, err)
 		}
 		recs = append(recs, source.Record{Kind: KindProduct, Key: strings.TrimSuffix(path.Base(rel), ".json"), Document: c})
+	}
+
+	nsNames, err := fs.Glob(fsys, NetworkServicesDir+"/*.json")
+	if err != nil {
+		return source.Batch{}, fmt.Errorf("local: %s: %w", NetworkServicesDir, err)
+	}
+	sort.Strings(nsNames)
+	aliasOwner := make(map[string]string)
+	for _, rel := range nsNames {
+		data, err := fs.ReadFile(fsys, rel)
+		if err != nil {
+			return fail(rel, err)
+		}
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(data, &obj); err != nil || obj == nil {
+			return fail(rel, fmt.Errorf("expected a JSON object"))
+		}
+		ns, err := DecodeNetworkService(data)
+		if err != nil {
+			return fail(rel, err)
+		}
+		key := strings.TrimSuffix(path.Base(rel), ".json")
+		if err := CheckNetworkService(key, ns); err != nil {
+			return fail(rel, err)
+		}
+		for _, alias := range ns.NmapNames {
+			if prev, ok := aliasOwner[alias]; ok {
+				return fail(rel, fmt.Errorf("nmap_names: %q is already claimed by network service %q", alias, prev))
+			}
+			aliasOwner[alias] = key
+		}
+		c, err := compact(data)
+		if err != nil {
+			return fail(rel, err)
+		}
+		recs = append(recs, source.Record{Kind: KindNetworkService, Key: key, Document: c})
 	}
 
 	data, err := fs.ReadFile(fsys, ProtocolsFile)

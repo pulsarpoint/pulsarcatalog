@@ -1,0 +1,20 @@
+{
+  "name": "TFTP",
+  "category": "file_sharing",
+  "exposure": "avoid_public",
+  "summary": "Trivial File Transfer Protocol used for network booting (PXE) and device firmware or configuration transfers.",
+  "nmap_names": [
+    "tftp"
+  ],
+  "default_ports": [
+    {
+      "port": 69,
+      "transport": "udp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "TFTP has no authentication or encryption; public exposure can leak router configurations, credentials, or boot images.",
+    "Keep TFTP strictly isolated to internal provisioning VLANs."
+  ]
+}

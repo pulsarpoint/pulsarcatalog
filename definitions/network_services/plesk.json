@@ -1,0 +1,29 @@
+{
+  "name": "Plesk",
+  "category": "remote_access",
+  "exposure": "restricted",
+  "summary": "Commercial web hosting control panel for managing websites, mail, and server settings.",
+  "nmap_names": [
+    "pcsync-http",
+    "pcsync-https",
+    "plesk"
+  ],
+  "default_ports": [
+    {
+      "port": 8443,
+      "transport": "tcp",
+      "tls": "implicit"
+    },
+    {
+      "port": 8880,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "products": [
+    "plesk"
+  ],
+  "security_notes": [
+    "Restrict the Plesk administrative panel to trusted IPs or VPN where possible, enforce HTTPS and MFA, and apply security updates promptly."
+  ]
+}

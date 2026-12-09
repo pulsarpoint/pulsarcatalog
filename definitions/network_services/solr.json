@@ -1,0 +1,20 @@
+{
+  "name": "Apache Solr",
+  "category": "database",
+  "exposure": "avoid_public",
+  "summary": "Enterprise search platform built on Apache Lucene with an HTTP admin and query API.",
+  "nmap_names": [
+    "solr"
+  ],
+  "default_ports": [
+    {
+      "port": 8983,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "Solr has no authentication enabled out of the box and has a history of critical remote code execution flaws.",
+    "Never expose port 8983 publicly; place Solr on a private subnet and enable authentication."
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "name": "DNS",
+  "category": "dns",
+  "exposure": "expected_public",
+  "summary": "Domain Name System translating domain names to IP addresses and publishing DNS records.",
+  "nmap_names": [
+    "dns",
+    "domain",
+    "domain-s"
+  ],
+  "implicit_tls_names": [
+    "domain-s"
+  ],
+  "default_ports": [
+    {
+      "port": 53,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 53,
+      "transport": "udp",
+      "tls": "none"
+    },
+    {
+      "port": 853,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "security_notes": [
+    "Confirm whether the server is meant to be authoritative only; disable public recursion so it cannot be abused as an open resolver for DNS amplification attacks.",
+    "Restrict zone transfers (AXFR/IXFR) to authorized secondary nameservers."
+  ]
+}

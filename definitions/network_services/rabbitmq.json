@@ -1,0 +1,28 @@
+{
+  "name": "RabbitMQ",
+  "category": "cache_queue",
+  "exposure": "avoid_public",
+  "summary": "Message broker supporting AMQP, STOMP, MQTT, and an HTTP management UI.",
+  "nmap_names": [
+    "rabbitmq"
+  ],
+  "default_ports": [
+    {
+      "port": 5672,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 15672,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "products": [
+    "rabbitmq"
+  ],
+  "security_notes": [
+    "Do not expose RabbitMQ broker ports, the management UI (15672), or Erlang distribution ports (4369/25672) to the public internet.",
+    "Remove or restrict the default `guest` account and enforce TLS for broker clients."
+  ]
+}

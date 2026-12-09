@@ -1,0 +1,25 @@
+{
+  "name": "Apache CouchDB",
+  "category": "database",
+  "exposure": "avoid_public",
+  "summary": "Document-oriented NoSQL database accessed over an HTTP/JSON REST API.",
+  "nmap_names": [
+    "couchdb"
+  ],
+  "default_ports": [
+    {
+      "port": 5984,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 6984,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "security_notes": [
+    "Restrict CouchDB and its Fauxton admin interface to private networks; verify admin accounts are required and public registration is disabled.",
+    "Use TLS if accessed across untrusted links."
+  ]
+}

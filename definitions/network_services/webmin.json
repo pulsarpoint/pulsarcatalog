@@ -1,0 +1,24 @@
+{
+  "name": "Webmin",
+  "category": "remote_access",
+  "exposure": "avoid_public",
+  "summary": "Web-based system administration control panel for Unix and Linux servers.",
+  "nmap_names": [
+    "snet-sensor-mgmt",
+    "webmin"
+  ],
+  "default_ports": [
+    {
+      "port": 10000,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "products": [
+    "webmin"
+  ],
+  "security_notes": [
+    "Webmin provides privileged root-level server administration and is a frequent target for automated exploits and credential attacks.",
+    "Restrict port 10000 to trusted management IPs or a VPN, enforce HTTPS and 2FA, and keep Webmin updated."
+  ]
+}
