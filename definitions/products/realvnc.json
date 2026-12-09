@@ -1,0 +1,11 @@
+{
+  "name": "RealVNC",
+  "description": "Commercial VNC remote desktop software.",
+  "website": "https://www.realvnc.com",
+  "oss": false,
+  "cpe_vendor": "realvnc",
+  "cpe_product": "vnc",
+  "nmap_aliases": [
+    "RealVNC"
+  ]
+}

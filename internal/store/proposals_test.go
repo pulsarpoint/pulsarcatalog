@@ -13,6 +13,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -26,7 +27,7 @@ func proposalCatalogue(t *testing.T, recs ...source.Record) (*store.Store, *sql.
 	if len(recs) == 0 {
 		recs = []source.Record{rec("product", "exim", `{"name":"Exim"}`)}
 	}
-	res, err := st.ApplyLocal(t.Context(), folder(recs...), nil, "f1", at)
+	res, err := st.ApplyLocal(t.Context(), folder(recs...), local.Pulled{}, "f1", at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -476,7 +477,7 @@ func TestANewProductWhoseNameBecameAnEntryIsRefusedAtAccept(t *testing.T) {
 	svc := catalog.New(st, proposalClock)
 	id := propose(t, st, definition("", `{"name":"Foo"}`))
 	// an entry named Foo comes after the proposal
-	res, err := st.ApplyLocal(t.Context(), folder(rec("product", "foo-server", `{"name":"foo"}`)), nil, "f2", at)
+	res, err := st.ApplyLocal(t.Context(), folder(rec("product", "foo-server", `{"name":"foo"}`)), local.Pulled{}, "f2", at)
 	if err != nil {
 		t.Fatal(err)
 	}

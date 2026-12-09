@@ -1,0 +1,29 @@
+{
+  "name": "Syslog",
+  "category": "monitoring",
+  "exposure": "avoid_public",
+  "summary": "Standard protocol for forwarding system, application, and security log messages to a central collector.",
+  "nmap_names": [
+    "syslog",
+    "syslog-tls"
+  ],
+  "implicit_tls_names": [
+    "syslog-tls"
+  ],
+  "default_ports": [
+    {
+      "port": 514,
+      "transport": "udp",
+      "tls": "none"
+    },
+    {
+      "port": 6514,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "security_notes": [
+    "Plain UDP/TCP syslog has no authentication or encryption; public exposure lets attackers inject forged logs or flood disk storage.",
+    "Keep syslog collectors on private networks and use TLS with client certificates (port 6514) across untrusted links."
+  ]
+}

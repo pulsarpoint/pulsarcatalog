@@ -10,6 +10,8 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 	"github.com/pulsarpoint/pulsarcatalog/internal/merge"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/nmap"
 )
 
 // Known returns what earlier merges left: every product row, living and retired, with the
@@ -135,6 +137,12 @@ func (s *Store) mergeIn(ctx context.Context, q *dbq.Queries, importID int64, now
 			return merge.Report{}, fmt.Errorf("merge: import %d does not exist", importID)
 		}
 	}
+	if err := q.DeleteStaleCatalogueSourceHeads(ctx); err != nil {
+		return merge.Report{}, fmt.Errorf("merge: recording source heads: %w", db.CleanError(err))
+	}
+	if err := q.SyncCatalogueSourceHeads(ctx, now); err != nil {
+		return merge.Report{}, fmt.Errorf("merge: recording source heads: %w", db.CleanError(err))
+	}
 	// a publish follows every merge (it finds out whether the content changed)
 	if err := q.SetPublishPending(ctx); err != nil {
 		return merge.Report{}, fmt.Errorf("merge: %w", db.CleanError(err))
@@ -201,6 +209,17 @@ type (
 		Alias      string `json:"alias"`
 		Source     string `json:"source"`
 	}
+	productCPERow struct {
+		CPEVendor  string `json:"cpe_vendor"`
+		CPEProduct string `json:"cpe_product"`
+		ProductKey string `json:"product_key"`
+		Source     string `json:"source"`
+	}
+	productNmapAliasRow struct {
+		Normalized string `json:"normalized"`
+		Alias      string `json:"alias"`
+		ProductKey string `json:"product_key"`
+	}
 	serviceRow struct {
 		Key          string          `json:"key"`
 		ProductKey   string          `json:"product_key"`
@@ -264,6 +283,46 @@ type (
 		RecordKind     string          `json:"record_kind"`
 		RecordKey      string          `json:"record_key"`
 	}
+	networkServiceRow struct {
+		Key              string              `json:"key"`
+		Name             string              `json:"name"`
+		Category         string              `json:"category"`
+		Exposure         string              `json:"exposure"`
+		Summary          string              `json:"summary"`
+		ImplicitTLSNames []string            `json:"implicit_tls_names"`
+		DefaultPorts     []local.DefaultPort `json:"default_ports"`
+		Products         []string            `json:"products"`
+		SecurityNotes    []string            `json:"security_notes"`
+		Notices          []local.Notice      `json:"notices"`
+	}
+	networkServiceAliasRow struct {
+		Alias      string `json:"alias"`
+		ServiceKey string `json:"service_key"`
+	}
+	nmapEntryRow struct {
+		Kind               string              `json:"kind"`
+		Key                string              `json:"key"`
+		DisplayName        string              `json:"display_name"`
+		CPEVendor          string              `json:"cpe_vendor"`
+		CPEProduct         string              `json:"cpe_product"`
+		MatchCount         int                 `json:"match_count"`
+		SoftmatchCount     int                 `json:"softmatch_count"`
+		Services           []string            `json:"services"`
+		EvidenceLines      []nmap.EvidenceLine `json:"evidence_lines"`
+		SingleCPENames     []string            `json:"single_cpe_names"`
+		CoOccurringCPEs    []string            `json:"co_occurring_cpes"`
+		LinesWithNoAppCPE  int                 `json:"lines_with_no_app_cpe"`
+		LinesWithDynamic   int                 `json:"lines_with_dynamic_cpe"`
+		LinesWithMultiCPE  int                 `json:"lines_with_multi_cpe"`
+		ApprovedProductKey string              `json:"approved_product_key"`
+		ApprovedVia        string              `json:"approved_via"`
+		Resolution         string              `json:"resolution"`
+		InferredProductKey string              `json:"inferred_product_key"`
+		ResolutionDetail   string              `json:"resolution_detail"`
+		Ignored            bool                `json:"ignored"`
+		IgnoreReason       string              `json:"ignore_reason"`
+		IgnoreNote         string              `json:"ignore_note"`
+	}
 )
 
 // writeResult writes one merge's result into the joined tables with q, which works in the
@@ -308,18 +367,23 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 	}
 
 	var (
-		vendors       = make([]vendorRow, 0, len(res.Vendors))
-		products      = make([]productRow, 0, len(res.Products))
-		names         = []nameRow{}
-		aliases       = []aliasRow{}
-		services      = []serviceRow{}
-		productCats   = []productCategoryRow{}
-		relations     = []relationRow{}
-		sourceRecords = []sourceRecordRow{}
-		fields        = []fieldRow{}
-		categories    = make([]categoryRow, 0, len(res.Categories))
-		detections    = make([]detectionRow, 0, len(res.Detections))
-		fingerprints  = make([]string, 0, len(res.Detections))
+		vendors         = make([]vendorRow, 0, len(res.Vendors))
+		products        = make([]productRow, 0, len(res.Products))
+		names           = []nameRow{}
+		aliases         = []aliasRow{}
+		productCPEs     = []productCPERow{}
+		productNmapAls  = []productNmapAliasRow{}
+		services        = []serviceRow{}
+		productCats     = []productCategoryRow{}
+		relations       = []relationRow{}
+		sourceRecords   = []sourceRecordRow{}
+		fields          = []fieldRow{}
+		categories      = make([]categoryRow, 0, len(res.Categories))
+		detections      = make([]detectionRow, 0, len(res.Detections))
+		fingerprints    = make([]string, 0, len(res.Detections))
+		networkServices = make([]networkServiceRow, 0, len(res.NetworkServices))
+		nsAliases       = []networkServiceAliasRow{}
+		nsKeys          = make([]string, 0, len(res.NetworkServices))
 	)
 	for _, v := range res.Vendors {
 		vendors = append(vendors, vendorRow{Key: v.Key, Name: v.Name, Description: v.Description, Website: v.Website,
@@ -344,6 +408,12 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 		}
 		for _, a := range p.Aliases {
 			aliases = append(aliases, aliasRow{ProductKey: p.Key, Alias: a.Name, Source: a.Source})
+		}
+		for _, c := range p.CPEs {
+			productCPEs = append(productCPEs, productCPERow{CPEVendor: c.Vendor, CPEProduct: c.Product, ProductKey: p.Key, Source: c.Source})
+		}
+		for _, na := range p.NmapAliases {
+			productNmapAls = append(productNmapAls, productNmapAliasRow{Normalized: na.Normalized, Alias: na.Alias, ProductKey: p.Key})
 		}
 		for _, sv := range p.Services {
 			services = append(services, serviceRow{Key: sv.Key, ProductKey: p.Key, DisplayName: sv.DisplayName,
@@ -376,18 +446,80 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 			VersionCapture: d.VersionCapture, Raw: d.Raw, Evaluated: d.Evaluated, RecordKind: d.RecordKind, RecordKey: d.RecordKey})
 	}
 
+	for _, ns := range res.NetworkServices {
+		nsKeys = append(nsKeys, ns.Key)
+		ports := ns.DefaultPorts
+		if ports == nil {
+			ports = []local.DefaultPort{}
+		}
+		notices := ns.Notices
+		if notices == nil {
+			notices = []local.Notice{}
+		}
+		networkServices = append(networkServices, networkServiceRow{
+			Key:              ns.Key,
+			Name:             ns.Name,
+			Category:         ns.Category,
+			Exposure:         ns.Exposure,
+			Summary:          ns.Summary,
+			ImplicitTLSNames: list(ns.ImplicitTLSNames),
+			DefaultPorts:     ports,
+			Products:         list(ns.Products),
+			SecurityNotes:    list(ns.SecurityNotes),
+			Notices:          notices,
+		})
+		for _, alias := range ns.NmapNames {
+			nsAliases = append(nsAliases, networkServiceAliasRow{Alias: alias, ServiceKey: ns.Key})
+		}
+	}
+
+	nmapEntries := make([]nmapEntryRow, 0, len(res.NmapEntries))
+	for _, ne := range res.NmapEntries {
+		ev := ne.EvidenceLines
+		if ev == nil {
+			ev = []nmap.EvidenceLine{}
+		}
+		nmapEntries = append(nmapEntries, nmapEntryRow{
+			Kind:               ne.Kind,
+			Key:                ne.Key,
+			DisplayName:        ne.DisplayName,
+			CPEVendor:          ne.CPEVendor,
+			CPEProduct:         ne.CPEProduct,
+			MatchCount:         ne.MatchCount,
+			SoftmatchCount:     ne.SoftmatchCount,
+			Services:           list(ne.Services),
+			EvidenceLines:      ev,
+			SingleCPENames:     list(ne.SingleCPENames),
+			CoOccurringCPEs:    list(ne.CoOccurringCPEs),
+			LinesWithNoAppCPE:  ne.LinesWithNoAppCPE,
+			LinesWithDynamic:   ne.LinesWithDynamic,
+			LinesWithMultiCPE:  ne.LinesWithMultiCPE,
+			ApprovedProductKey: ne.ApprovedProductKey,
+			ApprovedVia:        ne.ApprovedVia,
+			Resolution:         ne.Resolution,
+			InferredProductKey: ne.InferredProductKey,
+			ResolutionDetail:   ne.ResolutionDetail,
+			Ignored:            ne.Ignored,
+			IgnoreReason:       ne.IgnoreReason,
+			IgnoreNote:         ne.IgnoreNote,
+		})
+	}
+
 	var docs struct {
-		vendorKeys, productKeys, vendors, products, names, aliases, services, productCats, relations,
-		sourceRecords, fields, categories, detections, fingerprints json.RawMessage
+		vendorKeys, productKeys, vendors, products, names, aliases, productCPEs, productNmapAls, services, productCats, relations,
+		sourceRecords, fields, categories, detections, fingerprints, nsKeys, networkServices, nsAliases, nmapEntries json.RawMessage
 	}
 	for _, e := range []struct {
 		dst *json.RawMessage
 		v   any
 	}{
 		{&docs.vendorKeys, vendorKeys}, {&docs.productKeys, productKeys}, {&docs.vendors, vendors}, {&docs.products, products},
-		{&docs.names, names}, {&docs.aliases, aliases}, {&docs.services, services}, {&docs.productCats, productCats},
+		{&docs.names, names}, {&docs.aliases, aliases}, {&docs.productCPEs, productCPEs}, {&docs.productNmapAls, productNmapAls},
+		{&docs.services, services}, {&docs.productCats, productCats},
 		{&docs.relations, relations}, {&docs.sourceRecords, sourceRecords}, {&docs.fields, fields},
 		{&docs.categories, categories}, {&docs.detections, detections}, {&docs.fingerprints, fingerprints},
+		{&docs.nsKeys, nsKeys}, {&docs.networkServices, networkServices}, {&docs.nsAliases, nsAliases},
+		{&docs.nmapEntries, nmapEntries},
 	} {
 		b, err := json.Marshal(e.v)
 		if err != nil {
@@ -438,6 +570,10 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 		}},
 		{"product services", func() error { return replace(ctx, q.DeleteProductServices, q.InsertProductServices, docs.services) }},
 		{"product aliases", func() error { return replace(ctx, q.DeleteProductAliases, q.InsertProductAliases, docs.aliases) }},
+		{"product cpes", func() error { return replace(ctx, q.DeleteProductCPEs, q.InsertProductCPEs, docs.productCPEs) }},
+		{"product nmap aliases", func() error {
+			return replace(ctx, q.DeleteProductNmapAliases, q.InsertProductNmapAliases, docs.productNmapAls)
+		}},
 		{"product categories", func() error {
 			return replace(ctx, q.DeleteProductCategories, q.InsertProductCategories, docs.productCats)
 		}},
@@ -449,6 +585,18 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 		}},
 		{"field values", func() error { return replace(ctx, q.DeleteFieldValues, q.InsertFieldValues, docs.fields) }},
 		{"categories", func() error { return replace(ctx, q.DeleteCategories, q.InsertCategories, docs.categories) }},
+		{"network services", func() error {
+			if err := q.DeleteNetworkServicesNotIn(ctx, docs.nsKeys); err != nil {
+				return err
+			}
+			return q.UpsertNetworkServices(ctx, dbq.UpsertNetworkServicesParams{Rows: docs.networkServices, At: now})
+		}},
+		{"network service aliases", func() error {
+			return replace(ctx, q.DeleteAllNetworkServiceAliases, q.InsertNetworkServiceAliases, docs.nsAliases)
+		}},
+		{"nmap entries", func() error {
+			return replace(ctx, q.DeleteNmapEntries, q.InsertNmapEntries, docs.nmapEntries)
+		}},
 	}
 	for _, st := range steps {
 		if err := st.run(); err != nil {

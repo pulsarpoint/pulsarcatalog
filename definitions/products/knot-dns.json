@@ -1,0 +1,11 @@
+{
+  "name": "Knot DNS",
+  "description": "High-performance authoritative DNS server from CZ.NIC.",
+  "website": "https://www.knot-dns.cz",
+  "oss": true,
+  "cpe_vendor": "nic",
+  "cpe_product": "knot_dns",
+  "nmap_aliases": [
+    "Knot DNS"
+  ]
+}

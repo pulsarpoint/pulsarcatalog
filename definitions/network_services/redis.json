@@ -1,0 +1,25 @@
+{
+  "name": "Redis",
+  "category": "cache_queue",
+  "exposure": "avoid_public",
+  "summary": "In-memory key-value data store used for caching, session storage, and message brokering.",
+  "nmap_names": [
+    "redis",
+    "redis-server"
+  ],
+  "default_ports": [
+    {
+      "port": 6379,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "products": [
+    "redis"
+  ],
+  "security_notes": [
+    "Redis is designed for trusted private networks and often runs without authentication or TLS by default; never expose it to the public internet.",
+    "Unauthenticated Redis exposure commonly leads to full data disclosure and remote code execution via configuration or module abuse.",
+    "Bind to loopback or a private interface, enforce firewall rules, and enable ACLs and TLS."
+  ]
+}

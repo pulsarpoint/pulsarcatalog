@@ -1,0 +1,24 @@
+{
+  "name": "MongoDB",
+  "category": "database",
+  "exposure": "avoid_public",
+  "summary": "Document-oriented NoSQL database protocol used by MongoDB.",
+  "nmap_names": [
+    "mongod",
+    "mongodb"
+  ],
+  "default_ports": [
+    {
+      "port": 27017,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "products": [
+    "mongodb"
+  ],
+  "security_notes": [
+    "Exposed MongoDB instances without authentication are frequently wiped or held for ransom within hours.",
+    "Bind only to private interfaces, enable authentication (`security.authorization: enabled`), and require TLS."
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "name": "OpenVPN",
+  "category": "infrastructure",
+  "exposure": "restricted",
+  "summary": "TLS-based virtual private network (VPN) service providing encrypted remote access to private networks.",
+  "nmap_names": [
+    "openvpn"
+  ],
+  "default_ports": [
+    {
+      "port": 1194,
+      "transport": "udp",
+      "tls": "implicit"
+    },
+    {
+      "port": 1194,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "security_notes": [
+    "Use `tls-crypt` or `tls-auth` to drop unauthorized packets, require certificate plus MFA authentication, and keep OpenVPN patched."
+  ]
+}

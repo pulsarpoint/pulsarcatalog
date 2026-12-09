@@ -1,0 +1,11 @@
+{
+  "name": "Kubernetes",
+  "description": "Container orchestration control-plane API server.",
+  "website": "https://kubernetes.io",
+  "oss": true,
+  "cpe_vendor": "kubernetes",
+  "cpe_product": "kubernetes",
+  "nmap_aliases": [
+    "Kubernetes API"
+  ]
+}

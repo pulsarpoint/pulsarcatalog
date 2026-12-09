@@ -4,5 +4,10 @@
     "apache",
     "httpd"
   ],
-  "upstream_fallback": true
+  "upstream_fallback": true,
+  "cpe_vendor": "apache",
+  "cpe_product": "http_server",
+  "nmap_aliases": [
+    "Apache httpd"
+  ]
 }

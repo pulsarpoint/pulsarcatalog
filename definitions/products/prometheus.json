@@ -1,0 +1,11 @@
+{
+  "name": "Prometheus",
+  "description": "Open-source systems monitoring and alerting toolkit.",
+  "website": "https://prometheus.io",
+  "oss": true,
+  "cpe_vendor": "prometheus",
+  "cpe_product": "prometheus",
+  "nmap_aliases": [
+    "Prometheus"
+  ]
+}

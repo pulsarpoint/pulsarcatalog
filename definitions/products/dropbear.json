@@ -1,0 +1,11 @@
+{
+  "name": "Dropbear",
+  "description": "Lightweight SSH server and client commonly used on Linux and embedded systems.",
+  "website": "https://matt.ucc.asn.au/dropbear/dropbear.html",
+  "oss": true,
+  "cpe_vendor": "dropbear_ssh_project",
+  "cpe_product": "dropbear_ssh",
+  "nmap_aliases": [
+    "Dropbear sshd"
+  ]
+}

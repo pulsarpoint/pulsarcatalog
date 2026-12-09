@@ -1,0 +1,14 @@
+{
+  "name": "Redis",
+  "description": "In-memory key-value data store used for caching, sessions, and queues.",
+  "website": "https://redis.io",
+  "oss": true,
+  "cpe_vendor": "redis",
+  "cpe_product": "redis",
+  "cpe_aliases": [
+    "cpe:2.3:a:redislabs:redis:*:*:*:*:*:*:*:*"
+  ],
+  "nmap_aliases": [
+    "Redis key-value store"
+  ]
+}

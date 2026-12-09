@@ -3,5 +3,10 @@
   "layer": "mail_server",
   "banner_patterns": [
     "(?i)\\bsendmail\\b(?:\\s+(?P<version>\\d+(?:\\.\\d+)+))?"
+  ],
+  "cpe_vendor": "sendmail",
+  "cpe_product": "sendmail",
+  "nmap_aliases": [
+    "Sendmail"
   ]
 }

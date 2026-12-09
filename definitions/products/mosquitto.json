@@ -1,0 +1,11 @@
+{
+  "name": "Eclipse Mosquitto",
+  "description": "Open-source MQTT message broker.",
+  "website": "https://mosquitto.org",
+  "oss": true,
+  "cpe_vendor": "eclipse",
+  "cpe_product": "mosquitto",
+  "nmap_aliases": [
+    "Mosquitto"
+  ]
+}

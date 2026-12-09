@@ -278,6 +278,26 @@ func (q *Queries) ListProposals(ctx context.Context, arg ListProposalsParams) ([
 	return items, nil
 }
 
+const livingProductCPEOwner = `-- name: LivingProductCPEOwner :one
+SELECT c.product_key
+FROM product_cpes c
+JOIN products p ON p.key = c.product_key
+WHERE p.retired_at IS NULL AND c.cpe_vendor = $1 AND c.cpe_product = $2
+`
+
+type LivingProductCPEOwnerParams struct {
+	CpeVendor  string
+	CpeProduct string
+}
+
+// Living product owning an approved application CPE pair, if any.
+func (q *Queries) LivingProductCPEOwner(ctx context.Context, arg LivingProductCPEOwnerParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, livingProductCPEOwner, arg.CpeVendor, arg.CpeProduct)
+	var product_key string
+	err := row.Scan(&product_key)
+	return product_key, err
+}
+
 const livingProductNames = `-- name: LivingProductNames :many
 SELECT u.product_key::text AS product_key, u.name::text AS name FROM (
     SELECT key AS product_key, name FROM products WHERE retired_at IS NULL
@@ -317,6 +337,21 @@ func (q *Queries) LivingProductNames(ctx context.Context) ([]LivingProductNamesR
 		return nil, err
 	}
 	return items, nil
+}
+
+const livingProductNmapAliasOwner = `-- name: LivingProductNmapAliasOwner :one
+SELECT a.product_key
+FROM product_nmap_aliases a
+JOIN products p ON p.key = a.product_key
+WHERE p.retired_at IS NULL AND a.normalized = $1
+`
+
+// Living product owning a normalized port-scanner alias, if any.
+func (q *Queries) LivingProductNmapAliasOwner(ctx context.Context, normalized string) (string, error) {
+	row := q.db.QueryRowContext(ctx, livingProductNmapAliasOwner, normalized)
+	var product_key string
+	err := row.Scan(&product_key)
+	return product_key, err
 }
 
 const localProductKeys = `-- name: LocalProductKeys :many
@@ -376,7 +411,7 @@ const productLocalRecord = `-- name: ProductLocalRecord :one
 SELECT psr.record_key, sr.document::text AS document, coalesce(m.edit_mark, '')::text AS edit_mark
 FROM product_source_records psr
 JOIN source_records sr ON sr.source = psr.source AND sr.kind = psr.record_kind AND sr.key = psr.record_key
-LEFT JOIN local_marks m ON m.key = psr.record_key
+LEFT JOIN local_marks m ON m.kind = 'product' AND m.key = psr.record_key
 WHERE psr.product_key = $1 AND psr.source = 'local' AND psr.record_kind = 'product'
 ORDER BY (psr.record_key = psr.product_key) DESC, psr.record_key COLLATE "C"
 LIMIT 1

@@ -1,0 +1,19 @@
+{
+  "name": "BGP",
+  "category": "infrastructure",
+  "exposure": "restricted",
+  "summary": "Border Gateway Protocol used to exchange routing tables between autonomous systems and routers.",
+  "nmap_names": [
+    "bgp"
+  ],
+  "default_ports": [
+    {
+      "port": 179,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "Restrict TCP port 179 strictly to configured peering neighbor IPs, enable TCP-AO/MD5 authentication, and apply GTSM (TTL security)."
+  ]
+}

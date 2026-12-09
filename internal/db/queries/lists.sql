@@ -14,8 +14,29 @@ FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key LEFT JOIN products r
 WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
   AND (@search::text = '' OR strpos(lower(p.name), lower(@search::text)) > 0 OR strpos(lower(p.key), lower(@search::text)) > 0
        OR EXISTS (SELECT 1 FROM product_aliases a WHERE a.product_key = p.key AND strpos(lower(a.alias), lower(@search::text)) > 0)
+       OR EXISTS (SELECT 1 FROM product_cpes pc WHERE pc.product_key = p.key AND (
+           strpos(lower(pc.cpe_vendor), lower(@search::text)) > 0
+           OR strpos(lower(pc.cpe_product), lower(@search::text)) > 0
+           OR strpos(lower('cpe:2.3:a:' || pc.cpe_vendor || ':' || pc.cpe_product), lower(@search::text)) > 0
+       ))
        OR strpos(lower(COALESCE(v.name, '')), lower(@search::text)) > 0)
-  AND (@source::text = '' OR @source::text = ANY (p.sources))
+  AND (
+      @source::text = ''
+      OR (@source::text = 'nmap' AND EXISTS (SELECT 1 FROM nmap_entries ne WHERE ne.approved_product_key = p.key))
+      OR (@source::text <> 'nmap' AND @source::text = ANY (p.sources))
+  )
+  AND (
+      (@cpe_part::text = '' AND @cpe_vendor::text = '' AND @cpe_product::text = '')
+      OR (
+          (@cpe_part::text = '' OR @cpe_part::text = 'a')
+          AND EXISTS (
+              SELECT 1 FROM product_cpes pc
+              WHERE pc.product_key = p.key
+                AND (@cpe_vendor::text = '' OR pc.cpe_vendor = @cpe_vendor::text)
+                AND (@cpe_product::text = '' OR pc.cpe_product = @cpe_product::text)
+          )
+      )
+  )
   AND (@method::text = '' OR jsonb_exists(p.methods, @method::text))
   AND (@category::int = 0 OR EXISTS (SELECT 1 FROM product_categories pc WHERE pc.product_key = p.key AND pc.category_id = @category::int))
   AND (@vendor::text = '' OR p.vendor_key = @vendor::text)
@@ -39,8 +60,29 @@ SELECT count(*) FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key
 WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
   AND (@search::text = '' OR strpos(lower(p.name), lower(@search::text)) > 0 OR strpos(lower(p.key), lower(@search::text)) > 0
        OR EXISTS (SELECT 1 FROM product_aliases a WHERE a.product_key = p.key AND strpos(lower(a.alias), lower(@search::text)) > 0)
+       OR EXISTS (SELECT 1 FROM product_cpes pc WHERE pc.product_key = p.key AND (
+           strpos(lower(pc.cpe_vendor), lower(@search::text)) > 0
+           OR strpos(lower(pc.cpe_product), lower(@search::text)) > 0
+           OR strpos(lower('cpe:2.3:a:' || pc.cpe_vendor || ':' || pc.cpe_product), lower(@search::text)) > 0
+       ))
        OR strpos(lower(COALESCE(v.name, '')), lower(@search::text)) > 0)
-  AND (@source::text = '' OR @source::text = ANY (p.sources))
+  AND (
+      @source::text = ''
+      OR (@source::text = 'nmap' AND EXISTS (SELECT 1 FROM nmap_entries ne WHERE ne.approved_product_key = p.key))
+      OR (@source::text <> 'nmap' AND @source::text = ANY (p.sources))
+  )
+  AND (
+      (@cpe_part::text = '' AND @cpe_vendor::text = '' AND @cpe_product::text = '')
+      OR (
+          (@cpe_part::text = '' OR @cpe_part::text = 'a')
+          AND EXISTS (
+              SELECT 1 FROM product_cpes pc
+              WHERE pc.product_key = p.key
+                AND (@cpe_vendor::text = '' OR pc.cpe_vendor = @cpe_vendor::text)
+                AND (@cpe_product::text = '' OR pc.cpe_product = @cpe_product::text)
+          )
+      )
+  )
   AND (@method::text = '' OR jsonb_exists(p.methods, @method::text))
   AND (@category::int = 0 OR EXISTS (SELECT 1 FROM product_categories pc WHERE pc.product_key = p.key AND pc.category_id = @category::int))
   AND (@vendor::text = '' OR p.vendor_key = @vendor::text)
@@ -58,6 +100,33 @@ SELECT c.id, c.name FROM categories c
 WHERE EXISTS (SELECT 1 FROM product_categories pc JOIN products p ON p.key = pc.product_key
               WHERE pc.category_id = c.id AND p.retired_at IS NULL)
 ORDER BY lower(c.name), c.id;
+
+-- name: CountProductsWithAppCPE :one
+SELECT count(DISTINCT pc.product_key)::bigint
+FROM product_cpes pc
+JOIN products p ON p.key = pc.product_key
+WHERE (@retired::boolean = (p.retired_at IS NOT NULL));
+
+-- name: FilterCPEVendors :many
+SELECT pc.cpe_vendor AS value, count(DISTINCT pc.product_key)::bigint AS count
+FROM product_cpes pc
+JOIN products p ON p.key = pc.product_key
+WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
+  AND (@search::text = '' OR strpos(lower(pc.cpe_vendor), lower(@search::text)) > 0)
+GROUP BY pc.cpe_vendor
+ORDER BY pc.cpe_vendor COLLATE "C"
+LIMIT 200;
+
+-- name: FilterCPEProducts :many
+SELECT pc.cpe_product AS value, count(DISTINCT pc.product_key)::bigint AS count
+FROM product_cpes pc
+JOIN products p ON p.key = pc.product_key
+WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
+  AND pc.cpe_vendor = @cpe_vendor::text
+  AND (@search::text = '' OR strpos(lower(pc.cpe_product), lower(@search::text)) > 0)
+GROUP BY pc.cpe_product
+ORDER BY pc.cpe_product COLLATE "C"
+LIMIT 200;
 
 -- The entry's detail: one query per part.
 
@@ -112,6 +181,18 @@ FROM product_source_records psr
 JOIN source_records sr ON sr.source = psr.source AND sr.kind = psr.record_kind AND sr.key = psr.record_key
 WHERE psr.product_key = $1
 ORDER BY psr.source COLLATE "C", psr.record_kind COLLATE "C", psr.record_key COLLATE "C";
+
+-- name: EntryCPEs :many
+SELECT cpe_vendor, cpe_product, source
+FROM product_cpes
+WHERE product_key = $1
+ORDER BY cpe_vendor COLLATE "C", cpe_product COLLATE "C";
+
+-- name: EntryNmapAliases :many
+SELECT alias
+FROM product_nmap_aliases
+WHERE product_key = $1
+ORDER BY alias COLLATE "C";
 
 -- The vendors list. KEEP IN STEP: the WHERE clause of ListVendors and of CountVendors must be
 -- edited together (sqlc cannot share a fragment). An empty text or false is off.

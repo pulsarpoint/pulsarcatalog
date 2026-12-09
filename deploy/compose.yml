@@ -17,7 +17,7 @@ services:
     restart: unless-stopped
     # PC_LISTEN (tailnet address:9020), PC_SECRET_KEY (the machine's key, secret.key beside it),
     # PC_COMPANYCOLLECT_DIR (empty: the daily import of a checkout is off), PC_REGISTRY_S3_*,
-    # PC_BACKUP_S3_* and _PREFIX; the publish targets are set up in the admin
+    # and PC_BACKUP_S3_* / _PREFIX; publish targets are set up in the admin
     env_file: .env
     environment:
       PC_DATABASE_URL: postgres://pc:${PC_POSTGRES_PASSWORD:?set PC_POSTGRES_PASSWORD in .env}@127.0.0.1:55453/pc?sslmode=disable

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/pulsarpoint/pulsarcatalog/cpe"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
@@ -35,18 +36,51 @@ const GzipLevel = gzip.BestCompression
 // Snapshot is one published version of the catalogue. Every list is sorted and is an empty
 // list, never null, in JSON. The JSON names are the contract with PulsarProtect.
 type Snapshot struct {
-	Format        string            `json:"format"`
-	Version       int64             `json:"version"`        // set by the publisher
-	CreatedAt     string            `json:"created_at"`     // set by the publisher, e.g. 2026-12-07T10:00:00.000Z
-	ContentSHA256 string            `json:"content_sha256"` // ContentHash, set by the publisher
-	Sources       map[string]string `json:"sources"`        // source → the version merged
-	Vendors       []Vendor          `json:"vendors"`
-	Categories    []Category        `json:"categories"`
-	Products      []Product         `json:"products"`
-	Services      []Service         `json:"services"`
-	Rules         []Rule            `json:"rules"`
-	PageRules     PageRules         `json:"page_rules"`
-	Icons         []Icon            `json:"icons"` // the last field, so every other keeps its place
+	Format          string            `json:"format"`
+	Version         int64             `json:"version"`        // set by the publisher
+	CreatedAt       string            `json:"created_at"`     // set by the publisher, e.g. 2026-12-07T10:00:00.000Z
+	ContentSHA256   string            `json:"content_sha256"` // ContentHash, set by the publisher
+	Sources         map[string]string `json:"sources"`        // source → the version merged
+	Vendors         []Vendor          `json:"vendors"`
+	Categories      []Category        `json:"categories"`
+	Products        []Product         `json:"products"`
+	Services        []Service         `json:"services"`
+	NetworkServices *[]NetworkService `json:"network_services,omitempty"`
+	Rules           []Rule            `json:"rules"`
+	PageRules       PageRules         `json:"page_rules"`
+	Icons           []Icon            `json:"icons"` // the last field, so every other keeps its place
+}
+
+// NetworkService is one curated port protocol or service Nmap detects.
+type NetworkService struct {
+	Key              string        `json:"key"`
+	Name             string        `json:"name"`
+	Category         string        `json:"category"`
+	Exposure         string        `json:"exposure"`
+	Summary          string        `json:"summary"`
+	NmapNames        []string      `json:"nmap_names"`
+	ImplicitTLSNames []string      `json:"implicit_tls_names"`
+	DefaultPorts     []DefaultPort `json:"default_ports"`
+	Products         []string      `json:"products"`
+	SecurityNotes    []string      `json:"security_notes"`
+	Notices          []Notice      `json:"notices"`
+}
+
+// DefaultPort is reference port/transport/TLS metadata for display and search.
+type DefaultPort struct {
+	Port      int    `json:"port"`
+	Transport string `json:"transport"`
+	TLS       string `json:"tls"`
+}
+
+// Notice is an optional dated security notice attached to a network service.
+type Notice struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Body        string `json:"body"`
+	Severity    string `json:"severity"`
+	PublishedAt string `json:"published_at"`
+	URL         string `json:"url,omitempty"`
 }
 
 // Icon is one icon file of the version: a product's (kind "product") or a vendor's (kind
@@ -86,20 +120,22 @@ type Category struct {
 // product, when its vendor is retired too); ReplacedBy is "" when no replacement is known.
 // Names are every name a source declares for it, Aliases every alias.
 type Product struct {
-	Key         string   `json:"key"`
-	Name        string   `json:"name"`
-	Vendor      string   `json:"vendor"`
-	Description string   `json:"description"`
-	Website     string   `json:"website"`
-	Icon        string   `json:"icon"`
-	SaaS        *bool    `json:"saas"`
-	OSS         *bool    `json:"oss"`
-	Protocol    bool     `json:"protocol"`
-	Categories  []int    `json:"categories"`
-	Names       []string `json:"names"`
-	Aliases     []string `json:"aliases"`
-	Retired     bool     `json:"retired"`
-	ReplacedBy  string   `json:"replaced_by"`
+	Key         string    `json:"key"`
+	Name        string    `json:"name"`
+	Vendor      string    `json:"vendor"`
+	Description string    `json:"description"`
+	Website     string    `json:"website"`
+	Icon        string    `json:"icon"`
+	SaaS        *bool     `json:"saas"`
+	OSS         *bool     `json:"oss"`
+	Protocol    bool      `json:"protocol"`
+	Categories  []int     `json:"categories"`
+	Names       []string  `json:"names"`
+	Aliases     []string  `json:"aliases"`
+	CPEs        *[]string `json:"cpes,omitempty"`
+	NmapAliases *[]string `json:"nmap_aliases,omitempty"`
+	Retired     bool      `json:"retired"`
+	ReplacedBy  string    `json:"replaced_by"`
 }
 
 // Service is a registry service of a product.
@@ -236,6 +272,63 @@ func Build(ctx context.Context, q *dbq.Queries, sources map[string]string) (Snap
 		s.Services = append(s.Services, sv)
 	}
 
+	nsRows, err := q.PublishNetworkServices(ctx)
+	if err != nil {
+		return fail("network services", err)
+	}
+	nsList := make([]NetworkService, 0, len(nsRows))
+	for _, r := range nsRows {
+		ns := NetworkService{
+			Key:      r.Key,
+			Name:     r.Name,
+			Category: r.Category,
+			Exposure: r.Exposure,
+			Summary:  r.Summary,
+		}
+		if ns.NmapNames, err = texts(r.NmapNames); err != nil {
+			return fail("network services", err)
+		}
+		if ns.ImplicitTLSNames, err = texts(r.ImplicitTlsNames); err != nil {
+			return fail("network services", err)
+		}
+		if ns.Products, err = texts(r.Products); err != nil {
+			return fail("network services", err)
+		}
+		if err = json.Unmarshal(r.SecurityNotes, &ns.SecurityNotes); err != nil {
+			return fail("network services", err)
+		}
+		if ns.SecurityNotes == nil {
+			ns.SecurityNotes = []string{}
+		}
+		if err = json.Unmarshal(r.DefaultPorts, &ns.DefaultPorts); err != nil {
+			return fail("network services", err)
+		}
+		if ns.DefaultPorts == nil {
+			ns.DefaultPorts = []DefaultPort{}
+		}
+		slices.SortFunc(ns.DefaultPorts, func(a, b DefaultPort) int {
+			return cmp.Or(cmp.Compare(a.Port, b.Port), strings.Compare(a.Transport, b.Transport), strings.Compare(a.TLS, b.TLS))
+		})
+		if err = json.Unmarshal(r.Notices, &ns.Notices); err != nil {
+			return fail("network services", err)
+		}
+		if ns.Notices == nil {
+			ns.Notices = []Notice{}
+		}
+		nsList = append(nsList, ns)
+	}
+	slices.SortFunc(nsList, func(a, b NetworkService) int { return strings.Compare(a.Key, b.Key) })
+	aliasOwner := make(map[string]string)
+	for _, ns := range nsList {
+		for _, alias := range ns.NmapNames {
+			if prev, ok := aliasOwner[alias]; ok {
+				return Snapshot{}, Report{}, fmt.Errorf("publish: network service %q: nmap_names %q is already claimed by network service %q", ns.Key, alias, prev)
+			}
+			aliasOwner[alias] = ns.Key
+		}
+	}
+	s.NetworkServices = &nsList
+
 	var rep Report
 	rules, err := q.PublishRules(ctx, methodList(GoMethods))
 	if err != nil {
@@ -311,7 +404,8 @@ func icons(ctx context.Context, q *dbq.Queries, products []Product, vendors []Ve
 	return out, nil
 }
 
-// products reads every product, living and retired, with its names, aliases and categories.
+// products reads every product, living and retired, with its names, aliases, categories,
+// canonical product-level CPEs, and scoped Nmap aliases.
 func products(ctx context.Context, q *dbq.Queries) ([]Product, error) {
 	rows, err := q.PublishProducts(ctx)
 	if err != nil {
@@ -339,11 +433,38 @@ func products(ctx context.Context, q *dbq.Queries) ([]Product, error) {
 	for _, c := range cats {
 		catsOf[c.ProductKey] = append(catsOf[c.ProductKey], int(c.CategoryID))
 	}
+
+	cpesOf := map[string][]string{}
+	nmapAliasesOf := map[string][]string{}
+	cpeRows, err := q.PublishProductCPEs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range cpeRows {
+		ak, err := cpe.NewApplicationKey(c.CpeVendor, c.CpeProduct)
+		if err != nil {
+			continue
+		}
+		cpesOf[c.ProductKey] = append(cpesOf[c.ProductKey], ak.FormattedString())
+	}
+	nmapRows, err := q.PublishProductNmapAliases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, na := range nmapRows {
+		nmapAliasesOf[na.ProductKey] = append(nmapAliasesOf[na.ProductKey], na.Alias)
+	}
+
 	out := make([]Product, 0, len(rows))
 	for _, p := range rows {
-		out = append(out, Product{Key: p.Key, Name: p.Name, Vendor: p.VendorKey, Description: p.Description, Website: p.Website,
+		c := sorted(cpesOf[p.Key])
+		na := sorted(nmapAliasesOf[p.Key])
+		prod := Product{Key: p.Key, Name: p.Name, Vendor: p.VendorKey, Description: p.Description, Website: p.Website,
 			Icon: p.Icon, SaaS: boolOf(p.Saas), OSS: boolOf(p.Oss), Protocol: p.Protocol, Categories: sorted(catsOf[p.Key]),
-			Names: sorted(namesOf[p.Key]), Aliases: sorted(aliasesOf[p.Key]), Retired: p.Retired, ReplacedBy: p.ReplacedBy})
+			Names: sorted(namesOf[p.Key]), Aliases: sorted(aliasesOf[p.Key]),
+			CPEs: &c, NmapAliases: &na,
+			Retired: p.Retired, ReplacedBy: p.ReplacedBy}
+		out = append(out, prod)
 	}
 	slices.SortFunc(out, func(a, b Product) int { return strings.Compare(a.Key, b.Key) })
 	return out, nil

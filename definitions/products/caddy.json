@@ -1,0 +1,12 @@
+{
+  "name": "Caddy",
+  "description": "Extensible web server and reverse proxy with automatic HTTPS.",
+  "website": "https://caddyserver.com",
+  "oss": true,
+  "cpe_vendor": "caddyserver",
+  "cpe_product": "caddy",
+  "nmap_aliases": [
+    "Caddy httpd"
+  ],
+  "upstream_fallback": true
+}

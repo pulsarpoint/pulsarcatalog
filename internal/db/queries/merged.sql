@@ -82,6 +82,22 @@ DELETE FROM product_aliases;
 INSERT INTO product_aliases (product_key, alias, source)
 SELECT r.product_key, r.alias, r.source FROM jsonb_to_recordset(@rows::jsonb) AS r (product_key text, alias text, source text);
 
+-- name: DeleteProductCPEs :exec
+DELETE FROM product_cpes;
+
+-- name: InsertProductCPEs :exec
+INSERT INTO product_cpes (cpe_vendor, cpe_product, product_key, source)
+SELECT r.cpe_vendor, r.cpe_product, r.product_key, r.source
+FROM jsonb_to_recordset(@rows::jsonb) AS r (cpe_vendor text, cpe_product text, product_key text, source text);
+
+-- name: DeleteProductNmapAliases :exec
+DELETE FROM product_nmap_aliases;
+
+-- name: InsertProductNmapAliases :exec
+INSERT INTO product_nmap_aliases (normalized, alias, product_key)
+SELECT r.normalized, r.alias, r.product_key
+FROM jsonb_to_recordset(@rows::jsonb) AS r (normalized text, alias text, product_key text);
+
 -- name: DeleteProductCategories :exec
 DELETE FROM product_categories;
 
@@ -157,3 +173,18 @@ UPDATE imports SET status = 'merge_failed', error = @error WHERE id = @id;
 UPDATE products SET replaced_by = NULL
 WHERE replaced_by IS NOT NULL AND key IN (SELECT jsonb_array_elements_text(@keys::jsonb))
 RETURNING key;
+
+-- Record the exact source input heads consumed by a successful merge.
+-- name: DeleteStaleCatalogueSourceHeads :exec
+DELETE FROM catalogue_source_heads
+WHERE source NOT IN (SELECT source FROM source_input_heads);
+
+-- name: SyncCatalogueSourceHeads :exec
+INSERT INTO catalogue_source_heads (source, import_id, version, generation, merged_at)
+SELECT source, import_id, version, generation, @merged_at::timestamptz
+FROM source_input_heads
+ON CONFLICT (source) DO UPDATE SET
+    import_id  = EXCLUDED.import_id,
+    version    = EXCLUDED.version,
+    generation = EXCLUDED.generation,
+    merged_at  = EXCLUDED.merged_at;

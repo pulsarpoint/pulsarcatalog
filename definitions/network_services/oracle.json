@@ -1,0 +1,26 @@
+{
+  "name": "Oracle Database",
+  "category": "database",
+  "exposure": "avoid_public",
+  "summary": "Oracle TNS Listener protocol providing client connectivity to Oracle Database instances.",
+  "nmap_names": [
+    "oracle",
+    "oracle-tns"
+  ],
+  "default_ports": [
+    {
+      "port": 1521,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 2484,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "security_notes": [
+    "Do not expose the Oracle TNS listener to the public internet; restrict it to application subnets or VPNs.",
+    "Harden TNS listener settings, disable default accounts, and require TLS (TCPS) for network connections."
+  ]
+}

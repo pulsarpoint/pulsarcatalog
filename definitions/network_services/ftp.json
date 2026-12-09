@@ -1,0 +1,32 @@
+{
+  "name": "FTP",
+  "category": "file_sharing",
+  "exposure": "avoid_public",
+  "summary": "File Transfer Protocol for uploading and downloading files between clients and servers.",
+  "nmap_names": [
+    "ftp",
+    "ftp-proxy",
+    "ftps",
+    "ssl/ftp"
+  ],
+  "implicit_tls_names": [
+    "ftps",
+    "ftps-data"
+  ],
+  "default_ports": [
+    {
+      "port": 21,
+      "transport": "tcp",
+      "tls": "starttls"
+    },
+    {
+      "port": 990,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "security_notes": [
+    "Plain FTP sends credentials and file contents in cleartext; migrate to SFTP where possible or require FTPS.",
+    "Verify that anonymous login and anonymous write access are disabled unless intentionally serving public downloads."
+  ]
+}

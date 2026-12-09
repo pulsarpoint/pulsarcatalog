@@ -1,0 +1,41 @@
+{
+  "name": "cPanel / WHM",
+  "category": "remote_access",
+  "exposure": "restricted",
+  "summary": "Web hosting control panel and WebHost Manager administrative interface.",
+  "nmap_names": [
+    "cpanel",
+    "gnunet",
+    "nbx-ser",
+    "radan-http"
+  ],
+  "default_ports": [
+    {
+      "port": 2082,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 2083,
+      "transport": "tcp",
+      "tls": "implicit"
+    },
+    {
+      "port": 2086,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 2087,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "products": [
+    "cpanel"
+  ],
+  "security_notes": [
+    "Force HTTPS ports (2083/2087) and disable plaintext access on 2082/2086.",
+    "Restrict WHM (2087) to administrator IPs or VPN and enforce 2FA and cPHulk brute-force protection."
+  ]
+}

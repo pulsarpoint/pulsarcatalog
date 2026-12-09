@@ -1,0 +1,35 @@
+{
+  "name": "NFS / RPC",
+  "category": "file_sharing",
+  "exposure": "avoid_public",
+  "summary": "Network File System and ONC RPC portmapper services used to mount remote filesystems over a network.",
+  "nmap_names": [
+    "mountd",
+    "nfs",
+    "rpc",
+    "rpcbind",
+    "sunrpc"
+  ],
+  "default_ports": [
+    {
+      "port": 111,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 111,
+      "transport": "udp",
+      "tls": "none"
+    },
+    {
+      "port": 2049,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "NFS exports often trust client-supplied UID/GID values and can expose entire filesystems if accessible from untrusted networks.",
+    "Block ports 111 and 2049 from the public internet; UDP rpcbind is also abused for DDoS amplification.",
+    "Restrict export lists to specific internal IP addresses and use NFSv4 with Kerberos where possible."
+  ]
+}

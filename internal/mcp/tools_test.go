@@ -16,6 +16,8 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/nmap"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -42,7 +44,7 @@ func newEnv(t *testing.T) *env {
 		{Kind: "product", Key: "exim", Document: json.RawMessage(`{"name":"Exim"}`)},
 		{Kind: "product", Key: "caddy", Document: json.RawMessage(`{"name":"Caddy"}`)},
 		{Kind: "product", Key: "old", Document: json.RawMessage(`{"name":"Old"}`)}}}
-	res, err := st.ApplyLocal(ctx, b, nil, "f1", now)
+	res, err := st.ApplyLocal(ctx, b, local.Pulled{}, "f1", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +148,7 @@ func TestNoToolDecides(t *testing.T) {
 		got = append(got, tl.Name)
 	}
 	slices.Sort(got)
-	want := []string{"get_entry", "get_unknown_name", "list_proposals", "list_unknown_names", "propose_definition", "propose_replacement", "search_entries"}
+	want := []string{"get_entry", "get_nmap_entry", "get_unknown_name", "list_nmap_entries", "list_proposals", "list_unknown_names", "propose_definition", "propose_replacement", "search_entries"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("tools %v, want %v", got, want)
 	}
@@ -387,5 +389,39 @@ func TestNothingLeaksAKeyOrAnInternalError(t *testing.T) {
 	res := e.call("get_entry", map[string]any{"key": "nope"}, nil)
 	if strings.Contains(res.text(), "key-agent1") || strings.Contains(res.text(), "sql") {
 		t.Fatalf("%q", res.text())
+	}
+}
+
+func TestListAndGetNmapEntriesMCP(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	probes := `
+Probe TCP NULL q||
+match smtp m|^220.*Exim| p/Exim smtpd/ cpe:/a:exim:exim:$1/
+`
+	b, err := nmap.Parse([]byte(probes), strings.Repeat("a", 40))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.Import(ctx, b, nil, "cli", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.Merge(ctx, 0, now); err != nil {
+		t.Fatal(err)
+	}
+
+	var list store.NmapEntryList
+	e.call("list_nmap_entries", map[string]any{"kind": "cpe"}, &list)
+	if list.Total != 1 || len(list.Items) != 1 || list.Items[0].Key != "cpe:2.3:a:exim:exim:*:*:*:*:*:*:*:*" {
+		t.Fatalf("list_nmap_entries = %+v", list)
+	}
+	if list.Items[0].ApprovedProductKey != "" || list.Items[0].Resolution != "inferred_name" || list.Items[0].InferredProductKey != "exim" {
+		t.Fatalf("expected inferred_name -> exim, got %+v", list.Items[0])
+	}
+
+	var entry store.NmapEntry
+	e.call("get_nmap_entry", map[string]any{"kind": "cpe", "key": "cpe:2.3:a:exim:exim:*:*:*:*:*:*:*:*"}, &entry)
+	if len(entry.EvidenceLines) != 1 || entry.EvidenceLines[0].Service != "smtp" {
+		t.Fatalf("get_nmap_entry = %+v", entry)
 	}
 }

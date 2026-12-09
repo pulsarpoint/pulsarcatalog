@@ -1,0 +1,11 @@
+{
+  "name": "HAProxy",
+  "description": "High-availability TCP/HTTP load balancer and reverse proxy.",
+  "website": "https://www.haproxy.org",
+  "oss": true,
+  "cpe_vendor": "haproxy",
+  "cpe_product": "haproxy",
+  "nmap_aliases": [
+    "HAProxy http proxy"
+  ]
+}

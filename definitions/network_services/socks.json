@@ -1,0 +1,22 @@
+{
+  "name": "SOCKS Proxy",
+  "category": "infrastructure",
+  "exposure": "avoid_public",
+  "summary": "Network proxy protocol forwarding arbitrary TCP and UDP connections on behalf of clients.",
+  "nmap_names": [
+    "socks",
+    "socks4",
+    "socks5"
+  ],
+  "default_ports": [
+    {
+      "port": 1080,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "An open SOCKS proxy lets external attackers pivot into internal networks or launder abusive traffic through your IP address.",
+    "Block port 1080 from the public internet and require authentication if a proxy is needed internally."
+  ]
+}

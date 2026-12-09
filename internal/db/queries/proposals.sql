@@ -57,13 +57,27 @@ WHERE (@state::text = '' OR state = @state::text)
 SELECT psr.record_key, sr.document::text AS document, coalesce(m.edit_mark, '')::text AS edit_mark
 FROM product_source_records psr
 JOIN source_records sr ON sr.source = psr.source AND sr.kind = psr.record_kind AND sr.key = psr.record_key
-LEFT JOIN local_marks m ON m.key = psr.record_key
+LEFT JOIN local_marks m ON m.kind = 'product' AND m.key = psr.record_key
 WHERE psr.product_key = $1 AND psr.source = 'local' AND psr.record_kind = 'product'
 ORDER BY (psr.record_key = psr.product_key) DESC, psr.record_key COLLATE "C"
 LIMIT 1;
 
 -- name: LocalProductKeys :many
 SELECT key FROM source_records WHERE source = 'local' AND kind = 'product';
+
+-- Living product owning an approved application CPE pair, if any.
+-- name: LivingProductCPEOwner :one
+SELECT c.product_key
+FROM product_cpes c
+JOIN products p ON p.key = c.product_key
+WHERE p.retired_at IS NULL AND c.cpe_vendor = $1 AND c.cpe_product = $2;
+
+-- Living product owning a normalized port-scanner alias, if any.
+-- name: LivingProductNmapAliasOwner :one
+SELECT a.product_key
+FROM product_nmap_aliases a
+JOIN products p ON p.key = a.product_key
+WHERE p.retired_at IS NULL AND a.normalized = $1;
 
 -- Every name and alias of the living entries, the key's order first (Go normalises and
 -- compares them: names.Normalize is NFKC and case folding, which SQL does not have).

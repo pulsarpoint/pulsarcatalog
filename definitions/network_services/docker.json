@@ -1,0 +1,32 @@
+{
+  "name": "Docker Remote API",
+  "category": "infrastructure",
+  "exposure": "avoid_public",
+  "summary": "Docker daemon HTTP/HTTPS API for managing containers, images, and host volumes.",
+  "nmap_names": [
+    "docker",
+    "docker-s"
+  ],
+  "implicit_tls_names": [
+    "docker-s"
+  ],
+  "default_ports": [
+    {
+      "port": 2375,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 2376,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "products": [
+    "docker"
+  ],
+  "security_notes": [
+    "Unauthenticated Docker API access (port 2375) is equivalent to immediate root access on the host and is actively exploited by cryptominers.",
+    "Never expose port 2375 publicly; use the local Unix socket or mutual TLS (port 2376) on a private network."
+  ]
+}

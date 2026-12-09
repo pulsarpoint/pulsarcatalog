@@ -1,0 +1,20 @@
+{
+  "name": "RTSP",
+  "category": "other",
+  "exposure": "avoid_public",
+  "summary": "Real Time Streaming Protocol commonly used by IP cameras, NVRs, and media servers.",
+  "nmap_names": [
+    "rtsp"
+  ],
+  "default_ports": [
+    {
+      "port": 554,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "Exposed RTSP streams frequently belong to IP cameras or video recorders with default credentials or unauthenticated video feeds.",
+    "Block port 554 from the public internet and access camera feeds through a VPN."
+  ]
+}

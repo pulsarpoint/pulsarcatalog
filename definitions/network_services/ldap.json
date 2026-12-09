@@ -1,0 +1,32 @@
+{
+  "name": "LDAP",
+  "category": "directory",
+  "exposure": "avoid_public",
+  "summary": "Lightweight Directory Access Protocol used for querying and authenticating against directory services such as Active Directory and OpenLDAP.",
+  "nmap_names": [
+    "ldap",
+    "ldaps",
+    "ldapssl",
+    "ssl/ldap"
+  ],
+  "implicit_tls_names": [
+    "ldaps",
+    "ldapssl"
+  ],
+  "default_ports": [
+    {
+      "port": 389,
+      "transport": "tcp",
+      "tls": "starttls"
+    },
+    {
+      "port": 636,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "security_notes": [
+    "Directory services should stay internal; public exposure risks leaking user accounts, organizational structure, and group memberships.",
+    "Disable anonymous binds, require LDAPS or STARTTLS, and restrict UDP CLDAP (port 389) to prevent DDoS amplification."
+  ]
+}

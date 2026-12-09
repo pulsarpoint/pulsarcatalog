@@ -1,0 +1,26 @@
+{
+  "name": "SNMP",
+  "category": "monitoring",
+  "exposure": "avoid_public",
+  "summary": "Simple Network Management Protocol used to monitor and configure routers, switches, servers, and appliances.",
+  "nmap_names": [
+    "snmp",
+    "snmp-trap"
+  ],
+  "default_ports": [
+    {
+      "port": 161,
+      "transport": "udp",
+      "tls": "none"
+    },
+    {
+      "port": 162,
+      "transport": "udp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "SNMPv1/v2c transmit community strings in plaintext, frequently use defaults (`public`/`private`), and expose detailed host and network inventory.",
+    "Exposed UDP port 161 is widely abused for DDoS amplification; restrict SNMP to internal monitoring hosts and migrate to SNMPv3 with authentication and encryption."
+  ]
+}

@@ -3,5 +3,11 @@
   "layer": "mail_server",
   "banner_patterns": [
     "(?i)\\bdovecot\\b"
+  ],
+  "cpe_vendor": "dovecot",
+  "cpe_product": "dovecot",
+  "nmap_aliases": [
+    "Dovecot imapd",
+    "Dovecot pop3d"
   ]
 }

@@ -57,7 +57,7 @@ var ErrImportRunning = errors.New("an import of this source is running")
 var ErrNotRunning = errors.New("the import is not running")
 
 var knownSources = map[string]bool{
-	source.Wappalyzer: true, source.Registry: true, source.CompanyCollect: true, source.Local: true,
+	source.Wappalyzer: true, source.Registry: true, source.CompanyCollect: true, source.Local: true, source.Nmap: true,
 }
 
 type prepared struct {
@@ -227,6 +227,9 @@ func (s *Store) importInto(ctx context.Context, into int64, b source.Batch, warn
 		return ImportResult{}, fmt.Errorf("import %s: %w", b.Source, err)
 	}
 	if err := q.FinishImport(ctx, dbq.FinishImportParams{ID: id, FinishedAt: sql.NullTime{Time: now, Valid: true}, Counts: countsJSON}); err != nil {
+		return ImportResult{}, db.CleanError(err)
+	}
+	if err := q.AdvanceSourceInputHead(ctx, dbq.AdvanceSourceInputHeadParams{Source: b.Source, ImportID: id, Version: b.Version}); err != nil {
 		return ImportResult{}, db.CleanError(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -407,7 +410,7 @@ func (s *Store) LastImport(ctx context.Context, src string) (last LastImport, ok
 	if err != nil {
 		return LastImport{}, false, db.CleanError(err)
 	}
-	return LastImport{ID: r.ID, Version: r.Version, Merged: r.Status == "merged"}, true, nil
+	return LastImport{ID: r.ID, Version: r.Version, Merged: r.Merged}, true, nil
 }
 
 // UnmergedImports returns the ids, oldest first, of the newest import of each source when it

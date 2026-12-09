@@ -1,0 +1,29 @@
+{
+  "name": "Elasticsearch",
+  "category": "database",
+  "exposure": "avoid_public",
+  "summary": "Distributed search and analytics engine exposing a JSON REST API and cluster transport protocol.",
+  "nmap_names": [
+    "elastic",
+    "elasticsearch"
+  ],
+  "default_ports": [
+    {
+      "port": 9200,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 9300,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "products": [
+    "elasticsearch"
+  ],
+  "security_notes": [
+    "Publicly reachable Elasticsearch clusters frequently leak logs, customer records, and internal indices if authentication is not enforced.",
+    "Keep ports 9200 and 9300 on private networks, enable authentication and TLS, and never expose cluster transport (9300) externally."
+  ]
+}

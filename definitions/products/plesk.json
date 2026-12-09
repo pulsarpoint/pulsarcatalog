@@ -1,0 +1,11 @@
+{
+  "name": "Plesk",
+  "description": "Commercial web hosting and server management control panel.",
+  "website": "https://www.plesk.com",
+  "oss": false,
+  "cpe_vendor": "plesk",
+  "cpe_product": "plesk",
+  "nmap_aliases": [
+    "Plesk"
+  ]
+}

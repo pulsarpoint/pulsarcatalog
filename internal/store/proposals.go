@@ -146,7 +146,7 @@ func checkDefinition(doc json.RawMessage) (local.Product, string, error) {
 	if strings.TrimSpace(p.Name) == "" {
 		return local.Product{}, "", refused("definition has no name")
 	}
-	if err := local.CheckGoPatterns(p); err != nil {
+	if err := local.CheckProduct(p); err != nil {
 		return local.Product{}, "", refused("definition: %s", err)
 	}
 	return p, compact.String(), nil
@@ -368,6 +368,7 @@ func (s *Store) AcceptProposal(ctx context.Context, id int64, by string, now tim
 		return ErrProposalStale
 	}
 	var importID int64
+	var acceptedProd *local.Product
 	switch row.Kind {
 	case ProposalDefinition:
 		prod, err := local.DecodeProduct(json.RawMessage(row.Definition))
@@ -375,10 +376,35 @@ func (s *Store) AcceptProposal(ctx context.Context, id int64, by string, now tim
 			err = errors.New("the product has no name")
 		}
 		if err == nil {
-			err = local.CheckGoPatterns(prod)
+			err = local.CheckProduct(prod)
 		}
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrProposalCannotApply, err)
+		}
+		acceptedProd = &prod
+		// Refuse claiming an application CPE or Nmap alias already owned by another living product.
+		if cpes, err := local.ProductCPEKeys(prod); err == nil {
+			for _, k := range cpes {
+				owner, err := q.LivingProductCPEOwner(ctx, dbq.LivingProductCPEOwnerParams{
+					CpeVendor: k.Vendor(), CpeProduct: k.Product(),
+				})
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return db.CleanError(err)
+				}
+				if err == nil && owner != row.ProductKey {
+					return fmt.Errorf("%w: CPE %q is already claimed by product %q", ErrProposalCannotApply, k.FormattedString(), owner)
+				}
+			}
+		}
+		for _, raw := range prod.NmapAliases {
+			norm := namerules.Normalize(strings.TrimSpace(raw))
+			owner, err := q.LivingProductNmapAliasOwner(ctx, norm)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return db.CleanError(err)
+			}
+			if err == nil && owner != row.ProductKey {
+				return fmt.Errorf("%w: nmap_alias %q is already claimed by product %q", ErrProposalCannotApply, raw, owner)
+			}
 		}
 		if row.ProductKey != "" { // an imported proposal was not checked, and the entry's names change with merges
 			ok, err := entryHasName(ctx, q, row.ProductKey, namerules.Normalize(prod.Name))
@@ -427,8 +453,16 @@ func (s *Store) AcceptProposal(ctx context.Context, id int64, by string, now tim
 		return db.CleanError(err)
 	}
 	if importID != 0 {
-		if _, err := s.mergeIn(ctx, q, importID, now); err != nil {
+		rep, err := s.mergeIn(ctx, q, importID, now)
+		if err != nil {
 			return fmt.Errorf("accept: %w", err)
+		}
+		// Verify effective claims after mergeIn before committing so a proposal cannot
+		// introduce or join an already-contested CPE or Nmap-alias collision.
+		if acceptedProd != nil {
+			if err := verifyClaimedProductIdentifiers(rep, *acceptedProd); err != nil {
+				return fmt.Errorf("%w: %v", ErrProposalCannotApply, err)
+			}
 		}
 	}
 	return db.CleanError(tx.Commit())

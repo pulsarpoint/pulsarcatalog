@@ -35,8 +35,8 @@ func TestWriteFolderMergesMarks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(pulled["exim"], []string{"m0", "m1"}) || !slices.Equal(pulled["nginx"], []string{"n1"}) {
-		t.Fatalf("pulled: %v", pulled)
+	if !slices.Equal(pulled.Products["exim"], []string{"m0", "m1"}) || !slices.Equal(pulled.Products["nginx"], []string{"n1"}) {
+		t.Fatalf("pulled: %+v", pulled)
 	}
 	raw, _ := os.ReadFile(filepath.Join(dir, "products", "exim.json"))
 	s := string(raw)
@@ -86,5 +86,60 @@ func TestGuardNamesUnpulledMarks(t *testing.T) {
 	}
 	if got := local.Guard(os.DirFS(t.TempDir()), local.LocalExport{}); len(got) != 0 {
 		t.Fatalf("guard on nothing: %v", got)
+	}
+}
+
+func TestWriteFolderAndGuardSameKeyDifferentKinds(t *testing.T) {
+	dir := t.TempDir()
+	e := local.LocalExport{
+		Definitions: map[string]json.RawMessage{
+			"redis": json.RawMessage(`{"name":"Redis"}`),
+		},
+		NetworkServices: map[string]json.RawMessage{
+			"redis": json.RawMessage(`{"summary":"In-memory store.","name":"Redis","category":"cache_queue","exposure":"avoid_public","nmap_names":["redis"]}`),
+		},
+		Protocols:           []string{"IMAP"},
+		Marks:               map[string]string{"redis": "prod-m1"},
+		NetworkServiceMarks: map[string]string{"redis": "ns-m1"},
+	}
+	if err := local.WriteFolder(dir, e); err != nil {
+		t.Fatal(err)
+	}
+
+	// Both marks are pulled now: Guard is clean.
+	if got := local.Guard(os.DirFS(dir), e); len(got) != 0 {
+		t.Fatalf("guard after write: %v", got)
+	}
+
+	// Editing only the network_service mark flags only network_service:redis, not product redis.
+	editedNS := e
+	editedNS.NetworkServiceMarks = map[string]string{"redis": "ns-m2"}
+	if got := local.Guard(os.DirFS(dir), editedNS); !slices.Equal(got, []string{"network_service:redis"}) {
+		t.Fatalf("guard after ns edit: %v", got)
+	}
+
+	// Editing only the product mark flags only redis, not network_service:redis.
+	editedProd := e
+	editedProd.Marks = map[string]string{"redis": "prod-m2"}
+	if got := local.Guard(os.DirFS(dir), editedProd); !slices.Equal(got, []string{"redis"}) {
+		t.Fatalf("guard after product edit: %v", got)
+	}
+
+	// Read back from disk confirms both product and network_service round-trip cleanly.
+	b, err := local.Read(os.DirFS(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hasProd, hasNS bool
+	for _, r := range b.Records {
+		if r.Kind == local.KindProduct && r.Key == "redis" {
+			hasProd = true
+		}
+		if r.Kind == local.KindNetworkService && r.Key == "redis" {
+			hasNS = true
+		}
+	}
+	if !hasProd || !hasNS {
+		t.Fatalf("round-trip missing records: hasProd=%v hasNS=%v", hasProd, hasNS)
 	}
 }

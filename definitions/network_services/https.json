@@ -1,0 +1,39 @@
+{
+  "name": "HTTPS",
+  "category": "web",
+  "exposure": "expected_public",
+  "summary": "HTTP encrypted over TLS/SSL for serving public web applications, APIs, and web portals.",
+  "nmap_names": [
+    "https",
+    "https-alt",
+    "ssl/http",
+    "ssl/http-proxy"
+  ],
+  "implicit_tls_names": [
+    "https",
+    "https-alt"
+  ],
+  "default_ports": [
+    {
+      "port": 443,
+      "transport": "tcp",
+      "tls": "implicit"
+    },
+    {
+      "port": 8443,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "products": [
+    "apache-http-server",
+    "apache-tomcat",
+    "caddy",
+    "iis",
+    "nginx"
+  ],
+  "security_notes": [
+    "Verify TLS certificate validity, hostname match, and that obsolete protocol versions (TLS 1.0/1.1) and weak ciphers are disabled.",
+    "Review alternate HTTPS ports (such as 8443) to confirm administrative interfaces are protected or restricted."
+  ]
+}

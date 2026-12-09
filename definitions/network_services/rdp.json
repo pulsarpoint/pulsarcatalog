@@ -1,0 +1,23 @@
+{
+  "name": "Remote Desktop (RDP)",
+  "category": "remote_access",
+  "exposure": "avoid_public",
+  "summary": "Microsoft Remote Desktop Protocol providing interactive graphical remote access to Windows and compatible desktops.",
+  "nmap_names": [
+    "ms-term-serv",
+    "ms-wbt-server",
+    "rdp"
+  ],
+  "default_ports": [
+    {
+      "port": 3389,
+      "transport": "tcp",
+      "tls": "starttls"
+    }
+  ],
+  "security_notes": [
+    "Internet-exposed RDP is one of the most common initial-access vectors for ransomware and credential brute-force attacks.",
+    "Place RDP behind a VPN, RD Gateway, or zero-trust access proxy instead of exposing port 3389 directly.",
+    "Enforce Network Level Authentication (NLA), MFA, and timely OS security updates."
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "Apache ZooKeeper",
+  "category": "infrastructure",
+  "exposure": "avoid_public",
+  "summary": "Centralized coordination and configuration store used by distributed systems such as Kafka, Hadoop, and Solr.",
+  "nmap_names": [
+    "zookeeper"
+  ],
+  "default_ports": [
+    {
+      "port": 2181,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "ZooKeeper runs without authentication by default; exposed instances leak cluster topology, secrets, and allow taking over dependent services.",
+    "Block port 2181 from the public internet and enable ACLs and TLS."
+  ]
+}

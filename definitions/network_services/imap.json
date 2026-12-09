@@ -1,0 +1,40 @@
+{
+  "name": "IMAP",
+  "category": "mail",
+  "exposure": "restricted",
+  "summary": "Internet Message Access Protocol used by email clients to read and synchronize mailboxes stored on a mail server.",
+  "nmap_names": [
+    "imap",
+    "imap4-ssl",
+    "imaps",
+    "ssl/imap"
+  ],
+  "implicit_tls_names": [
+    "imap4-ssl",
+    "imaps"
+  ],
+  "default_ports": [
+    {
+      "port": 143,
+      "transport": "tcp",
+      "tls": "starttls"
+    },
+    {
+      "port": 993,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "products": [
+    "dovecot",
+    "hmailserver",
+    "kerio-connect",
+    "mdaemon",
+    "microsoft-exchange",
+    "zimbra-mail-server"
+  ],
+  "security_notes": [
+    "Disallow plaintext authentication on port 143 unless STARTTLS is negotiated; prefer implicit TLS on port 993.",
+    "Protect mailbox logins with strong passwords, rate limiting, and MFA or app-specific passwords where supported."
+  ]
+}

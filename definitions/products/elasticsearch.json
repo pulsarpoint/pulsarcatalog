@@ -1,0 +1,14 @@
+{
+  "name": "Elasticsearch",
+  "description": "Distributed RESTful search and analytics engine.",
+  "website": "https://www.elastic.co/elasticsearch",
+  "oss": true,
+  "cpe_vendor": "elastic",
+  "cpe_product": "elasticsearch",
+  "cpe_aliases": [
+    "cpe:2.3:a:elasticsearch:elasticsearch:*:*:*:*:*:*:*:*"
+  ],
+  "nmap_aliases": [
+    "Elasticsearch REST API"
+  ]
+}

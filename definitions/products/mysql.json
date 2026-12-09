@@ -1,0 +1,14 @@
+{
+  "name": "MySQL",
+  "description": "Widely used relational database management system.",
+  "website": "https://www.mysql.com",
+  "oss": true,
+  "cpe_vendor": "oracle",
+  "cpe_product": "mysql",
+  "cpe_aliases": [
+    "cpe:2.3:a:mysql:mysql:*:*:*:*:*:*:*:*"
+  ],
+  "nmap_aliases": [
+    "MySQL"
+  ]
+}

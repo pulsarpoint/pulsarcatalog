@@ -27,3 +27,8 @@ func (s *Server) KeyedForTest(role string, h http.HandlerFunc) http.Handler { re
 func (s *Server) WappalyzerForTest(f func(ctx context.Context, ref string) (source.Batch, []string, error)) {
 	s.wappalyzer = f
 }
+
+// NmapForTest replaces the download of nmap-service-probes.
+func (s *Server) NmapForTest(f func(ctx context.Context, ref string) (source.Batch, error)) {
+	s.nmap = f
+}

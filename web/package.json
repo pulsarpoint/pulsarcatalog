@@ -13,13 +13,15 @@
 		"test": "vitest run"
 	},
 	"devDependencies": {
-		"@lucide/svelte": "^1.69.0",
+		"@internationalized/date": "^3.12.0",
+		"@lucide/svelte": "^1.89.0",
 		"@sveltejs/adapter-static": "^4.0.0",
 		"@sveltejs/kit": "^3.1.1",
 		"@sveltejs/vite-plugin-svelte": "^7.2.0",
 		"@tailwindcss/vite": "^4.3.0",
 		"bits-ui": "^2.20.0",
 		"cn": "^0.5.0",
+		"mode-watcher": "^1.1.0",
 		"shadcn-svelte": "^1.7.2",
 		"svelte": "^5.57.2",
 		"svelte-check": "^4.6.0",
@@ -31,6 +33,7 @@
 		"vitest": "^5.1.0"
 	},
 	"imports": {
+		"#lib/components/ui/*.js": "./src/lib/components/ui/*.ts",
 		"#lib/components/ui/*": "./src/lib/components/ui/*/index.ts",
 		"#lib/*.js": "./src/lib/*.ts",
 		"#lib/*.svelte": "./src/lib/*.svelte"

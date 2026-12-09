@@ -3,5 +3,12 @@
   "layer": "mail_server",
   "banner_patterns": [
     "(?i)\\bmdaemon\\b"
+  ],
+  "cpe_vendor": "altn",
+  "cpe_product": "mdaemon",
+  "nmap_aliases": [
+    "MDaemon smtpd",
+    "MDaemon imapd",
+    "MDaemon pop3d"
   ]
 }

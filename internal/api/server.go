@@ -35,10 +35,11 @@ type Server struct {
 	clock func() time.Time
 
 	// bg is the context the button's background imports run with (serve's own, so a stop ends
-	// them), wg waits for them, and wappalyzer reads the fork (tests replace it).
+	// them), wg waits for them, and wappalyzer/nmap read upstream repos (tests replace them).
 	bg         context.Context
 	wg         sync.WaitGroup
 	wappalyzer func(ctx context.Context, ref string) (source.Batch, []string, error)
+	nmap       func(ctx context.Context, ref string) (source.Batch, error)
 
 	// userByName is the user lookup of the sign-in; tests replace it to count lookups.
 	userByName func(ctx context.Context, name string) (store.User, error)
@@ -54,7 +55,7 @@ type Server struct {
 // New returns the API on the store; cat makes the version of what a request changed (its
 // pushes run in the background) and holds the publish targets.
 func New(st *store.Store, cat *catalog.Service, clock func() time.Time) *Server {
-	return &Server{st: st, cat: cat, clock: clock, userByName: st.UserByName, bg: context.Background(), wappalyzer: downloadWappalyzer,
+	return &Server{st: st, cat: cat, clock: clock, userByName: st.UserByName, bg: context.Background(), wappalyzer: downloadWappalyzer, nmap: downloadNmap,
 		mcp:     mcp.Handler(mcp.Deps{Store: st, KeyName: KeyName}),
 		backups: schedule.New(schedule.Config{Store: st, Clock: clock, Logf: logf})}
 }
@@ -80,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.Handle("GET /api/me", s.authed(s.me))
 	mux.Handle("GET /api/entries", s.authed(s.entries))
+	mux.Handle("GET /api/entries/cpe-options", s.authed(s.entryCPEOptions))
 	mux.Handle("GET /api/entries/{key}", s.authed(s.entry))
 	mux.Handle("PUT /api/entries/{key}/replaced-by", s.authed(s.setReplacedBy))
 	mux.Handle("GET /api/vendors", s.authed(s.vendors))
@@ -90,9 +92,20 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/provider-services", s.authed(s.providerServices))
 	mux.Handle("GET /api/provider-ranges", s.authed(s.providerRangesSearch))
 	mux.Handle("GET /api/detections", s.authed(s.detections))
+	mux.Handle("GET /api/network-services", s.authed(s.networkServices))
+	mux.Handle("GET /api/network-services/{key}", s.authed(s.networkService))
+	mux.Handle("POST /api/network-services", s.authed(s.createNetworkService))
+	mux.Handle("PUT /api/network-services/{key}", s.authed(s.updateNetworkService))
 	mux.Handle("GET /api/imports", s.authed(s.imports))
 	mux.Handle("GET /api/imports/{id}", s.authed(s.importByID))
 	mux.Handle("POST /api/imports/wappalyzer", s.authed(s.startWappalyzer))
+	mux.Handle("POST /api/imports/nmap", s.authed(s.startNmap))
+	mux.Handle("GET /api/nmap-entries", s.authed(s.nmapEntries))
+	mux.Handle("GET /api/nmap-entries/detail", s.authed(s.nmapEntry))
+	mux.Handle("POST /api/nmap-entries/map", s.authed(s.mapNmapEntry))
+	mux.Handle("POST /api/nmap-entries/create-product", s.authed(s.createProductFromNmapEntry))
+	mux.Handle("POST /api/nmap-entries/ignore", s.authed(s.ignoreNmapEntry))
+	mux.Handle("POST /api/nmap-entries/unignore", s.authed(s.unignoreNmapEntry))
 	mux.Handle("GET /api/published-versions", s.authed(s.publishedVersions))
 	mux.Handle("POST /api/v1/unknown-names", s.keyed("client", s.postUnknownNames))
 	mux.Handle("GET /api/unknown-names", s.authed(s.unknownNames))

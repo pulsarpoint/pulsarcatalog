@@ -1,0 +1,20 @@
+{
+  "name": "PPTP VPN",
+  "category": "infrastructure",
+  "exposure": "avoid_public",
+  "summary": "Legacy Point-to-Point Tunneling Protocol VPN service.",
+  "nmap_names": [
+    "pptp"
+  ],
+  "default_ports": [
+    {
+      "port": 1723,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "PPTP relies on MS-CHAPv2 and MPPE, which are cryptographically broken and can be cracked offline quickly.",
+    "Disable PPTP and migrate users to WireGuard, OpenVPN, or IKEv2 IPsec."
+  ]
+}

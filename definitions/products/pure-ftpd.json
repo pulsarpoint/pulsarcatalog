@@ -1,0 +1,11 @@
+{
+  "name": "Pure-FTPd",
+  "description": "Lightweight open-source FTP server focused on security and efficiency.",
+  "website": "https://www.pureftpd.org",
+  "oss": true,
+  "cpe_vendor": "pureftpd",
+  "cpe_product": "pure-ftpd",
+  "nmap_aliases": [
+    "Pure-FTPd"
+  ]
+}

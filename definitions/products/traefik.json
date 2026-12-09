@@ -1,0 +1,11 @@
+{
+  "name": "Traefik",
+  "description": "Cloud-native HTTP reverse proxy and edge router.",
+  "website": "https://traefik.io",
+  "oss": true,
+  "cpe_vendor": "traefik",
+  "cpe_product": "traefik",
+  "nmap_aliases": [
+    "Traefik httpd"
+  ]
+}

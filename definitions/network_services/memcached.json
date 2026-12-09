@@ -1,0 +1,28 @@
+{
+  "name": "Memcached",
+  "category": "cache_queue",
+  "exposure": "avoid_public",
+  "summary": "Distributed in-memory object caching system used to speed up dynamic web applications.",
+  "nmap_names": [
+    "memcached"
+  ],
+  "default_ports": [
+    {
+      "port": 11211,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 11211,
+      "transport": "udp",
+      "tls": "none"
+    }
+  ],
+  "products": [
+    "memcached"
+  ],
+  "security_notes": [
+    "Memcached has no authentication by default; public exposure leaks cached sessions and data and allows cache poisoning.",
+    "Exposed UDP port 11211 can be abused for massive DDoS reflection/amplification attacks; disable UDP and bind to loopback or private subnets."
+  ]
+}

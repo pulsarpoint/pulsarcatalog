@@ -1,0 +1,28 @@
+{
+  "name": "SMB / Windows File Sharing",
+  "category": "file_sharing",
+  "exposure": "avoid_public",
+  "summary": "Server Message Block protocol used for Windows and Samba file sharing, printer sharing, and remote administration.",
+  "nmap_names": [
+    "cifs",
+    "microsoft-ds",
+    "netbios-ssn",
+    "smb"
+  ],
+  "default_ports": [
+    {
+      "port": 139,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 445,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "Never expose SMB (ports 139/445) to the public internet; it is a primary vector for worms, ransomware, and credential relay attacks.",
+    "Disable SMBv1, require SMB signing and encryption, and restrict access strictly to internal LAN or VPN."
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "name": "HashiCorp Consul",
+  "category": "infrastructure",
+  "exposure": "avoid_public",
+  "summary": "Service discovery, health-checking, and key-value configuration service.",
+  "nmap_names": [
+    "consul"
+  ],
+  "default_ports": [
+    {
+      "port": 8500,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 8501,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "products": [
+    "consul"
+  ],
+  "security_notes": [
+    "Exposed Consul HTTP APIs can leak internal service topology and KV secrets and, if script checks are enabled, allow remote command execution.",
+    "Keep Consul on private networks, enable ACLs with default-deny, and require TLS."
+  ]
+}

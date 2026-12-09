@@ -107,6 +107,21 @@ type proposalOut struct {
 	RejectReason string     `json:"reject_reason" jsonschema:"why a person rejected it: what to change before proposing it again"`
 }
 
+type listNmapIn struct {
+	Kind       string `json:"kind,omitempty" jsonschema:"cpe or product_name; omit for both"`
+	Resolution string `json:"resolution,omitempty" jsonschema:"approved, inferred_cpe, inferred_name, contested, ambiguous_evidence, disagreement, unmatched, needs_review, inferred, or unapproved"`
+	Ignored    string `json:"ignored,omitempty" jsonschema:"active (default, not ignored), only (ignored only), or all"`
+	Service    string `json:"service,omitempty" jsonschema:"Nmap service token such as http, ssh, smtp, ftp"`
+	Q          string `json:"q,omitempty" jsonschema:"substring search on key, display name, CPE vendor/product, or product name"`
+	Sort       string `json:"sort,omitempty" jsonschema:"matches (default, highest probe count first) or name"`
+	Page       int64  `json:"page,omitempty" jsonschema:"the page to read, from 1 (the default)"`
+}
+
+type getNmapIn struct {
+	Kind string `json:"kind" jsonschema:"cpe or product_name"`
+	Key  string `json:"key" jsonschema:"canonical CPE formatted string (for kind=cpe) or normalized product name (for kind=product_name)"`
+}
+
 func registerTools(s *mcp.Server, d Deps) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "list_unknown_names",
@@ -136,6 +151,14 @@ func registerTools(s *mcp.Server, d Deps) {
 		Name:        "list_proposals",
 		Description: "List the proposals made for the catalogue, the open ones first and then the newest, by state and by product: each with its reason and source, who decided and when, and a person's reason for a rejected one. A page holds 50 proposals.",
 	}, d.listProposals)
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "list_nmap_entries",
+		Description: "List raw Nmap service-probe entries (CPEs and product names) with separate approved ownership, inferred resolution, per-line ambiguity counters, and ignore state. Use propose_definition to propose mapping an entry to an existing or new product.",
+	}, d.listNmapEntries)
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "get_nmap_entry",
+		Description: "Read one raw Nmap entry by kind (cpe or product_name) and key, including its full per-line match evidence, co-occurring CPEs, dynamic CPEs, approved owner, inferred resolution, and ignore state.",
+	}, d.getNmapEntry)
 }
 
 // toolErr is a tool error result: IsError with the text "<code>: <message>".
@@ -287,4 +310,27 @@ func (d Deps) listProposals(ctx context.Context, _ *mcp.CallToolRequest, in list
 			DecidedAt: r.DecidedAt, RejectReason: r.RejectReason}
 	}
 	return nil, out, nil
+}
+
+func (d Deps) listNmapEntries(ctx context.Context, _ *mcp.CallToolRequest, in listNmapIn) (*mcp.CallToolResult, any, error) {
+	list, err := d.Store.ListNmapEntries(ctx, store.NmapFilter{
+		Kind:        in.Kind,
+		Resolution:  in.Resolution,
+		IgnoredMode: in.Ignored,
+		Service:     in.Service,
+		Search:      in.Q,
+		Sort:        in.Sort,
+	}, in.Page)
+	if err != nil {
+		return failed("list_nmap_entries", err)
+	}
+	return nil, list, nil
+}
+
+func (d Deps) getNmapEntry(ctx context.Context, _ *mcp.CallToolRequest, in getNmapIn) (*mcp.CallToolResult, any, error) {
+	e, err := d.Store.NmapEntryByKey(ctx, in.Kind, in.Key)
+	if err != nil {
+		return failed("get_nmap_entry", err)
+	}
+	return nil, e, nil
 }

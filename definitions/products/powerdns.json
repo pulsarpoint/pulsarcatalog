@@ -1,0 +1,15 @@
+{
+  "name": "PowerDNS",
+  "description": "Authoritative and recursive open-source DNS server.",
+  "website": "https://www.powerdns.com",
+  "oss": true,
+  "cpe_vendor": "powerdns",
+  "cpe_product": "authoritative",
+  "cpe_aliases": [
+    "cpe:2.3:a:powerdns:recursor:*:*:*:*:*:*:*:*"
+  ],
+  "nmap_aliases": [
+    "PowerDNS",
+    "PowerDNS Recursor"
+  ]
+}

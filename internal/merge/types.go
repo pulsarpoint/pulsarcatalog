@@ -3,7 +3,12 @@
 // reports what the decision did. It is a pure function: no database, no I/O.
 package merge
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/nmap"
+)
 
 // Known is what earlier merges left: every product row ever given a key, and the vendor keys.
 type Known struct {
@@ -21,11 +26,56 @@ type KnownProduct struct {
 
 // Result is what one merge decides.
 type Result struct {
-	Vendors    []Vendor
-	Products   []Product // the living ones; a known product that is not here retires
-	Categories []Category
-	Detections []Detection
-	Report     Report
+	Vendors         []Vendor
+	Products        []Product // the living ones; a known product that is not here retires
+	Categories      []Category
+	Detections      []Detection
+	NetworkServices []NetworkService
+	NmapEntries     []NmapEntry
+	Report          Report
+}
+
+// NmapEntry is one raw Nmap service-probe entry (kind = "cpe" or "product_name") evaluated
+// against the merged catalogue, strictly separating approved ownership, inferred/diagnostic
+// resolution, and orthogonal ignore state.
+type NmapEntry struct {
+	Kind               string
+	Key                string
+	DisplayName        string
+	CPEVendor          string
+	CPEProduct         string
+	MatchCount         int
+	SoftmatchCount     int
+	Services           []string
+	EvidenceLines      []nmap.EvidenceLine
+	SingleCPENames     []string
+	CoOccurringCPEs    []string
+	LinesWithNoAppCPE  int
+	LinesWithDynamic   int
+	LinesWithMultiCPE  int
+	ApprovedProductKey string
+	ApprovedVia        string
+	Resolution         string
+	InferredProductKey string
+	ResolutionDetail   string
+	Ignored            bool
+	IgnoreReason       string
+	IgnoreNote         string
+}
+
+// NetworkService is one curated network service materialized from the local source.
+type NetworkService struct {
+	Key              string
+	Name             string
+	Category         string
+	Exposure         string
+	Summary          string
+	NmapNames        []string
+	ImplicitTLSNames []string
+	DefaultPorts     []local.DefaultPort
+	Products         []string
+	SecurityNotes    []string
+	Notices          []local.Notice
 }
 
 type Vendor struct {
@@ -45,6 +95,8 @@ type Product struct {
 	Protocol                                          bool
 	Categories                                        []int
 	Aliases                                           []Alias
+	CPEs                                              []ProductCPE
+	NmapAliases                                       []NmapAlias
 	Relations                                         []Relation
 	Services                                          []Service
 	Sources                                           []string
@@ -62,6 +114,19 @@ type DeclaredName struct {
 type SourceRef struct{ Source, Kind, Key string }
 
 type Alias struct{ Name, Source string }
+
+// ProductCPE is one approved, non-contested application CPE pair for a living product.
+type ProductCPE struct {
+	Vendor  string
+	Product string
+	Source  string
+}
+
+// NmapAlias is one non-contested port-scanner product alias for a living product.
+type NmapAlias struct {
+	Normalized string
+	Alias      string
+}
 
 // Relation is one Wappalyzer relation of a product. Target is as Wappalyzer writes it (a
 // technology name, or a category id for requiresCategory). TargetKey is the key of the
@@ -146,8 +211,24 @@ type Report struct {
 	RulesWithoutProduct         []string       `json:"rules_without_product"` // `<source> <kind> "<record key>"` of a rule no product declares, or a signal without labels
 	RulesNotUnderstood          []string       `json:"rules_not_understood"`  // "<technology>: <kind>" of a Wappalyzer rule kind that was in a shape the parser does not know
 
-	RelationsWithoutTarget []RelationNote `json:"relations_without_target"` // a product relation whose target no product of this merge declares
-	RecordsNotRead         []RecordNote   `json:"records_not_read"`         // a stored record the merge could not read; it is skipped
+	RelationsWithoutTarget        []RelationNote       `json:"relations_without_target"`         // a product relation whose target no product of this merge declares
+	NetworkServiceUnknownProducts []KeyNote            `json:"network_service_unknown_products"` // Key = network service key, Name = missing or retired linked product key
+	DuplicateProductCPEs          []CPECollision       `json:"duplicate_product_cpes"`           // an application CPE claimed by more than one living product (omitted from lookup)
+	DuplicateNmapAliases          []NmapAliasCollision `json:"duplicate_nmap_aliases"`           // a port-scanner alias claimed by more than one living product (omitted from lookup)
+	NmapIgnoredButMapped          []KeyNote            `json:"nmap_ignored_but_mapped"`          // an Nmap entry marked ignored in nmap_ignores.json that now has an approved product
+	RecordsNotRead                []RecordNote         `json:"records_not_read"`                 // a stored record the merge skipped; it is skipped
+}
+
+// CPECollision is an application CPE claimed by multiple living products.
+type CPECollision struct {
+	CPE      string   `json:"cpe"`
+	Products []string `json:"products"`
+}
+
+// NmapAliasCollision is a normalized port-scanner alias claimed by multiple living products.
+type NmapAliasCollision struct {
+	Alias    string   `json:"alias"`
+	Products []string `json:"products"`
 }
 
 // RelationNote is a relation of a product whose target is no product of the merge.

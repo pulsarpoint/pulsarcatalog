@@ -26,6 +26,14 @@ type BackupSetting struct {
 	UpdatedAt  sql.NullTime
 }
 
+type CatalogueSourceHead struct {
+	Source     string
+	ImportID   int64
+	Version    string
+	Generation int64
+	MergedAt   time.Time
+}
+
 type Category struct {
 	ID         int32
 	Name       string
@@ -100,6 +108,51 @@ type LocalMark struct {
 	EditMark string
 	EditedBy string
 	EditedAt time.Time
+	Kind     string
+}
+
+type NetworkService struct {
+	Key              string
+	Name             string
+	Category         string
+	Exposure         string
+	Summary          string
+	ImplicitTlsNames []string
+	DefaultPorts     json.RawMessage
+	Products         []string
+	SecurityNotes    []string
+	Notices          json.RawMessage
+	UpdatedAt        time.Time
+}
+
+type NetworkServiceAlias struct {
+	Alias      string
+	ServiceKey string
+}
+
+type NmapEntry struct {
+	Kind                string
+	Key                 string
+	DisplayName         string
+	CpeVendor           string
+	CpeProduct          string
+	MatchCount          int32
+	SoftmatchCount      int32
+	Services            json.RawMessage
+	EvidenceLines       json.RawMessage
+	SingleCpeNames      json.RawMessage
+	CoOccurringCpes     json.RawMessage
+	LinesWithNoAppCpe   int32
+	LinesWithDynamicCpe int32
+	LinesWithMultiCpe   int32
+	ApprovedProductKey  sql.NullString
+	ApprovedVia         string
+	Resolution          string
+	InferredProductKey  sql.NullString
+	ResolutionDetail    string
+	Ignored             bool
+	IgnoreReason        string
+	IgnoreNote          string
 }
 
 type Product struct {
@@ -138,10 +191,23 @@ type ProductCategory struct {
 	CategoryID int32
 }
 
+type ProductCpe struct {
+	CpeVendor  string
+	CpeProduct string
+	ProductKey string
+	Source     string
+}
+
 type ProductName struct {
 	ProductKey string
 	Name       string
 	Source     string
+}
+
+type ProductNmapAlias struct {
+	Normalized string
+	Alias      string
+	ProductKey string
 }
 
 type ProductRelation struct {
@@ -317,6 +383,13 @@ type Session struct {
 	TokenHash string
 	UserID    int64
 	ExpiresAt time.Time
+}
+
+type SourceInputHead struct {
+	Source     string
+	ImportID   int64
+	Version    string
+	Generation int64
 }
 
 type SourceRecord struct {

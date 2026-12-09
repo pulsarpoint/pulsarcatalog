@@ -30,10 +30,10 @@ type LocalApply struct {
 // ApplyLocal applies the folder b (the source local) record by record, in one transaction
 // under the catalogue lock, so two starts apply once; a folder is skipped only when its
 // fingerprint is the one applied last (an earlier folder is applied again). It is not Import: a record the folder
-// does not name stays, and a product that was edited here (it has a local_marks row) whose
-// mark is not in pulled[key] is left as it is. The import row (source local, version =
+// does not name stays, and a product or network service that was edited here (it has a local_marks row) whose
+// mark is not in pulled is left as it is. The import row (source local, version =
 // fingerprint) is its own, and the records it writes carry its id.
-func (s *Store) ApplyLocal(ctx context.Context, b source.Batch, pulled map[string][]string, fingerprint string, now time.Time) (LocalApply, error) {
+func (s *Store) ApplyLocal(ctx context.Context, b source.Batch, pulled local.Pulled, fingerprint string, now time.Time) (LocalApply, error) {
 	if b.Source != source.Local {
 		return LocalApply{}, fmt.Errorf("apply local: the batch is of source %q", b.Source)
 	}
@@ -88,9 +88,9 @@ func (s *Store) ApplyLocal(ctx context.Context, b source.Batch, pulled map[strin
 	if err != nil {
 		return LocalApply{}, db.CleanError(err)
 	}
-	markOf := make(map[string]string, len(marks))
+	markOf := make(map[[2]string]string, len(marks))
 	for _, m := range marks {
-		markOf[m.Key] = m.EditMark
+		markOf[[2]string{m.Kind, m.Key}] = m.EditMark
 	}
 	stored, err := q.SourceHashes(ctx, source.Local)
 	if err != nil {
@@ -106,19 +106,24 @@ func (s *Store) ApplyLocal(ctx context.Context, b source.Batch, pulled map[strin
 		return LocalApply{}, db.CleanError(err)
 	}
 
-	type row struct {
-		Kind        string          `json:"kind"`
-		Key         string          `json:"key"`
-		Document    json.RawMessage `json:"document"`
-		ContentHash string          `json:"content_hash"`
-	}
 	res := LocalApply{Applied: true, ImportID: id}
-	var writes []row
+	var writes []localWriteRow
 	unchanged := 0
 	for _, p := range recs {
-		if p.rec.Kind == local.KindProduct {
-			if mark, ok := markOf[p.rec.Key]; ok && !slices.Contains(pulled[p.rec.Key], mark) {
+		switch p.rec.Kind {
+		case local.KindProduct:
+			if mark, ok := markOf[[2]string{local.KindProduct, p.rec.Key}]; ok && !pulled.Has(local.KindProduct, p.rec.Key, mark) {
 				res.LeftAlone = append(res.LeftAlone, p.rec.Key)
+				continue
+			}
+		case local.KindNetworkService:
+			if mark, ok := markOf[[2]string{local.KindNetworkService, p.rec.Key}]; ok && !pulled.Has(local.KindNetworkService, p.rec.Key, mark) {
+				res.LeftAlone = append(res.LeftAlone, local.KindNetworkService+":"+p.rec.Key)
+				continue
+			}
+		case local.KindNmapIgnore:
+			if mark, ok := markOf[[2]string{local.KindNmapIgnore, p.rec.Key}]; ok && !pulled.Has(local.KindNmapIgnore, p.rec.Key, mark) {
+				res.LeftAlone = append(res.LeftAlone, local.KindNmapIgnore+":"+p.rec.Key)
 				continue
 			}
 		}
@@ -132,9 +137,12 @@ func (s *Store) ApplyLocal(ctx context.Context, b source.Batch, pulled map[strin
 		default:
 			res.Added++
 		}
-		writes = append(writes, row{p.rec.Kind, p.rec.Key, p.rec.Document, p.hash})
+		writes = append(writes, localWriteRow{p.rec.Kind, p.rec.Key, p.rec.Document, p.hash})
 	}
 	slices.Sort(res.LeftAlone)
+	if err := checkEffectiveNetworkServiceAliases(ctx, q, writes); err != nil {
+		return LocalApply{}, err
+	}
 	if len(writes) > 0 {
 		rows, err := json.Marshal(writes)
 		if err != nil {
@@ -152,6 +160,9 @@ func (s *Store) ApplyLocal(ctx context.Context, b source.Batch, pulled map[strin
 	if err := q.FinishImport(ctx, dbq.FinishImportParams{ID: id, FinishedAt: sql.NullTime{Time: now, Valid: true}, Counts: counts}); err != nil {
 		return LocalApply{}, db.CleanError(err)
 	}
+	if err := q.AdvanceSourceInputHead(ctx, dbq.AdvanceSourceInputHeadParams{Source: source.Local, ImportID: id, Version: fingerprint}); err != nil {
+		return LocalApply{}, db.CleanError(err)
+	}
 	if err := q.UpsertLocalApply(ctx, dbq.UpsertLocalApplyParams{Fingerprint: fingerprint, AppliedAt: appliedAt}); err != nil {
 		return LocalApply{}, db.CleanError(err)
 	}
@@ -163,6 +174,66 @@ func (s *Store) ApplyLocal(ctx context.Context, b source.Batch, pulled map[strin
 
 // LocalExport is what ExportLocal returns (see local.LocalExport).
 type LocalExport = local.LocalExport
+
+type localWriteRow struct {
+	Kind        string          `json:"kind"`
+	Key         string          `json:"key"`
+	Document    json.RawMessage `json:"document"`
+	ContentHash string          `json:"content_hash"`
+}
+
+// checkEffectiveNetworkServiceAliases validates that applying writes on top of the
+// database's retained local network_service records (both records omitted from the folder
+// and records left alone due to unpulled edit marks) leaves every nmap_names alias unique
+// across all effective definitions.
+func checkEffectiveNetworkServiceAliases(ctx context.Context, q *dbq.Queries, writes []localWriteRow) error {
+	hasNSWrite := false
+	for _, w := range writes {
+		if w.Kind == local.KindNetworkService {
+			hasNSWrite = true
+			break
+		}
+	}
+	if !hasNSWrite {
+		return nil
+	}
+	existing, err := q.LocalNetworkServiceRecords(ctx)
+	if err != nil {
+		return fmt.Errorf("apply local: reading existing network services: %w", db.CleanError(err))
+	}
+	effective := make(map[string]json.RawMessage, len(existing)+len(writes))
+	for _, r := range existing {
+		effective[r.Key] = r.Document
+	}
+	for _, w := range writes {
+		if w.Kind == local.KindNetworkService {
+			effective[w.Key] = w.Document
+		}
+	}
+	keys := make([]string, 0, len(effective))
+	for k := range effective {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	owner := make(map[string]string)
+	for _, key := range keys {
+		ns, err := local.DecodeNetworkService(effective[key])
+		if err != nil {
+			return fmt.Errorf("apply local: network service %q: %w", key, err)
+		}
+		ns = local.NormalizeNetworkService(ns)
+		if err := local.CheckNetworkService(key, ns); err != nil {
+			return fmt.Errorf("apply local: network service %q: %w", key, err)
+		}
+		for _, alias := range ns.NmapNames {
+			if prev, ok := owner[alias]; ok {
+				return fmt.Errorf("apply local: network service %q: nmap_names %q is already claimed by network service %q", key, alias, prev)
+			}
+			owner[alias] = key
+		}
+	}
+	return nil
+}
 
 // WriteLocalDefinition stores doc as the `local` product record of key, inside the caller's
 // transaction (q is bound to it). It inserts its own import row first (the record's
@@ -176,7 +247,7 @@ func (s *Store) WriteLocalDefinition(ctx context.Context, q *dbq.Queries, key st
 	if p.Name == "" {
 		return "", 0, fmt.Errorf("write local definition %q: the product has no name", key)
 	}
-	if err := local.CheckGoPatterns(p); err != nil {
+	if err := local.CheckProduct(p); err != nil {
 		return "", 0, fmt.Errorf("write local definition %q: %w", key, err)
 	}
 	var compact bytes.Buffer
@@ -206,7 +277,7 @@ func (s *Store) WriteLocalDefinition(ctx context.Context, q *dbq.Queries, key st
 	if err := q.UpsertRecords(ctx, dbq.UpsertRecordsParams{Source: source.Local, ImportID: id, Rows: rows}); err != nil {
 		return "", 0, fmt.Errorf("write local definition: writing the record: %w", db.CleanError(err))
 	}
-	if err := q.UpsertLocalMark(ctx, dbq.UpsertLocalMarkParams{Key: key, EditMark: mark, EditedBy: by, EditedAt: now}); err != nil {
+	if err := q.UpsertLocalMark(ctx, dbq.UpsertLocalMarkParams{Kind: local.KindProduct, Key: key, EditMark: mark, EditedBy: by, EditedAt: now}); err != nil {
 		return "", 0, db.CleanError(err)
 	}
 	counts, err := json.Marshal(map[string]int{"added": 0, "changed": 1, "unchanged": 0})
@@ -216,31 +287,176 @@ func (s *Store) WriteLocalDefinition(ctx context.Context, q *dbq.Queries, key st
 	if err := q.FinishImport(ctx, dbq.FinishImportParams{ID: id, FinishedAt: sql.NullTime{Time: now, Valid: true}, Counts: counts}); err != nil {
 		return "", 0, db.CleanError(err)
 	}
+	if err := q.AdvanceSourceInputHead(ctx, dbq.AdvanceSourceInputHeadParams{Source: source.Local, ImportID: id, Version: "accept " + mark}); err != nil {
+		return "", 0, db.CleanError(err)
+	}
 	return mark, id, nil
 }
 
-// ExportLocal returns the `local` product records, the protocol marks and the edit marks.
+// WriteLocalNetworkService stores doc as the `local` network_service record of key, inside
+// the caller's transaction (q is bound to it). It validates the service, inserts its own
+// import row, upserts the source_record, and leaves a new (network_service, key) edit mark.
+func (s *Store) WriteLocalNetworkService(ctx context.Context, q *dbq.Queries, key string, doc json.RawMessage, by string, now time.Time) (string, int64, error) {
+	ns, err := local.DecodeNetworkService(doc)
+	if err != nil {
+		return "", 0, fmt.Errorf("write local network service %q: %w", key, err)
+	}
+	if err := local.CheckNetworkService(key, ns); err != nil {
+		return "", 0, fmt.Errorf("write local network service %q: %w", key, err)
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, doc); err != nil {
+		return "", 0, fmt.Errorf("write local network service %q: the document is not valid JSON", key)
+	}
+	r := source.Record{Kind: local.KindNetworkService, Key: key, Document: compact.Bytes()}
+	hash, err := checkRecord(r)
+	if err != nil {
+		return "", 0, fmt.Errorf("write local network service %q: %w", key, err)
+	}
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		return "", 0, fmt.Errorf("write local network service: %w", err)
+	}
+	mark := hex.EncodeToString(raw)
+	now = now.UTC().Truncate(time.Millisecond)
+	id, err := q.InsertImport(ctx, dbq.InsertImportParams{Source: source.Local, Version: "network_service " + mark, StartedAt: now,
+		ImportedBy: by, Warnings: []byte("[]")})
+	if err != nil {
+		return "", 0, db.CleanError(err)
+	}
+	rows, err := json.Marshal([]map[string]any{{"kind": r.Kind, "key": r.Key, "document": json.RawMessage(r.Document), "content_hash": hash}})
+	if err != nil {
+		return "", 0, fmt.Errorf("write local network service: %w", err)
+	}
+	if err := q.UpsertRecords(ctx, dbq.UpsertRecordsParams{Source: source.Local, ImportID: id, Rows: rows}); err != nil {
+		return "", 0, fmt.Errorf("write local network service: writing the record: %w", db.CleanError(err))
+	}
+	if err := q.UpsertLocalMark(ctx, dbq.UpsertLocalMarkParams{Kind: local.KindNetworkService, Key: key, EditMark: mark, EditedBy: by, EditedAt: now}); err != nil {
+		return "", 0, db.CleanError(err)
+	}
+	counts, err := json.Marshal(map[string]int{"added": 0, "changed": 1, "unchanged": 0})
+	if err != nil {
+		return "", 0, fmt.Errorf("write local network service: %w", err)
+	}
+	if err := q.FinishImport(ctx, dbq.FinishImportParams{ID: id, FinishedAt: sql.NullTime{Time: now, Valid: true}, Counts: counts}); err != nil {
+		return "", 0, db.CleanError(err)
+	}
+	if err := q.AdvanceSourceInputHead(ctx, dbq.AdvanceSourceInputHeadParams{Source: source.Local, ImportID: id, Version: "network_service " + mark}); err != nil {
+		return "", 0, db.CleanError(err)
+	}
+	return mark, id, nil
+}
+
+// WriteLocalNmapIgnores stores the canonical sorted ignore list (including explicit "[]"
+// when empty) as the single aggregate `local` nmap_ignore record inside the caller's
+// transaction, stamping a fresh edit mark on (nmap_ignore, nmap_ignores) so live unignores
+// are protected against older Git checkouts.
+func (s *Store) WriteLocalNmapIgnores(ctx context.Context, q *dbq.Queries, items []local.NmapIgnore, by string, now time.Time) (string, int64, error) {
+	norm, err := local.NormalizeNmapIgnores(items)
+	if err != nil {
+		return "", 0, fmt.Errorf("write local nmap ignores: %w", err)
+	}
+	doc, err := json.Marshal(norm)
+	if err != nil {
+		return "", 0, fmt.Errorf("write local nmap ignores: %w", err)
+	}
+	r := source.Record{Kind: local.KindNmapIgnore, Key: local.NmapIgnoresKey, Document: doc}
+	hash, err := checkRecord(r)
+	if err != nil {
+		return "", 0, fmt.Errorf("write local nmap ignores: %w", err)
+	}
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		return "", 0, fmt.Errorf("write local nmap ignores: %w", err)
+	}
+	mark := hex.EncodeToString(raw)
+	now = now.UTC().Truncate(time.Millisecond)
+	id, err := q.InsertImport(ctx, dbq.InsertImportParams{Source: source.Local, Version: "nmap_ignores " + mark, StartedAt: now,
+		ImportedBy: by, Warnings: []byte("[]")})
+	if err != nil {
+		return "", 0, db.CleanError(err)
+	}
+	rows, err := json.Marshal([]map[string]any{{"kind": r.Kind, "key": r.Key, "document": json.RawMessage(r.Document), "content_hash": hash}})
+	if err != nil {
+		return "", 0, fmt.Errorf("write local nmap ignores: %w", err)
+	}
+	if err := q.UpsertRecords(ctx, dbq.UpsertRecordsParams{Source: source.Local, ImportID: id, Rows: rows}); err != nil {
+		return "", 0, fmt.Errorf("write local nmap ignores: writing the record: %w", db.CleanError(err))
+	}
+	if err := q.UpsertLocalMark(ctx, dbq.UpsertLocalMarkParams{Kind: local.KindNmapIgnore, Key: local.NmapIgnoresKey, EditMark: mark, EditedBy: by, EditedAt: now}); err != nil {
+		return "", 0, db.CleanError(err)
+	}
+	counts, err := json.Marshal(map[string]int{"added": 0, "changed": 1, "unchanged": 0})
+	if err != nil {
+		return "", 0, fmt.Errorf("write local nmap ignores: %w", err)
+	}
+	if err := q.FinishImport(ctx, dbq.FinishImportParams{ID: id, FinishedAt: sql.NullTime{Time: now, Valid: true}, Counts: counts}); err != nil {
+		return "", 0, db.CleanError(err)
+	}
+	if err := q.AdvanceSourceInputHead(ctx, dbq.AdvanceSourceInputHeadParams{Source: source.Local, ImportID: id, Version: "nmap_ignores " + mark}); err != nil {
+		return "", 0, db.CleanError(err)
+	}
+	return mark, id, nil
+}
+
+// ExportLocal returns the `local` product and network service records, the protocol marks,
+// and the edit marks scoped by definition kind, read together from one REPEATABLE READ
+// snapshot so an export never pairs an older definition with a newer edit mark.
 func (s *Store) ExportLocal(ctx context.Context) (LocalExport, error) {
-	all, err := s.Records(ctx)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return LocalExport{}, db.CleanError(err)
+	}
+	defer tx.Rollback()
+	q := s.q.WithTx(tx)
+
+	all, err := records(ctx, q)
 	if err != nil {
 		return LocalExport{}, err
 	}
-	out := LocalExport{Definitions: map[string]json.RawMessage{}, Protocols: []string{}, Marks: map[string]string{}}
+	if s.beforeExportMarks != nil {
+		s.beforeExportMarks()
+	}
+	marks, err := q.LocalMarkList(ctx)
+	if err != nil {
+		return LocalExport{}, db.CleanError(err)
+	}
+
+	out := LocalExport{
+		Definitions:         map[string]json.RawMessage{},
+		NetworkServices:     map[string]json.RawMessage{},
+		Protocols:           []string{},
+		Marks:               map[string]string{},
+		NetworkServiceMarks: map[string]string{},
+		NmapIgnoreMarks:     map[string]string{},
+	}
 	for _, r := range all[source.Local] {
 		switch r.Kind {
 		case local.KindProduct:
 			out.Definitions[r.Key] = r.Document
+		case local.KindNetworkService:
+			out.NetworkServices[r.Key] = r.Document
 		case local.KindProtocolMark:
 			out.Protocols = append(out.Protocols, r.Key)
+		case local.KindNmapIgnore:
+			if r.Key == local.NmapIgnoresKey {
+				out.NmapIgnores = r.Document
+			}
 		}
 	}
 	slices.Sort(out.Protocols)
-	marks, err := s.q.LocalMarkList(ctx)
-	if err != nil {
-		return LocalExport{}, db.CleanError(err)
-	}
 	for _, m := range marks {
-		out.Marks[m.Key] = m.EditMark
+		switch m.Kind {
+		case local.KindProduct:
+			out.Marks[m.Key] = m.EditMark
+		case local.KindNetworkService:
+			out.NetworkServiceMarks[m.Key] = m.EditMark
+		case local.KindNmapIgnore:
+			out.NmapIgnoreMarks[m.Key] = m.EditMark
+		}
+	}
+	if len(out.NmapIgnoreMarks) > 0 && len(out.NmapIgnores) == 0 {
+		out.NmapIgnores = json.RawMessage("[]")
 	}
 	return out, nil
 }

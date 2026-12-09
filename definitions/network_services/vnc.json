@@ -1,0 +1,23 @@
+{
+  "name": "VNC",
+  "category": "remote_access",
+  "exposure": "avoid_public",
+  "summary": "Virtual Network Computing (RFB) protocol for graphical remote desktop control.",
+  "nmap_names": [
+    "realvnc",
+    "rfb",
+    "vnc",
+    "vnc-http"
+  ],
+  "default_ports": [
+    {
+      "port": 5900,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "Standard VNC authentication is weak (often truncated to 8-character passwords) and traffic is frequently unencrypted.",
+    "Never expose VNC directly to the internet; tunnel it over SSH or a VPN."
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "Grafana",
+  "description": "Open-source analytics and interactive observability web platform.",
+  "website": "https://grafana.com",
+  "oss": true,
+  "cpe_vendor": "grafana",
+  "cpe_product": "grafana",
+  "nmap_aliases": [
+    "Grafana"
+  ]
+}

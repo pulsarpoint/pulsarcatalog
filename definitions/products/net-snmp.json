@@ -1,0 +1,12 @@
+{
+  "name": "Net-SNMP",
+  "description": "Open-source SNMP daemon and management tools.",
+  "website": "http://www.net-snmp.org",
+  "oss": true,
+  "cpe_vendor": "net-snmp",
+  "cpe_product": "net-snmp",
+  "nmap_aliases": [
+    "SNMPv1 server",
+    "SNMPv3 server"
+  ]
+}

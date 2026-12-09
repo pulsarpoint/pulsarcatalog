@@ -1,0 +1,11 @@
+{
+  "name": "xrdp",
+  "description": "Open-source Remote Desktop Protocol (RDP) server for Unix and Linux.",
+  "website": "https://www.xrdp.org",
+  "oss": true,
+  "cpe_vendor": "neutrinolabs",
+  "cpe_product": "xrdp",
+  "nmap_aliases": [
+    "xrdp"
+  ]
+}

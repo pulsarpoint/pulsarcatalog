@@ -1,0 +1,11 @@
+{
+  "name": "Neo4j",
+  "description": "Graph database management system.",
+  "website": "https://neo4j.com",
+  "oss": true,
+  "cpe_vendor": "neo4j",
+  "cpe_product": "neo4j",
+  "nmap_aliases": [
+    "Neo4j"
+  ]
+}

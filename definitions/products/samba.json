@@ -1,0 +1,11 @@
+{
+  "name": "Samba",
+  "description": "Open-source SMB/CIFS file sharing and Active Directory interoperability suite.",
+  "website": "https://www.samba.org",
+  "oss": true,
+  "cpe_vendor": "samba",
+  "cpe_product": "samba",
+  "nmap_aliases": [
+    "Samba smbd"
+  ]
+}

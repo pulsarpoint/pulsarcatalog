@@ -1,0 +1,29 @@
+{
+  "name": "Kubernetes API",
+  "category": "infrastructure",
+  "exposure": "avoid_public",
+  "summary": "Kubernetes control-plane REST API server managing cluster workloads, secrets, and nodes.",
+  "nmap_names": [
+    "kubernetes",
+    "kubernetes-api"
+  ],
+  "default_ports": [
+    {
+      "port": 6443,
+      "transport": "tcp",
+      "tls": "implicit"
+    },
+    {
+      "port": 10250,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "products": [
+    "kubernetes"
+  ],
+  "security_notes": [
+    "Restrict Kubernetes API (6443) and Kubelet (10250) endpoints to private networks or strict IP allowlists.",
+    "Disable anonymous authentication, enforce RBAC, and audit cluster-admin bindings."
+  ]
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/nmap"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
@@ -31,10 +32,11 @@ const importedBy = "cli"
 const reportItems = 5
 
 var importUsage = map[string]string{
-	"":                    "usage: pulsarcatalog import (wappalyzer | registry | companycollect) [flags]",
+	"":                    "usage: pulsarcatalog import (wappalyzer | registry | companycollect | nmap) [flags]",
 	source.Wappalyzer:     "usage: pulsarcatalog import wappalyzer [-ref COMMIT]",
 	source.Registry:       "usage: pulsarcatalog import registry (-bucket | -file FILE)",
 	source.CompanyCollect: "usage: pulsarcatalog import companycollect -dir DIR",
+	source.Nmap:           "usage: pulsarcatalog import nmap [-ref COMMIT | -file FILE]",
 }
 
 const mergeUsage = "usage: pulsarcatalog merge"
@@ -120,8 +122,11 @@ var openTarget = publish.OpenBucket
 // openCatalog returns the catalogue service on st: the machine's key, the backup bucket (never
 // a target) and the targets' buckets.
 func openCatalog(cfg *config.Config, st *store.Store, opts ...catalog.Option) *catalog.Service {
-	return catalog.New(st, time.Now, append([]catalog.Option{catalog.WithKey(cfg.SecretKey), catalog.WithOpener(openTarget),
-		catalog.WithBackupBucket(cfg.BackupS3.Endpoint, cfg.BackupS3.Bucket)}, opts...)...)
+	return catalog.New(st, time.Now, append([]catalog.Option{
+		catalog.WithKey(cfg.SecretKey),
+		catalog.WithOpener(openTarget),
+		catalog.WithBackupBucket(cfg.BackupS3.Endpoint, cfg.BackupS3.Bucket),
+	}, opts...)...)
 }
 
 // checkTargets is the first check of every target that is on, before the command makes a
@@ -215,6 +220,20 @@ func importReader(args []string) (reader, error) {
 		valid = func() bool { return *dir != "" }
 		r = func(context.Context, *config.Config) (source.Batch, []string, error) {
 			return companycollect.Read(*dir)
+		}
+	case source.Nmap:
+		ref := fs.String("ref", "", "")
+		file := fs.String("file", "", "")
+		rawBase := fs.String("raw", nmap.RawBase, "")
+		apiBase := fs.String("api", nmap.GitHubAPI, "")
+		valid = func() bool { return *ref == "" || *file == "" }
+		r = func(ctx context.Context, _ *config.Config) (source.Batch, []string, error) {
+			if *file != "" {
+				b, err := nmap.ReadFile(*file)
+				return b, nil, err
+			}
+			b, err := nmap.Download(ctx, *ref, *rawBase, *apiBase)
+			return b, nil, err
 		}
 	}
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 || !valid() {

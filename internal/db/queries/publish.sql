@@ -23,6 +23,14 @@ SELECT product_key, alias FROM product_aliases GROUP BY product_key, alias ORDER
 -- name: PublishProductCategories :many
 SELECT product_key, category_id FROM product_categories ORDER BY product_key COLLATE "C", category_id;
 
+-- name: PublishProductCPEs :many
+SELECT product_key, cpe_vendor, cpe_product FROM product_cpes
+ORDER BY product_key COLLATE "C", cpe_vendor COLLATE "C", cpe_product COLLATE "C";
+
+-- name: PublishProductNmapAliases :many
+SELECT product_key, alias FROM product_nmap_aliases
+ORDER BY product_key COLLATE "C", alias COLLATE "C";
+
 -- name: PublishServices :many
 SELECT key, product_key, display_name, to_jsonb(service_types)::jsonb AS service_types, to_jsonb(traits)::jsonb AS traits,
     to_jsonb(legacy_keys)::jsonb AS legacy_keys, guidance
@@ -49,12 +57,9 @@ SELECT r.product_key, r.kind, r.target, COALESCE(r.target_key, '')::text AS targ
 FROM product_relations r
 ORDER BY r.product_key COLLATE "C", r.kind COLLATE "C", r.target COLLATE "C";
 
--- The version of each source the merged tables hold: the newest import of the source whose
--- merge succeeded.
+-- The exact source versions materialized by the last successful merge.
 -- name: PublishSourceVersions :many
-SELECT DISTINCT ON (source) source, version FROM imports
-WHERE status = 'merged' AND source <> 'merge'
-ORDER BY source, id DESC;
+SELECT source, version FROM catalogue_source_heads ORDER BY source COLLATE "C";
 
 -- name: NewestPublishedVersion :one
 SELECT version, content_sha256 FROM published_versions ORDER BY version DESC LIMIT 1;

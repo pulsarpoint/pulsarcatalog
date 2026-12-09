@@ -13,8 +13,10 @@
 	const list = $derived(data.list);
 	const versions = $derived(data.versions);
 	const running = $derived(runningImport(list.sources, 'wappalyzer'));
+	const runningNmap = $derived(runningImport(list.sources, 'nmap'));
 
 	let starting = $state(false);
+	let startingNmap = $state(false);
 	let startError = $state('');
 	async function startWappalyzer() {
 		starting = true;
@@ -28,11 +30,23 @@
 			starting = false;
 		}
 	}
+	async function startNmap() {
+		startingNmap = true;
+		startError = '';
+		try {
+			await api.startNmap('');
+			await invalidateAll();
+		} catch (e) {
+			startError = e instanceof ApiError ? e.message : 'The Nmap import could not be started.';
+		} finally {
+			startingNmap = false;
+		}
+	}
 
 	// while an import runs, the page looks again every few seconds
 	onMount(() => {
 		const t = setInterval(() => {
-			if (running) void invalidateAll();
+			if (running || runningNmap) void invalidateAll();
 		}, 3000);
 		return () => clearInterval(t);
 	});
@@ -67,9 +81,17 @@
 			<Button onclick={startWappalyzer} disabled={starting || running !== null}>
 				{running ? 'Importing Wappalyzer...' : 'Import Wappalyzer (newest commit)'}
 			</Button>
+			<Button variant="secondary" onclick={startNmap} disabled={startingNmap || runningNmap !== null}>
+				{runningNmap ? 'Importing Nmap...' : 'Import Nmap (newest commit)'}
+			</Button>
 			{#if running}
 				<span class="text-sm text-muted-foreground">
-					<a class="text-primary hover:underline" href={'/imports/' + running.id}>Import {running.id}</a> is running since {when(running.started_at)}.
+					Wappalyzer <a class="text-primary hover:underline" href={'/imports/' + running.id}>Import {running.id}</a> is running since {when(running.started_at)}.
+				</span>
+			{/if}
+			{#if runningNmap}
+				<span class="text-sm text-muted-foreground">
+					Nmap <a class="text-primary hover:underline" href={'/imports/' + runningNmap.id}>Import {runningNmap.id}</a> is running since {when(runningNmap.started_at)}.
 				</span>
 			{/if}
 			{#if startError}<span class="text-sm text-destructive" role="alert">{startError}</span>{/if}

@@ -3,5 +3,10 @@
   "layer": "mail_server",
   "banner_patterns": [
     "(?i)\\bpostfix\\b"
+  ],
+  "cpe_vendor": "postfix",
+  "cpe_product": "postfix",
+  "nmap_aliases": [
+    "Postfix smtpd"
   ]
 }

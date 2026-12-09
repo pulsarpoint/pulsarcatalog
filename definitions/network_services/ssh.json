@@ -1,0 +1,25 @@
+{
+  "name": "SSH",
+  "category": "remote_access",
+  "exposure": "restricted",
+  "summary": "Secure Shell protocol providing encrypted remote terminal access, file transfer (SFTP/SCP), and port forwarding.",
+  "nmap_names": [
+    "ssh",
+    "ssh-hostkey"
+  ],
+  "default_ports": [
+    {
+      "port": 22,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "products": [
+    "openssh"
+  ],
+  "security_notes": [
+    "Exposed SSH ports are continuously scanned and brute-forced; prefer key-based authentication and disable password login and direct root login.",
+    "Restrict SSH reachability with a VPN, bastion host, or IP allowlist whenever public access is not required.",
+    "Keep the SSH daemon patched against remote pre-auth vulnerabilities."
+  ]
+}

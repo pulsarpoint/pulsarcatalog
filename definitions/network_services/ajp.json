@@ -1,0 +1,23 @@
+{
+  "name": "Apache JServ Protocol (AJP)",
+  "category": "web",
+  "exposure": "avoid_public",
+  "summary": "Binary protocol used by web servers to proxy requests to Apache Tomcat and Java servlet containers.",
+  "nmap_names": [
+    "ajp13"
+  ],
+  "default_ports": [
+    {
+      "port": 8009,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "products": [
+    "apache-tomcat"
+  ],
+  "security_notes": [
+    "AJP assumes a trusted network between reverse proxy and Tomcat; public exposure allows arbitrary file reads and request forgery (e.g. Ghostcat).",
+    "Disable the AJP connector if unused, or bind it to loopback and require a secret."
+  ]
+}

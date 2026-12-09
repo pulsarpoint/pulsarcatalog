@@ -1,0 +1,28 @@
+{
+  "name": "AMQP",
+  "category": "cache_queue",
+  "exposure": "avoid_public",
+  "summary": "Advanced Message Queuing Protocol for asynchronous messaging between distributed services.",
+  "nmap_names": [
+    "amqp",
+    "amqps"
+  ],
+  "implicit_tls_names": [
+    "amqps"
+  ],
+  "default_ports": [
+    {
+      "port": 5671,
+      "transport": "tcp",
+      "tls": "implicit"
+    },
+    {
+      "port": 5672,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "Message brokers should stay on private networks; require authentication, least-privilege vhost permissions, and AMQPS (port 5671)."
+  ]
+}

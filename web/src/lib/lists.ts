@@ -108,6 +108,10 @@ const SECTIONS: [string, string][] = [
 	['rules_without_product', 'Rules without a product'],
 	['rules_not_understood', 'Rules not understood'],
 	['relations_without_target', 'Relations whose target is no entry'],
+	['network_service_unknown_products', 'Network service linked products not found'],
+	['duplicate_product_cpes', 'Duplicate product CPEs'],
+	['duplicate_nmap_aliases', 'Duplicate Nmap aliases'],
+	['nmap_ignored_but_mapped', 'Ignored Nmap entries that are now approved'],
 	['records_not_read', 'Records the merge could not read']
 ];
 
@@ -146,6 +150,7 @@ export const IMPORT_COMMANDS: Record<string, string> = {
 	registry: 'pulsarcatalog import registry -file FILE   (the service also polls the bucket every 5 minutes)',
 	companycollect: 'pulsarcatalog import companycollect -dir DIR   (the service also pulls PC_COMPANYCOLLECT_DIR daily)',
 	local: 'applied when the service starts, from the definitions/ folder built into it',
+	nmap: 'pulsarcatalog import nmap [-ref COMMIT | -file FILE]   (or the button above)',
 	merge: 'pulsarcatalog merge'
 };
 

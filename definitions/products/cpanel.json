@@ -1,0 +1,11 @@
+{
+  "name": "cPanel",
+  "description": "Commercial web hosting control panel and WHM interface.",
+  "website": "https://cpanel.net",
+  "oss": false,
+  "cpe_vendor": "cpanel",
+  "cpe_product": "cpanel",
+  "nmap_aliases": [
+    "cPanel httpd"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "name": "Kerberos",
+  "category": "directory",
+  "exposure": "avoid_public",
+  "summary": "Network authentication protocol issuing encrypted tickets for Active Directory and Unix realms.",
+  "nmap_names": [
+    "kerberos",
+    "kerberos-sec",
+    "kpasswd5"
+  ],
+  "default_ports": [
+    {
+      "port": 88,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 88,
+      "transport": "udp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "Never expose Kerberos KDC ports to the public internet; exposure enables username enumeration, AS-REP roasting, and password spraying against domain accounts."
+  ]
+}

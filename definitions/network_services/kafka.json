@@ -1,0 +1,28 @@
+{
+  "name": "Apache Kafka",
+  "category": "cache_queue",
+  "exposure": "avoid_public",
+  "summary": "Distributed event-streaming platform and message broker.",
+  "nmap_names": [
+    "kafka"
+  ],
+  "default_ports": [
+    {
+      "port": 9092,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 9093,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "products": [
+    "kafka"
+  ],
+  "security_notes": [
+    "Kafka listeners often lack authentication and encryption unless SASL and TLS are explicitly configured.",
+    "Keep broker ports on private networks; unauthenticated access exposes event streams and lets attackers inject messages."
+  ]
+}

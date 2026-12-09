@@ -1,3 +1,5 @@
+import type { NmapEntry } from './nmapMappings';
+
 // The shapes of the API's answers. Field names are those of internal/api and internal/store/lists.go.
 
 export type VendorRef = { key: string; name: string };
@@ -24,6 +26,10 @@ export type EntryRow = {
 };
 
 export type EntryFilterValues = { sources: string[]; methods: string[]; categories: Category[] };
+
+export type CPEPartOption = { value: string; label: string; count: number };
+export type CPEOption = { value: string; count: number };
+export type CPEOptions = { parts: CPEPartOption[]; vendors: CPEOption[]; products: CPEOption[] };
 
 export type EntryList = {
 	items: EntryRow[];
@@ -110,6 +116,9 @@ export type EntryDetail = {
 	replaced_by_log: ReplacedByEvent[];
 	names: NameSource[];
 	aliases: AliasSource[];
+	cpes: string[];
+	nmap_aliases: string[];
+	nmap_entries: NmapEntry[];
 	categories: Category[];
 	/** id → name of every category id in any source's categories field value (an id with no category is left out) */
 	category_names: Record<string, string>;

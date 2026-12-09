@@ -1,0 +1,11 @@
+{
+  "name": "HashiCorp Consul",
+  "description": "Service networking, discovery, and key-value configuration platform.",
+  "website": "https://www.consul.io",
+  "oss": true,
+  "cpe_vendor": "hashicorp",
+  "cpe_product": "consul",
+  "nmap_aliases": [
+    "HashiCorp Consul"
+  ]
+}

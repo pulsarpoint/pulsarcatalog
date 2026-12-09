@@ -1,0 +1,11 @@
+{
+  "name": "Unbound",
+  "description": "Validating, recursive, caching DNS resolver from NLnet Labs.",
+  "website": "https://nlnetlabs.nl/projects/unbound/",
+  "oss": true,
+  "cpe_vendor": "nlnetlabs",
+  "cpe_product": "unbound",
+  "nmap_aliases": [
+    "Unbound"
+  ]
+}

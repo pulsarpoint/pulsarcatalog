@@ -1,0 +1,11 @@
+{
+  "name": "InfluxDB",
+  "description": "Time-series database for metrics and telemetry.",
+  "website": "https://www.influxdata.com",
+  "oss": true,
+  "cpe_vendor": "influxdata",
+  "cpe_product": "influxdb",
+  "nmap_aliases": [
+    "InfluxDB"
+  ]
+}

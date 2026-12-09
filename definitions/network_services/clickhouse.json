@@ -1,0 +1,30 @@
+{
+  "name": "ClickHouse",
+  "category": "database",
+  "exposure": "avoid_public",
+  "summary": "Column-oriented analytical database offering native TCP and HTTP query interfaces.",
+  "nmap_names": [
+    "clickhouse"
+  ],
+  "default_ports": [
+    {
+      "port": 8123,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 9000,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 9440,
+      "transport": "tcp",
+      "tls": "implicit"
+    }
+  ],
+  "security_notes": [
+    "Keep ClickHouse query ports internal; verify the default user has a strong password or is restricted to loopback.",
+    "Require TLS and IP allowlists for remote analytical access."
+  ]
+}

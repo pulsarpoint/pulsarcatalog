@@ -1,0 +1,11 @@
+{
+  "name": "MongoDB",
+  "description": "Document-oriented NoSQL database server.",
+  "website": "https://www.mongodb.com",
+  "oss": true,
+  "cpe_vendor": "mongodb",
+  "cpe_product": "mongodb",
+  "nmap_aliases": [
+    "MongoDB"
+  ]
+}

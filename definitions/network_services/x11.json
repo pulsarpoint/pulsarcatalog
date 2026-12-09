@@ -1,0 +1,20 @@
+{
+  "name": "X11 Display Server",
+  "category": "remote_access",
+  "exposure": "avoid_public",
+  "summary": "X Window System network display protocol for Unix and Linux graphical sessions.",
+  "nmap_names": [
+    "x11"
+  ],
+  "default_ports": [
+    {
+      "port": 6000,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "Exposed X11 servers allow remote screen capture, keystroke logging, and input injection if access control is weak.",
+    "Disable TCP listening on X11 (`-nolisten tcp`) and tunnel over SSH when remote GUI forwarding is needed."
+  ]
+}

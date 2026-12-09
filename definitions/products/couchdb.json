@@ -1,0 +1,11 @@
+{
+  "name": "Apache CouchDB",
+  "description": "Document-oriented NoSQL database with an HTTP/JSON API.",
+  "website": "https://couchdb.apache.org",
+  "oss": true,
+  "cpe_vendor": "apache",
+  "cpe_product": "couchdb",
+  "nmap_aliases": [
+    "Apache CouchDB httpd"
+  ]
+}

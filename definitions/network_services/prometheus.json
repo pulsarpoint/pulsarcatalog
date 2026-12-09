@@ -1,0 +1,28 @@
+{
+  "name": "Prometheus",
+  "category": "monitoring",
+  "exposure": "avoid_public",
+  "summary": "Metrics collection and alerting server exposing PromQL query APIs and scrape targets.",
+  "nmap_names": [
+    "prometheus"
+  ],
+  "default_ports": [
+    {
+      "port": 9090,
+      "transport": "tcp",
+      "tls": "none"
+    },
+    {
+      "port": 9100,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "products": [
+    "prometheus"
+  ],
+  "security_notes": [
+    "Prometheus and node_exporter endpoints ship without authentication by default and expose hostnames, internal IPs, and operational telemetry.",
+    "Restrict ports 9090 and exporter ports to private monitoring networks or place them behind an authenticating HTTPS reverse proxy."
+  ]
+}

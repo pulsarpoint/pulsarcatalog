@@ -240,7 +240,7 @@ func TestEntryFilters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(f.Sources, []string{"local", "companycollect", "wappalyzer", "registry"}) ||
+	if !slices.Equal(f.Sources, []string{"local", "companycollect", "wappalyzer", "registry", "nmap"}) ||
 		!slices.Equal(f.Methods, []string{"dns_record", "headers", "html"}) ||
 		len(f.Categories) != 2 || f.Categories[0] != (Category{2, "Mail"}) || f.Categories[1] != (Category{1, "Web servers"}) {
 		t.Errorf("%+v", f)

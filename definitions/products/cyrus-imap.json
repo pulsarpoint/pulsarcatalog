@@ -1,0 +1,12 @@
+{
+  "name": "Cyrus IMAP",
+  "description": "Scalable enterprise IMAP and POP3 mail server.",
+  "website": "https://www.cyrusimap.org",
+  "oss": true,
+  "cpe_vendor": "cmu",
+  "cpe_product": "cyrus_imap_server",
+  "nmap_aliases": [
+    "Cyrus imapd",
+    "Cyrus pop3d"
+  ]
+}

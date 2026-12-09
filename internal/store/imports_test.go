@@ -249,34 +249,70 @@ func TestPage(t *testing.T) {
 	}
 }
 
-// Only the newest import of a source that read its source is merged again, and only when it is
-// not merged: an older failed one is held by a newer import, a running or a failed download
-// read nothing, and the merges' own rows are no source.
+// Only sources whose current committed input head has not been materialized by a successful
+// merge are returned by UnmergedImports: a running or failed download does not advance the
+// input head, and once a merge succeeds it consumes every source's current head.
 func TestUnmergedImportsAreTheNewestOfEachSource(t *testing.T) {
 	st, d := localStore(t)
 	ctx := t.Context()
-	ins := func(source, status string) int64 {
-		t.Helper()
-		var id int64
-		if err := d.QueryRowContext(ctx, `INSERT INTO imports (source, version, started_at, imported_by, status)
-			VALUES ($1, 'v', now(), 'test', $2) RETURNING id`, source, status).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		return id
+
+	// Wappalyzer: first import (merged), then a failed download (does not advance head).
+	w1, err := st.Import(ctx, source.Batch{Source: source.Wappalyzer, Version: "w1", Records: []source.Record{
+		rec("technology", "Nginx", `{}`),
+	}}, nil, "test", at)
+	if err != nil {
+		t.Fatal(err)
 	}
-	ins("wappalyzer", "merge_failed")
-	ins("wappalyzer", "merged")
-	reg := ins("registry", "merge_failed")
-	ins("registry", "failed")
-	cc := ins("companycollect", "imported")
-	ins("merge", "merge_failed")
-	ins("local", "merged")
+	if _, err := st.Merge(ctx, w1.ID, at); err != nil {
+		t.Fatal(err)
+	}
+	failedW, err := st.StartImport(ctx, source.Wappalyzer, "test", at.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FailImport(ctx, failedW, "network error", at.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Registry: stored but unmerged (plus a later failed attempt that does not replace the head).
+	reg, err := st.Import(ctx, source.Batch{
+		Source:  source.Registry,
+		Version: "r1",
+		Records: []source.Record{rec("provider", "acme", `{}`)},
+		Ranges:  map[string][]source.Range{},
+	}, nil, "test", at.Add(3*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ExecContext(ctx, `INSERT INTO imports (source, version, started_at, imported_by, status) VALUES ('registry', '', now(), 'test', 'failed')`); err != nil {
+		t.Fatal(err)
+	}
+
+	// CompanyCollect: stored and unmerged.
+	cc, err := st.Import(ctx, source.Batch{
+		Source:  source.CompanyCollect,
+		Version: "c1",
+		Records: []source.Record{rec("technology", "Nginx", `{}`)},
+	}, nil, "test", at.Add(4*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A failed standalone merge row is not a source input head.
+	if _, err := d.ExecContext(ctx, `INSERT INTO imports (source, version, started_at, imported_by, status) VALUES ('merge', '', now(), 'test', 'merge_failed')`); err != nil {
+		t.Fatal(err)
+	}
+
 	ids, err := st.UnmergedImports(ctx)
-	if err != nil || len(ids) != 2 || ids[0] != reg || ids[1] != cc {
-		t.Fatalf("unmerged %v (want [%d %d]): %v", ids, reg, cc, err)
+	if err != nil || len(ids) != 2 || ids[0] != reg.ID || ids[1] != cc.ID {
+		t.Fatalf("unmerged %v (want [%d %d]): %v", ids, reg.ID, cc.ID, err)
 	}
-	last, ok, err := st.LastImport(ctx, "registry")
-	if err != nil || !ok || last.ID != reg || last.Merged {
+	last, ok, err := st.LastImport(ctx, source.Registry)
+	if err != nil || !ok || last.ID != reg.ID || last.Merged {
 		t.Fatalf("last registry import %+v %v %v", last, ok, err)
+	}
+	lastW, ok, err := st.LastImport(ctx, source.Wappalyzer)
+	if err != nil || !ok || lastW.ID != w1.ID || !lastW.Merged {
+		t.Fatalf("last wappalyzer import %+v %v %v", lastW, ok, err)
 	}
 }

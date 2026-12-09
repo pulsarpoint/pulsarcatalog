@@ -1,0 +1,24 @@
+{
+  "name": "MySQL / MariaDB",
+  "category": "database",
+  "exposure": "avoid_public",
+  "summary": "Relational database protocol used by MySQL, MariaDB, and compatible database servers.",
+  "nmap_names": [
+    "mysql"
+  ],
+  "default_ports": [
+    {
+      "port": 3306,
+      "transport": "tcp",
+      "tls": "starttls"
+    }
+  ],
+  "products": [
+    "mariadb",
+    "mysql"
+  ],
+  "security_notes": [
+    "Database ports should not be publicly reachable; restrict access to application subnets, a VPN, or an SSH tunnel.",
+    "Enforce TLS for client connections, disable remote root login, and apply least-privilege database accounts."
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "name": "Nginx",
+  "description": "High-performance HTTP server, reverse proxy, and mail proxy server.",
+  "website": "https://nginx.org",
+  "oss": true,
+  "cpe_vendor": "f5",
+  "cpe_product": "nginx",
+  "cpe_aliases": [
+    "cpe:2.3:a:igor_sysoev:nginx:*:*:*:*:*:*:*:*",
+    "cpe:2.3:a:nginx:nginx:*:*:*:*:*:*:*:*"
+  ],
+  "nmap_aliases": [
+    "nginx"
+  ],
+  "upstream_fallback": true
+}

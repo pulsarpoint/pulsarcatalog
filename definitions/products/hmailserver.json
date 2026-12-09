@@ -3,5 +3,12 @@
   "layer": "mail_server",
   "banner_patterns": [
     "(?i)\\bhmailserver\\b"
+  ],
+  "cpe_vendor": "hmailserver",
+  "cpe_product": "hmailserver",
+  "nmap_aliases": [
+    "hMailServer smtpd",
+    "hMailServer imapd",
+    "hMailServer pop3d"
   ]
 }

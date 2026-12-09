@@ -15,6 +15,7 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
 // signedIn returns the cookie of a signed-in owner and a catalogue of a few entries.
@@ -65,7 +66,7 @@ func TestEntriesListShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	if b.Page != 1 || b.PageSize != 50 || b.HasMore || b.Total != 1 || len(b.Items) != 1 ||
-		len(b.Filters.Sources) != 4 || len(b.Filters.Methods) != 1 || b.Filters.Methods[0] != "headers" ||
+		len(b.Filters.Sources) != 5 || len(b.Filters.Methods) != 1 || b.Filters.Methods[0] != "headers" ||
 		len(b.Filters.Categories) != 1 || b.Filters.Categories[0]["name"] != "Web servers" {
 		t.Fatalf("%s", w.Body)
 	}
@@ -89,7 +90,7 @@ func TestEntriesListShape(t *testing.T) {
 func TestEntriesBadQueries(t *testing.T) {
 	e := newEnv(t)
 	c := e.signedIn()
-	for _, q := range []string{"sort=nope", "source=nope", "category=abc", "method=a%20b", "method=x%27"} {
+	for _, q := range []string{"sort=nope", "source=nope", "cpe_part=z", "category=abc", "method=a%20b", "method=x%27"} {
 		errCode(t, e.do("GET", "/api/entries?"+q, "", "", c), 400, "bad_request")
 	}
 	for _, q := range []string{"page=abc", "page=0", "page=-3", "page=99999999999999999999", "has_service=true", "retired=0"} {
@@ -103,6 +104,77 @@ func TestEntriesBadQueries(t *testing.T) {
 	}
 	if w := e.do("GET", "/api/entries?has_service=1", "", "", c); !strings.Contains(w.Body.String(), `"total":0`) {
 		t.Errorf("has_service=1: %s", w.Body)
+	}
+}
+
+func TestEntriesCPEFilterAndOptions(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	recs := []source.Record{
+		{Kind: "technology", Key: "Apache HTTP Server", Document: json.RawMessage(`{"cpe":"cpe:2.3:a:apache:http_server:*:*:*:*:*:*:*:*"}`)},
+		{Kind: "technology", Key: "Apache Tomcat", Document: json.RawMessage(`{"cpe":"cpe:2.3:a:apache:tomcat:*:*:*:*:*:*:*:*"}`)},
+		{Kind: "technology", Key: "PostgreSQL", Document: json.RawMessage(`{"cpe":"cpe:2.3:a:postgresql:postgresql:*:*:*:*:*:*:*:*"}`)},
+	}
+	if _, err := e.st.Import(t.Context(), source.Batch{Source: source.Wappalyzer, Version: "v-cpe", Records: recs}, nil, "cli", e.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.Merge(t.Context(), 0, e.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Cascading options: without vendor, products is empty; vendor_q filters vendors on the backend;
+	// vendor=apache + product_q filters software strictly for apache on the backend.
+	var noVendorOpts store.CPEOptions
+	get(t, e, c, "/api/entries/cpe-options?part=a&vendor_q=post", &noVendorOpts)
+	if len(noVendorOpts.Vendors) != 1 || noVendorOpts.Vendors[0].Value != "postgresql" || len(noVendorOpts.Products) != 0 {
+		t.Fatalf("vendor_q=post opts = %+v", noVendorOpts)
+	}
+
+	var opts store.CPEOptions
+	get(t, e, c, "/api/entries/cpe-options?part=a&vendor=apache", &opts)
+	if len(opts.Parts) != 3 || opts.Parts[0].Value != "a" || opts.Parts[0].Count != 3 {
+		t.Fatalf("parts = %+v", opts.Parts)
+	}
+	if len(opts.Vendors) != 2 || opts.Vendors[0].Value != "apache" || opts.Vendors[0].Count != 2 || opts.Vendors[1].Value != "postgresql" {
+		t.Fatalf("vendors = %+v", opts.Vendors)
+	}
+	if len(opts.Products) != 2 || opts.Products[0].Value != "http_server" || opts.Products[1].Value != "tomcat" {
+		t.Fatalf("products for apache = %+v", opts.Products)
+	}
+	var prodSearchOpts store.CPEOptions
+	get(t, e, c, "/api/entries/cpe-options?part=a&vendor=apache&product_q=tom", &prodSearchOpts)
+	if len(prodSearchOpts.Products) != 1 || prodSearchOpts.Products[0].Value != "tomcat" {
+		t.Fatalf("product_q=tom opts = %+v", prodSearchOpts)
+	}
+
+	// part=h / part=o return empty vendors/products cleanly.
+	var hwOpts store.CPEOptions
+	get(t, e, c, "/api/entries/cpe-options?part=h", &hwOpts)
+	if len(hwOpts.Vendors) != 0 || len(hwOpts.Products) != 0 {
+		t.Fatalf("part=h opts = %+v", hwOpts)
+	}
+	errCode(t, e.do("GET", "/api/entries/cpe-options?part=bad", "", "", c), 400, "bad_request")
+
+	// Filter entries by part + vendor, part + vendor + product, part=o, and free-text CPE search.
+	var list struct {
+		Items []struct{ Key string } `json:"items"`
+		Total int                    `json:"total"`
+	}
+	get(t, e, c, "/api/entries?cpe_part=a&cpe_vendor=apache", &list)
+	if list.Total != 2 || len(list.Items) != 2 {
+		t.Fatalf("apache filter = %+v", list)
+	}
+	get(t, e, c, "/api/entries?cpe_part=a&cpe_vendor=apache&cpe_product=tomcat", &list)
+	if list.Total != 1 || list.Items[0].Key != "apache-tomcat" {
+		t.Fatalf("apache:tomcat filter = %+v", list)
+	}
+	get(t, e, c, "/api/entries?cpe_part=o", &list)
+	if list.Total != 0 {
+		t.Fatalf("part=o filter = %+v", list)
+	}
+	get(t, e, c, "/api/entries?q=cpe:2.3:a:postgresql:postgresql", &list)
+	if list.Total != 1 || list.Items[0].Key != "postgresql" {
+		t.Fatalf("free-text CPE search = %+v", list)
 	}
 }
 

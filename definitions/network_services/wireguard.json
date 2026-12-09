@@ -1,0 +1,19 @@
+{
+  "name": "WireGuard",
+  "category": "infrastructure",
+  "exposure": "restricted",
+  "summary": "Modern kernel-level UDP VPN protocol using public-key cryptography.",
+  "nmap_names": [
+    "wireguard"
+  ],
+  "default_ports": [
+    {
+      "port": 51820,
+      "transport": "udp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "WireGuard silently drops unauthenticated packets, but verify that peer keys are rotated when devices are decommissioned and AllowedIPs follow least privilege."
+  ]
+}

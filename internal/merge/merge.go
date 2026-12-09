@@ -9,9 +9,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pulsarpoint/pulsarcatalog/cpe"
+	namerules "github.com/pulsarpoint/pulsarcatalog/internal/names"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/nmap"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
 )
@@ -48,20 +51,24 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 
 		ReplacedByRetiredTargets: []ReplacedLink{},
 
-		VendorsJoinedByName:         []Join{},
-		VendorDisagreements:         []Disagreement{},
-		FieldDisagreements:          []Disagreement{},
-		TechnologyOnTwoProviders:    []string{},
-		VendorLinesWithoutProduct:   []string{},
-		RegistryOnlyTechnologies:    []string{},
-		ProtocolMarksWithoutProduct: []string{},
-		UnknownVendorKeys:           []KeyNote{},
-		UnknownCategories:           []KeyNote{},
-		VendorsJoinedTwice:          []KeyNote{},
-		RulesNotUnderstood:          []string{},
-		RulesWithoutProduct:         []string{},
-		RelationsWithoutTarget:      []RelationNote{},
-		RecordsNotRead:              notRead,
+		VendorsJoinedByName:           []Join{},
+		VendorDisagreements:           []Disagreement{},
+		FieldDisagreements:            []Disagreement{},
+		TechnologyOnTwoProviders:      []string{},
+		VendorLinesWithoutProduct:     []string{},
+		RegistryOnlyTechnologies:      []string{},
+		ProtocolMarksWithoutProduct:   []string{},
+		UnknownVendorKeys:             []KeyNote{},
+		UnknownCategories:             []KeyNote{},
+		VendorsJoinedTwice:            []KeyNote{},
+		RulesNotUnderstood:            []string{},
+		RulesWithoutProduct:           []string{},
+		RelationsWithoutTarget:        []RelationNote{},
+		NetworkServiceUnknownProducts: []KeyNote{},
+		DuplicateProductCPEs:          []CPECollision{},
+		DuplicateNmapAliases:          []NmapAliasCollision{},
+		NmapIgnoredButMapped:          []KeyNote{},
+		RecordsNotRead:                notRead,
 	}
 	cands := buildCandidates(decls, services, &rep)
 	keys := assignKeys(cands, known.Products, &rep)
@@ -146,6 +153,8 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		}
 		pp, hasPP := f.pp[ci]
 		p.Aliases = aliasesOf(c, &pp, hasPP)
+		p.CPEs = candidateCPEs(&p, &pp, hasPP)
+		p.NmapAliases = candidateNmapAliases(&pp, hasPP)
 		wt, hasWap := f.wap[ci]
 		p.Relations = relationsOf(wt, hasWap, target)
 		for _, r := range p.Relations {
@@ -169,6 +178,8 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		res.Products = append(res.Products, p)
 	}
 	slices.SortFunc(res.Products, func(a, b Product) int { return strings.Compare(a.Key, b.Key) })
+	suppressDuplicateProductCPEs(res.Products, &rep)
+	suppressDuplicateNmapAliases(res.Products, &rep)
 	keyOfService := map[string]string{}
 	for _, p := range res.Products {
 		for _, s := range p.Services {
@@ -194,8 +205,19 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 			rep.Counts["not_evaluated"]++
 		}
 	}
+	livingProduct := make(map[string]bool, len(res.Products))
+	for _, p := range res.Products {
+		livingProduct[p.Key] = true
+	}
+	res.NetworkServices, err = buildNetworkServices(records[source.Local], livingProduct, &rep)
+	if err != nil {
+		return Result{}, err
+	}
+	res.NmapEntries, rep.NmapIgnoredButMapped = evaluateNmapEntries(records, res.Products, rep.DuplicateProductCPEs, rep.DuplicateNmapAliases)
 	rep.Counts["products"] = len(res.Products)
 	rep.Counts["vendors"] = len(res.Vendors)
+	rep.Counts["network_services"] = len(res.NetworkServices)
+	rep.Counts["nmap_entries"] = len(res.NmapEntries)
 
 	slices.SortFunc(rep.JoinedByNormalisedName, func(a, b Join) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortFunc(rep.CollisionNames, slices.Compare[[]string])
@@ -217,11 +239,154 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		slices.Sort(*l)
 		*l = slices.Compact(*l)
 	}
-	for _, l := range [][]KeyNote{rep.NumberedKeys, rep.IdentityChanged, rep.Retired, rep.New, rep.Returned, rep.UnknownVendorKeys, rep.UnknownCategories, rep.VendorsJoinedTwice} {
+	for _, l := range [][]KeyNote{rep.NumberedKeys, rep.IdentityChanged, rep.Retired, rep.New, rep.Returned, rep.UnknownVendorKeys, rep.UnknownCategories, rep.VendorsJoinedTwice, rep.NetworkServiceUnknownProducts, rep.NmapIgnoredButMapped} {
 		slices.SortFunc(l, compareNotes)
 	}
+	slices.SortFunc(rep.DuplicateProductCPEs, func(a, b CPECollision) int { return strings.Compare(a.CPE, b.CPE) })
+	slices.SortFunc(rep.DuplicateNmapAliases, func(a, b NmapAliasCollision) int { return strings.Compare(a.Alias, b.Alias) })
 	res.Report = rep
 	return res, nil
+}
+
+// candidateCPEs collects all valid, deduplicated application CPE keys for one living
+// product: its winning cpe_vendor/cpe_product pair plus any curated local cpe_aliases.
+func candidateCPEs(p *Product, pp *local.Product, hasPP bool) []ProductCPE {
+	byKey := map[cpe.ApplicationKey]string{}
+	add := func(k cpe.ApplicationKey, src string) {
+		if _, ok := byKey[k]; !ok {
+			byKey[k] = src
+		}
+	}
+	if p.CPEVendor != "" && p.CPEProduct != "" {
+		if k, err := cpe.NewApplicationKey(p.CPEVendor, p.CPEProduct); err == nil {
+			src := source.Wappalyzer
+			for _, fv := range p.Fields {
+				if fv.Field == "cpe" && fv.Wins {
+					src = fv.Source
+					break
+				}
+			}
+			add(k, src)
+		}
+	}
+	if hasPP {
+		for _, raw := range pp.CPEAliases {
+			if k, err := cpe.ParseProductClaim(raw); err == nil {
+				add(k, source.Local)
+			}
+		}
+	}
+	if len(byKey) == 0 {
+		return nil
+	}
+	out := make([]ProductCPE, 0, len(byKey))
+	for k, src := range byKey {
+		out = append(out, ProductCPE{Vendor: k.Vendor(), Product: k.Product(), Source: src})
+	}
+	slices.SortFunc(out, func(a, b ProductCPE) int {
+		return cmp.Or(strings.Compare(a.Vendor, b.Vendor), strings.Compare(a.Product, b.Product))
+	})
+	return out
+}
+
+// candidateNmapAliases collects deduplicated port-scanner aliases from a local product file.
+func candidateNmapAliases(pp *local.Product, hasPP bool) []NmapAlias {
+	if !hasPP || len(pp.NmapAliases) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []NmapAlias
+	for _, raw := range pp.NmapAliases {
+		t := strings.TrimSpace(raw)
+		norm := namerules.Normalize(t)
+		if t == "" || norm == "" || seen[norm] {
+			continue
+		}
+		seen[norm] = true
+		out = append(out, NmapAlias{Normalized: norm, Alias: t})
+	}
+	slices.SortFunc(out, func(a, b NmapAlias) int {
+		return cmp.Or(strings.Compare(a.Alias, b.Alias), strings.Compare(a.Normalized, b.Normalized))
+	})
+	return out
+}
+
+// suppressDuplicateProductCPEs finds application CPEs claimed by more than one living
+// product, reports them in rep.DuplicateProductCPEs, and omits them from every product's
+// approved CPEs so contested CPEs never resolve arbitrarily.
+func suppressDuplicateProductCPEs(products []Product, rep *Report) {
+	type key struct{ vendor, product string }
+	owners := map[key][]string{}
+	for _, p := range products {
+		for _, c := range p.CPEs {
+			k := key{c.Vendor, c.Product}
+			owners[k] = append(owners[k], p.Key)
+		}
+	}
+	contested := map[key]bool{}
+	for k, prods := range owners {
+		if len(prods) > 1 {
+			contested[k] = true
+			slices.Sort(prods)
+			ak, _ := cpe.NewApplicationKey(k.vendor, k.product)
+			rep.DuplicateProductCPEs = append(rep.DuplicateProductCPEs, CPECollision{
+				CPE:      ak.FormattedString(),
+				Products: prods,
+			})
+		}
+	}
+	if len(contested) == 0 {
+		return
+	}
+	for i := range products {
+		if len(products[i].CPEs) == 0 {
+			continue
+		}
+		kept := products[i].CPEs[:0]
+		for _, c := range products[i].CPEs {
+			if !contested[key{c.Vendor, c.Product}] {
+				kept = append(kept, c)
+			}
+		}
+		products[i].CPEs = kept
+	}
+}
+
+// suppressDuplicateNmapAliases finds normalized Nmap aliases claimed by more than one living
+// product, reports them in rep.DuplicateNmapAliases, and omits them from every product.
+func suppressDuplicateNmapAliases(products []Product, rep *Report) {
+	owners := map[string][]string{}
+	for _, p := range products {
+		for _, a := range p.NmapAliases {
+			owners[a.Normalized] = append(owners[a.Normalized], p.Key)
+		}
+	}
+	contested := map[string]bool{}
+	for norm, prods := range owners {
+		if len(prods) > 1 {
+			contested[norm] = true
+			slices.Sort(prods)
+			rep.DuplicateNmapAliases = append(rep.DuplicateNmapAliases, NmapAliasCollision{
+				Alias:    norm,
+				Products: prods,
+			})
+		}
+	}
+	if len(contested) == 0 {
+		return
+	}
+	for i := range products {
+		if len(products[i].NmapAliases) == 0 {
+			continue
+		}
+		kept := products[i].NmapAliases[:0]
+		for _, a := range products[i].NmapAliases {
+			if !contested[a.Normalized] {
+				kept = append(kept, a)
+			}
+		}
+		products[i].NmapAliases = kept
+	}
 }
 
 // The short fixed reasons of records_not_read: never the record's content.
@@ -330,6 +495,20 @@ func unreadable(src string, r source.Record, dec *decoded) string {
 		_, _, err = companycollect.DecodeCategory(r.Document)
 	case source.Local + "/" + local.KindProduct:
 		_, err = local.DecodeProduct(r.Document)
+	case source.Local + "/" + local.KindNetworkService:
+		var ns local.NetworkService
+		if ns, err = local.DecodeNetworkService(r.Document); err == nil {
+			err = local.CheckNetworkService(r.Key, ns)
+		}
+	case source.Local + "/" + local.KindNmapIgnore:
+		var items []local.NmapIgnore
+		if items, err = local.DecodeNmapIgnores(r.Document); err == nil {
+			err = local.CheckNmapIgnores(items)
+		}
+	case source.Nmap + "/" + nmap.KindCPE:
+		_, err = nmap.DecodeCPE(r.Document)
+	case source.Nmap + "/" + nmap.KindProductName:
+		_, err = nmap.DecodeProductName(r.Document)
 	case source.Registry + "/" + kindRegistryProvider:
 		var p registry.Provider
 		if p, err = registry.Decode(r.Document); err == nil {
@@ -452,4 +631,52 @@ func readNames(records map[string][]source.Record, dec *decoded) ([]declared, []
 		}
 	}
 	return decls, services, dups, nil
+}
+
+// buildNetworkServices decodes the local network_service records (already validated by
+// readable), enforces global nmap_names alias uniqueness across all effective definitions,
+// warns in rep when a linked product key is missing or retired, and returns the sorted list.
+func buildNetworkServices(localRecs []source.Record, livingProduct map[string]bool, rep *Report) ([]NetworkService, error) {
+	nsRecs := make([]source.Record, 0, len(localRecs))
+	for _, r := range localRecs {
+		if r.Kind == local.KindNetworkService {
+			nsRecs = append(nsRecs, r)
+		}
+	}
+	slices.SortFunc(nsRecs, func(a, b source.Record) int { return strings.Compare(a.Key, b.Key) })
+
+	aliasOwner := make(map[string]string)
+	out := make([]NetworkService, 0, len(nsRecs))
+	for _, r := range nsRecs {
+		ns, err := local.DecodeNetworkService(r.Document)
+		if err != nil {
+			continue
+		}
+		ns = local.NormalizeNetworkService(ns)
+		for _, alias := range ns.NmapNames {
+			if prev, ok := aliasOwner[alias]; ok {
+				return nil, fmt.Errorf("merge: network service %q: nmap_names %q is already claimed by network service %q", r.Key, alias, prev)
+			}
+			aliasOwner[alias] = r.Key
+		}
+		for _, pk := range ns.Products {
+			if !livingProduct[pk] {
+				rep.NetworkServiceUnknownProducts = append(rep.NetworkServiceUnknownProducts, KeyNote{Key: r.Key, Name: pk})
+			}
+		}
+		out = append(out, NetworkService{
+			Key:              r.Key,
+			Name:             ns.Name,
+			Category:         ns.Category,
+			Exposure:         ns.Exposure,
+			Summary:          ns.Summary,
+			NmapNames:        ns.NmapNames,
+			ImplicitTLSNames: ns.ImplicitTLSNames,
+			DefaultPorts:     ns.DefaultPorts,
+			Products:         ns.Products,
+			SecurityNotes:    ns.SecurityNotes,
+			Notices:          ns.Notices,
+		})
+	}
+	return out, nil
 }

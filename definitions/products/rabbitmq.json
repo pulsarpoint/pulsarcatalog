@@ -1,0 +1,14 @@
+{
+  "name": "RabbitMQ",
+  "description": "Open-source message broker supporting AMQP, MQTT, and STOMP.",
+  "website": "https://www.rabbitmq.com",
+  "oss": true,
+  "cpe_vendor": "vmware",
+  "cpe_product": "rabbitmq",
+  "cpe_aliases": [
+    "cpe:2.3:a:pivotal_software:rabbitmq:*:*:*:*:*:*:*:*"
+  ],
+  "nmap_aliases": [
+    "RabbitMQ"
+  ]
+}

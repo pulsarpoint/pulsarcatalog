@@ -6,18 +6,30 @@
 	import { Checkbox } from '#lib/components/ui/checkbox';
 	import { Input } from '#lib/components/ui/input';
 	import FilterSelect from '#lib/components/FilterSelect.svelte';
+	import CpeFilterSheet from '#lib/components/CpeFilterSheet.svelte';
 	import { Label } from '#lib/components/ui/label';
 	import * as Table from '#lib/components/ui/table';
-	import { emptyFilters, entriesHref, methodLabel, sourceLabel, ynLabel, type EntryFilters } from '#lib/entries.js';
+	import {
+		cpeFilterPreview,
+		emptyFilters,
+		entriesHref,
+		hasCpeFilter,
+		methodLabel,
+		sourceLabel,
+		ynLabel,
+		type EntryFilters
+	} from '#lib/entries.js';
 
 	let { data } = $props();
 
 	const f = $derived(data.filters);
 	const list = $derived(data.list);
 	let q = $state('');
+	let cpeSheetOpen = $state(false);
 	$effect(() => {
 		q = data.filters.q;
 	});
+	const cpeActive = $derived(hasCpeFilter(f));
 
 	const flags: { key: 'has_service' | 'no_vendor' | 'no_detection' | 'disagree' | 'protocol' | 'retired'; label: string }[] = [
 		{ key: 'has_service', label: 'Run by the vendor' },
@@ -56,8 +68,11 @@
 				go({ q: q.trim() });
 			}}
 		>
-			<Input class="max-w-sm" placeholder="Search name, key, alias or vendor" aria-label="Search" bind:value={q} />
+			<Input class="max-w-sm" placeholder="Search name, key, alias, vendor or CPE" aria-label="Search" bind:value={q} />
 			<Button type="submit">Search</Button>
+			<Button type="button" variant={cpeActive ? 'secondary' : 'outline'} onclick={() => (cpeSheetOpen = true)}>
+				{cpeActive ? 'CPE filter (active)' : 'Filter by CPE'}
+			</Button>
 		</form>
 
 		<div class="flex flex-wrap items-end gap-4">
@@ -96,7 +111,25 @@
 				<button class="ml-2 text-primary underline underline-offset-2" onclick={() => go({ vendor: '' })}>Remove</button>
 			</p>
 		{/if}
+		{#if cpeActive}
+			<p class="flex flex-wrap items-center gap-2 text-sm">
+				<span>CPE filter:</span>
+				<code class="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{cpeFilterPreview(f.cpe_part, f.cpe_vendor, f.cpe_product)}</code>
+				<button class="text-primary underline underline-offset-2" onclick={() => (cpeSheetOpen = true)}>Edit</button>
+				<button class="text-primary underline underline-offset-2" onclick={() => go({ cpe_part: '', cpe_vendor: '', cpe_product: '' })}>Remove</button>
+			</p>
+		{/if}
 	</Card>
+
+	<CpeFilterSheet
+		open={cpeSheetOpen}
+		part={f.cpe_part}
+		vendor={f.cpe_vendor}
+		product={f.cpe_product}
+		retired={f.retired}
+		onapply={(next) => go(next)}
+		onclose={() => (cpeSheetOpen = false)}
+	/>
 
 	<Card class="p-0">
 		{#if list.items.length === 0}

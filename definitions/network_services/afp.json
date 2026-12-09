@@ -1,0 +1,20 @@
+{
+  "name": "AFP (Apple Filing Protocol)",
+  "category": "file_sharing",
+  "exposure": "avoid_public",
+  "summary": "Legacy Apple network file-sharing protocol used by older macOS servers and NAS appliances.",
+  "nmap_names": [
+    "afp",
+    "afpovertcp"
+  ],
+  "default_ports": [
+    {
+      "port": 548,
+      "transport": "tcp",
+      "tls": "none"
+    }
+  ],
+  "security_notes": [
+    "AFP is deprecated in favor of SMB; do not expose port 548 to the public internet."
+  ]
+}

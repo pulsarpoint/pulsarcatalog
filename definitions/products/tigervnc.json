@@ -1,0 +1,11 @@
+{
+  "name": "TigerVNC",
+  "description": "High-performance open-source VNC implementation.",
+  "website": "https://tigervnc.org",
+  "oss": true,
+  "cpe_vendor": "tigervnc",
+  "cpe_product": "tigervnc",
+  "nmap_aliases": [
+    "TigerVNC"
+  ]
+}
