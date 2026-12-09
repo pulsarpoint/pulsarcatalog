@@ -106,14 +106,8 @@ func (s *Store) ApplyLocal(ctx context.Context, b source.Batch, pulled local.Pul
 		return LocalApply{}, db.CleanError(err)
 	}
 
-	type row struct {
-		Kind        string          `json:"kind"`
-		Key         string          `json:"key"`
-		Document    json.RawMessage `json:"document"`
-		ContentHash string          `json:"content_hash"`
-	}
 	res := LocalApply{Applied: true, ImportID: id}
-	var writes []row
+	var writes []localWriteRow
 	unchanged := 0
 	for _, p := range recs {
 		switch p.rec.Kind {
@@ -138,9 +132,12 @@ func (s *Store) ApplyLocal(ctx context.Context, b source.Batch, pulled local.Pul
 		default:
 			res.Added++
 		}
-		writes = append(writes, row{p.rec.Kind, p.rec.Key, p.rec.Document, p.hash})
+		writes = append(writes, localWriteRow{p.rec.Kind, p.rec.Key, p.rec.Document, p.hash})
 	}
 	slices.Sort(res.LeftAlone)
+	if err := checkEffectiveNetworkServiceAliases(ctx, q, writes); err != nil {
+		return LocalApply{}, err
+	}
 	if len(writes) > 0 {
 		rows, err := json.Marshal(writes)
 		if err != nil {
@@ -169,6 +166,66 @@ func (s *Store) ApplyLocal(ctx context.Context, b source.Batch, pulled local.Pul
 
 // LocalExport is what ExportLocal returns (see local.LocalExport).
 type LocalExport = local.LocalExport
+
+type localWriteRow struct {
+	Kind        string          `json:"kind"`
+	Key         string          `json:"key"`
+	Document    json.RawMessage `json:"document"`
+	ContentHash string          `json:"content_hash"`
+}
+
+// checkEffectiveNetworkServiceAliases validates that applying writes on top of the
+// database's retained local network_service records (both records omitted from the folder
+// and records left alone due to unpulled edit marks) leaves every nmap_names alias unique
+// across all effective definitions.
+func checkEffectiveNetworkServiceAliases(ctx context.Context, q *dbq.Queries, writes []localWriteRow) error {
+	hasNSWrite := false
+	for _, w := range writes {
+		if w.Kind == local.KindNetworkService {
+			hasNSWrite = true
+			break
+		}
+	}
+	if !hasNSWrite {
+		return nil
+	}
+	existing, err := q.LocalNetworkServiceRecords(ctx)
+	if err != nil {
+		return fmt.Errorf("apply local: reading existing network services: %w", db.CleanError(err))
+	}
+	effective := make(map[string]json.RawMessage, len(existing)+len(writes))
+	for _, r := range existing {
+		effective[r.Key] = r.Document
+	}
+	for _, w := range writes {
+		if w.Kind == local.KindNetworkService {
+			effective[w.Key] = w.Document
+		}
+	}
+	keys := make([]string, 0, len(effective))
+	for k := range effective {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	owner := make(map[string]string)
+	for _, key := range keys {
+		ns, err := local.DecodeNetworkService(effective[key])
+		if err != nil {
+			return fmt.Errorf("apply local: network service %q: %w", key, err)
+		}
+		ns = local.NormalizeNetworkService(ns)
+		if err := local.CheckNetworkService(key, ns); err != nil {
+			return fmt.Errorf("apply local: network service %q: %w", key, err)
+		}
+		for _, alias := range ns.NmapNames {
+			if prev, ok := owner[alias]; ok {
+				return fmt.Errorf("apply local: network service %q: nmap_names %q is already claimed by network service %q", key, alias, prev)
+			}
+			owner[alias] = key
+		}
+	}
+	return nil
+}
 
 // WriteLocalDefinition stores doc as the `local` product record of key, inside the caller's
 // transaction (q is bound to it). It inserts its own import row first (the record's

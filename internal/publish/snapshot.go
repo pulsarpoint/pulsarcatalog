@@ -319,6 +319,15 @@ func Build(ctx context.Context, q *dbq.Queries, sources map[string]string, opts 
 			list = append(list, ns)
 		}
 		slices.SortFunc(list, func(a, b NetworkService) int { return strings.Compare(a.Key, b.Key) })
+		aliasOwner := make(map[string]string)
+		for _, ns := range list {
+			for _, alias := range ns.NmapNames {
+				if prev, ok := aliasOwner[alias]; ok {
+					return Snapshot{}, Report{}, fmt.Errorf("publish: network service %q: nmap_names %q is already claimed by network service %q", ns.Key, alias, prev)
+				}
+				aliasOwner[alias] = ns.Key
+			}
+		}
 		s.NetworkServices = &list
 	}
 

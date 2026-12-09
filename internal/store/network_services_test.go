@@ -409,3 +409,95 @@ func TestNetworkServicesPublishGatingAndRollback(t *testing.T) {
 		t.Fatalf("legacy strict reader rejected rollback snapshot: %v", err)
 	}
 }
+
+// Reproduces and guards against alias collisions across effective definitions:
+// 1) retained DB service omitted from a newer folder colliding with a new folder service,
+// 2) unpulled local edit left alone by ApplyLocal colliding with a folder service,
+// 3) conflicting records reaching Merge directly,
+// 4) conflicting rows reaching publish.Build directly.
+func TestNetworkServicesAliasUniquenessAcrossEffectiveDefinitions(t *testing.T) {
+	st, d := localStore(t)
+	ctx := t.Context()
+
+	// 1. Apply folder 1 with svc-a claiming "shared-alias".
+	svcA := `{"name":"Service A","category":"other","exposure":"avoid_public","summary":"A.","nmap_names":["svc-a","shared-alias"]}`
+	b1 := folder(
+		rec(local.KindProduct, "exim", `{"name":"Exim"}`),
+		rec(local.KindNetworkService, "svc-a", svcA),
+	)
+	res1, err := st.ApplyLocal(ctx, b1, local.Pulled{}, "f1", at)
+	if err != nil || !res1.Applied {
+		t.Fatalf("f1: %+v %v", res1, err)
+	}
+	if _, err := st.Merge(ctx, res1.ImportID, at); err != nil {
+		t.Fatal(err)
+	}
+
+	// Folder 2 omits svc-a (so DB retains svc-a) and adds svc-b claiming "shared-alias".
+	svcB := `{"name":"Service B","category":"other","exposure":"expected_public","summary":"B.","nmap_names":["svc-b","shared-alias"]}`
+	b2 := folder(
+		rec(local.KindProduct, "exim", `{"name":"Exim"}`),
+		rec(local.KindNetworkService, "svc-b", svcB),
+	)
+	if _, err := st.ApplyLocal(ctx, b2, local.Pulled{}, "f2", at.Add(time.Minute)); err == nil || !strings.Contains(err.Error(), "shared-alias") || !strings.Contains(err.Error(), "svc-a") {
+		t.Fatalf("expected ApplyLocal alias collision error, got: %v", err)
+	}
+	// svc-b must not have been written into source_records.
+	if _, err := st.NetworkService(ctx, "svc-b"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("svc-b unexpectedly present: %v", err)
+	}
+
+	// 2. Unpulled edit mark scenario: admin edits svc-a to claim "moved-alias".
+	// Folder 3 reverts svc-a (dropping "moved-alias") and gives "moved-alias" to svc-b,
+	// without pulling svc-a's mark -> svc-a is left alone, so effective definitions collide.
+	editedA, err := st.SaveNetworkService(ctx, "svc-a", local.NetworkService{
+		Name:      "Service A",
+		Category:  "other",
+		Exposure:  "avoid_public",
+		Summary:   "A edited.",
+		NmapNames: []string{"svc-a", "shared-alias", "moved-alias"},
+	}, false, "admin", at.Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcBMoved := `{"name":"Service B","category":"other","exposure":"expected_public","summary":"B.","nmap_names":["svc-b","moved-alias"]}`
+	b3 := folder(
+		rec(local.KindProduct, "exim", `{"name":"Exim"}`),
+		rec(local.KindNetworkService, "svc-a", svcA),
+		rec(local.KindNetworkService, "svc-b", svcBMoved),
+	)
+	if _, err := st.ApplyLocal(ctx, b3, local.Pulled{}, "f3", at.Add(3*time.Minute)); err == nil || !strings.Contains(err.Error(), "moved-alias") {
+		t.Fatalf("expected unpulled-mark alias collision error, got: %v", err)
+	}
+	// Once svc-a's edit mark IS pulled, svc-a drops "moved-alias" and ApplyLocal succeeds.
+	pulled := local.Pulled{NetworkServices: map[string][]string{"svc-a": {editedA.EditMark}}}
+	res3, err := st.ApplyLocal(ctx, b3, pulled, "f3", at.Add(4*time.Minute))
+	if err != nil || !res3.Applied {
+		t.Fatalf("f3 with pulled mark: %+v %v", res3, err)
+	}
+	if _, err := st.Merge(ctx, res3.ImportID, at.Add(4*time.Minute)); err != nil {
+		t.Fatalf("merge f3: %v", err)
+	}
+
+	// 3. Merge rejects conflicting aliases even if inserted into source_records directly (e.g. via Import).
+	conflictBatch := folder(
+		rec(local.KindProduct, "exim", `{"name":"Exim"}`),
+		rec(local.KindNetworkService, "svc-a", svcA),
+		rec(local.KindNetworkService, "svc-b", svcB),
+	)
+	imp, err := st.Import(ctx, conflictBatch, nil, "test", at.Add(5*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Merge(ctx, imp.ID, at.Add(5*time.Minute)); err == nil || !strings.Contains(err.Error(), "shared-alias") {
+		t.Fatalf("expected Merge alias collision error, got: %v", err)
+	}
+
+	// 4. publish.Build refuses to build a snapshot if network_services rows collide on an alias.
+	if _, err := d.ExecContext(ctx, `UPDATE network_services SET nmap_names = ARRAY['svc-b', 'shared-alias'] WHERE key = 'svc-b'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.PublishSnapshot(ctx, publish.WithNetworkServices(true)); err == nil || !strings.Contains(err.Error(), "shared-alias") {
+		t.Fatalf("expected PublishSnapshot alias collision error, got: %v", err)
+	}
+}

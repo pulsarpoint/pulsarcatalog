@@ -7,6 +7,7 @@ package dbq
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -105,6 +106,40 @@ func (q *Queries) LocalMarks(ctx context.Context) ([]LocalMarksRow, error) {
 	for rows.Next() {
 		var i LocalMarksRow
 		if err := rows.Scan(&i.Kind, &i.Key, &i.EditMark); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const localNetworkServiceRecords = `-- name: LocalNetworkServiceRecords :many
+SELECT key, document FROM source_records
+WHERE source = 'local' AND kind = 'network_service'
+ORDER BY key COLLATE "C"
+`
+
+type LocalNetworkServiceRecordsRow struct {
+	Key      string
+	Document json.RawMessage
+}
+
+func (q *Queries) LocalNetworkServiceRecords(ctx context.Context) ([]LocalNetworkServiceRecordsRow, error) {
+	rows, err := q.db.QueryContext(ctx, localNetworkServiceRecords)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LocalNetworkServiceRecordsRow{}
+	for rows.Next() {
+		var i LocalNetworkServiceRecordsRow
+		if err := rows.Scan(&i.Key, &i.Document); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

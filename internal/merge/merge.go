@@ -199,7 +199,10 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 	for _, p := range res.Products {
 		livingProduct[p.Key] = true
 	}
-	res.NetworkServices = buildNetworkServices(records[source.Local], livingProduct, &rep)
+	res.NetworkServices, err = buildNetworkServices(records[source.Local], livingProduct, &rep)
+	if err != nil {
+		return Result{}, err
+	}
 	rep.Counts["products"] = len(res.Products)
 	rep.Counts["vendors"] = len(res.Vendors)
 	rep.Counts["network_services"] = len(res.NetworkServices)
@@ -467,19 +470,31 @@ func readNames(records map[string][]source.Record, dec *decoded) ([]declared, []
 }
 
 // buildNetworkServices decodes the local network_service records (already validated by
-// readable), warns in rep when a linked product key is missing or retired, and returns the
-// sorted list.
-func buildNetworkServices(localRecs []source.Record, livingProduct map[string]bool, rep *Report) []NetworkService {
-	var out []NetworkService
+// readable), enforces global nmap_names alias uniqueness across all effective definitions,
+// warns in rep when a linked product key is missing or retired, and returns the sorted list.
+func buildNetworkServices(localRecs []source.Record, livingProduct map[string]bool, rep *Report) ([]NetworkService, error) {
+	nsRecs := make([]source.Record, 0, len(localRecs))
 	for _, r := range localRecs {
-		if r.Kind != local.KindNetworkService {
-			continue
+		if r.Kind == local.KindNetworkService {
+			nsRecs = append(nsRecs, r)
 		}
+	}
+	slices.SortFunc(nsRecs, func(a, b source.Record) int { return strings.Compare(a.Key, b.Key) })
+
+	aliasOwner := make(map[string]string)
+	out := make([]NetworkService, 0, len(nsRecs))
+	for _, r := range nsRecs {
 		ns, err := local.DecodeNetworkService(r.Document)
 		if err != nil {
 			continue
 		}
 		ns = local.NormalizeNetworkService(ns)
+		for _, alias := range ns.NmapNames {
+			if prev, ok := aliasOwner[alias]; ok {
+				return nil, fmt.Errorf("merge: network service %q: nmap_names %q is already claimed by network service %q", r.Key, alias, prev)
+			}
+			aliasOwner[alias] = r.Key
+		}
 		for _, pk := range ns.Products {
 			if !livingProduct[pk] {
 				rep.NetworkServiceUnknownProducts = append(rep.NetworkServiceUnknownProducts, KeyNote{Key: r.Key, Name: pk})
@@ -499,6 +514,5 @@ func buildNetworkServices(localRecs []source.Record, livingProduct map[string]bo
 			Notices:          ns.Notices,
 		})
 	}
-	slices.SortFunc(out, func(a, b NetworkService) int { return strings.Compare(a.Key, b.Key) })
-	return out
+	return out, nil
 }
