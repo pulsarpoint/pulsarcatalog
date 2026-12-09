@@ -19,9 +19,11 @@ import (
 type LocalExport struct {
 	Definitions         map[string]json.RawMessage `json:"definitions"`
 	NetworkServices     map[string]json.RawMessage `json:"network_services,omitempty"`
+	NmapIgnores         json.RawMessage            `json:"nmap_ignores,omitempty"`
 	Protocols           []string                   `json:"protocols"`
 	Marks               map[string]string          `json:"marks"`
 	NetworkServiceMarks map[string]string          `json:"network_service_marks,omitempty"`
+	NmapIgnoreMarks     map[string]string          `json:"nmap_ignore_marks,omitempty"`
 }
 
 func fieldOrder(t reflect.Type) []string {
@@ -137,6 +139,23 @@ func WriteFolder(dir string, e LocalExport) error {
 	if err := os.WriteFile(filepath.Join(dir, ProtocolsFile), b, 0o644); err != nil {
 		return fail(ProtocolsFile, err)
 	}
+	if len(e.NmapIgnores) > 0 {
+		ignores, err := DecodeNmapIgnores(e.NmapIgnores)
+		if err != nil {
+			return fail(NmapIgnoresFile, err)
+		}
+		norm, err := NormalizeNmapIgnores(ignores)
+		if err != nil {
+			return fail(NmapIgnoresFile, err)
+		}
+		ib, err := marshalFile(norm)
+		if err != nil {
+			return fail(NmapIgnoresFile, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, NmapIgnoresFile), ib, 0o644); err != nil {
+			return fail(NmapIgnoresFile, err)
+		}
+	}
 
 	pulled, err := ReadPulled(os.DirFS(dir))
 	if err != nil {
@@ -147,6 +166,9 @@ func WriteFolder(dir string, e LocalExport) error {
 	}
 	for key, mark := range e.NetworkServiceMarks {
 		pulled.Add(KindNetworkService, key, mark)
+	}
+	for key, mark := range e.NmapIgnoreMarks {
+		pulled.Add(KindNmapIgnore, key, mark)
 	}
 	b, err = marshalFile(pulled)
 	if err != nil {
@@ -176,6 +198,11 @@ func Guard(fsys fs.FS, e LocalExport) []string {
 	for key, mark := range e.NetworkServiceMarks {
 		if !pulled.Has(KindNetworkService, key, mark) {
 			out = append(out, KindNetworkService+":"+key)
+		}
+	}
+	for key, mark := range e.NmapIgnoreMarks {
+		if !pulled.Has(KindNmapIgnore, key, mark) {
+			out = append(out, KindNmapIgnore+":"+key)
 		}
 	}
 	sort.Strings(out)

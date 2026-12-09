@@ -12,6 +12,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/nmap"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
@@ -78,7 +79,7 @@ func (s *Server) imports(w http.ResponseWriter, r *http.Request) {
 		Source string      `json:"source"`
 		Import *importView `json:"import"`
 	}
-	names := append(append([]string{}, source.NameOrder...), "merge")
+	names := append(append([]string{}, source.NameOrder...), source.Nmap, "merge")
 	sources := make([]perSource, len(names))
 	for i, n := range names {
 		sources[i].Source = n
@@ -177,6 +178,58 @@ func (s *Server) runWappalyzer(id int64, ref, by string) {
 	slog.Error("wappalyzer import failed", "err", err)
 	if ferr := s.st.FailImport(ctx, id, err.Error(), s.clock()); ferr != nil {
 		slog.Error("wappalyzer import: recording the failure failed", "err", ferr)
+	}
+}
+
+func downloadNmap(ctx context.Context, ref string) (source.Batch, error) {
+	return nmap.Download(ctx, ref, nmap.RawBase, nmap.GitHubAPI)
+}
+
+// startNmap answers POST /api/imports/nmap {"ref": ""}: starts a background download and
+// strict full-corpus import of nmap-service-probes.
+func (s *Server) startNmap(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Ref string `json:"ref"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&body); err != nil {
+		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "the request body is not valid")
+		return
+	}
+	by := Username(r.Context())
+	id, err := s.st.StartImport(r.Context(), source.Nmap, by, s.clock())
+	if errors.Is(err, store.ErrImportRunning) {
+		httpx.WriteErr(w, http.StatusConflict, "conflict", "an Nmap import is running")
+		return
+	}
+	if err != nil {
+		slog.Error("starting the nmap import failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not start the import")
+		return
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.runNmap(id, body.Ref, by)
+	}()
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]int64{"id": id})
+}
+
+func (s *Server) runNmap(id int64, ref, by string) {
+	ctx := s.bg
+	b, err := s.nmap(ctx, ref)
+	if err == nil {
+		var res store.ImportResult
+		res, _, _, err = s.cat.Import(ctx, b, nil, by, catalog.Into(id))
+		if res.ID != 0 {
+			if err != nil {
+				slog.Error("nmap import: after the import", "err", err)
+			}
+			return
+		}
+	}
+	slog.Error("nmap import failed", "err", err)
+	if ferr := s.st.FailImport(ctx, id, err.Error(), s.clock()); ferr != nil {
+		slog.Error("nmap import: recording the failure failed", "err", ferr)
 	}
 }
 

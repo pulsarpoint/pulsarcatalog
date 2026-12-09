@@ -55,7 +55,7 @@ var ErrImportRunning = errors.New("an import of this source is running")
 var ErrNotRunning = errors.New("the import is not running")
 
 var knownSources = map[string]bool{
-	source.Wappalyzer: true, source.Registry: true, source.CompanyCollect: true, source.Local: true,
+	source.Wappalyzer: true, source.Registry: true, source.CompanyCollect: true, source.Local: true, source.Nmap: true,
 }
 
 type prepared struct {

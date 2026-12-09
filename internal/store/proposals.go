@@ -368,6 +368,7 @@ func (s *Store) AcceptProposal(ctx context.Context, id int64, by string, now tim
 		return ErrProposalStale
 	}
 	var importID int64
+	var acceptedProd *local.Product
 	switch row.Kind {
 	case ProposalDefinition:
 		prod, err := local.DecodeProduct(json.RawMessage(row.Definition))
@@ -380,6 +381,7 @@ func (s *Store) AcceptProposal(ctx context.Context, id int64, by string, now tim
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrProposalCannotApply, err)
 		}
+		acceptedProd = &prod
 		// Refuse claiming an application CPE or Nmap alias already owned by another living product.
 		if cpes, err := local.ProductCPEKeys(prod); err == nil {
 			for _, k := range cpes {
@@ -451,8 +453,16 @@ func (s *Store) AcceptProposal(ctx context.Context, id int64, by string, now tim
 		return db.CleanError(err)
 	}
 	if importID != 0 {
-		if _, err := s.mergeIn(ctx, q, importID, now); err != nil {
+		rep, err := s.mergeIn(ctx, q, importID, now)
+		if err != nil {
 			return fmt.Errorf("accept: %w", err)
+		}
+		// Verify effective claims after mergeIn before committing so a proposal cannot
+		// introduce or join an already-contested CPE or Nmap-alias collision.
+		if acceptedProd != nil {
+			if err := verifyClaimedProductIdentifiers(rep, *acceptedProd); err != nil {
+				return fmt.Errorf("%w: %v", ErrProposalCannotApply, err)
+			}
 		}
 	}
 	return db.CleanError(tx.Commit())

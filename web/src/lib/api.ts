@@ -1,6 +1,7 @@
 import type { AcceptResult, BackupsView, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
 import type { ProviderDetail, ProviderList, ProviderRangeList, ProviderServiceList, RangeSearchList } from './providers';
 import type { NetworkServiceDetail, NetworkServiceForm, NetworkServiceList, NetworkServiceSaveResult } from './networkServices';
+import type { CreateProductFromNmapPayload, MapNmapPayload, NmapEntry, NmapEntryList, NmapMutationResult } from './nmapMappings';
 import type { TargetForm } from './publishing';
 import type { KeyForm } from './keys';
 
@@ -137,5 +138,19 @@ export const api = {
 	/** The answer holds the key, once: it is never read back. */
 	addKey: (body: KeyForm) => request<NewKey>('POST', '/api/keys', body),
 	/** The key is refused from the next request on. */
-	removeKey: (name: string) => request<{ ok: boolean }>('DELETE', '/api/keys/' + encodeURIComponent(name))
+	removeKey: (name: string) => request<{ ok: boolean }>('DELETE', '/api/keys/' + encodeURIComponent(name)),
+	startNmap: (ref = '') => request<{ id: number }>('POST', '/api/imports/nmap', { ref }),
+	nmapEntries: (params: URLSearchParams) => {
+		const q = params.toString();
+		return request<NmapEntryList>('GET', '/api/nmap-entries' + (q ? '?' + q : ''));
+	},
+	nmapEntry: (kind: string, key: string) =>
+		request<NmapEntry>('GET', '/api/nmap-entries/detail?kind=' + encodeURIComponent(kind) + '&key=' + encodeURIComponent(key)),
+	mapNmapEntry: (body: MapNmapPayload) => request<NmapMutationResult>('POST', '/api/nmap-entries/map', body),
+	createProductFromNmap: (body: CreateProductFromNmapPayload) =>
+		request<NmapMutationResult>('POST', '/api/nmap-entries/create-product', body),
+	ignoreNmapEntry: (kind: string, key: string, reason: string, note: string) =>
+		request<NmapMutationResult>('POST', '/api/nmap-entries/ignore', { kind, key, reason, note }),
+	unignoreNmapEntry: (kind: string, key: string) =>
+		request<NmapMutationResult>('POST', '/api/nmap-entries/unignore', { kind, key })
 };

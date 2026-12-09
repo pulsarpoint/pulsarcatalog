@@ -91,7 +91,8 @@ const SOURCES: Record<string, string> = {
 	wappalyzer: 'Wappalyzer',
 	registry: 'Provider registry',
 	companycollect: 'companycollect',
-	local: 'Own definitions'
+	local: 'Own definitions',
+	nmap: 'Nmap'
 };
 
 export function sourceLabel(source: string): string {

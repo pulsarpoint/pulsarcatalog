@@ -18,6 +18,7 @@ const PulledFile = "pulled.json"
 type Pulled struct {
 	Products        map[string][]string `json:"products,omitempty"`
 	NetworkServices map[string][]string `json:"network_services,omitempty"`
+	NmapIgnores     map[string][]string `json:"nmap_ignores,omitempty"`
 }
 
 // NewPulled returns an empty Pulled with initialized maps.
@@ -25,6 +26,7 @@ func NewPulled() Pulled {
 	return Pulled{
 		Products:        map[string][]string{},
 		NetworkServices: map[string][]string{},
+		NmapIgnores:     map[string][]string{},
 	}
 }
 
@@ -40,6 +42,8 @@ func (p Pulled) Marks(kind, key string) []string {
 		return p.Products[key]
 	case KindNetworkService:
 		return p.NetworkServices[key]
+	case KindNmapIgnore:
+		return p.NmapIgnores[key]
 	default:
 		return nil
 	}
@@ -65,12 +69,19 @@ func (p *Pulled) Add(kind, key, mark string) {
 		if !slices.Contains(p.NetworkServices[key], mark) {
 			p.NetworkServices[key] = append(p.NetworkServices[key], mark)
 		}
+	case KindNmapIgnore:
+		if p.NmapIgnores == nil {
+			p.NmapIgnores = map[string][]string{}
+		}
+		if !slices.Contains(p.NmapIgnores[key], mark) {
+			p.NmapIgnores[key] = append(p.NmapIgnores[key], mark)
+		}
 	}
 }
 
 // Empty reports whether no marks are recorded for any kind.
 func (p Pulled) Empty() bool {
-	return len(p.Products) == 0 && len(p.NetworkServices) == 0
+	return len(p.Products) == 0 && len(p.NetworkServices) == 0 && len(p.NmapIgnores) == 0
 }
 
 // ReadPulled reads pulled.json into a kind-scoped Pulled map. A missing file is empty.
@@ -116,6 +127,10 @@ func ReadPulled(fsys fs.FS) (Pulled, error) {
 			case "network_services":
 				if sub != nil {
 					out.NetworkServices = sub
+				}
+			case "nmap_ignores":
+				if sub != nil {
+					out.NmapIgnores = sub
 				}
 			default:
 				return Pulled{}, fmt.Errorf("local: %s: unknown mark kind %q", PulledFile, k)

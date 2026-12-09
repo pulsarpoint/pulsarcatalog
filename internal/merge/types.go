@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/nmap"
 )
 
 // Known is what earlier merges left: every product row ever given a key, and the vendor keys.
@@ -30,7 +31,36 @@ type Result struct {
 	Categories      []Category
 	Detections      []Detection
 	NetworkServices []NetworkService
+	NmapEntries     []NmapEntry
 	Report          Report
+}
+
+// NmapEntry is one raw Nmap service-probe entry (kind = "cpe" or "product_name") evaluated
+// against the merged catalogue, strictly separating approved ownership, inferred/diagnostic
+// resolution, and orthogonal ignore state.
+type NmapEntry struct {
+	Kind               string
+	Key                string
+	DisplayName        string
+	CPEVendor          string
+	CPEProduct         string
+	MatchCount         int
+	SoftmatchCount     int
+	Services           []string
+	EvidenceLines      []nmap.EvidenceLine
+	SingleCPENames     []string
+	CoOccurringCPEs    []string
+	LinesWithNoAppCPE  int
+	LinesWithDynamic   int
+	LinesWithMultiCPE  int
+	ApprovedProductKey string
+	ApprovedVia        string
+	Resolution         string
+	InferredProductKey string
+	ResolutionDetail   string
+	Ignored            bool
+	IgnoreReason       string
+	IgnoreNote         string
 }
 
 // NetworkService is one curated network service materialized from the local source.
@@ -185,6 +215,7 @@ type Report struct {
 	NetworkServiceUnknownProducts []KeyNote            `json:"network_service_unknown_products"` // Key = network service key, Name = missing or retired linked product key
 	DuplicateProductCPEs          []CPECollision       `json:"duplicate_product_cpes"`           // an application CPE claimed by more than one living product (omitted from lookup)
 	DuplicateNmapAliases          []NmapAliasCollision `json:"duplicate_nmap_aliases"`           // a port-scanner alias claimed by more than one living product (omitted from lookup)
+	NmapIgnoredButMapped          []KeyNote            `json:"nmap_ignored_but_mapped"`          // an Nmap entry marked ignored in nmap_ignores.json that now has an approved product
 	RecordsNotRead                []RecordNote         `json:"records_not_read"`                 // a stored record the merge skipped; it is skipped
 }
 

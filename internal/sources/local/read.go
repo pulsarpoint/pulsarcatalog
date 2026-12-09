@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path"
@@ -298,6 +299,24 @@ func Read(fsys fs.FS) (source.Batch, error) {
 		}
 		seen[m] = true
 		recs = append(recs, source.Record{Kind: KindProtocolMark, Key: m, Document: []byte("{}")})
+	}
+
+	if ignoreData, err := fs.ReadFile(fsys, NmapIgnoresFile); err == nil {
+		ignores, err := DecodeNmapIgnores(ignoreData)
+		if err != nil {
+			return fail(NmapIgnoresFile, err)
+		}
+		norm, err := NormalizeNmapIgnores(ignores)
+		if err != nil {
+			return fail(NmapIgnoresFile, err)
+		}
+		doc, err := json.Marshal(norm)
+		if err != nil {
+			return fail(NmapIgnoresFile, err)
+		}
+		recs = append(recs, source.Record{Kind: KindNmapIgnore, Key: NmapIgnoresKey, Document: doc})
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fail(NmapIgnoresFile, err)
 	}
 
 	sort.Slice(recs, func(i, j int) bool {

@@ -18,6 +18,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/nmap"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
@@ -31,10 +32,11 @@ const importedBy = "cli"
 const reportItems = 5
 
 var importUsage = map[string]string{
-	"":                    "usage: pulsarcatalog import (wappalyzer | registry | companycollect) [flags]",
+	"":                    "usage: pulsarcatalog import (wappalyzer | registry | companycollect | nmap) [flags]",
 	source.Wappalyzer:     "usage: pulsarcatalog import wappalyzer [-ref COMMIT]",
 	source.Registry:       "usage: pulsarcatalog import registry (-bucket | -file FILE)",
 	source.CompanyCollect: "usage: pulsarcatalog import companycollect -dir DIR",
+	source.Nmap:           "usage: pulsarcatalog import nmap [-ref COMMIT | -file FILE]",
 }
 
 const mergeUsage = "usage: pulsarcatalog merge"
@@ -220,6 +222,20 @@ func importReader(args []string) (reader, error) {
 		valid = func() bool { return *dir != "" }
 		r = func(context.Context, *config.Config) (source.Batch, []string, error) {
 			b, err := companycollect.Read(*dir)
+			return b, nil, err
+		}
+	case source.Nmap:
+		ref := fs.String("ref", "", "")
+		file := fs.String("file", "", "")
+		rawBase := fs.String("raw", nmap.RawBase, "")
+		apiBase := fs.String("api", nmap.GitHubAPI, "")
+		valid = func() bool { return *ref == "" || *file == "" }
+		r = func(ctx context.Context, _ *config.Config) (source.Batch, []string, error) {
+			if *file != "" {
+				b, err := nmap.ReadFile(*file)
+				return b, nil, err
+			}
+			b, err := nmap.Download(ctx, *ref, *rawBase, *apiBase)
 			return b, nil, err
 		}
 	}

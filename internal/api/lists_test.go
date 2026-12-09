@@ -185,15 +185,15 @@ func TestImportsEndpoints(t *testing.T) {
 		Total    int              `json:"total"`
 	}
 	get(t, e, c, "/api/imports", &l)
-	if len(l.Sources) != 5 || l.Page != 1 || l.PageSize != 50 || l.HasMore || l.Total != 3 || len(l.Items) != 3 {
+	if len(l.Sources) != 6 || l.Page != 1 || l.PageSize != 50 || l.HasMore || l.Total != 3 || len(l.Items) != 3 {
 		t.Fatalf("%+v", l)
 	}
-	want := []string{"local", "companycollect", "wappalyzer", "registry", "merge"}
+	want := []string{"local", "companycollect", "wappalyzer", "registry", "nmap", "merge"}
 	for i, s := range l.Sources {
 		if s.Source != want[i] {
 			t.Errorf("source %d is %s", i, s.Source)
 		}
-		if (s.Import == nil) != (s.Source == "local" || s.Source == "companycollect") {
+		if (s.Import == nil) != (s.Source == "local" || s.Source == "companycollect" || s.Source == "nmap") {
 			t.Errorf("%s: import %v", s.Source, s.Import)
 		}
 	}

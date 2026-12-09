@@ -11,6 +11,7 @@ describe('the navigation', () => {
 			'/network-services',
 			'/detections',
 			'/unknown',
+			'/nmap-mappings',
 			'/proposals',
 			'/imports',
 			'/publishing',

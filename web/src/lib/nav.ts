@@ -5,6 +5,7 @@ import CircleQuestionMarkIcon from '@lucide/svelte/icons/circle-question-mark';
 import DownloadIcon from '@lucide/svelte/icons/download';
 import FileDiffIcon from '@lucide/svelte/icons/file-diff';
 import KeyRoundIcon from '@lucide/svelte/icons/key-round';
+import Link2Icon from '@lucide/svelte/icons/link-2';
 import NetworkIcon from '@lucide/svelte/icons/network';
 import PackageIcon from '@lucide/svelte/icons/package';
 import RadarIcon from '@lucide/svelte/icons/radar';
@@ -47,6 +48,7 @@ export const navGroups: NavGroup[] = [
 		label: 'Curation',
 		entries: [
 			{ href: '/unknown', label: 'Unknown names', icon: CircleQuestionMarkIcon },
+			{ href: '/nmap-mappings', label: 'Nmap mappings', icon: Link2Icon },
 			{ href: '/proposals', label: 'Proposals', icon: FileDiffIcon }
 		]
 	},

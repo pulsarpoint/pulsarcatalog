@@ -116,6 +116,31 @@ type NetworkServiceAlias struct {
 	ServiceKey string
 }
 
+type NmapEntry struct {
+	Kind                string
+	Key                 string
+	DisplayName         string
+	CpeVendor           string
+	CpeProduct          string
+	MatchCount          int32
+	SoftmatchCount      int32
+	Services            json.RawMessage
+	EvidenceLines       json.RawMessage
+	SingleCpeNames      json.RawMessage
+	CoOccurringCpes     json.RawMessage
+	LinesWithNoAppCpe   int32
+	LinesWithDynamicCpe int32
+	LinesWithMultiCpe   int32
+	ApprovedProductKey  sql.NullString
+	ApprovedVia         string
+	Resolution          string
+	InferredProductKey  sql.NullString
+	ResolutionDetail    string
+	Ignored             bool
+	IgnoreReason        string
+	IgnoreNote          string
+}
+
 type Product struct {
 	Key               string
 	IdentityKey       string

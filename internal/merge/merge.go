@@ -14,6 +14,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/nmap"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
 )
@@ -66,6 +67,7 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		NetworkServiceUnknownProducts: []KeyNote{},
 		DuplicateProductCPEs:          []CPECollision{},
 		DuplicateNmapAliases:          []NmapAliasCollision{},
+		NmapIgnoredButMapped:          []KeyNote{},
 		RecordsNotRead:                notRead,
 	}
 	cands := buildCandidates(decls, services, &rep)
@@ -211,9 +213,11 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	res.NmapEntries, rep.NmapIgnoredButMapped = evaluateNmapEntries(records, res.Products, rep.DuplicateProductCPEs, rep.DuplicateNmapAliases)
 	rep.Counts["products"] = len(res.Products)
 	rep.Counts["vendors"] = len(res.Vendors)
 	rep.Counts["network_services"] = len(res.NetworkServices)
+	rep.Counts["nmap_entries"] = len(res.NmapEntries)
 
 	slices.SortFunc(rep.JoinedByNormalisedName, func(a, b Join) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortFunc(rep.CollisionNames, slices.Compare[[]string])
@@ -235,7 +239,7 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		slices.Sort(*l)
 		*l = slices.Compact(*l)
 	}
-	for _, l := range [][]KeyNote{rep.NumberedKeys, rep.IdentityChanged, rep.Retired, rep.New, rep.Returned, rep.UnknownVendorKeys, rep.UnknownCategories, rep.VendorsJoinedTwice, rep.NetworkServiceUnknownProducts} {
+	for _, l := range [][]KeyNote{rep.NumberedKeys, rep.IdentityChanged, rep.Retired, rep.New, rep.Returned, rep.UnknownVendorKeys, rep.UnknownCategories, rep.VendorsJoinedTwice, rep.NetworkServiceUnknownProducts, rep.NmapIgnoredButMapped} {
 		slices.SortFunc(l, compareNotes)
 	}
 	slices.SortFunc(rep.DuplicateProductCPEs, func(a, b CPECollision) int { return strings.Compare(a.CPE, b.CPE) })
@@ -496,6 +500,15 @@ func unreadable(src string, r source.Record, dec *decoded) string {
 		if ns, err = local.DecodeNetworkService(r.Document); err == nil {
 			err = local.CheckNetworkService(r.Key, ns)
 		}
+	case source.Local + "/" + local.KindNmapIgnore:
+		var items []local.NmapIgnore
+		if items, err = local.DecodeNmapIgnores(r.Document); err == nil {
+			err = local.CheckNmapIgnores(items)
+		}
+	case source.Nmap + "/" + nmap.KindCPE:
+		_, err = nmap.DecodeCPE(r.Document)
+	case source.Nmap + "/" + nmap.KindProductName:
+		_, err = nmap.DecodeProductName(r.Document)
 	case source.Registry + "/" + kindRegistryProvider:
 		var p registry.Provider
 		if p, err = registry.Decode(r.Document); err == nil {

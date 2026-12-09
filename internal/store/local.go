@@ -121,6 +121,11 @@ func (s *Store) ApplyLocal(ctx context.Context, b source.Batch, pulled local.Pul
 				res.LeftAlone = append(res.LeftAlone, local.KindNetworkService+":"+p.rec.Key)
 				continue
 			}
+		case local.KindNmapIgnore:
+			if mark, ok := markOf[[2]string{local.KindNmapIgnore, p.rec.Key}]; ok && !pulled.Has(local.KindNmapIgnore, p.rec.Key, mark) {
+				res.LeftAlone = append(res.LeftAlone, local.KindNmapIgnore+":"+p.rec.Key)
+				continue
+			}
 		}
 		prev, had := old[[2]string{p.rec.Kind, p.rec.Key}]
 		switch {
@@ -342,6 +347,58 @@ func (s *Store) WriteLocalNetworkService(ctx context.Context, q *dbq.Queries, ke
 	return mark, id, nil
 }
 
+// WriteLocalNmapIgnores stores the canonical sorted ignore list (including explicit "[]"
+// when empty) as the single aggregate `local` nmap_ignore record inside the caller's
+// transaction, stamping a fresh edit mark on (nmap_ignore, nmap_ignores) so live unignores
+// are protected against older Git checkouts.
+func (s *Store) WriteLocalNmapIgnores(ctx context.Context, q *dbq.Queries, items []local.NmapIgnore, by string, now time.Time) (string, int64, error) {
+	norm, err := local.NormalizeNmapIgnores(items)
+	if err != nil {
+		return "", 0, fmt.Errorf("write local nmap ignores: %w", err)
+	}
+	doc, err := json.Marshal(norm)
+	if err != nil {
+		return "", 0, fmt.Errorf("write local nmap ignores: %w", err)
+	}
+	r := source.Record{Kind: local.KindNmapIgnore, Key: local.NmapIgnoresKey, Document: doc}
+	hash, err := checkRecord(r)
+	if err != nil {
+		return "", 0, fmt.Errorf("write local nmap ignores: %w", err)
+	}
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		return "", 0, fmt.Errorf("write local nmap ignores: %w", err)
+	}
+	mark := hex.EncodeToString(raw)
+	now = now.UTC().Truncate(time.Millisecond)
+	id, err := q.InsertImport(ctx, dbq.InsertImportParams{Source: source.Local, Version: "nmap_ignores " + mark, StartedAt: now,
+		ImportedBy: by, Warnings: []byte("[]")})
+	if err != nil {
+		return "", 0, db.CleanError(err)
+	}
+	rows, err := json.Marshal([]map[string]any{{"kind": r.Kind, "key": r.Key, "document": json.RawMessage(r.Document), "content_hash": hash}})
+	if err != nil {
+		return "", 0, fmt.Errorf("write local nmap ignores: %w", err)
+	}
+	if err := q.UpsertRecords(ctx, dbq.UpsertRecordsParams{Source: source.Local, ImportID: id, Rows: rows}); err != nil {
+		return "", 0, fmt.Errorf("write local nmap ignores: writing the record: %w", db.CleanError(err))
+	}
+	if err := q.UpsertLocalMark(ctx, dbq.UpsertLocalMarkParams{Kind: local.KindNmapIgnore, Key: local.NmapIgnoresKey, EditMark: mark, EditedBy: by, EditedAt: now}); err != nil {
+		return "", 0, db.CleanError(err)
+	}
+	counts, err := json.Marshal(map[string]int{"added": 0, "changed": 1, "unchanged": 0})
+	if err != nil {
+		return "", 0, fmt.Errorf("write local nmap ignores: %w", err)
+	}
+	if err := q.FinishImport(ctx, dbq.FinishImportParams{ID: id, FinishedAt: sql.NullTime{Time: now, Valid: true}, Counts: counts}); err != nil {
+		return "", 0, db.CleanError(err)
+	}
+	if err := q.AdvanceSourceInputHead(ctx, dbq.AdvanceSourceInputHeadParams{Source: source.Local, ImportID: id, Version: "nmap_ignores " + mark}); err != nil {
+		return "", 0, db.CleanError(err)
+	}
+	return mark, id, nil
+}
+
 // ExportLocal returns the `local` product and network service records, the protocol marks,
 // and the edit marks scoped by definition kind, read together from one REPEATABLE READ
 // snapshot so an export never pairs an older definition with a newer edit mark.
@@ -371,6 +428,7 @@ func (s *Store) ExportLocal(ctx context.Context) (LocalExport, error) {
 		Protocols:           []string{},
 		Marks:               map[string]string{},
 		NetworkServiceMarks: map[string]string{},
+		NmapIgnoreMarks:     map[string]string{},
 	}
 	for _, r := range all[source.Local] {
 		switch r.Kind {
@@ -380,6 +438,10 @@ func (s *Store) ExportLocal(ctx context.Context) (LocalExport, error) {
 			out.NetworkServices[r.Key] = r.Document
 		case local.KindProtocolMark:
 			out.Protocols = append(out.Protocols, r.Key)
+		case local.KindNmapIgnore:
+			if r.Key == local.NmapIgnoresKey {
+				out.NmapIgnores = r.Document
+			}
 		}
 	}
 	slices.Sort(out.Protocols)
@@ -389,7 +451,12 @@ func (s *Store) ExportLocal(ctx context.Context) (LocalExport, error) {
 			out.Marks[m.Key] = m.EditMark
 		case local.KindNetworkService:
 			out.NetworkServiceMarks[m.Key] = m.EditMark
+		case local.KindNmapIgnore:
+			out.NmapIgnoreMarks[m.Key] = m.EditMark
 		}
+	}
+	if len(out.NmapIgnoreMarks) > 0 && len(out.NmapIgnores) == 0 {
+		out.NmapIgnores = json.RawMessage("[]")
 	}
 	return out, nil
 }

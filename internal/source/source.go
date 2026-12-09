@@ -8,6 +8,7 @@ const (
 	Registry       = "registry"
 	CompanyCollect = "companycollect"
 	Local          = "local"
+	Nmap           = "nmap"
 )
 
 var FieldOrder = []string{Local, CompanyCollect, Wappalyzer}          // a product's fields
