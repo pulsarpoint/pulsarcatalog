@@ -1,14 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { entriesHref, replacementChoices, replacementSearch, fieldLabel, fieldValueText, filtersFromURL, methodLabel, relationTarget, sourceLabel, ynLabel } from './entries';
+import { cpeFilterPreview, emptyFilters, entriesHref, hasCpeFilter, replacementChoices, replacementSearch, fieldLabel, fieldValueText, filtersFromURL, methodLabel, relationTarget, sourceLabel, ynLabel } from './entries';
 
 describe('entries helpers', () => {
 	it('builds the address of a filtered list and reads it back', () => {
-		const f = { q: 'x-powered', source: 'registry', method: 'dns_record', category: '', vendor: '', has_service: true,
-			no_vendor: false, no_detection: false, disagree: false, protocol: false, retired: false, sort: 'detections' };
+		const f = { ...emptyFilters, q: 'x-powered', source: 'registry', method: 'dns_record', has_service: true, sort: 'detections' };
 		const href = entriesHref(f, 2);
 		expect(href).toBe('/?q=x-powered&source=registry&method=dns_record&has_service=1&sort=detections&page=2');
 		expect(filtersFromURL(new URL('http://x' + href))).toEqual(f);
 		expect(entriesHref({ ...f, q: '', source: '', method: '', has_service: false, sort: '' }, 1)).toBe('/');
+	});
+	it('round-trips CPE filter params and formats preview', () => {
+		const f = { ...emptyFilters, cpe_part: 'a', cpe_vendor: 'apache', cpe_product: 'http_server' };
+		const href = entriesHref(f, 1);
+		expect(href).toBe('/?cpe_part=a&cpe_vendor=apache&cpe_product=http_server');
+		expect(filtersFromURL(new URL('http://x' + href))).toEqual(f);
+		expect(hasCpeFilter(f)).toBe(true);
+		expect(hasCpeFilter(emptyFilters)).toBe(false);
+		expect(cpeFilterPreview('a', 'apache', 'http_server')).toBe('cpe:2.3:a:apache:http_server:*:*:*:*:*:*:*:*');
+		expect(cpeFilterPreview('a', 'apache', '')).toBe('cpe:2.3:a:apache:*:*:*:*:*:*:*:*:*');
 	});
 	it('labels methods and sources', () => {
 		expect(methodLabel('scriptSrc')).toBe('Script address');
@@ -23,8 +32,7 @@ describe('entries helpers', () => {
 
 describe('entries address with special characters', () => {
 	it('round-trips a q with &, #, + and a space', () => {
-		const f = { q: 'a&b #c+d e', source: '', method: '', category: '', vendor: '', has_service: false,
-			no_vendor: false, no_detection: false, disagree: false, protocol: false, retired: false, sort: '' };
+		const f = { ...emptyFilters, q: 'a&b #c+d e' };
 		const href = entriesHref(f, 1);
 		expect(href).not.toContain('#');
 		expect(filtersFromURL(new URL('http://x' + href)).q).toBe('a&b #c+d e');

@@ -52,26 +52,46 @@ SELECT count(*) FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key
 WHERE ($1::boolean = (p.retired_at IS NOT NULL))
   AND ($2::text = '' OR strpos(lower(p.name), lower($2::text)) > 0 OR strpos(lower(p.key), lower($2::text)) > 0
        OR EXISTS (SELECT 1 FROM product_aliases a WHERE a.product_key = p.key AND strpos(lower(a.alias), lower($2::text)) > 0)
+       OR EXISTS (SELECT 1 FROM product_cpes pc WHERE pc.product_key = p.key AND (
+           strpos(lower(pc.cpe_vendor), lower($2::text)) > 0
+           OR strpos(lower(pc.cpe_product), lower($2::text)) > 0
+           OR strpos(lower('cpe:2.3:a:' || pc.cpe_vendor || ':' || pc.cpe_product), lower($2::text)) > 0
+       ))
        OR strpos(lower(COALESCE(v.name, '')), lower($2::text)) > 0)
   AND (
       $3::text = ''
       OR ($3::text = 'nmap' AND EXISTS (SELECT 1 FROM nmap_entries ne WHERE ne.approved_product_key = p.key))
       OR ($3::text <> 'nmap' AND $3::text = ANY (p.sources))
   )
-  AND ($4::text = '' OR jsonb_exists(p.methods, $4::text))
-  AND ($5::int = 0 OR EXISTS (SELECT 1 FROM product_categories pc WHERE pc.product_key = p.key AND pc.category_id = $5::int))
-  AND ($6::text = '' OR p.vendor_key = $6::text)
-  AND (NOT $7::boolean OR p.service_count > 0)
-  AND (NOT $8::boolean OR p.vendor_key IS NULL)
-  AND (NOT $9::boolean OR p.detection_count = 0)
-  AND (NOT $10::boolean OR p.disagreement_count > 0)
-  AND (NOT $11::boolean OR p.protocol)
+  AND (
+      ($4::text = '' AND $5::text = '' AND $6::text = '')
+      OR (
+          ($4::text = '' OR $4::text = 'a')
+          AND EXISTS (
+              SELECT 1 FROM product_cpes pc
+              WHERE pc.product_key = p.key
+                AND ($5::text = '' OR pc.cpe_vendor = $5::text)
+                AND ($6::text = '' OR pc.cpe_product = $6::text)
+          )
+      )
+  )
+  AND ($7::text = '' OR jsonb_exists(p.methods, $7::text))
+  AND ($8::int = 0 OR EXISTS (SELECT 1 FROM product_categories pc WHERE pc.product_key = p.key AND pc.category_id = $8::int))
+  AND ($9::text = '' OR p.vendor_key = $9::text)
+  AND (NOT $10::boolean OR p.service_count > 0)
+  AND (NOT $11::boolean OR p.vendor_key IS NULL)
+  AND (NOT $12::boolean OR p.detection_count = 0)
+  AND (NOT $13::boolean OR p.disagreement_count > 0)
+  AND (NOT $14::boolean OR p.protocol)
 `
 
 type CountEntriesParams struct {
 	Retired     bool
 	Search      string
 	Source      string
+	CpePart     string
+	CpeVendor   string
+	CpeProduct  string
 	Method      string
 	Category    int32
 	Vendor      string
@@ -90,6 +110,9 @@ func (q *Queries) CountEntries(ctx context.Context, arg CountEntriesParams) (int
 		arg.Retired,
 		arg.Search,
 		arg.Source,
+		arg.CpePart,
+		arg.CpeVendor,
+		arg.CpeProduct,
 		arg.Method,
 		arg.Category,
 		arg.Vendor,
@@ -113,6 +136,20 @@ func (q *Queries) CountImports(ctx context.Context) (int64, error) {
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countProductsWithAppCPE = `-- name: CountProductsWithAppCPE :one
+SELECT count(DISTINCT pc.product_key)::bigint
+FROM product_cpes pc
+JOIN products p ON p.key = pc.product_key
+WHERE ($1::boolean = (p.retired_at IS NOT NULL))
+`
+
+func (q *Queries) CountProductsWithAppCPE(ctx context.Context, retired bool) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countProductsWithAppCPE, retired)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const countVendors = `-- name: CountVendors :one
@@ -675,6 +712,86 @@ func (q *Queries) EntryServices(ctx context.Context, productKey string) ([]Entry
 	return items, nil
 }
 
+const filterCPEProducts = `-- name: FilterCPEProducts :many
+SELECT pc.cpe_product AS value, count(DISTINCT pc.product_key)::bigint AS count
+FROM product_cpes pc
+JOIN products p ON p.key = pc.product_key
+WHERE ($1::boolean = (p.retired_at IS NOT NULL))
+  AND ($2::text = '' OR pc.cpe_vendor = $2::text)
+GROUP BY pc.cpe_product
+ORDER BY pc.cpe_product COLLATE "C"
+`
+
+type FilterCPEProductsParams struct {
+	Retired   bool
+	CpeVendor string
+}
+
+type FilterCPEProductsRow struct {
+	Value string
+	Count int64
+}
+
+func (q *Queries) FilterCPEProducts(ctx context.Context, arg FilterCPEProductsParams) ([]FilterCPEProductsRow, error) {
+	rows, err := q.db.QueryContext(ctx, filterCPEProducts, arg.Retired, arg.CpeVendor)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FilterCPEProductsRow{}
+	for rows.Next() {
+		var i FilterCPEProductsRow
+		if err := rows.Scan(&i.Value, &i.Count); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const filterCPEVendors = `-- name: FilterCPEVendors :many
+SELECT pc.cpe_vendor AS value, count(DISTINCT pc.product_key)::bigint AS count
+FROM product_cpes pc
+JOIN products p ON p.key = pc.product_key
+WHERE ($1::boolean = (p.retired_at IS NOT NULL))
+GROUP BY pc.cpe_vendor
+ORDER BY pc.cpe_vendor COLLATE "C"
+`
+
+type FilterCPEVendorsRow struct {
+	Value string
+	Count int64
+}
+
+func (q *Queries) FilterCPEVendors(ctx context.Context, retired bool) ([]FilterCPEVendorsRow, error) {
+	rows, err := q.db.QueryContext(ctx, filterCPEVendors, retired)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FilterCPEVendorsRow{}
+	for rows.Next() {
+		var i FilterCPEVendorsRow
+		if err := rows.Scan(&i.Value, &i.Count); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const filterCategories = `-- name: FilterCategories :many
 SELECT c.id, c.name FROM categories c
 WHERE EXISTS (SELECT 1 FROM product_categories pc JOIN products p ON p.key = pc.product_key
@@ -835,32 +952,52 @@ FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key LEFT JOIN products r
 WHERE ($1::boolean = (p.retired_at IS NOT NULL))
   AND ($2::text = '' OR strpos(lower(p.name), lower($2::text)) > 0 OR strpos(lower(p.key), lower($2::text)) > 0
        OR EXISTS (SELECT 1 FROM product_aliases a WHERE a.product_key = p.key AND strpos(lower(a.alias), lower($2::text)) > 0)
+       OR EXISTS (SELECT 1 FROM product_cpes pc WHERE pc.product_key = p.key AND (
+           strpos(lower(pc.cpe_vendor), lower($2::text)) > 0
+           OR strpos(lower(pc.cpe_product), lower($2::text)) > 0
+           OR strpos(lower('cpe:2.3:a:' || pc.cpe_vendor || ':' || pc.cpe_product), lower($2::text)) > 0
+       ))
        OR strpos(lower(COALESCE(v.name, '')), lower($2::text)) > 0)
   AND (
       $3::text = ''
       OR ($3::text = 'nmap' AND EXISTS (SELECT 1 FROM nmap_entries ne WHERE ne.approved_product_key = p.key))
       OR ($3::text <> 'nmap' AND $3::text = ANY (p.sources))
   )
-  AND ($4::text = '' OR jsonb_exists(p.methods, $4::text))
-  AND ($5::int = 0 OR EXISTS (SELECT 1 FROM product_categories pc WHERE pc.product_key = p.key AND pc.category_id = $5::int))
-  AND ($6::text = '' OR p.vendor_key = $6::text)
-  AND (NOT $7::boolean OR p.service_count > 0)
-  AND (NOT $8::boolean OR p.vendor_key IS NULL)
-  AND (NOT $9::boolean OR p.detection_count = 0)
-  AND (NOT $10::boolean OR p.disagreement_count > 0)
-  AND (NOT $11::boolean OR p.protocol)
+  AND (
+      ($4::text = '' AND $5::text = '' AND $6::text = '')
+      OR (
+          ($4::text = '' OR $4::text = 'a')
+          AND EXISTS (
+              SELECT 1 FROM product_cpes pc
+              WHERE pc.product_key = p.key
+                AND ($5::text = '' OR pc.cpe_vendor = $5::text)
+                AND ($6::text = '' OR pc.cpe_product = $6::text)
+          )
+      )
+  )
+  AND ($7::text = '' OR jsonb_exists(p.methods, $7::text))
+  AND ($8::int = 0 OR EXISTS (SELECT 1 FROM product_categories pc WHERE pc.product_key = p.key AND pc.category_id = $8::int))
+  AND ($9::text = '' OR p.vendor_key = $9::text)
+  AND (NOT $10::boolean OR p.service_count > 0)
+  AND (NOT $11::boolean OR p.vendor_key IS NULL)
+  AND (NOT $12::boolean OR p.detection_count = 0)
+  AND (NOT $13::boolean OR p.disagreement_count > 0)
+  AND (NOT $14::boolean OR p.protocol)
 ORDER BY
-    CASE WHEN $12::text = 'vendor' AND v.name IS NULL THEN 1 ELSE 0 END,
-    CASE WHEN $12::text = 'vendor' THEN lower(v.name) END,
-    CASE WHEN $12::text = 'detections' THEN p.detection_count END DESC,
+    CASE WHEN $15::text = 'vendor' AND v.name IS NULL THEN 1 ELSE 0 END,
+    CASE WHEN $15::text = 'vendor' THEN lower(v.name) END,
+    CASE WHEN $15::text = 'detections' THEN p.detection_count END DESC,
     lower(p.name), p.key
-LIMIT $14::int OFFSET $13::int
+LIMIT $17::int OFFSET $16::int
 `
 
 type ListEntriesParams struct {
 	Retired     bool
 	Search      string
 	Source      string
+	CpePart     string
+	CpeVendor   string
+	CpeProduct  string
 	Method      string
 	Category    int32
 	Vendor      string
@@ -905,6 +1042,9 @@ func (q *Queries) ListEntries(ctx context.Context, arg ListEntriesParams) ([]Lis
 		arg.Retired,
 		arg.Search,
 		arg.Source,
+		arg.CpePart,
+		arg.CpeVendor,
+		arg.CpeProduct,
 		arg.Method,
 		arg.Category,
 		arg.Vendor,

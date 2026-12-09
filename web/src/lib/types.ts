@@ -27,6 +27,10 @@ export type EntryRow = {
 
 export type EntryFilterValues = { sources: string[]; methods: string[]; categories: Category[] };
 
+export type CPEPartOption = { value: string; label: string; count: number };
+export type CPEOption = { value: string; count: number };
+export type CPEOptions = { parts: CPEPartOption[]; vendors: CPEOption[]; products: CPEOption[] };
+
 export type EntryList = {
 	items: EntryRow[];
 	page: number;

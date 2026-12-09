@@ -18,6 +18,7 @@ func entryFilter(r *http.Request) (store.EntryFilter, error) {
 	q := r.URL.Query()
 	flag := func(name string) bool { return q.Get(name) == "1" }
 	f := store.EntryFilter{Search: q.Get("q"), Source: q.Get("source"), Method: q.Get("method"), Vendor: q.Get("vendor"),
+		CPEPart: q.Get("cpe_part"), CPEVendor: q.Get("cpe_vendor"), CPEProduct: q.Get("cpe_product"),
 		HasService: flag("has_service"), NoVendor: flag("no_vendor"), NoDetection: flag("no_detection"),
 		Disagree: flag("disagree"), Protocol: flag("protocol"), Retired: flag("retired"), Sort: q.Get("sort")}
 	if c := q.Get("category"); c != "" {
@@ -63,6 +64,22 @@ func (s *Server) entries(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": rows, "page": page, "page_size": store.PageSize,
 		"has_more": more, "total": total, "filters": filters})
+}
+
+// entryCPEOptions answers GET /api/entries/cpe-options?part=&vendor=&retired=1.
+func (s *Server) entryCPEOptions(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	opts, err := s.st.CPEOptions(r.Context(), q.Get("part"), q.Get("vendor"), q.Get("retired") == "1")
+	if errors.Is(err, store.ErrBadFilter) {
+		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "a filter is not valid")
+		return
+	}
+	if err != nil {
+		slog.Error("entry cpe options failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read CPE options")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, opts)
 }
 
 // entry answers GET /api/entries/{key}.

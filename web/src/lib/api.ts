@@ -1,4 +1,4 @@
-import type { AcceptResult, BackupsView, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
+import type { AcceptResult, BackupsView, CPEOptions, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
 import type { ProviderDetail, ProviderList, ProviderRangeList, ProviderServiceList, RangeSearchList } from './providers';
 import type { NetworkServiceDetail, NetworkServiceForm, NetworkServiceList, NetworkServiceSaveResult } from './networkServices';
 import type { CreateProductFromNmapPayload, MapNmapPayload, NmapEntry, NmapEntryList, NmapMutationResult } from './nmapMappings';
@@ -51,6 +51,14 @@ export const api = {
 	entries: (params: URLSearchParams) => {
 		const q = params.toString();
 		return request<EntryList>('GET', '/api/entries' + (q ? '?' + q : ''));
+	},
+	entryCPEOptions: (part: string, vendor: string, retired: boolean) => {
+		const p = new URLSearchParams();
+		if (part) p.set('part', part);
+		if (vendor) p.set('vendor', vendor);
+		if (retired) p.set('retired', '1');
+		const q = p.toString();
+		return request<CPEOptions>('GET', '/api/entries/cpe-options' + (q ? '?' + q : ''));
 	},
 	entry: (key: string) => request<EntryDetail>('GET', '/api/entries/' + encodeURIComponent(key)),
 	/** target "" clears the replacement. */

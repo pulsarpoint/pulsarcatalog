@@ -81,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.Handle("GET /api/me", s.authed(s.me))
 	mux.Handle("GET /api/entries", s.authed(s.entries))
+	mux.Handle("GET /api/entries/cpe-options", s.authed(s.entryCPEOptions))
 	mux.Handle("GET /api/entries/{key}", s.authed(s.entry))
 	mux.Handle("PUT /api/entries/{key}/replaced-by", s.authed(s.setReplacedBy))
 	mux.Handle("GET /api/vendors", s.authed(s.vendors))

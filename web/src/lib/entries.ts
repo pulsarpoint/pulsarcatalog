@@ -5,6 +5,9 @@ export type EntryFilters = {
 	method: string;
 	category: string;
 	vendor: string;
+	cpe_part: string;
+	cpe_vendor: string;
+	cpe_product: string;
 	has_service: boolean;
 	no_vendor: boolean;
 	no_detection: boolean;
@@ -14,14 +17,23 @@ export type EntryFilters = {
 	sort: string;
 };
 
-const TEXTS = ['q', 'source', 'method', 'category', 'vendor'] as const;
+const TEXTS = ['q', 'source', 'method', 'category', 'vendor', 'cpe_part', 'cpe_vendor', 'cpe_product'] as const;
 const FLAGS = ['has_service', 'no_vendor', 'no_detection', 'disagree', 'protocol', 'retired'] as const;
 
 export const emptyFilters: EntryFilters = {
-	q: '', source: '', method: '', category: '', vendor: '',
+	q: '', source: '', method: '', category: '', vendor: '', cpe_part: '', cpe_vendor: '', cpe_product: '',
 	has_service: false, no_vendor: false, no_detection: false, disagree: false, protocol: false, retired: false,
 	sort: ''
 };
+
+export function hasCpeFilter(f: Pick<EntryFilters, 'cpe_part' | 'cpe_vendor' | 'cpe_product'>): boolean {
+	return Boolean(f.cpe_part || f.cpe_vendor || f.cpe_product);
+}
+
+/** Builds a readable CPE 2.3 preview string from the active part/vendor/product filter. */
+export function cpeFilterPreview(part: string, vendor: string, product: string): string {
+	return `cpe:2.3:${part || '*'}:${vendor || '*'}:${product || '*'}:*:*:*:*:*:*:*:*`;
+}
 
 /** The query the API takes: the same names as the address. */
 export function filtersToParams(f: EntryFilters, page: number): URLSearchParams {
