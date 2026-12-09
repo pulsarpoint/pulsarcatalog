@@ -33,20 +33,10 @@ ON CONFLICT (key) DO UPDATE SET
 -- name: DeleteAllNetworkServiceAliases :exec
 DELETE FROM network_service_aliases;
 
--- name: DeleteNetworkServiceAliasesByService :exec
-DELETE FROM network_service_aliases WHERE service_key = $1;
-
 -- name: InsertNetworkServiceAliases :exec
 INSERT INTO network_service_aliases (alias, service_key)
 SELECT r.alias, r.service_key
 FROM jsonb_to_recordset(@rows::jsonb) AS r(alias text, service_key text);
-
--- name: FindConflictingNetworkServiceAliases :many
-SELECT alias, service_key
-FROM network_service_aliases
-WHERE service_key <> @service_key::text
-  AND alias IN (SELECT jsonb_array_elements_text(@aliases::jsonb))
-ORDER BY alias COLLATE "C";
 
 -- name: ListNetworkServices :many
 SELECT

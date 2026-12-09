@@ -46,15 +46,6 @@ func (q *Queries) DeleteAllNetworkServiceAliases(ctx context.Context) error {
 	return err
 }
 
-const deleteNetworkServiceAliasesByService = `-- name: DeleteNetworkServiceAliasesByService :exec
-DELETE FROM network_service_aliases WHERE service_key = $1
-`
-
-func (q *Queries) DeleteNetworkServiceAliasesByService(ctx context.Context, serviceKey string) error {
-	_, err := q.db.ExecContext(ctx, deleteNetworkServiceAliasesByService, serviceKey)
-	return err
-}
-
 const deleteNetworkServicesNotIn = `-- name: DeleteNetworkServicesNotIn :exec
 
 DELETE FROM network_services
@@ -65,42 +56,6 @@ WHERE key NOT IN (SELECT jsonb_array_elements_text($1::jsonb))
 func (q *Queries) DeleteNetworkServicesNotIn(ctx context.Context, keys json.RawMessage) error {
 	_, err := q.db.ExecContext(ctx, deleteNetworkServicesNotIn, keys)
 	return err
-}
-
-const findConflictingNetworkServiceAliases = `-- name: FindConflictingNetworkServiceAliases :many
-SELECT alias, service_key
-FROM network_service_aliases
-WHERE service_key <> $1::text
-  AND alias IN (SELECT jsonb_array_elements_text($2::jsonb))
-ORDER BY alias COLLATE "C"
-`
-
-type FindConflictingNetworkServiceAliasesParams struct {
-	ServiceKey string
-	Aliases    json.RawMessage
-}
-
-func (q *Queries) FindConflictingNetworkServiceAliases(ctx context.Context, arg FindConflictingNetworkServiceAliasesParams) ([]NetworkServiceAlias, error) {
-	rows, err := q.db.QueryContext(ctx, findConflictingNetworkServiceAliases, arg.ServiceKey, arg.Aliases)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []NetworkServiceAlias{}
-	for rows.Next() {
-		var i NetworkServiceAlias
-		if err := rows.Scan(&i.Alias, &i.ServiceKey); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const insertNetworkServiceAliases = `-- name: InsertNetworkServiceAliases :exec

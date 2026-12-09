@@ -503,3 +503,48 @@ func TestNetworkServicesAliasUniquenessAcrossEffectiveDefinitions(t *testing.T) 
 		}
 	}
 }
+
+// Reproduces the unmerged-folder-apply scenario: a folder is applied via ApplyLocal but its
+// merge never ran (or failed). Saving a network service in the admin UI runs the full merge
+// inside its transaction, so the pending folder definitions are materialized rather than
+// hidden from UnmergedImports.
+func TestSaveNetworkServiceMergesPendingFolderApply(t *testing.T) {
+	st, _ := localStore(t)
+	ctx := t.Context()
+
+	b := folder(
+		rec(local.KindProduct, "pending-prod", `{"name":"Pending Product"}`),
+		rec(local.KindNetworkService, "pending-svc", `{"name":"Pending Service","category":"other","exposure":"restricted","summary":"From unmerged folder.","nmap_names":["pending-svc"]}`),
+	)
+	res, err := st.ApplyLocal(ctx, b, local.Pulled{}, "f1", at)
+	if err != nil || !res.Applied {
+		t.Fatalf("ApplyLocal: %+v %v", res, err)
+	}
+	// Deliberately do NOT call st.Merge: simulate a start whose merge failed or was cut off.
+
+	if _, err := st.SaveNetworkService(ctx, "admin-svc", local.NetworkService{
+		Name:      "Admin Service",
+		Category:  "other",
+		Exposure:  "avoid_public",
+		Summary:   "Created in admin UI.",
+		NmapNames: []string{"admin-svc"},
+	}, true, "admin", at.Add(time.Minute)); err != nil {
+		t.Fatalf("SaveNetworkService: %v", err)
+	}
+
+	// Both the pending product and pending network service from the earlier folder apply
+	// must now be materialized in the catalogue.
+	if _, err := st.Entry(ctx, "pending-product"); err != nil {
+		t.Fatalf("pending product missing from catalogue after SaveNetworkService: %v", err)
+	}
+	if _, err := st.NetworkService(ctx, "pending-svc"); err != nil {
+		t.Fatalf("pending network service missing from catalogue after SaveNetworkService: %v", err)
+	}
+	if _, err := st.NetworkService(ctx, "admin-svc"); err != nil {
+		t.Fatalf("admin network service missing: %v", err)
+	}
+	unmerged, err := st.UnmergedImports(ctx)
+	if err != nil || len(unmerged) != 0 {
+		t.Fatalf("UnmergedImports = %v, err = %v; want empty", unmerged, err)
+	}
+}

@@ -202,9 +202,9 @@ func (s *Store) NetworkService(ctx context.Context, key string) (NetworkServiceD
 
 // SaveNetworkService creates (when createOnly is true) or updates (when createOnly is false)
 // one curated network service in a single transaction under the catalogue lock: validates
-// the document and global alias uniqueness, writes the local source_record and (network_service,
-// key) edit mark, upserts the network_services row, marks the local import merged, and sets
-// publish pending.
+// the document and global alias uniqueness against all effective local definitions, writes
+// the local source_record and (network_service, key) edit mark, and runs the full merge so
+// any earlier unmerged local folder apply is materialized together with this edit.
 func (s *Store) SaveNetworkService(ctx context.Context, key string, in local.NetworkService, createOnly bool, by string, now time.Time) (NetworkServiceDetail, error) {
 	key = strings.ToLower(strings.TrimSpace(key))
 	ns := local.NormalizeNetworkService(in)
@@ -227,84 +227,46 @@ func (s *Store) SaveNetworkService(ctx context.Context, key string, in local.Net
 	}
 	q := s.q.WithTx(tx)
 
-	_, err = q.NetworkServiceByKey(ctx, key)
-	switch {
-	case err == nil && createOnly:
+	// Check existence and alias uniqueness against all local network_service records (including
+	// any unmerged folder apply) before writing.
+	existing, err := q.LocalNetworkServiceRecords(ctx)
+	if err != nil {
+		return NetworkServiceDetail{}, db.CleanError(err)
+	}
+	exists := false
+	claimed := make(map[string]string)
+	for _, r := range existing {
+		if r.Key == key {
+			exists = true
+			continue
+		}
+		other, err := local.DecodeNetworkService(r.Document)
+		if err != nil {
+			continue
+		}
+		other = local.NormalizeNetworkService(other)
+		for _, a := range other.NmapNames {
+			claimed[a] = r.Key
+		}
+	}
+	if exists && createOnly {
 		return NetworkServiceDetail{}, ErrNetworkServiceExists
-	case errors.Is(err, sql.ErrNoRows) && !createOnly:
+	}
+	if !exists && !createOnly {
 		return NetworkServiceDetail{}, ErrNotFound
-	case err != nil && !errors.Is(err, sql.ErrNoRows):
-		return NetworkServiceDetail{}, db.CleanError(err)
 	}
-
-	// Ensure no other network service already claims any alias in ns.NmapNames (also enforced
-	// at the database level by network_service_aliases PRIMARY KEY).
-	aliasesJSON, err := json.Marshal(ns.NmapNames)
-	if err != nil {
-		return NetworkServiceDetail{}, fmt.Errorf("save network service %q: %w", key, err)
-	}
-	conflicts, err := q.FindConflictingNetworkServiceAliases(ctx, dbq.FindConflictingNetworkServiceAliasesParams{
-		ServiceKey: key,
-		Aliases:    aliasesJSON,
-	})
-	if err != nil {
-		return NetworkServiceDetail{}, db.CleanError(err)
-	}
-	if len(conflicts) > 0 {
-		return NetworkServiceDetail{}, fmt.Errorf("%w: nmap_names: %q is already claimed by network service %q", ErrNetworkServiceInvalid, conflicts[0].Alias, conflicts[0].ServiceKey)
+	for _, a := range ns.NmapNames {
+		if owner, ok := claimed[a]; ok {
+			return NetworkServiceDetail{}, fmt.Errorf("%w: nmap_names: %q is already claimed by network service %q", ErrNetworkServiceInvalid, a, owner)
+		}
 	}
 
 	_, importID, err := s.WriteLocalNetworkService(ctx, q, key, doc, by, now)
 	if err != nil {
 		return NetworkServiceDetail{}, err
 	}
-
-	ports := ns.DefaultPorts
-	if ports == nil {
-		ports = []local.DefaultPort{}
-	}
-	notices := ns.Notices
-	if notices == nil {
-		notices = []local.Notice{}
-	}
-	rows, err := json.Marshal([]networkServiceRow{{
-		Key:              key,
-		Name:             ns.Name,
-		Category:         ns.Category,
-		Exposure:         ns.Exposure,
-		Summary:          ns.Summary,
-		ImplicitTLSNames: list(ns.ImplicitTLSNames),
-		DefaultPorts:     ports,
-		Products:         list(ns.Products),
-		SecurityNotes:    list(ns.SecurityNotes),
-		Notices:          notices,
-	}})
-	if err != nil {
+	if _, err := s.mergeIn(ctx, q, importID, now); err != nil {
 		return NetworkServiceDetail{}, fmt.Errorf("save network service %q: %w", key, err)
-	}
-	if err := q.UpsertNetworkServices(ctx, dbq.UpsertNetworkServicesParams{Rows: rows, At: now}); err != nil {
-		return NetworkServiceDetail{}, db.CleanError(err)
-	}
-	if err := q.DeleteNetworkServiceAliasesByService(ctx, key); err != nil {
-		return NetworkServiceDetail{}, db.CleanError(err)
-	}
-	aliasRows := make([]networkServiceAliasRow, 0, len(ns.NmapNames))
-	for _, a := range ns.NmapNames {
-		aliasRows = append(aliasRows, networkServiceAliasRow{Alias: a, ServiceKey: key})
-	}
-	aliasRowsJSON, err := json.Marshal(aliasRows)
-	if err != nil {
-		return NetworkServiceDetail{}, fmt.Errorf("save network service %q: %w", key, err)
-	}
-	if err := q.InsertNetworkServiceAliases(ctx, aliasRowsJSON); err != nil {
-		return NetworkServiceDetail{}, db.CleanError(err)
-	}
-	counts, _ := json.Marshal(map[string]int{"network_services": 1})
-	if _, err := q.FinishMerge(ctx, dbq.FinishMergeParams{ID: importID, Counts: counts, Report: json.RawMessage(`{}`)}); err != nil {
-		return NetworkServiceDetail{}, db.CleanError(err)
-	}
-	if err := q.SetPublishPending(ctx); err != nil {
-		return NetworkServiceDetail{}, db.CleanError(err)
 	}
 	if err := tx.Commit(); err != nil {
 		return NetworkServiceDetail{}, db.CleanError(err)
