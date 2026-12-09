@@ -27,6 +27,10 @@ type Store struct {
 	// beforeDetections, when set (only by tests), is called inside a merge's transaction
 	// before the detections are written; its error fails the merge.
 	beforeDetections func() error
+
+	// beforeExportMarks, when set (only by tests), is called inside ExportLocal between
+	// reading source_records and reading local_marks to verify snapshot isolation.
+	beforeExportMarks func()
 }
 
 // New returns a Store on the pool.

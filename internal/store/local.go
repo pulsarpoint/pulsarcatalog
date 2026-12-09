@@ -334,12 +334,28 @@ func (s *Store) WriteLocalNetworkService(ctx context.Context, q *dbq.Queries, ke
 }
 
 // ExportLocal returns the `local` product and network service records, the protocol marks,
-// and the edit marks scoped by definition kind.
+// and the edit marks scoped by definition kind, read together from one REPEATABLE READ
+// snapshot so an export never pairs an older definition with a newer edit mark.
 func (s *Store) ExportLocal(ctx context.Context) (LocalExport, error) {
-	all, err := s.Records(ctx)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return LocalExport{}, db.CleanError(err)
+	}
+	defer tx.Rollback()
+	q := s.q.WithTx(tx)
+
+	all, err := records(ctx, q)
 	if err != nil {
 		return LocalExport{}, err
 	}
+	if s.beforeExportMarks != nil {
+		s.beforeExportMarks()
+	}
+	marks, err := q.LocalMarkList(ctx)
+	if err != nil {
+		return LocalExport{}, db.CleanError(err)
+	}
+
 	out := LocalExport{
 		Definitions:         map[string]json.RawMessage{},
 		NetworkServices:     map[string]json.RawMessage{},
@@ -358,10 +374,6 @@ func (s *Store) ExportLocal(ctx context.Context) (LocalExport, error) {
 		}
 	}
 	slices.Sort(out.Protocols)
-	marks, err := s.q.LocalMarkList(ctx)
-	if err != nil {
-		return LocalExport{}, db.CleanError(err)
-	}
 	for _, m := range marks {
 		switch m.Kind {
 		case local.KindProduct:
