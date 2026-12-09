@@ -112,17 +112,21 @@ SELECT pc.cpe_vendor AS value, count(DISTINCT pc.product_key)::bigint AS count
 FROM product_cpes pc
 JOIN products p ON p.key = pc.product_key
 WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
+  AND (@search::text = '' OR strpos(lower(pc.cpe_vendor), lower(@search::text)) > 0)
 GROUP BY pc.cpe_vendor
-ORDER BY pc.cpe_vendor COLLATE "C";
+ORDER BY pc.cpe_vendor COLLATE "C"
+LIMIT 200;
 
 -- name: FilterCPEProducts :many
 SELECT pc.cpe_product AS value, count(DISTINCT pc.product_key)::bigint AS count
 FROM product_cpes pc
 JOIN products p ON p.key = pc.product_key
 WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
-  AND (@cpe_vendor::text = '' OR pc.cpe_vendor = @cpe_vendor::text)
+  AND pc.cpe_vendor = @cpe_vendor::text
+  AND (@search::text = '' OR strpos(lower(pc.cpe_product), lower(@search::text)) > 0)
 GROUP BY pc.cpe_product
-ORDER BY pc.cpe_product COLLATE "C";
+ORDER BY pc.cpe_product COLLATE "C"
+LIMIT 200;
 
 -- The entry's detail: one query per part.
 

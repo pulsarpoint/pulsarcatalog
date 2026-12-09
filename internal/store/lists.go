@@ -174,9 +174,9 @@ type CPEOptions struct {
 	Products []CPEOption     `json:"products"`
 }
 
-// CPEOptions returns the available CPE parts (a/h/o), vendors for part, and software
-// products for (part, vendor) from product_cpes.
-func (s *Store) CPEOptions(ctx context.Context, part, vendor string, retired bool) (CPEOptions, error) {
+// CPEOptions returns the available CPE parts (a/h/o), backend-filtered vendors for part,
+// and backend-filtered software products for the selected vendor from product_cpes.
+func (s *Store) CPEOptions(ctx context.Context, part, vendor, vendorSearch, productSearch string, retired bool) (CPEOptions, error) {
 	switch part {
 	case "", "a", "h", "o":
 	default:
@@ -198,7 +198,7 @@ func (s *Store) CPEOptions(ctx context.Context, part, vendor string, retired boo
 	if part != "" && part != "a" {
 		return out, nil
 	}
-	vRows, err := s.q.FilterCPEVendors(ctx, retired)
+	vRows, err := s.q.FilterCPEVendors(ctx, dbq.FilterCPEVendorsParams{Retired: retired, Search: vendorSearch})
 	if err != nil {
 		return CPEOptions{}, db.CleanError(err)
 	}
@@ -206,13 +206,19 @@ func (s *Store) CPEOptions(ctx context.Context, part, vendor string, retired boo
 	for i, r := range vRows {
 		out.Vendors[i] = CPEOption{Value: r.Value, Count: r.Count}
 	}
-	pRows, err := s.q.FilterCPEProducts(ctx, dbq.FilterCPEProductsParams{Retired: retired, CpeVendor: vendor})
-	if err != nil {
-		return CPEOptions{}, db.CleanError(err)
-	}
-	out.Products = make([]CPEOption, len(pRows))
-	for i, r := range pRows {
-		out.Products[i] = CPEOption{Value: r.Value, Count: r.Count}
+	if vendor != "" {
+		pRows, err := s.q.FilterCPEProducts(ctx, dbq.FilterCPEProductsParams{
+			Retired:   retired,
+			CpeVendor: vendor,
+			Search:    productSearch,
+		})
+		if err != nil {
+			return CPEOptions{}, db.CleanError(err)
+		}
+		out.Products = make([]CPEOption, len(pRows))
+		for i, r := range pRows {
+			out.Products[i] = CPEOption{Value: r.Value, Count: r.Count}
+		}
 	}
 	return out, nil
 }

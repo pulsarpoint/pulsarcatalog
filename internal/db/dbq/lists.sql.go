@@ -717,14 +717,17 @@ SELECT pc.cpe_product AS value, count(DISTINCT pc.product_key)::bigint AS count
 FROM product_cpes pc
 JOIN products p ON p.key = pc.product_key
 WHERE ($1::boolean = (p.retired_at IS NOT NULL))
-  AND ($2::text = '' OR pc.cpe_vendor = $2::text)
+  AND pc.cpe_vendor = $2::text
+  AND ($3::text = '' OR strpos(lower(pc.cpe_product), lower($3::text)) > 0)
 GROUP BY pc.cpe_product
 ORDER BY pc.cpe_product COLLATE "C"
+LIMIT 200
 `
 
 type FilterCPEProductsParams struct {
 	Retired   bool
 	CpeVendor string
+	Search    string
 }
 
 type FilterCPEProductsRow struct {
@@ -733,7 +736,7 @@ type FilterCPEProductsRow struct {
 }
 
 func (q *Queries) FilterCPEProducts(ctx context.Context, arg FilterCPEProductsParams) ([]FilterCPEProductsRow, error) {
-	rows, err := q.db.QueryContext(ctx, filterCPEProducts, arg.Retired, arg.CpeVendor)
+	rows, err := q.db.QueryContext(ctx, filterCPEProducts, arg.Retired, arg.CpeVendor, arg.Search)
 	if err != nil {
 		return nil, err
 	}
@@ -760,17 +763,24 @@ SELECT pc.cpe_vendor AS value, count(DISTINCT pc.product_key)::bigint AS count
 FROM product_cpes pc
 JOIN products p ON p.key = pc.product_key
 WHERE ($1::boolean = (p.retired_at IS NOT NULL))
+  AND ($2::text = '' OR strpos(lower(pc.cpe_vendor), lower($2::text)) > 0)
 GROUP BY pc.cpe_vendor
 ORDER BY pc.cpe_vendor COLLATE "C"
+LIMIT 200
 `
+
+type FilterCPEVendorsParams struct {
+	Retired bool
+	Search  string
+}
 
 type FilterCPEVendorsRow struct {
 	Value string
 	Count int64
 }
 
-func (q *Queries) FilterCPEVendors(ctx context.Context, retired bool) ([]FilterCPEVendorsRow, error) {
-	rows, err := q.db.QueryContext(ctx, filterCPEVendors, retired)
+func (q *Queries) FilterCPEVendors(ctx context.Context, arg FilterCPEVendorsParams) ([]FilterCPEVendorsRow, error) {
+	rows, err := q.db.QueryContext(ctx, filterCPEVendors, arg.Retired, arg.Search)
 	if err != nil {
 		return nil, err
 	}

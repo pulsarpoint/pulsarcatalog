@@ -122,7 +122,14 @@ func TestEntriesCPEFilterAndOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Cascading options: part=a lists both vendors; vendor=apache narrows software to apache products only.
+	// Cascading options: without vendor, products is empty; vendor_q filters vendors on the backend;
+	// vendor=apache + product_q filters software strictly for apache on the backend.
+	var noVendorOpts store.CPEOptions
+	get(t, e, c, "/api/entries/cpe-options?part=a&vendor_q=post", &noVendorOpts)
+	if len(noVendorOpts.Vendors) != 1 || noVendorOpts.Vendors[0].Value != "postgresql" || len(noVendorOpts.Products) != 0 {
+		t.Fatalf("vendor_q=post opts = %+v", noVendorOpts)
+	}
+
 	var opts store.CPEOptions
 	get(t, e, c, "/api/entries/cpe-options?part=a&vendor=apache", &opts)
 	if len(opts.Parts) != 3 || opts.Parts[0].Value != "a" || opts.Parts[0].Count != 3 {
@@ -133,6 +140,11 @@ func TestEntriesCPEFilterAndOptions(t *testing.T) {
 	}
 	if len(opts.Products) != 2 || opts.Products[0].Value != "http_server" || opts.Products[1].Value != "tomcat" {
 		t.Fatalf("products for apache = %+v", opts.Products)
+	}
+	var prodSearchOpts store.CPEOptions
+	get(t, e, c, "/api/entries/cpe-options?part=a&vendor=apache&product_q=tom", &prodSearchOpts)
+	if len(prodSearchOpts.Products) != 1 || prodSearchOpts.Products[0].Value != "tomcat" {
+		t.Fatalf("product_q=tom opts = %+v", prodSearchOpts)
 	}
 
 	// part=h / part=o return empty vendors/products cleanly.

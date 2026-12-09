@@ -66,10 +66,10 @@ func (s *Server) entries(w http.ResponseWriter, r *http.Request) {
 		"has_more": more, "total": total, "filters": filters})
 }
 
-// entryCPEOptions answers GET /api/entries/cpe-options?part=&vendor=&retired=1.
+// entryCPEOptions answers GET /api/entries/cpe-options?part=&vendor=&vendor_q=&product_q=&retired=1.
 func (s *Server) entryCPEOptions(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	opts, err := s.st.CPEOptions(r.Context(), q.Get("part"), q.Get("vendor"), q.Get("retired") == "1")
+	opts, err := s.st.CPEOptions(r.Context(), q.Get("part"), q.Get("vendor"), q.Get("vendor_q"), q.Get("product_q"), q.Get("retired") == "1")
 	if errors.Is(err, store.ErrBadFilter) {
 		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "a filter is not valid")
 		return

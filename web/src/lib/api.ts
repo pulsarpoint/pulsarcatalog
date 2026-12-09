@@ -52,11 +52,13 @@ export const api = {
 		const q = params.toString();
 		return request<EntryList>('GET', '/api/entries' + (q ? '?' + q : ''));
 	},
-	entryCPEOptions: (part: string, vendor: string, retired: boolean) => {
+	entryCPEOptions: (opts: { part: string; vendor: string; vendorQ?: string; productQ?: string; retired: boolean }) => {
 		const p = new URLSearchParams();
-		if (part) p.set('part', part);
-		if (vendor) p.set('vendor', vendor);
-		if (retired) p.set('retired', '1');
+		if (opts.part) p.set('part', opts.part);
+		if (opts.vendor) p.set('vendor', opts.vendor);
+		if (opts.vendorQ) p.set('vendor_q', opts.vendorQ);
+		if (opts.productQ) p.set('product_q', opts.productQ);
+		if (opts.retired) p.set('retired', '1');
 		const q = p.toString();
 		return request<CPEOptions>('GET', '/api/entries/cpe-options' + (q ? '?' + q : ''));
 	},
