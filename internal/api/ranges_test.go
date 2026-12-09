@@ -19,6 +19,7 @@ type rangeCounts struct {
 	Active  int `json:"active"`
 	Missing int `json:"missing"`
 	Removed int `json:"removed"`
+	Other   int `json:"other"`
 }
 
 type rangeItem struct {
@@ -52,8 +53,12 @@ type rangeList struct {
 	HasMore  bool        `json:"has_more"`
 	Total    int         `json:"total"`
 	Totals   rangeCounts `json:"totals"`
-	Skipped  int         `json:"skipped"`
-	Query    struct {
+	Import   struct {
+		Skipped         int `json:"skipped"`
+		DatesUnreadable int `json:"dates_unreadable"`
+		Masked          int `json:"masked"`
+	} `json:"import"`
+	Query struct {
 		Kind string `json:"kind"`
 		Net  string `json:"net"`
 	} `json:"query"`
@@ -130,8 +135,8 @@ func TestProviderRanges(t *testing.T) {
 	if got := cidrsOf(l.Items); !slices.Equal(got, []string{"10.0.0.0/24", "10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24"}) {
 		t.Fatalf("ranges %v", got)
 	}
-	if l.Total != 4 || l.HasMore || l.Totals != (rangeCounts{Active: 2, Missing: 1, Removed: 1}) || l.Skipped != 0 {
-		t.Errorf("total %d, totals %+v, skipped %d", l.Total, l.Totals, l.Skipped)
+	if l.Total != 4 || l.HasMore || l.Totals != (rangeCounts{Active: 2, Missing: 1, Removed: 1}) || l.Import.Skipped != 0 || l.Import.DatesUnreadable != 0 {
+		t.Errorf("total %d, totals %+v, import %+v", l.Total, l.Totals, l.Import)
 	}
 	if l.Provider == nil || l.Provider.Slug != "acme" || l.Provider.Name != "Acme" || l.Source == nil || l.Source.Version != version {
 		t.Errorf("provider %+v, source %+v", l.Provider, l.Source)
@@ -325,6 +330,11 @@ func TestRangeSearchAcrossProviders(t *testing.T) {
 		"q=edge":                         {"tiny 20.50.2.0/24"},
 		"q=21.0.0.1":                     {},
 		"q=30.0.0.0/8&provider=big":      {},
+		"q=20.50.2.1&service=mid.vps":    {"mid 20.50.0.0/16"},
+		"q=2001:db8::/32&source=bgp":     {},
+		"q=2001:db8::/32&sort=service":   {"big 2001:db8::/32", "mid 2001:db8:1::/48"},
+		"q=&service=tiny.cdn":            {"tiny 20.50.2.0/24"},
+		"q=edge&status=missing":          {"tiny 20.50.2.0/24"},
 	} {
 		var l rangeList
 		get(t, e, c, "/api/provider-ranges?"+q, &l)
@@ -332,7 +342,7 @@ func TestRangeSearchAcrossProviders(t *testing.T) {
 			t.Errorf("%s: %v (total %d), want %v", q, got, l.Total, want)
 		}
 	}
-	for _, q := range []string{"status=a%20b", "provider=a%20b"} {
+	for _, q := range []string{"status=a%20b", "provider=a%20b", "service=a%20b", "source=a%2Fb", "sort=nope"} {
 		errCode(t, e.do("GET", "/api/provider-ranges?"+q, "", "", c), 400, "bad_request")
 	}
 

@@ -14,8 +14,8 @@ import (
 // "query".
 
 // providerRanges answers GET /api/providers/{slug}/ranges?service=&status=&source=&q=&sort=&page=:
-// one page of a provider's ranges, the provider's totals by status (whatever the filter), the
-// entries its import skipped, and the filters' values.
+// one page of a provider's ranges, the provider's totals by status (whatever the filter), what
+// its import could not take as written ("import"), and the filters' values.
 func (s *Server) providerRanges(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	slug := r.PathValue("slug")
@@ -31,7 +31,7 @@ func (s *Server) providerRanges(w http.ResponseWriter, r *http.Request) {
 	var more bool
 	var total int64
 	var totals store.RangeCounts
-	var skipped int
+	var imp store.RangeImport
 	var services, sources []string
 	if err == nil {
 		rows, more, err = s.st.ProviderRanges(ctx, slug, f, page)
@@ -40,7 +40,7 @@ func (s *Server) providerRanges(w http.ResponseWriter, r *http.Request) {
 		total, err = s.st.CountProviderRanges(ctx, slug, f)
 	}
 	if err == nil {
-		totals, skipped, err = s.st.ProviderRangeTotals(ctx, slug)
+		totals, imp, err = s.st.ProviderRangeTotals(ctx, slug)
 	}
 	if err == nil {
 		services, sources, err = s.st.ProviderRangeFilters(ctx, slug)
@@ -50,7 +50,7 @@ func (s *Server) providerRanges(w http.ResponseWriter, r *http.Request) {
 		answer = listFrame(rows, page, more, total)
 		answer["provider"] = store.ProviderRef{Slug: slug, Name: name}
 		answer["totals"] = totals
-		answer["skipped"] = skipped
+		answer["import"] = imp
 		answer["query"] = store.ReadRangeQuery(f.Query)
 		answer["filters"] = map[string]any{"services": services, "sources": sources}
 		err = s.rangesSource(r, answer)
@@ -58,18 +58,21 @@ func (s *Server) providerRanges(w http.ResponseWriter, r *http.Request) {
 	s.writeRanges(w, answer, err)
 }
 
-// providerRangesSearch answers GET /api/provider-ranges?q=&provider=&status=&page=: the ranges
-// of every provider that match, each with its provider, and the totals of every provider's
-// ranges by status.
+// providerRangesSearch answers
+// GET /api/provider-ranges?q=&provider=&service=&status=&source=&sort=&page=: the ranges of every
+// provider that match, each with its provider, the totals of every provider's ranges by status,
+// and the filters' values.
 func (s *Server) providerRangesSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	f := store.RangeSearch{Query: q.Get("q"), Provider: q.Get("provider"), Status: q.Get("status")}
+	f := store.RangeFilter{Query: q.Get("q"), Provider: q.Get("provider"), Service: q.Get("service"), Status: q.Get("status"),
+		Source: q.Get("source"), Sort: q.Get("sort")}
 	page := pageParam(r)
 	ctx := r.Context()
 	rows, more, err := s.st.SearchRanges(ctx, f, page)
 	var total int64
 	var totals store.RangeCounts
 	var provs []store.ProviderRef
+	var services, sources []string
 	if err == nil {
 		total, err = s.st.CountSearchRanges(ctx, f)
 	}
@@ -77,14 +80,14 @@ func (s *Server) providerRangesSearch(w http.ResponseWriter, r *http.Request) {
 		totals, err = s.st.RangeTotals(ctx)
 	}
 	if err == nil {
-		provs, err = s.st.RangeProviders(ctx)
+		provs, services, sources, err = s.st.RangeSearchFilters(ctx)
 	}
 	var answer map[string]any
 	if err == nil {
 		answer = listFrame(rows, page, more, total)
 		answer["totals"] = totals
 		answer["query"] = store.ReadRangeQuery(f.Query)
-		answer["filters"] = map[string]any{"providers": provs}
+		answer["filters"] = map[string]any{"providers": provs, "services": services, "sources": sources}
 		err = s.rangesSource(r, answer)
 	}
 	s.writeRanges(w, answer, err)
