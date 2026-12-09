@@ -1,15 +1,21 @@
 -- The Providers pages. They read the registry's provider records: source_records of source
 -- 'registry' and kind 'provider', whose document is registry.Provider ({"document": the
--- provider document without its address ranges, "ranges": {service key: {"active", "feeds"}}}).
--- These queries and internal/store/providers.go are the only readers of that data for the
--- pages: when PulsarCatalog has provider tables of its own, only they are re-pointed.
+-- provider document without its address ranges, "ranges": a summary per service}), and the
+-- stored address ranges (provider_ranges, queries/ranges.sql). These queries and
+-- internal/store/providers.go are the only readers of that data for the pages: when
+-- PulsarCatalog has provider tables of its own, only they are re-pointed.
 --
 -- A rule is an item of a service's evidence lists other than the address ranges (asns,
 -- dns_rules, http_rules, ptr_rules, certificate_identities, envfrom_rules, banner_rules,
--- probe_rules) whose status is not 'removed'; removed_rule_count counts the removed ones. A
--- provider's active ranges are the sum of its services' (the summary under each service's key;
--- an "active" that is not a whole number counts 0), as on the provider's page. The paths are lax, so a list a document leaves
--- out or writes as null is empty; only objects (and, for names, strings) are taken.
+-- probe_rules) whose status is not 'removed'; removed_rule_count counts the removed ones. The
+-- paths are lax, so a list a document leaves out or writes as null is empty; only objects (and,
+-- for names, strings) are taken.
+--
+-- Active address ranges are the stored ranges whose status is 'active', on every page (the
+-- record's summary, which counts every range not removed, is read by no page); missing_ranges
+-- are those whose status is 'missing'; feeds are the collectors of the active ones. A provider's
+-- counts are all its stored ranges; a service's are the ranges under its key, counted on the
+-- first service of a key the document lists twice.
 --
 -- Counts are jsonb_array_length of jsonb_path_query_array, never count(*) over jsonb_path_query:
 -- the planner takes a set-returning function for 1000 rows (jsonb_array_elements: 100), and with
@@ -31,15 +37,17 @@ WITH p AS (
         jsonb_array_length(jsonb_path_query_array(sr.document, 'lax $.document.services[*] ? (@.type() == "object")'))::int AS service_count,
         jsonb_array_length(jsonb_path_query_array(sr.document, 'lax $.document.services[*].evidence.keyvalue() ? (@.key == "asns" || @.key == "dns_rules" || @.key == "http_rules" || @.key == "ptr_rules" || @.key == "certificate_identities" || @.key == "envfrom_rules" || @.key == "banner_rules" || @.key == "probe_rules").value[*] ? (@.type() == "object" && !(@.status == "removed"))'))::int AS rule_count,
         jsonb_array_length(jsonb_path_query_array(sr.document, 'lax $.document.services[*].evidence.keyvalue() ? (@.key == "asns" || @.key == "dns_rules" || @.key == "http_rules" || @.key == "ptr_rules" || @.key == "certificate_identities" || @.key == "envfrom_rules" || @.key == "banner_rules" || @.key == "probe_rules").value[*] ? (@.type() == "object" && @.status == "removed")'))::int AS removed_rule_count,
-        (SELECT COALESCE(sum(CASE WHEN jsonb_typeof((sr.document -> 'ranges' -> (svc.value ->> 'service_key')) -> 'active') = 'number' AND ((sr.document -> 'ranges' -> (svc.value ->> 'service_key')) ->> 'active') ~ '^[0-9]{1,9}$' THEN ((sr.document -> 'ranges' -> (svc.value ->> 'service_key')) ->> 'active')::int ELSE 0 END), 0) FROM jsonb_array_elements(jsonb_path_query_array(sr.document, 'lax $.document.services[*] ? (@.type() == "object")')) svc)::int AS active_ranges
-    FROM source_records sr WHERE sr.source = 'registry' AND sr.kind = 'provider'
+        COALESCE(rc.active, 0)::int AS active_ranges, COALESCE(rc.missing, 0)::int AS missing_ranges,
+        COALESCE(rc.feeds, '[]'::jsonb)::jsonb AS feeds
+    FROM source_records sr LEFT JOIN (
+        SELECT r.provider, count(*) FILTER (WHERE r.status = 'active') AS active, count(*) FILTER (WHERE r.status = 'missing') AS missing,
+            jsonb_agg(DISTINCT r.collector COLLATE "C" ORDER BY r.collector COLLATE "C") FILTER (WHERE r.status = 'active' AND r.collector <> '') AS feeds
+        FROM provider_ranges r GROUP BY r.provider
+    ) rc ON rc.provider = sr.key
+    WHERE sr.source = 'registry' AND sr.kind = 'provider'
 )
 SELECT p.slug, p.display_name, p.category, p.country, p.service_count, p.rule_count, p.removed_rule_count, p.active_ranges,
-    (SELECT COALESCE(jsonb_agg(DISTINCT f COLLATE "C" ORDER BY f COLLATE "C"), '[]'::jsonb)
-     FROM jsonb_array_elements_text(jsonb_path_query_array(p.doc,
-         'lax $.ranges.keyvalue() ? (@.key == $keys[*]).value.feeds[*] ? (@.type() == "string")',
-         jsonb_build_object('keys', jsonb_path_query_array(p.doc, 'lax $.document.services[*] ? (@.type() == "object").service_key'))
-     )) f)::jsonb AS feeds,
+    p.missing_ranges, p.feeds,
     v.key AS vendor_key
 FROM p LEFT JOIN vendors v ON v.key = p.slug
 WHERE (@search::text = '' OR strpos(lower(p.display_name), lower(@search::text)) > 0 OR strpos(lower(p.slug), lower(@search::text)) > 0
@@ -65,8 +73,14 @@ WITH p AS (
         jsonb_array_length(jsonb_path_query_array(sr.document, 'lax $.document.services[*] ? (@.type() == "object")'))::int AS service_count,
         jsonb_array_length(jsonb_path_query_array(sr.document, 'lax $.document.services[*].evidence.keyvalue() ? (@.key == "asns" || @.key == "dns_rules" || @.key == "http_rules" || @.key == "ptr_rules" || @.key == "certificate_identities" || @.key == "envfrom_rules" || @.key == "banner_rules" || @.key == "probe_rules").value[*] ? (@.type() == "object" && !(@.status == "removed"))'))::int AS rule_count,
         jsonb_array_length(jsonb_path_query_array(sr.document, 'lax $.document.services[*].evidence.keyvalue() ? (@.key == "asns" || @.key == "dns_rules" || @.key == "http_rules" || @.key == "ptr_rules" || @.key == "certificate_identities" || @.key == "envfrom_rules" || @.key == "banner_rules" || @.key == "probe_rules").value[*] ? (@.type() == "object" && @.status == "removed")'))::int AS removed_rule_count,
-        (SELECT COALESCE(sum(CASE WHEN jsonb_typeof((sr.document -> 'ranges' -> (svc.value ->> 'service_key')) -> 'active') = 'number' AND ((sr.document -> 'ranges' -> (svc.value ->> 'service_key')) ->> 'active') ~ '^[0-9]{1,9}$' THEN ((sr.document -> 'ranges' -> (svc.value ->> 'service_key')) ->> 'active')::int ELSE 0 END), 0) FROM jsonb_array_elements(jsonb_path_query_array(sr.document, 'lax $.document.services[*] ? (@.type() == "object")')) svc)::int AS active_ranges
-    FROM source_records sr WHERE sr.source = 'registry' AND sr.kind = 'provider'
+        COALESCE(rc.active, 0)::int AS active_ranges, COALESCE(rc.missing, 0)::int AS missing_ranges,
+        COALESCE(rc.feeds, '[]'::jsonb)::jsonb AS feeds
+    FROM source_records sr LEFT JOIN (
+        SELECT r.provider, count(*) FILTER (WHERE r.status = 'active') AS active, count(*) FILTER (WHERE r.status = 'missing') AS missing,
+            jsonb_agg(DISTINCT r.collector COLLATE "C" ORDER BY r.collector COLLATE "C") FILTER (WHERE r.status = 'active' AND r.collector <> '') AS feeds
+        FROM provider_ranges r GROUP BY r.provider
+    ) rc ON rc.provider = sr.key
+    WHERE sr.source = 'registry' AND sr.kind = 'provider'
 )
 SELECT count(*) FROM p
 WHERE (@search::text = '' OR strpos(lower(p.display_name), lower(@search::text)) > 0 OR strpos(lower(p.slug), lower(@search::text)) > 0
@@ -87,8 +101,14 @@ WITH p AS (
         jsonb_array_length(jsonb_path_query_array(sr.document, 'lax $.document.services[*] ? (@.type() == "object")'))::int AS service_count,
         jsonb_array_length(jsonb_path_query_array(sr.document, 'lax $.document.services[*].evidence.keyvalue() ? (@.key == "asns" || @.key == "dns_rules" || @.key == "http_rules" || @.key == "ptr_rules" || @.key == "certificate_identities" || @.key == "envfrom_rules" || @.key == "banner_rules" || @.key == "probe_rules").value[*] ? (@.type() == "object" && !(@.status == "removed"))'))::int AS rule_count,
         jsonb_array_length(jsonb_path_query_array(sr.document, 'lax $.document.services[*].evidence.keyvalue() ? (@.key == "asns" || @.key == "dns_rules" || @.key == "http_rules" || @.key == "ptr_rules" || @.key == "certificate_identities" || @.key == "envfrom_rules" || @.key == "banner_rules" || @.key == "probe_rules").value[*] ? (@.type() == "object" && @.status == "removed")'))::int AS removed_rule_count,
-        (SELECT COALESCE(sum(CASE WHEN jsonb_typeof((sr.document -> 'ranges' -> (svc.value ->> 'service_key')) -> 'active') = 'number' AND ((sr.document -> 'ranges' -> (svc.value ->> 'service_key')) ->> 'active') ~ '^[0-9]{1,9}$' THEN ((sr.document -> 'ranges' -> (svc.value ->> 'service_key')) ->> 'active')::int ELSE 0 END), 0) FROM jsonb_array_elements(jsonb_path_query_array(sr.document, 'lax $.document.services[*] ? (@.type() == "object")')) svc)::int AS active_ranges
-    FROM source_records sr WHERE sr.source = 'registry' AND sr.kind = 'provider'
+        COALESCE(rc.active, 0)::int AS active_ranges, COALESCE(rc.missing, 0)::int AS missing_ranges,
+        COALESCE(rc.feeds, '[]'::jsonb)::jsonb AS feeds
+    FROM source_records sr LEFT JOIN (
+        SELECT r.provider, count(*) FILTER (WHERE r.status = 'active') AS active, count(*) FILTER (WHERE r.status = 'missing') AS missing,
+            jsonb_agg(DISTINCT r.collector COLLATE "C" ORDER BY r.collector COLLATE "C") FILTER (WHERE r.status = 'active' AND r.collector <> '') AS feeds
+        FROM provider_ranges r GROUP BY r.provider
+    ) rc ON rc.provider = sr.key
+    WHERE sr.source = 'registry' AND sr.kind = 'provider'
 )
 SELECT count(*)::int AS providers, COALESCE(sum(p.service_count), 0)::int AS services,
     COALESCE(sum(p.active_ranges), 0)::int AS active_ranges
@@ -139,9 +159,14 @@ WITH s AS (
         COALESCE(svc.value ->> 'display_name', '')::text AS display_name,
         jsonb_array_length(jsonb_path_query_array(svc.value, 'lax $.evidence.keyvalue() ? (@.key == "asns" || @.key == "dns_rules" || @.key == "http_rules" || @.key == "ptr_rules" || @.key == "certificate_identities" || @.key == "envfrom_rules" || @.key == "banner_rules" || @.key == "probe_rules").value[*] ? (@.type() == "object" && !(@.status == "removed"))'))::int AS rule_count,
         jsonb_array_length(jsonb_path_query_array(svc.value, 'lax $.evidence.keyvalue() ? (@.key == "asns" || @.key == "dns_rules" || @.key == "http_rules" || @.key == "ptr_rules" || @.key == "certificate_identities" || @.key == "envfrom_rules" || @.key == "banner_rules" || @.key == "probe_rules").value[*] ? (@.type() == "object" && @.status == "removed")'))::int AS removed_rule_count,
-        (CASE WHEN jsonb_typeof((sr.document -> 'ranges' -> (svc.value ->> 'service_key')) -> 'active') = 'number' AND ((sr.document -> 'ranges' -> (svc.value ->> 'service_key')) ->> 'active') ~ '^[0-9]{1,9}$' THEN ((sr.document -> 'ranges' -> (svc.value ->> 'service_key')) ->> 'active')::int ELSE 0 END)::int AS active_ranges
+        -- a key the document lists twice is one set of ranges, counted on its first service
+        (CASE WHEN svc.ord = min(svc.ord) OVER (PARTITION BY sr.key, svc.value ->> 'service_key') THEN COALESCE(rs.active, 0) ELSE 0 END)::int AS active_ranges
     FROM source_records sr
     CROSS JOIN LATERAL jsonb_array_elements(jsonb_path_query_array(sr.document, 'lax $.document.services[*] ? (@.type() == "object")')) WITH ORDINALITY AS svc (value, ord)
+    LEFT JOIN (
+        SELECT r.provider, r.service_key, count(*) FILTER (WHERE r.status = 'active') AS active
+        FROM provider_ranges r GROUP BY r.provider, r.service_key
+    ) rs ON rs.provider = sr.key AND rs.service_key = svc.value ->> 'service_key'
     WHERE sr.source = 'registry' AND sr.kind = 'provider'
 ), e AS (
     SELECT ps.key AS service_key, psr.record_key, p.key, p.name
@@ -175,9 +200,14 @@ WITH s AS (
         COALESCE(svc.value ->> 'display_name', '')::text AS display_name,
         jsonb_array_length(jsonb_path_query_array(svc.value, 'lax $.evidence.keyvalue() ? (@.key == "asns" || @.key == "dns_rules" || @.key == "http_rules" || @.key == "ptr_rules" || @.key == "certificate_identities" || @.key == "envfrom_rules" || @.key == "banner_rules" || @.key == "probe_rules").value[*] ? (@.type() == "object" && !(@.status == "removed"))'))::int AS rule_count,
         jsonb_array_length(jsonb_path_query_array(svc.value, 'lax $.evidence.keyvalue() ? (@.key == "asns" || @.key == "dns_rules" || @.key == "http_rules" || @.key == "ptr_rules" || @.key == "certificate_identities" || @.key == "envfrom_rules" || @.key == "banner_rules" || @.key == "probe_rules").value[*] ? (@.type() == "object" && @.status == "removed")'))::int AS removed_rule_count,
-        (CASE WHEN jsonb_typeof((sr.document -> 'ranges' -> (svc.value ->> 'service_key')) -> 'active') = 'number' AND ((sr.document -> 'ranges' -> (svc.value ->> 'service_key')) ->> 'active') ~ '^[0-9]{1,9}$' THEN ((sr.document -> 'ranges' -> (svc.value ->> 'service_key')) ->> 'active')::int ELSE 0 END)::int AS active_ranges
+        -- a key the document lists twice is one set of ranges, counted on its first service
+        (CASE WHEN svc.ord = min(svc.ord) OVER (PARTITION BY sr.key, svc.value ->> 'service_key') THEN COALESCE(rs.active, 0) ELSE 0 END)::int AS active_ranges
     FROM source_records sr
     CROSS JOIN LATERAL jsonb_array_elements(jsonb_path_query_array(sr.document, 'lax $.document.services[*] ? (@.type() == "object")')) WITH ORDINALITY AS svc (value, ord)
+    LEFT JOIN (
+        SELECT r.provider, r.service_key, count(*) FILTER (WHERE r.status = 'active') AS active
+        FROM provider_ranges r GROUP BY r.provider, r.service_key
+    ) rs ON rs.provider = sr.key AND rs.service_key = svc.value ->> 'service_key'
     WHERE sr.source = 'registry' AND sr.kind = 'provider'
 )
 SELECT count(*) FROM s

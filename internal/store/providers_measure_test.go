@@ -104,7 +104,7 @@ func TestMeasureProviderQueries(t *testing.T) {
 	}{
 		{"fixture (2 providers)", small},
 		{"snapshot (185 providers)", snap},
-		{"snapshot x10 (1850 providers)", source.Batch{Source: source.Registry, Version: "x10", Records: tenfold}},
+		{"snapshot x10 (1850 providers)", source.Batch{Source: source.Registry, Version: "x10", Records: tenfold, Ranges: map[string][]source.Range{}}},
 	}
 	for _, set := range sets {
 		t.Run(set.name, func(t *testing.T) {

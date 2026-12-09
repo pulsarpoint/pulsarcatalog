@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -20,10 +21,16 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
 
-// ImportResult says what one import did to its source's records.
+// ImportResult says what one import did to its source's records, and for the registry to the
+// providers' address ranges: how many providers' ranges were written (the others' did not
+// change), how many ranges that wrote, and in the whole batch how many entries were skipped (no
+// CIDR), how many dates were unreadable (stored empty) and how many CIDRs were masked.
 type ImportResult struct {
 	ID                                 int64
 	Added, Changed, Removed, Unchanged int
+	RangeProviders, Ranges             int
+	RangesSkipped, DatesUnreadable     int
+	RangesMasked                       int
 }
 
 // ImportRow is one row of the imports table.
@@ -90,6 +97,15 @@ func (s *Store) importInto(ctx context.Context, into int64, b source.Batch, warn
 		}
 		seen[id] = true
 		recs = append(recs, prepared{r, h})
+	}
+	var sets []rangeSet
+	if b.Source == source.Registry {
+		var more []string
+		var err error
+		if sets, more, err = prepareRanges(b); err != nil {
+			return ImportResult{}, fmt.Errorf("import %s: %w", b.Source, err)
+		}
+		warnings = append(slices.Clone(warnings), more...)
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -178,11 +194,21 @@ func (s *Store) importInto(ctx context.Context, into int64, b source.Batch, warn
 			return ImportResult{}, fmt.Errorf("import %s: deleting the removed records: %w", b.Source, db.CleanError(err))
 		}
 	}
-	counts, err := json.Marshal(map[string]int{"added": res.Added, "changed": res.Changed, "removed": res.Removed, "unchanged": res.Unchanged})
+	counts := map[string]int{"added": res.Added, "changed": res.Changed, "removed": res.Removed, "unchanged": res.Unchanged}
+	if b.Source == source.Registry {
+		rr, err := writeRanges(ctx, q, sets)
+		if err != nil {
+			return ImportResult{}, fmt.Errorf("import %s: writing the address ranges: %w", b.Source, err)
+		}
+		res.RangeProviders, res.Ranges, res.RangesSkipped, res.DatesUnreadable, res.RangesMasked = rr.providers, rr.rows, rr.skipped, rr.dates, rr.masked
+		counts["ranges_providers"], counts["ranges"], counts["ranges_skipped"] = rr.providers, rr.rows, rr.skipped
+		counts["ranges_dates_unreadable"], counts["ranges_masked"] = rr.dates, rr.masked
+	}
+	countsJSON, err := json.Marshal(counts)
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("import %s: %w", b.Source, err)
 	}
-	if err := q.FinishImport(ctx, dbq.FinishImportParams{ID: id, FinishedAt: sql.NullTime{Time: now, Valid: true}, Counts: counts}); err != nil {
+	if err := q.FinishImport(ctx, dbq.FinishImportParams{ID: id, FinishedAt: sql.NullTime{Time: now, Valid: true}, Counts: countsJSON}); err != nil {
 		return ImportResult{}, db.CleanError(err)
 	}
 	if err := tx.Commit(); err != nil {

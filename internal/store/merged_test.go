@@ -92,7 +92,7 @@ func importAll(t *testing.T, st *Store, groups ...[]rec) {
 		}
 	}
 	for _, src := range slices.Sorted(maps.Keys(by)) {
-		if _, err := st.Import(t.Context(), source.Batch{Source: src, Version: "v", Records: by[src]}, nil, "cli", at); err != nil {
+		if _, err := st.Import(t.Context(), source.Batch{Source: src, Version: "v", Records: by[src], Ranges: rangesOf(src)}, nil, "cli", at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -739,4 +739,12 @@ func TestTheLocalSourceKeepsEveryKey(t *testing.T) {
 	if count(t, st, `SELECT count(*) FROM detections d JOIN products p ON p.key = d.product_key WHERE p.name = 'Apache Tomcat' AND d.method = 'html' AND d.source = 'local'`) != 1 {
 		t.Fatal("Apache Tomcat lost its html rule")
 	}
+}
+
+// rangesOf is the address ranges of a batch of src: a registry batch carries them (here none).
+func rangesOf(src string) map[string][]source.Range {
+	if src == source.Registry {
+		return map[string][]source.Range{}
+	}
+	return nil
 }

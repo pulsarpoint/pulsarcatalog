@@ -1,5 +1,5 @@
 import type { AcceptResult, BackupsView, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
-import type { ProviderDetail, ProviderList, ProviderServiceList } from './providers';
+import type { ProviderDetail, ProviderList, ProviderRangeList, ProviderServiceList, RangeSearchList } from './providers';
 import type { TargetForm } from './publishing';
 import type { KeyForm } from './keys';
 
@@ -67,6 +67,14 @@ export const api = {
 	providerServices: (params: URLSearchParams) => {
 		const q = params.toString();
 		return request<ProviderServiceList>('GET', '/api/provider-services' + (q ? '?' + q : ''));
+	},
+	providerRanges: (slug: string, params: URLSearchParams) => {
+		const q = params.toString();
+		return request<ProviderRangeList>('GET', '/api/providers/' + encodeURIComponent(slug) + '/ranges' + (q ? '?' + q : ''));
+	},
+	providerRangesSearch: (params: URLSearchParams) => {
+		const q = params.toString();
+		return request<RangeSearchList>('GET', '/api/provider-ranges' + (q ? '?' + q : ''));
 	},
 	unknownNames: (params: URLSearchParams) => {
 		const q = params.toString();
