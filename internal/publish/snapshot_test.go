@@ -106,7 +106,11 @@ func fixtures(t *testing.T) []source.Batch {
 }
 
 func batch(src string, recs ...source.Record) source.Batch {
-	return source.Batch{Source: src, Version: "v", Records: recs}
+	b := source.Batch{Source: src, Version: "v", Records: recs}
+	if src == source.Registry {
+		b.Ranges = map[string][]source.Range{} // a registry batch carries its ranges; these have none
+	}
+	return b
 }
 
 // tech is a Wappalyzer technology record with its document as JSON.

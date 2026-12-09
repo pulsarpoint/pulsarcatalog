@@ -2,15 +2,12 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"time"
 
-	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -20,8 +17,8 @@ const (
 	keyListUsage   = "usage: pulsarcatalog key-list"
 )
 
-// runKeyAdd is `key-add NAME -role client|agent`: makes a key of 32 random bytes, stores its
-// hash and prints the key once, as the only thing on standard output.
+// runKeyAdd is `key-add NAME -role client|agent`: makes a key (store.MakeKey, the same as the
+// admin's Keys page) and prints it once, as the only thing on standard output.
 func runKeyAdd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	// the name comes first, the flag after it
 	if len(args) == 0 {
@@ -33,24 +30,17 @@ func runKeyAdd(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		return fail(stderr, usageError(keyAddUsage))
 	}
-	name, err := userName(args[:1], keyAddUsage)
-	if err != nil {
-		return fail(stderr, err)
+	name := args[0]
+	if err := store.CheckKey(name, *role); err != nil {
+		return fail(stderr, usageError(keyAddUsage+"\n"+err.Error()))
 	}
-	if *role != "client" && *role != "agent" {
-		return fail(stderr, usageError(keyAddUsage+"\nthe role must be client or agent"))
-	}
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return fail(stderr, errors.New("could not make a key"))
-	}
-	key := base64.RawURLEncoding.EncodeToString(b)
 	_, st, closeDB, err := openStore(ctx)
 	if err != nil {
 		return fail(stderr, err)
 	}
 	defer closeDB()
-	if err := st.AddKey(ctx, name, *role, httpx.TokenHash(key), time.Now()); err != nil {
+	_, key, err := st.MakeKey(ctx, name, *role, time.Now())
+	if err != nil {
 		if errors.Is(err, store.ErrKeyExists) {
 			return fail(stderr, fmt.Errorf("key %s exists", name))
 		}

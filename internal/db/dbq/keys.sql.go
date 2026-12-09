@@ -14,7 +14,7 @@ const addKey = `-- name: AddKey :one
 INSERT INTO api_keys (name, role, key_hash, created_at)
 VALUES ($1, $2, $3, $4)
 ON CONFLICT (name) DO NOTHING
-RETURNING name
+RETURNING name, role, created_at
 `
 
 type AddKeyParams struct {
@@ -24,16 +24,22 @@ type AddKeyParams struct {
 	CreatedAt time.Time
 }
 
-func (q *Queries) AddKey(ctx context.Context, arg AddKeyParams) (string, error) {
+type AddKeyRow struct {
+	Name      string
+	Role      string
+	CreatedAt time.Time
+}
+
+func (q *Queries) AddKey(ctx context.Context, arg AddKeyParams) (AddKeyRow, error) {
 	row := q.db.QueryRowContext(ctx, addKey,
 		arg.Name,
 		arg.Role,
 		arg.KeyHash,
 		arg.CreatedAt,
 	)
-	var name string
-	err := row.Scan(&name)
-	return name, err
+	var i AddKeyRow
+	err := row.Scan(&i.Name, &i.Role, &i.CreatedAt)
+	return i, err
 }
 
 const keyByHash = `-- name: KeyByHash :one

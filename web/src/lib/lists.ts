@@ -151,12 +151,24 @@ export const IMPORT_COMMANDS: Record<string, string> = {
 
 const num = (n: number) => n.toLocaleString('en-US');
 
-/** An import's counts as up to three short lines: its records, the merge's totals, and the icons it brought. */
+/** An import's counts as up to four short lines: its records, the registry's address ranges, the merge's totals, and the icons it brought. */
 export function importCounts(counts: Record<string, number> | null | undefined): string[] {
 	const c = counts ?? {};
 	const out: string[] = [];
 	if (['added', 'changed', 'removed', 'unchanged'].some((k) => k in c)) {
 		out.push(`Records: ${num(c.added ?? 0)} added, ${num(c.changed ?? 0)} changed, ${num(c.removed ?? 0)} removed, ${num(c.unchanged ?? 0)} unchanged`);
+	}
+	if ('ranges' in c) {
+		const n = c.ranges_providers ?? 0;
+		const skipped = c.ranges_skipped ?? 0;
+		const dates = c.ranges_dates_unreadable ?? 0;
+		const masked = c.ranges_masked ?? 0;
+		let line =
+			`Address ranges: ${num(c.ranges)} written for ${num(n)} ${n === 1 ? 'provider' : 'providers'} (the others unchanged), ` +
+			`${num(skipped)} skipped${skipped > 0 ? ' (no CIDR)' : ''}`;
+		if (dates > 0) line += `, ${num(dates)} ${dates === 1 ? 'date' : 'dates'} unreadable (stored empty)`;
+		if (masked > 0) line += `, ${num(masked)} ${masked === 1 ? 'CIDR kept as its block' : 'CIDRs kept as their blocks'}`;
+		out.push(line);
 	}
 	if (['products', 'vendors', 'services', 'detections', 'not_evaluated'].some((k) => k in c)) {
 		out.push(

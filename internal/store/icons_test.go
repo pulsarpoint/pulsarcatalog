@@ -5,21 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pulsarpoint/pulsarcatalog/internal/db"
-	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
-	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
-
-func newStoreDB(t *testing.T) (*store.Store, *sql.DB) {
-	t.Helper()
-	d, err := db.Open(t.Context(), dbtest.New(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { d.Close() })
-	return store.New(d), d
-}
 
 func countRows(t *testing.T, d *sql.DB, q string, args ...any) int {
 	t.Helper()
@@ -70,7 +57,8 @@ func TestABlobNothingNamesIsRemoved(t *testing.T) {
 	if _, err := st.Import(t.Context(), iconBatch(source.Wappalyzer, svg("product", "A.svg", "a"), svg("product", "B.svg", "b")), nil, "cli", at); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Import(t.Context(), source.Batch{Source: source.Registry, Version: "r", Records: []source.Record{rec("provider", "p", `{}`)}}, nil, "cli", at); err != nil {
+	if _, err := st.Import(t.Context(), source.Batch{Source: source.Registry, Version: "r", Records: []source.Record{rec("provider", "p", `{}`)},
+		Ranges: map[string][]source.Range{}}, nil, "cli", at); err != nil {
 		t.Fatal(err)
 	}
 	if n := countRows(t, d, `SELECT count(*) FROM icon_refs`); n != 2 {
@@ -97,7 +85,11 @@ func TestAnImportRefusesAnIconItCannotPublish(t *testing.T) {
 		iconBatch(source.Wappalyzer, svg("product", "a/b.svg", "x")),
 		iconBatch(source.Wappalyzer, svg("product", "A.svg", "x"), svg("product", "A.svg", "y")),
 		iconBatch(source.Wappalyzer, svg("technology", "A.svg", "x")),
-		iconBatch(source.Registry, svg("product", "A.svg", "x")),
+		func() source.Batch {
+			b := iconBatch(source.Registry, svg("product", "A.svg", "x"))
+			b.Ranges = map[string][]source.Range{}
+			return b
+		}(),
 	} {
 		if _, err := st.Import(t.Context(), b, nil, "cli", at); err == nil {
 			t.Errorf("%+v was imported", b.Icons)
@@ -125,3 +117,4 @@ func TestALargeIconIsStoredWhole(t *testing.T) {
 		}
 	}
 }
+

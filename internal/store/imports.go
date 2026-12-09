@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -20,10 +21,16 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
 
-// ImportResult says what one import did to its source's records.
+// ImportResult says what one import did to its source's records, and for the registry to the
+// providers' address ranges: how many providers' ranges were written (the others' did not
+// change), how many ranges that wrote, and in the whole batch how many entries were skipped (no
+// CIDR), how many dates were unreadable (stored empty) and how many CIDRs were masked.
 type ImportResult struct {
 	ID                                 int64
 	Added, Changed, Removed, Unchanged int
+	RangeProviders, Ranges             int
+	RangesSkipped, DatesUnreadable     int
+	RangesMasked                       int
 	Icons                              int // the icons the batch brought (Wappalyzer and companycollect only)
 	IconFilesNew                       int // of them, the contents not stored before
 }
@@ -101,6 +108,15 @@ func (s *Store) importInto(ctx context.Context, into int64, b source.Batch, warn
 		}
 	} else if len(b.Icons) > 0 {
 		return ImportResult{}, fmt.Errorf("import %s: the source brings no icons", b.Source)
+	}
+	var sets []rangeSet
+	if b.Source == source.Registry {
+		var more []string
+		var err error
+		if sets, more, err = prepareRanges(b); err != nil {
+			return ImportResult{}, fmt.Errorf("import %s: %w", b.Source, err)
+		}
+		warnings = append(slices.Clone(warnings), more...)
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -196,6 +212,15 @@ func (s *Store) importInto(ctx context.Context, into int64, b source.Batch, warn
 		}
 		res.Icons = len(icons)
 		counts["icons"], counts["icon_files_new"] = res.Icons, res.IconFilesNew
+	}
+	if b.Source == source.Registry {
+		rr, err := writeRanges(ctx, q, sets)
+		if err != nil {
+			return ImportResult{}, fmt.Errorf("import %s: writing the address ranges: %w", b.Source, err)
+		}
+		res.RangeProviders, res.Ranges, res.RangesSkipped, res.DatesUnreadable, res.RangesMasked = rr.providers, rr.rows, rr.skipped, rr.dates, rr.masked
+		counts["ranges_providers"], counts["ranges"], counts["ranges_skipped"] = rr.providers, rr.rows, rr.skipped
+		counts["ranges_dates_unreadable"], counts["ranges_masked"] = rr.dates, rr.masked
 	}
 	countsJSON, err := json.Marshal(counts)
 	if err != nil {

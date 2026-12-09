@@ -66,7 +66,8 @@ type snapshot struct {
 	Documents   []Document `json:"documents"`
 }
 
-// ReadFile reads a snapshot file, plain JSON or gzip, into one record per provider.
+// ReadFile reads a snapshot file, plain JSON or gzip, into one record per provider and the
+// providers' address ranges.
 func ReadFile(path string) (source.Batch, error) {
 	// No size cap on purpose: no largest real case is measured; the file is the caller's own.
 	raw, err := os.ReadFile(path)
@@ -97,7 +98,7 @@ func ReadFile(path string) (source.Batch, error) {
 	if s.RunID == "" {
 		return source.Batch{}, fmt.Errorf("registry: snapshot %s: no run_id", path)
 	}
-	b := source.Batch{Source: source.Registry, Version: version(s.RunID, s.PublishedAt)}
+	b := source.Batch{Source: source.Registry, Version: version(s.RunID, s.PublishedAt), Ranges: map[string][]source.Range{}}
 	seen := map[string]bool{}
 	for _, d := range s.Documents {
 		if seen[d.Slug] {
@@ -109,6 +110,7 @@ func ReadFile(path string) (source.Batch, error) {
 			return source.Batch{}, err
 		}
 		b.Records = append(b.Records, r)
+		b.Ranges[d.Slug] = ranges(d)
 	}
 	sortRecords(b.Records)
 	return b, nil
@@ -120,8 +122,22 @@ func sortRecords(rs []source.Record) {
 	sort.Slice(rs, func(i, j int) bool { return rs[i].Key < rs[j].Key })
 }
 
+// ranges are the document's address ranges, every service's in order, with the service's key.
+func ranges(d Document) []source.Range {
+	out := []source.Range{}
+	for _, s := range d.Services {
+		for _, r := range s.Evidence.IPRanges {
+			out = append(out, source.Range{Service: s.Key, CIDR: r.CIDR, Region: r.Region, FeedTag: r.FeedTag,
+				Confidence: r.Confidence, Note: r.Note, Source: string(r.Source), Collector: r.Collector, SourceURL: r.SourceURL,
+				SourceVersion: r.SourceVersion, Status: r.Status, FirstSeen: r.FirstSeen, LastSeen: r.LastSeen,
+				MissingSince: r.MissingSince, RemovedAt: r.RemovedAt, RemovalAction: r.RemovalAction, RestoredAt: r.RestoredAt})
+		}
+	}
+	return out
+}
+
 // record checks a document and turns it into a record: the ranges are summarised and
-// emptied.
+// emptied (the batch carries them beside the records: ranges).
 func record(d Document) (source.Record, error) {
 	if d.Version != ContractVersion {
 		return source.Record{}, fmt.Errorf("registry: provider %q: version %q, want %q", d.Slug, d.Version, ContractVersion)
@@ -221,14 +237,15 @@ func BucketVersion(ctx context.Context, b *blob.Bucket) (string, error) {
 	return v, err
 }
 
-// ReadBucket reads the index and the newest document of every provider it lists. Nothing
+// ReadBucket reads the index and the newest document of every provider it lists, into one
+// record per provider and the providers' address ranges. Nothing
 // is returned unless every listed provider is there and valid.
 func ReadBucket(ctx context.Context, b *blob.Bucket) (source.Batch, error) {
 	idx, v, err := readIndex(ctx, b)
 	if err != nil {
 		return source.Batch{}, err
 	}
-	out := source.Batch{Source: source.Registry, Version: v}
+	out := source.Batch{Source: source.Registry, Version: v, Ranges: map[string][]source.Range{}}
 	seen := map[string]bool{}
 	for _, slug := range idx.Providers {
 		if !plainName(slug) {
@@ -255,6 +272,7 @@ func ReadBucket(ctx context.Context, b *blob.Bucket) (source.Batch, error) {
 			return source.Batch{}, err
 		}
 		out.Records = append(out.Records, r)
+		out.Ranges[slug] = ranges(d)
 	}
 	sortRecords(out.Records)
 	return out, nil

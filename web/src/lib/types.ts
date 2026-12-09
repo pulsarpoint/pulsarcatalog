@@ -320,3 +320,15 @@ export type PublishTargetsView = {
 	has_more: boolean;
 	total: number;
 };
+
+/** An API key as GET /api/keys answers it: never the key or its hash. */
+export type ApiKey = {
+	name: string;
+	role: string;
+	created_at: string;
+};
+
+export type KeysView = { items: ApiKey[] };
+
+/** The answer of POST /api/keys: the only one that holds the key. */
+export type NewKey = ApiKey & { key: string };

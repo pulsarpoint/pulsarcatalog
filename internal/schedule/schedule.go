@@ -132,15 +132,20 @@ func (s *Schedules) due(prev store.ScheduleRun, every time.Duration) bool {
 const importedBy = "schedule"
 
 // importBatch imports, merges and publishes b through the catalogue service and says what it
-// did; warnings are the reader's, kept on the import's row. The error of a publish that failed
-// after the import and the merge committed is returned with the text: the retry of the
-// publish is serve's tick.
+// did (for the registry, to the address ranges too); warnings are the reader's, kept on the
+// import's row. The error of a publish that failed after the import and the merge committed is
+// returned with the text: the retry of the publish is serve's tick.
 func (s *Schedules) importBatch(ctx context.Context, b source.Batch, warnings []string) (string, error) {
 	res, _, _, err := s.c.Catalog.Import(ctx, b, warnings, importedBy)
 	if res.ID == 0 {
 		return "", err
 	}
-	return fmt.Sprintf("imported %s: +%d ~%d -%d =%d", b.Version, res.Added, res.Changed, res.Removed, res.Unchanged), err
+	text := fmt.Sprintf("imported %s: +%d ~%d -%d =%d", b.Version, res.Added, res.Changed, res.Removed, res.Unchanged)
+	if b.Source == source.Registry {
+		text += fmt.Sprintf("; ranges: %d written for %d providers, %d skipped, %d dates unreadable", res.Ranges, res.RangeProviders,
+			res.RangesSkipped, res.DatesUnreadable)
+	}
+	return text, err
 }
 
 // mergeAgain merges (and publishes) the source's last import, which was read but whose merge
