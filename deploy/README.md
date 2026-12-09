@@ -229,17 +229,3 @@ database).
 On another machine (a restore after the machine was lost) the database comes without its
 `secret.key`: every target shows "Enter both keys again" and is not pushed until both its keys
 are typed in again on the Publishing page.
-
-## Snapshot publish gates
-
-`pulsarcatalog_publish_network_services` in `deploy/ansible/group_vars/pulsarcatalog_servers/main.yml`
-controls `PC_PUBLISH_NETWORK_SERVICES` in `/opt/pulsarcatalog/.env` (default `false`). Leave it
-`false` until every reader reading enabled targets accepts `network_services` in `pulsarcatalog/v1`
-snapshots. To enable publishing, set `pulsarcatalog_publish_network_services: true` and run
-`make deploy`. To roll back for an older reader, set it back to `false` and deploy: PulsarCatalog
-will publish a newer snapshot version that omits `network_services`.
-
-`pulsarcatalog_publish_product_cpes` controls `PC_PUBLISH_PRODUCT_CPES` (default `false`) in the
-same way for `products[].cpes` and `products[].nmap_aliases`. Leave it `false` until every reader
-accepts both fields; flip back to `false` and deploy to roll back via a newer snapshot version
-that omits them.

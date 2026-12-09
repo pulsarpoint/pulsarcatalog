@@ -1,7 +1,6 @@
 package publish_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -11,52 +10,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
 
-// legacyProduct models the pre-CPE snapshot product shape decoded with
-// DisallowUnknownFields() by older PulsarProtect readers.
-type legacyProduct struct {
-	Key         string   `json:"key"`
-	Name        string   `json:"name"`
-	Vendor      string   `json:"vendor"`
-	Description string   `json:"description"`
-	Website     string   `json:"website"`
-	Icon        string   `json:"icon"`
-	SaaS        *bool    `json:"saas"`
-	OSS         *bool    `json:"oss"`
-	Protocol    bool     `json:"protocol"`
-	Categories  []int    `json:"categories"`
-	Names       []string `json:"names"`
-	Aliases     []string `json:"aliases"`
-	Retired     bool     `json:"retired"`
-	ReplacedBy  string   `json:"replaced_by"`
-}
-
-type legacySnapshot struct {
-	Format        string            `json:"format"`
-	Version       int64             `json:"version"`
-	CreatedAt     string            `json:"created_at"`
-	ContentSHA256 string            `json:"content_sha256"`
-	Sources       map[string]string `json:"sources"`
-	Categories    json.RawMessage   `json:"categories"`
-	Vendors       json.RawMessage   `json:"vendors"`
-	Products      []legacyProduct   `json:"products"`
-	Services      json.RawMessage   `json:"services"`
-	Rules         json.RawMessage   `json:"rules"`
-	PageRules     json.RawMessage   `json:"page_rules"`
-	Ranges        json.RawMessage   `json:"ranges"`
-}
-
-func decodeLegacy(t *testing.T, data []byte) legacySnapshot {
-	t.Helper()
-	var s legacySnapshot
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&s); err != nil {
-		t.Fatalf("legacy strict decoder rejected snapshot: %v", err)
-	}
-	return s
-}
-
-func TestPublishProductCPEsGateAndRollback(t *testing.T) {
+func TestPublishProductCPEsAndNmapAliases(t *testing.T) {
 	e := newEnv(t)
 	e.load(t,
 		batch(source.Wappalyzer,
@@ -76,41 +30,23 @@ func TestPublishProductCPEsGateAndRollback(t *testing.T) {
 
 	sources := map[string]string{source.Wappalyzer: strings.Repeat("a", 40)}
 
-	// 1. Default (gate off): cpes and nmap_aliases must be completely omitted so
-	// legacy strict readers decode cleanly.
-	offSnap, _, err := publish.Build(t.Context(), e.q, sources)
-	if err != nil {
-		t.Fatal(err)
-	}
-	offJSON, err := json.Marshal(offSnap)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(offJSON), `"cpes"`) || strings.Contains(string(offJSON), `"nmap_aliases"`) {
-		t.Fatalf("gate off leaked cpes/nmap_aliases into JSON: %s", offJSON)
-	}
-	decodeLegacy(t, offJSON)
-
-	// 2. Gate on: emits sorted canonical CPEs and sorted nmap_aliases (and non-nil
+	// 1. Build always emits sorted canonical CPEs and sorted nmap_aliases (and non-nil
 	// empty slices for products with none).
-	onSnap, _, err := publish.Build(t.Context(), e.q, sources, publish.WithProductCPEs(true))
+	snap, _, err := publish.Build(t.Context(), e.q, sources)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if onSnap.ContentHash() == offSnap.ContentHash() {
-		t.Fatal("enabling product CPEs did not change ContentHash")
-	}
-	onJSON, err := json.Marshal(onSnap)
+	rawJSON, err := json.Marshal(snap)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(onJSON), `"cpes"`) || !strings.Contains(string(onJSON), `"nmap_aliases"`) {
-		t.Fatalf("gate on did not emit cpes/nmap_aliases: %s", onJSON)
+	if !strings.Contains(string(rawJSON), `"cpes"`) || !strings.Contains(string(rawJSON), `"nmap_aliases"`) {
+		t.Fatalf("snapshot did not emit cpes/nmap_aliases: %s", rawJSON)
 	}
 	var foundNginx, foundPlain bool
-	for _, p := range onSnap.Products {
+	for _, p := range snap.Products {
 		if p.CPEs == nil || p.NmapAliases == nil {
-			t.Fatalf("product %s has nil CPEs or NmapAliases when gate is on", p.Key)
+			t.Fatalf("product %s has nil CPEs or NmapAliases", p.Key)
 		}
 		switch p.Key {
 		case "nginx":
@@ -137,8 +73,8 @@ func TestPublishProductCPEsGateAndRollback(t *testing.T) {
 		t.Fatalf("missing expected products: nginx=%v plainapp=%v", foundNginx, foundPlain)
 	}
 
-	// 3. Changing a CPE or Nmap alias changes ContentHash when gated on.
-	hashBefore := onSnap.ContentHash()
+	// 2. Changing a CPE or Nmap alias changes ContentHash.
+	hashBefore := snap.ContentHash()
 	e.load(t,
 		batch(source.Wappalyzer,
 			tech("Nginx", `{"cats":[22],"cpe":"cpe:2.3:a:f5:nginx:*:*:*:*:*:*:*:*"}`),
@@ -154,26 +90,11 @@ func TestPublishProductCPEsGateAndRollback(t *testing.T) {
 			}`),
 		),
 	)
-	onSnap2, _, err := publish.Build(t.Context(), e.q, sources, publish.WithProductCPEs(true))
+	snap2, _, err := publish.Build(t.Context(), e.q, sources)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if onSnap2.ContentHash() == hashBefore {
+	if snap2.ContentHash() == hashBefore {
 		t.Fatal("adding an nmap alias did not change ContentHash")
 	}
-
-	// 4. Forward-only rollback: building with gate off again omits both fields and
-	// decodes under the legacy strict decoder.
-	rollbackSnap, _, err := publish.Build(t.Context(), e.q, sources, publish.WithProductCPEs(false))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rollbackJSON, err := json.Marshal(rollbackSnap)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(rollbackJSON), `"cpes"`) || strings.Contains(string(rollbackJSON), `"nmap_aliases"`) {
-		t.Fatalf("rollback snapshot still contains cpes/nmap_aliases")
-	}
-	decodeLegacy(t, rollbackJSON)
 }

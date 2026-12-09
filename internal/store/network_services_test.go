@@ -318,9 +318,9 @@ func TestSameKeyRedisProductAndNetworkServiceRoundTrip(t *testing.T) {
 	}
 }
 
-// Tests publish gating, ContentHash sensitivity, and forward-only rollback so an older
-// DisallowUnknownFields() reader can load snapshots both before enabling and after rollback.
-func TestNetworkServicesPublishGatingAndRollback(t *testing.T) {
+// Tests that network_services are always published in sorted order in snapshots and that
+// edits to a network service change ContentHash and produce a new version.
+func TestNetworkServicesPublishedInSnapshots(t *testing.T) {
 	st, _ := localStore(t)
 	ctx := t.Context()
 
@@ -337,20 +337,6 @@ func TestNetworkServicesPublishGatingAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Legacy reader struct WITHOUT NetworkServices, decoded with DisallowUnknownFields().
-	type legacySnapshot struct {
-		Format        string             `json:"format"`
-		Version       int64              `json:"version"`
-		CreatedAt     string             `json:"created_at"`
-		ContentSHA256 string             `json:"content_sha256"`
-		Sources       map[string]string  `json:"sources"`
-		Vendors       []publish.Vendor   `json:"vendors"`
-		Categories    []publish.Category `json:"categories"`
-		Products      []publish.Product  `json:"products"`
-		Services      []publish.Service  `json:"services"`
-		Rules         []publish.Rule     `json:"rules"`
-		PageRules     publish.PageRules  `json:"page_rules"`
-	}
 	readPublishedJSON := func() []byte {
 		t.Helper()
 		pf, ok, err := st.PublishedFile(ctx)
@@ -368,49 +354,25 @@ func TestNetworkServicesPublishGatingAndRollback(t *testing.T) {
 		}
 		return raw
 	}
-	decodeStrictLegacy := func(raw []byte) error {
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		dec.DisallowUnknownFields()
-		var s legacySnapshot
-		return dec.Decode(&s)
-	}
 
-	// 1. Gated off (default): version 1 omits "network_services" completely.
-	svcOff := catalog.New(st, func() time.Time { return at })
-	v1, err := svcOff.Make(ctx)
+	// 1. Version 1 includes sorted network_services unconditionally.
+	svc := catalog.New(st, func() time.Time { return at })
+	v1, err := svc.Make(ctx)
 	if err != nil || v1 != 1 {
 		t.Fatalf("v1=%d err=%v", v1, err)
 	}
-	raw1 := readPublishedJSON()
-	if bytes.Contains(raw1, []byte(`"network_services"`)) {
-		t.Fatalf("gated-off snapshot unexpectedly contains network_services")
-	}
-	if err := decodeStrictLegacy(raw1); err != nil {
-		t.Fatalf("legacy strict reader rejected gated-off snapshot: %v", err)
-	}
-
-	// 2. Gated on: version 2 includes sorted network_services and changes ContentHash.
-	svcOn := catalog.New(st, func() time.Time { return at.Add(time.Minute) }, catalog.WithPublishNetworkServices(true))
-	v2, err := svcOn.Make(ctx)
-	if err != nil || v2 <= v1 {
-		t.Fatalf("v2=%d (want > %d) err=%v", v2, v1, err)
-	}
-	raw2 := readPublishedJSON()
-	if err := decodeStrictLegacy(raw2); err == nil {
-		t.Fatalf("legacy strict reader unexpectedly accepted snapshot with network_services")
-	}
-	var snap2 publish.Snapshot
-	if err := json.Unmarshal(raw2, &snap2); err != nil {
+	var snap1 publish.Snapshot
+	if err := json.Unmarshal(readPublishedJSON(), &snap1); err != nil {
 		t.Fatal(err)
 	}
-	if snap2.NetworkServices == nil || len(*snap2.NetworkServices) != 2 {
-		t.Fatalf("snap2 network_services: %+v", snap2.NetworkServices)
+	if snap1.NetworkServices == nil || len(*snap1.NetworkServices) != 2 {
+		t.Fatalf("snap1 network_services: %+v", snap1.NetworkServices)
 	}
-	if (*snap2.NetworkServices)[0].Key != "redis" || (*snap2.NetworkServices)[1].Key != "ssh" {
-		t.Fatalf("network_services not sorted: %+v", *snap2.NetworkServices)
+	if (*snap1.NetworkServices)[0].Key != "redis" || (*snap1.NetworkServices)[1].Key != "ssh" {
+		t.Fatalf("network_services not sorted: %+v", *snap1.NetworkServices)
 	}
 
-	// 3. Editing a security note changes ContentHash and produces version 3.
+	// 2. Editing a security note changes ContentHash and produces version 2.
 	redisBefore, err := st.NetworkService(ctx, "redis")
 	if err != nil {
 		t.Fatal(err)
@@ -425,22 +387,9 @@ func TestNetworkServicesPublishGatingAndRollback(t *testing.T) {
 	}, false, redisBefore.Revision, "admin", at.Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	v3, err := svcOn.Make(ctx)
-	if err != nil || v3 <= v2 {
-		t.Fatalf("v3=%d (want > %d) err=%v", v3, v2, err)
-	}
-
-	// 4. Forward-only rollback: turning gate back off publishes version 4 (> v3) without network_services.
-	v4, err := svcOff.Make(ctx)
-	if err != nil || v4 <= v3 {
-		t.Fatalf("rollback v4=%d (want > %d) err=%v", v4, v3, err)
-	}
-	raw4 := readPublishedJSON()
-	if bytes.Contains(raw4, []byte(`"network_services"`)) {
-		t.Fatalf("rollback snapshot still contains network_services")
-	}
-	if err := decodeStrictLegacy(raw4); err != nil {
-		t.Fatalf("legacy strict reader rejected rollback snapshot: %v", err)
+	v2, err := svc.Make(ctx)
+	if err != nil || v2 <= v1 {
+		t.Fatalf("v2=%d (want > %d) err=%v", v2, v1, err)
 	}
 }
 

@@ -33,9 +33,7 @@ const Format = "pulsarcatalog/v1"
 const GzipLevel = gzip.BestCompression
 
 // Snapshot is one published version of the catalogue. Every list is sorted and is an empty
-// list, never null, in JSON. NetworkServices is omitted completely when publishing is gated
-// off (omitempty) so older DisallowUnknownFields() readers keep loading snapshots cleanly.
-// The JSON names are the contract with PulsarProtect.
+// list, never null, in JSON. The JSON names are the contract with PulsarProtect.
 type Snapshot struct {
 	Format          string            `json:"format"`
 	Version         int64             `json:"version"`        // set by the publisher
@@ -196,34 +194,10 @@ var GoMethods = []string{"asn", "certificate", "dns_label", "dns_record", "envel
 // evaluated rules are the page rules.
 var PageMethods = []string{"cookies", "css", "dom", "headers", "html", "js", "meta", "scriptSrc", "scripts", "text", "url", "xhr"}
 
-// BuildOption changes how Build constructs a Snapshot.
-type BuildOption func(*buildOptions)
-
-type buildOptions struct {
-	includeNetworkServices bool
-	includeProductCPEs     bool
-}
-
-// WithNetworkServices enables or disables including network_services in the published
-// snapshot. Disabled by default until readers accept the field.
-func WithNetworkServices(include bool) BuildOption {
-	return func(o *buildOptions) { o.includeNetworkServices = include }
-}
-
-// WithProductCPEs enables or disables including cpes and nmap_aliases on published products.
-// Disabled by default until readers accept the fields.
-func WithProductCPEs(include bool) BuildOption {
-	return func(o *buildOptions) { o.includeProductCPEs = include }
-}
-
 // Build reads the snapshot from the joined tables with q. For a consistent read, q works
 // in one transaction. sources (source → the version merged) is copied in as it is. Version,
 // CreatedAt and ContentSHA256 are left zero.
-func Build(ctx context.Context, q *dbq.Queries, sources map[string]string, opts ...BuildOption) (Snapshot, Report, error) {
-	var o buildOptions
-	for _, opt := range opts {
-		opt(&o)
-	}
+func Build(ctx context.Context, q *dbq.Queries, sources map[string]string) (Snapshot, Report, error) {
 	s := Snapshot{Format: Format, Sources: map[string]string{}}
 	maps.Copy(s.Sources, sources)
 	fail := func(what string, err error) (Snapshot, Report, error) {
@@ -260,7 +234,7 @@ func Build(ctx context.Context, q *dbq.Queries, sources map[string]string, opts 
 		s.Categories = append(s.Categories, Category{ID: int(c.ID), Name: c.Name, Groups: groups, Priority: int(c.Priority)})
 	}
 
-	if s.Products, err = products(ctx, q, o.includeProductCPEs); err != nil {
+	if s.Products, err = products(ctx, q); err != nil {
 		return fail("products", err)
 	}
 
@@ -282,64 +256,62 @@ func Build(ctx context.Context, q *dbq.Queries, sources map[string]string, opts 
 		s.Services = append(s.Services, sv)
 	}
 
-	if o.includeNetworkServices {
-		nsRows, err := q.PublishNetworkServices(ctx)
-		if err != nil {
+	nsRows, err := q.PublishNetworkServices(ctx)
+	if err != nil {
+		return fail("network services", err)
+	}
+	nsList := make([]NetworkService, 0, len(nsRows))
+	for _, r := range nsRows {
+		ns := NetworkService{
+			Key:      r.Key,
+			Name:     r.Name,
+			Category: r.Category,
+			Exposure: r.Exposure,
+			Summary:  r.Summary,
+		}
+		if ns.NmapNames, err = texts(r.NmapNames); err != nil {
 			return fail("network services", err)
 		}
-		list := make([]NetworkService, 0, len(nsRows))
-		for _, r := range nsRows {
-			ns := NetworkService{
-				Key:      r.Key,
-				Name:     r.Name,
-				Category: r.Category,
-				Exposure: r.Exposure,
-				Summary:  r.Summary,
-			}
-			if ns.NmapNames, err = texts(r.NmapNames); err != nil {
-				return fail("network services", err)
-			}
-			if ns.ImplicitTLSNames, err = texts(r.ImplicitTlsNames); err != nil {
-				return fail("network services", err)
-			}
-			if ns.Products, err = texts(r.Products); err != nil {
-				return fail("network services", err)
-			}
-			if err = json.Unmarshal(r.SecurityNotes, &ns.SecurityNotes); err != nil {
-				return fail("network services", err)
-			}
-			if ns.SecurityNotes == nil {
-				ns.SecurityNotes = []string{}
-			}
-			if err = json.Unmarshal(r.DefaultPorts, &ns.DefaultPorts); err != nil {
-				return fail("network services", err)
-			}
-			if ns.DefaultPorts == nil {
-				ns.DefaultPorts = []DefaultPort{}
-			}
-			slices.SortFunc(ns.DefaultPorts, func(a, b DefaultPort) int {
-				return cmp.Or(cmp.Compare(a.Port, b.Port), strings.Compare(a.Transport, b.Transport), strings.Compare(a.TLS, b.TLS))
-			})
-			if err = json.Unmarshal(r.Notices, &ns.Notices); err != nil {
-				return fail("network services", err)
-			}
-			if ns.Notices == nil {
-				ns.Notices = []Notice{}
-			}
-			list = append(list, ns)
+		if ns.ImplicitTLSNames, err = texts(r.ImplicitTlsNames); err != nil {
+			return fail("network services", err)
 		}
-		slices.SortFunc(list, func(a, b NetworkService) int { return strings.Compare(a.Key, b.Key) })
-		aliasOwner := make(map[string]string)
-		for _, ns := range list {
-			for _, alias := range ns.NmapNames {
-				if prev, ok := aliasOwner[alias]; ok {
-					return Snapshot{}, Report{}, fmt.Errorf("publish: network service %q: nmap_names %q is already claimed by network service %q", ns.Key, alias, prev)
-				}
-				aliasOwner[alias] = ns.Key
-			}
+		if ns.Products, err = texts(r.Products); err != nil {
+			return fail("network services", err)
 		}
-		s.NetworkServices = &list
+		if err = json.Unmarshal(r.SecurityNotes, &ns.SecurityNotes); err != nil {
+			return fail("network services", err)
+		}
+		if ns.SecurityNotes == nil {
+			ns.SecurityNotes = []string{}
+		}
+		if err = json.Unmarshal(r.DefaultPorts, &ns.DefaultPorts); err != nil {
+			return fail("network services", err)
+		}
+		if ns.DefaultPorts == nil {
+			ns.DefaultPorts = []DefaultPort{}
+		}
+		slices.SortFunc(ns.DefaultPorts, func(a, b DefaultPort) int {
+			return cmp.Or(cmp.Compare(a.Port, b.Port), strings.Compare(a.Transport, b.Transport), strings.Compare(a.TLS, b.TLS))
+		})
+		if err = json.Unmarshal(r.Notices, &ns.Notices); err != nil {
+			return fail("network services", err)
+		}
+		if ns.Notices == nil {
+			ns.Notices = []Notice{}
+		}
+		nsList = append(nsList, ns)
 	}
+	slices.SortFunc(nsList, func(a, b NetworkService) int { return strings.Compare(a.Key, b.Key) })
+	aliasOwner := make(map[string]string)
+	for _, ns := range nsList {
+		for _, alias := range ns.NmapNames {
+			if prev, ok := aliasOwner[alias]; ok {
+				return Snapshot{}, Report{}, fmt.Errorf("publish: network service %q: nmap_names %q is already claimed by network service %q", ns.Key, alias, prev)
+			}
+			aliasOwner[alias] = ns.Key
+		}
+	}
+	s.NetworkServices = &nsList
 
 	var rep Report
 	rules, err := q.PublishRules(ctx, methodList(GoMethods))
@@ -365,8 +337,8 @@ func Build(ctx context.Context, q *dbq.Queries, sources map[string]string, opts 
 }
 
 // products reads every product, living and retired, with its names, aliases, categories,
-// and (when includeCPEs is true) canonical product-level CPEs and scoped Nmap aliases.
-func products(ctx context.Context, q *dbq.Queries, includeCPEs bool) ([]Product, error) {
+// canonical product-level CPEs, and scoped Nmap aliases.
+func products(ctx context.Context, q *dbq.Queries) ([]Product, error) {
 	rows, err := q.PublishProducts(ctx)
 	if err != nil {
 		return nil, err
@@ -394,41 +366,36 @@ func products(ctx context.Context, q *dbq.Queries, includeCPEs bool) ([]Product,
 		catsOf[c.ProductKey] = append(catsOf[c.ProductKey], int(c.CategoryID))
 	}
 
-	var cpesOf, nmapAliasesOf map[string][]string
-	if includeCPEs {
-		cpesOf = map[string][]string{}
-		nmapAliasesOf = map[string][]string{}
-		cpeRows, err := q.PublishProductCPEs(ctx)
+	cpesOf := map[string][]string{}
+	nmapAliasesOf := map[string][]string{}
+	cpeRows, err := q.PublishProductCPEs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range cpeRows {
+		ak, err := cpe.NewApplicationKey(c.CpeVendor, c.CpeProduct)
 		if err != nil {
-			return nil, err
+			continue
 		}
-		for _, c := range cpeRows {
-			ak, err := cpe.NewApplicationKey(c.CpeVendor, c.CpeProduct)
-			if err != nil {
-				continue
-			}
-			cpesOf[c.ProductKey] = append(cpesOf[c.ProductKey], ak.FormattedString())
-		}
-		nmapRows, err := q.PublishProductNmapAliases(ctx)
-		if err != nil {
-			return nil, err
-		}
-		for _, na := range nmapRows {
-			nmapAliasesOf[na.ProductKey] = append(nmapAliasesOf[na.ProductKey], na.Alias)
-		}
+		cpesOf[c.ProductKey] = append(cpesOf[c.ProductKey], ak.FormattedString())
+	}
+	nmapRows, err := q.PublishProductNmapAliases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, na := range nmapRows {
+		nmapAliasesOf[na.ProductKey] = append(nmapAliasesOf[na.ProductKey], na.Alias)
 	}
 
 	out := make([]Product, 0, len(rows))
 	for _, p := range rows {
+		c := sorted(cpesOf[p.Key])
+		na := sorted(nmapAliasesOf[p.Key])
 		prod := Product{Key: p.Key, Name: p.Name, Vendor: p.VendorKey, Description: p.Description, Website: p.Website,
 			Icon: p.Icon, SaaS: boolOf(p.Saas), OSS: boolOf(p.Oss), Protocol: p.Protocol, Categories: sorted(catsOf[p.Key]),
-			Names: sorted(namesOf[p.Key]), Aliases: sorted(aliasesOf[p.Key]), Retired: p.Retired, ReplacedBy: p.ReplacedBy}
-		if includeCPEs {
-			c := sorted(cpesOf[p.Key])
-			na := sorted(nmapAliasesOf[p.Key])
-			prod.CPEs = &c
-			prod.NmapAliases = &na
-		}
+			Names: sorted(namesOf[p.Key]), Aliases: sorted(aliasesOf[p.Key]),
+			CPEs: &c, NmapAliases: &na,
+			Retired: p.Retired, ReplacedBy: p.ReplacedBy}
 		out = append(out, prod)
 	}
 	slices.SortFunc(out, func(a, b Product) int { return strings.Compare(a.Key, b.Key) })
