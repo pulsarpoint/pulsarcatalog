@@ -271,12 +271,15 @@ type (
 		Category         string              `json:"category"`
 		Exposure         string              `json:"exposure"`
 		Summary          string              `json:"summary"`
-		NmapNames        []string            `json:"nmap_names"`
 		ImplicitTLSNames []string            `json:"implicit_tls_names"`
 		DefaultPorts     []local.DefaultPort `json:"default_ports"`
 		Products         []string            `json:"products"`
 		SecurityNotes    []string            `json:"security_notes"`
 		Notices          []local.Notice      `json:"notices"`
+	}
+	networkServiceAliasRow struct {
+		Alias      string `json:"alias"`
+		ServiceKey string `json:"service_key"`
 	}
 )
 
@@ -335,6 +338,7 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 		detections      = make([]detectionRow, 0, len(res.Detections))
 		fingerprints    = make([]string, 0, len(res.Detections))
 		networkServices = make([]networkServiceRow, 0, len(res.NetworkServices))
+		nsAliases       = []networkServiceAliasRow{}
 		nsKeys          = make([]string, 0, len(res.NetworkServices))
 	)
 	for _, v := range res.Vendors {
@@ -408,18 +412,20 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 			Category:         ns.Category,
 			Exposure:         ns.Exposure,
 			Summary:          ns.Summary,
-			NmapNames:        list(ns.NmapNames),
 			ImplicitTLSNames: list(ns.ImplicitTLSNames),
 			DefaultPorts:     ports,
 			Products:         list(ns.Products),
 			SecurityNotes:    list(ns.SecurityNotes),
 			Notices:          notices,
 		})
+		for _, alias := range ns.NmapNames {
+			nsAliases = append(nsAliases, networkServiceAliasRow{Alias: alias, ServiceKey: ns.Key})
+		}
 	}
 
 	var docs struct {
 		vendorKeys, productKeys, vendors, products, names, aliases, services, productCats, relations,
-		sourceRecords, fields, categories, detections, fingerprints, nsKeys, networkServices json.RawMessage
+		sourceRecords, fields, categories, detections, fingerprints, nsKeys, networkServices, nsAliases json.RawMessage
 	}
 	for _, e := range []struct {
 		dst *json.RawMessage
@@ -429,7 +435,7 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 		{&docs.names, names}, {&docs.aliases, aliases}, {&docs.services, services}, {&docs.productCats, productCats},
 		{&docs.relations, relations}, {&docs.sourceRecords, sourceRecords}, {&docs.fields, fields},
 		{&docs.categories, categories}, {&docs.detections, detections}, {&docs.fingerprints, fingerprints},
-		{&docs.nsKeys, nsKeys}, {&docs.networkServices, networkServices},
+		{&docs.nsKeys, nsKeys}, {&docs.networkServices, networkServices}, {&docs.nsAliases, nsAliases},
 	} {
 		b, err := json.Marshal(e.v)
 		if err != nil {
@@ -496,6 +502,9 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 				return err
 			}
 			return q.UpsertNetworkServices(ctx, dbq.UpsertNetworkServicesParams{Rows: docs.networkServices, At: now})
+		}},
+		{"network service aliases", func() error {
+			return replace(ctx, q.DeleteAllNetworkServiceAliases, q.InsertNetworkServiceAliases, docs.nsAliases)
 		}},
 	}
 	for _, st := range steps {

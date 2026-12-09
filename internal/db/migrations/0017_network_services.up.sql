@@ -8,7 +8,7 @@ ALTER TABLE local_marks ADD PRIMARY KEY (kind, key);
 -- Curated network services (port protocols Nmap detects), materialized from local definitions
 -- during Merge and edited through the admin UI.
 CREATE TABLE network_services (
-    key                TEXT PRIMARY KEY,
+    key                TEXT PRIMARY KEY CHECK (key <> '' AND key NOT IN ('unknown', 'tcpwrapped')),
     name               TEXT NOT NULL,
     category           TEXT NOT NULL CHECK (category IN (
         'web', 'mail', 'dns', 'remote_access', 'database', 'cache_queue',
@@ -16,7 +16,6 @@ CREATE TABLE network_services (
     )),
     exposure           TEXT NOT NULL CHECK (exposure IN ('expected_public', 'restricted', 'avoid_public')),
     summary            TEXT NOT NULL DEFAULT '',
-    nmap_names         TEXT[] NOT NULL DEFAULT '{}',
     implicit_tls_names TEXT[] NOT NULL DEFAULT '{}',
     default_ports      JSONB NOT NULL DEFAULT '[]'::jsonb,
     products           TEXT[] NOT NULL DEFAULT '{}',
@@ -27,4 +26,13 @@ CREATE TABLE network_services (
 
 CREATE INDEX network_services_category ON network_services (category, key);
 CREATE INDEX network_services_exposure ON network_services (exposure, key);
-CREATE INDEX network_services_nmap_names ON network_services USING GIN (nmap_names);
+
+-- One-to-many mapping of Nmap service names to their canonical network service.
+-- alias is the primary key so Postgres itself enforces global uniqueness across all services
+-- and refuses reserved Nmap pseudo-service names.
+CREATE TABLE network_service_aliases (
+    alias       TEXT PRIMARY KEY CHECK (alias <> '' AND alias NOT IN ('unknown', 'tcpwrapped')),
+    service_key TEXT NOT NULL REFERENCES network_services(key) ON DELETE CASCADE
+);
+
+CREATE INDEX network_service_aliases_service_idx ON network_service_aliases (service_key, alias);

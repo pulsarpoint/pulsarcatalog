@@ -237,25 +237,21 @@ func (s *Store) SaveNetworkService(ctx context.Context, key string, in local.Net
 		return NetworkServiceDetail{}, db.CleanError(err)
 	}
 
-	// Ensure no other network service already claims any alias in ns.NmapNames.
-	others, err := q.NetworkServiceAliasesExcept(ctx, key)
+	// Ensure no other network service already claims any alias in ns.NmapNames (also enforced
+	// at the database level by network_service_aliases PRIMARY KEY).
+	aliasesJSON, err := json.Marshal(ns.NmapNames)
+	if err != nil {
+		return NetworkServiceDetail{}, fmt.Errorf("save network service %q: %w", key, err)
+	}
+	conflicts, err := q.FindConflictingNetworkServiceAliases(ctx, dbq.FindConflictingNetworkServiceAliasesParams{
+		ServiceKey: key,
+		Aliases:    aliasesJSON,
+	})
 	if err != nil {
 		return NetworkServiceDetail{}, db.CleanError(err)
 	}
-	claimed := make(map[string]string)
-	for _, o := range others {
-		var aliases []string
-		if err := json.Unmarshal(o.NmapNames, &aliases); err != nil {
-			return NetworkServiceDetail{}, fmt.Errorf("save network service %q: reading aliases of %q: %w", key, o.Key, err)
-		}
-		for _, a := range aliases {
-			claimed[a] = o.Key
-		}
-	}
-	for _, a := range ns.NmapNames {
-		if owner, ok := claimed[a]; ok {
-			return NetworkServiceDetail{}, fmt.Errorf("%w: nmap_names: %q is already claimed by network service %q", ErrNetworkServiceInvalid, a, owner)
-		}
+	if len(conflicts) > 0 {
+		return NetworkServiceDetail{}, fmt.Errorf("%w: nmap_names: %q is already claimed by network service %q", ErrNetworkServiceInvalid, conflicts[0].Alias, conflicts[0].ServiceKey)
 	}
 
 	_, importID, err := s.WriteLocalNetworkService(ctx, q, key, doc, by, now)
@@ -277,7 +273,6 @@ func (s *Store) SaveNetworkService(ctx context.Context, key string, in local.Net
 		Category:         ns.Category,
 		Exposure:         ns.Exposure,
 		Summary:          ns.Summary,
-		NmapNames:        list(ns.NmapNames),
 		ImplicitTLSNames: list(ns.ImplicitTLSNames),
 		DefaultPorts:     ports,
 		Products:         list(ns.Products),
@@ -288,6 +283,20 @@ func (s *Store) SaveNetworkService(ctx context.Context, key string, in local.Net
 		return NetworkServiceDetail{}, fmt.Errorf("save network service %q: %w", key, err)
 	}
 	if err := q.UpsertNetworkServices(ctx, dbq.UpsertNetworkServicesParams{Rows: rows, At: now}); err != nil {
+		return NetworkServiceDetail{}, db.CleanError(err)
+	}
+	if err := q.DeleteNetworkServiceAliasesByService(ctx, key); err != nil {
+		return NetworkServiceDetail{}, db.CleanError(err)
+	}
+	aliasRows := make([]networkServiceAliasRow, 0, len(ns.NmapNames))
+	for _, a := range ns.NmapNames {
+		aliasRows = append(aliasRows, networkServiceAliasRow{Alias: a, ServiceKey: key})
+	}
+	aliasRowsJSON, err := json.Marshal(aliasRows)
+	if err != nil {
+		return NetworkServiceDetail{}, fmt.Errorf("save network service %q: %w", key, err)
+	}
+	if err := q.InsertNetworkServiceAliases(ctx, aliasRowsJSON); err != nil {
 		return NetworkServiceDetail{}, db.CleanError(err)
 	}
 	counts, _ := json.Marshal(map[string]int{"network_services": 1})

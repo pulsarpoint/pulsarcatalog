@@ -95,13 +95,17 @@ type NetworkService struct {
 	Category         string
 	Exposure         string
 	Summary          string
-	NmapNames        []string
 	ImplicitTlsNames []string
 	DefaultPorts     json.RawMessage
 	Products         []string
 	SecurityNotes    []string
 	Notices          json.RawMessage
 	UpdatedAt        time.Time
+}
+
+type NetworkServiceAlias struct {
+	Alias      string
+	ServiceKey string
 }
 
 type Product struct {

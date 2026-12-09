@@ -13,15 +13,15 @@ import (
 
 const countNetworkServices = `-- name: CountNetworkServices :one
 SELECT count(*)::bigint
-FROM network_services
+FROM network_services ns
 WHERE ($1::text = ''
-    OR strpos(lower(key), lower($1::text)) > 0
-    OR strpos(lower(name), lower($1::text)) > 0
-    OR strpos(lower(summary), lower($1::text)) > 0
-    OR EXISTS (SELECT 1 FROM unnest(nmap_names) n WHERE strpos(lower(n), lower($1::text)) > 0)
-    OR EXISTS (SELECT 1 FROM jsonb_array_elements(default_ports) dp WHERE dp ->> 'port' = $1::text))
-  AND ($2::text = '' OR category = $2::text)
-  AND ($3::text = '' OR exposure = $3::text)
+    OR strpos(lower(ns.key), lower($1::text)) > 0
+    OR strpos(lower(ns.name), lower($1::text)) > 0
+    OR strpos(lower(ns.summary), lower($1::text)) > 0
+    OR EXISTS (SELECT 1 FROM network_service_aliases a WHERE a.service_key = ns.key AND strpos(lower(a.alias), lower($1::text)) > 0)
+    OR EXISTS (SELECT 1 FROM jsonb_array_elements(ns.default_ports) dp WHERE dp ->> 'port' = $1::text))
+  AND ($2::text = '' OR ns.category = $2::text)
+  AND ($3::text = '' OR ns.exposure = $3::text)
 `
 
 type CountNetworkServicesParams struct {
@@ -37,6 +37,24 @@ func (q *Queries) CountNetworkServices(ctx context.Context, arg CountNetworkServ
 	return column_1, err
 }
 
+const deleteAllNetworkServiceAliases = `-- name: DeleteAllNetworkServiceAliases :exec
+DELETE FROM network_service_aliases
+`
+
+func (q *Queries) DeleteAllNetworkServiceAliases(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllNetworkServiceAliases)
+	return err
+}
+
+const deleteNetworkServiceAliasesByService = `-- name: DeleteNetworkServiceAliasesByService :exec
+DELETE FROM network_service_aliases WHERE service_key = $1
+`
+
+func (q *Queries) DeleteNetworkServiceAliasesByService(ctx context.Context, serviceKey string) error {
+	_, err := q.db.ExecContext(ctx, deleteNetworkServiceAliasesByService, serviceKey)
+	return err
+}
+
 const deleteNetworkServicesNotIn = `-- name: DeleteNetworkServicesNotIn :exec
 
 DELETE FROM network_services
@@ -46,6 +64,53 @@ WHERE key NOT IN (SELECT jsonb_array_elements_text($1::jsonb))
 // Curated network services (port protocols Nmap detects).
 func (q *Queries) DeleteNetworkServicesNotIn(ctx context.Context, keys json.RawMessage) error {
 	_, err := q.db.ExecContext(ctx, deleteNetworkServicesNotIn, keys)
+	return err
+}
+
+const findConflictingNetworkServiceAliases = `-- name: FindConflictingNetworkServiceAliases :many
+SELECT alias, service_key
+FROM network_service_aliases
+WHERE service_key <> $1::text
+  AND alias IN (SELECT jsonb_array_elements_text($2::jsonb))
+ORDER BY alias COLLATE "C"
+`
+
+type FindConflictingNetworkServiceAliasesParams struct {
+	ServiceKey string
+	Aliases    json.RawMessage
+}
+
+func (q *Queries) FindConflictingNetworkServiceAliases(ctx context.Context, arg FindConflictingNetworkServiceAliasesParams) ([]NetworkServiceAlias, error) {
+	rows, err := q.db.QueryContext(ctx, findConflictingNetworkServiceAliases, arg.ServiceKey, arg.Aliases)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NetworkServiceAlias{}
+	for rows.Next() {
+		var i NetworkServiceAlias
+		if err := rows.Scan(&i.Alias, &i.ServiceKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const insertNetworkServiceAliases = `-- name: InsertNetworkServiceAliases :exec
+INSERT INTO network_service_aliases (alias, service_key)
+SELECT r.alias, r.service_key
+FROM jsonb_to_recordset($1::jsonb) AS r(alias text, service_key text)
+`
+
+func (q *Queries) InsertNetworkServiceAliases(ctx context.Context, rows json.RawMessage) error {
+	_, err := q.db.ExecContext(ctx, insertNetworkServiceAliases, rows)
 	return err
 }
 
@@ -87,30 +152,35 @@ func (q *Queries) LinkedProductsByKeys(ctx context.Context, keys json.RawMessage
 
 const listNetworkServices = `-- name: ListNetworkServices :many
 SELECT
-    key, name, category, exposure, summary,
-    to_jsonb(nmap_names)::jsonb AS nmap_names,
-    to_jsonb(implicit_tls_names)::jsonb AS implicit_tls_names,
-    default_ports,
-    to_jsonb(products)::jsonb AS products,
-    to_jsonb(security_notes)::jsonb AS security_notes,
-    notices,
-    updated_at,
+    ns.key, ns.name, ns.category, ns.exposure, ns.summary,
+    COALESCE(
+        (SELECT jsonb_agg(a.alias ORDER BY a.alias COLLATE "C")
+         FROM network_service_aliases a
+         WHERE a.service_key = ns.key),
+        '[]'::jsonb
+    )::jsonb AS nmap_names,
+    to_jsonb(ns.implicit_tls_names)::jsonb AS implicit_tls_names,
+    ns.default_ports,
+    to_jsonb(ns.products)::jsonb AS products,
+    to_jsonb(ns.security_notes)::jsonb AS security_notes,
+    ns.notices,
+    ns.updated_at,
     COUNT(*) OVER ()::bigint AS total
-FROM network_services
+FROM network_services ns
 WHERE ($1::text = ''
-    OR strpos(lower(key), lower($1::text)) > 0
-    OR strpos(lower(name), lower($1::text)) > 0
-    OR strpos(lower(summary), lower($1::text)) > 0
-    OR EXISTS (SELECT 1 FROM unnest(nmap_names) n WHERE strpos(lower(n), lower($1::text)) > 0)
-    OR EXISTS (SELECT 1 FROM jsonb_array_elements(default_ports) dp WHERE dp ->> 'port' = $1::text))
-  AND ($2::text = '' OR category = $2::text)
-  AND ($3::text = '' OR exposure = $3::text)
+    OR strpos(lower(ns.key), lower($1::text)) > 0
+    OR strpos(lower(ns.name), lower($1::text)) > 0
+    OR strpos(lower(ns.summary), lower($1::text)) > 0
+    OR EXISTS (SELECT 1 FROM network_service_aliases a WHERE a.service_key = ns.key AND strpos(lower(a.alias), lower($1::text)) > 0)
+    OR EXISTS (SELECT 1 FROM jsonb_array_elements(ns.default_ports) dp WHERE dp ->> 'port' = $1::text))
+  AND ($2::text = '' OR ns.category = $2::text)
+  AND ($3::text = '' OR ns.exposure = $3::text)
 ORDER BY
     CASE WHEN $4::text = 'exposure' THEN
-        CASE exposure WHEN 'avoid_public' THEN 1 WHEN 'restricted' THEN 2 ELSE 3 END
+        CASE ns.exposure WHEN 'avoid_public' THEN 1 WHEN 'restricted' THEN 2 ELSE 3 END
     ELSE 0 END,
-    CASE WHEN $4::text = 'category' THEN category ELSE '' END,
-    lower(name), key
+    CASE WHEN $4::text = 'category' THEN ns.category ELSE '' END,
+    lower(ns.name), ns.key
 LIMIT $6::int OFFSET $5::int
 `
 
@@ -183,52 +253,23 @@ func (q *Queries) ListNetworkServices(ctx context.Context, arg ListNetworkServic
 	return items, nil
 }
 
-const networkServiceAliasesExcept = `-- name: NetworkServiceAliasesExcept :many
-SELECT key, to_jsonb(nmap_names)::jsonb AS nmap_names
-FROM network_services
-WHERE key <> $1
-`
-
-type NetworkServiceAliasesExceptRow struct {
-	Key       string
-	NmapNames json.RawMessage
-}
-
-func (q *Queries) NetworkServiceAliasesExcept(ctx context.Context, key string) ([]NetworkServiceAliasesExceptRow, error) {
-	rows, err := q.db.QueryContext(ctx, networkServiceAliasesExcept, key)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []NetworkServiceAliasesExceptRow{}
-	for rows.Next() {
-		var i NetworkServiceAliasesExceptRow
-		if err := rows.Scan(&i.Key, &i.NmapNames); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const networkServiceByKey = `-- name: NetworkServiceByKey :one
 SELECT
-    key, name, category, exposure, summary,
-    to_jsonb(nmap_names)::jsonb AS nmap_names,
-    to_jsonb(implicit_tls_names)::jsonb AS implicit_tls_names,
-    default_ports,
-    to_jsonb(products)::jsonb AS products,
-    to_jsonb(security_notes)::jsonb AS security_notes,
-    notices,
-    updated_at
-FROM network_services
-WHERE key = $1
+    ns.key, ns.name, ns.category, ns.exposure, ns.summary,
+    COALESCE(
+        (SELECT jsonb_agg(a.alias ORDER BY a.alias COLLATE "C")
+         FROM network_service_aliases a
+         WHERE a.service_key = ns.key),
+        '[]'::jsonb
+    )::jsonb AS nmap_names,
+    to_jsonb(ns.implicit_tls_names)::jsonb AS implicit_tls_names,
+    ns.default_ports,
+    to_jsonb(ns.products)::jsonb AS products,
+    to_jsonb(ns.security_notes)::jsonb AS security_notes,
+    ns.notices,
+    ns.updated_at
+FROM network_services ns
+WHERE ns.key = $1
 `
 
 type NetworkServiceByKeyRow struct {
@@ -268,15 +309,20 @@ func (q *Queries) NetworkServiceByKey(ctx context.Context, key string) (NetworkS
 
 const publishNetworkServices = `-- name: PublishNetworkServices :many
 SELECT
-    key, name, category, exposure, summary,
-    to_jsonb(nmap_names)::jsonb AS nmap_names,
-    to_jsonb(implicit_tls_names)::jsonb AS implicit_tls_names,
-    default_ports,
-    to_jsonb(products)::jsonb AS products,
-    to_jsonb(security_notes)::jsonb AS security_notes,
-    notices
-FROM network_services
-ORDER BY key COLLATE "C"
+    ns.key, ns.name, ns.category, ns.exposure, ns.summary,
+    COALESCE(
+        (SELECT jsonb_agg(a.alias ORDER BY a.alias COLLATE "C")
+         FROM network_service_aliases a
+         WHERE a.service_key = ns.key),
+        '[]'::jsonb
+    )::jsonb AS nmap_names,
+    to_jsonb(ns.implicit_tls_names)::jsonb AS implicit_tls_names,
+    ns.default_ports,
+    to_jsonb(ns.products)::jsonb AS products,
+    to_jsonb(ns.security_notes)::jsonb AS security_notes,
+    ns.notices
+FROM network_services ns
+ORDER BY ns.key COLLATE "C"
 `
 
 type PublishNetworkServicesRow struct {
@@ -331,15 +377,15 @@ func (q *Queries) PublishNetworkServices(ctx context.Context) ([]PublishNetworkS
 const upsertNetworkServices = `-- name: UpsertNetworkServices :exec
 INSERT INTO network_services (
     key, name, category, exposure, summary,
-    nmap_names, implicit_tls_names, default_ports,
+    implicit_tls_names, default_ports,
     products, security_notes, notices, updated_at
 )
 SELECT r.key, r.name, r.category, r.exposure, r.summary,
-       r.nmap_names, r.implicit_tls_names, r.default_ports,
+       r.implicit_tls_names, r.default_ports,
        r.products, r.security_notes, r.notices, $1::timestamptz
 FROM jsonb_to_recordset($2::jsonb) AS r(
     key text, name text, category text, exposure text, summary text,
-    nmap_names text[], implicit_tls_names text[], default_ports jsonb,
+    implicit_tls_names text[], default_ports jsonb,
     products text[], security_notes text[], notices jsonb
 )
 ON CONFLICT (key) DO UPDATE SET
@@ -347,7 +393,6 @@ ON CONFLICT (key) DO UPDATE SET
     category           = EXCLUDED.category,
     exposure           = EXCLUDED.exposure,
     summary            = EXCLUDED.summary,
-    nmap_names         = EXCLUDED.nmap_names,
     implicit_tls_names = EXCLUDED.implicit_tls_names,
     default_ports      = EXCLUDED.default_ports,
     products           = EXCLUDED.products,

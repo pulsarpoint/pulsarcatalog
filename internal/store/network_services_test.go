@@ -493,11 +493,13 @@ func TestNetworkServicesAliasUniquenessAcrossEffectiveDefinitions(t *testing.T) 
 		t.Fatalf("expected Merge alias collision error, got: %v", err)
 	}
 
-	// 4. publish.Build refuses to build a snapshot if network_services rows collide on an alias.
-	if _, err := d.ExecContext(ctx, `UPDATE network_services SET nmap_names = ARRAY['svc-b', 'shared-alias'] WHERE key = 'svc-b'`); err != nil {
-		t.Fatal(err)
+	// 4. Postgres enforces global alias uniqueness and rejects reserved pseudo-names at the table level.
+	if _, err := d.ExecContext(ctx, `INSERT INTO network_service_aliases (alias, service_key) VALUES ('shared-alias', 'svc-b')`); err == nil {
+		t.Fatal("expected Postgres PRIMARY KEY violation for duplicate alias across services")
 	}
-	if _, _, err := st.PublishSnapshot(ctx, publish.WithNetworkServices(true)); err == nil || !strings.Contains(err.Error(), "shared-alias") {
-		t.Fatalf("expected PublishSnapshot alias collision error, got: %v", err)
+	for _, reserved := range []string{"", "unknown", "tcpwrapped"} {
+		if _, err := d.ExecContext(ctx, `INSERT INTO network_service_aliases (alias, service_key) VALUES ($1, 'svc-b')`, reserved); err == nil {
+			t.Fatalf("expected Postgres CHECK violation for reserved alias %q", reserved)
+		}
 	}
 }
