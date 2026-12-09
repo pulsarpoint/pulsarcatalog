@@ -146,6 +146,27 @@ func TestMapAndCreateFromNmapEntryPreservesFieldsAndClearsIgnore(t *testing.T) {
 		t.Fatalf("banner_patterns lost on prod-c: %s", exp.Definitions["prod-c"])
 	}
 
+	// Entries(Source: "nmap") filters to entries with approved Nmap mappings, and Entry("prod-c")
+	// includes its mapped NmapEntries.
+	nmapFiltered, _, err := st.Entries(t.Context(), store.EntryFilter{Source: source.Nmap}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nmapTotal, err := st.CountEntries(t.Context(), store.EntryFilter{Source: source.Nmap})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nmapFiltered) != 1 || nmapTotal != 1 || nmapFiltered[0].Key != "prod-c" {
+		t.Fatalf("source=nmap filter got %+v (total %d), want only prod-c", nmapFiltered, nmapTotal)
+	}
+	detail, err := st.Entry(t.Context(), "prod-c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.NmapEntries) != 2 {
+		t.Fatalf("prod-c NmapEntries = %+v, want 2 (cpe + product_name)", detail.NmapEntries)
+	}
+
 	// Create a new curated product from FreshDaemon.
 	v, p := "fresh", "daemon"
 	pk, created, err := st.CreateProductFromNmapEntry(t.Context(), store.CreateProductFromNmapRequest{

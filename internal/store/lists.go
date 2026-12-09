@@ -79,7 +79,7 @@ type Filters struct {
 }
 
 func (f EntryFilter) params() (dbq.ListEntriesParams, error) {
-	if f.Source != "" && !slices.Contains(source.NameOrder, f.Source) {
+	if f.Source != "" && f.Source != source.Nmap && !slices.Contains(source.NameOrder, f.Source) {
 		return dbq.ListEntriesParams{}, ErrBadFilter
 	}
 	if f.Method != "" && !methodRE.MatchString(f.Method) {
@@ -157,7 +157,7 @@ func (s *Store) EntryFilters(ctx context.Context) (Filters, error) {
 	if err != nil {
 		return Filters{}, db.CleanError(err)
 	}
-	f := Filters{Sources: slices.Clone(source.NameOrder), Methods: methods, Categories: make([]Category, len(cats))}
+	f := Filters{Sources: append(slices.Clone(source.NameOrder), source.Nmap), Methods: methods, Categories: make([]Category, len(cats))}
 	for i, c := range cats {
 		f.Categories[i] = Category{ID: int(c.ID), Name: c.Name}
 	}
@@ -282,6 +282,7 @@ type EntryDetail struct {
 	CPEProduct        string            `json:"cpe_product"`
 	CPEs              []string          `json:"cpes"`
 	NmapAliases       []string          `json:"nmap_aliases"`
+	NmapEntries       []NmapEntry       `json:"nmap_entries"`
 	Sources           []string          `json:"sources"`
 	Methods           map[string]int    `json:"methods"`
 	DetectionCount    int               `json:"detection_count"`
@@ -373,6 +374,14 @@ func (s *Store) Entry(ctx context.Context, key string) (EntryDetail, error) {
 		nmapAliases = []string{}
 	}
 	d.NmapAliases = nmapAliases
+	nmapRows, err := s.q.EntryNmapEntries(ctx, sql.NullString{String: key, Valid: true})
+	if err != nil {
+		return EntryDetail{}, db.CleanError(err)
+	}
+	d.NmapEntries = make([]NmapEntry, len(nmapRows))
+	for i, r := range nmapRows {
+		d.NmapEntries[i] = nmapEntryFromEntryRow(r)
+	}
 	cats, err := s.q.EntryCategories(ctx, key)
 	if err != nil {
 		return EntryDetail{}, db.CleanError(err)

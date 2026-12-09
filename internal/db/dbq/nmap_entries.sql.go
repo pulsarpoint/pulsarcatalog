@@ -7,6 +7,7 @@ package dbq
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 )
 
@@ -68,6 +69,102 @@ DELETE FROM nmap_entries
 func (q *Queries) DeleteNmapEntries(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, deleteNmapEntries)
 	return err
+}
+
+const entryNmapEntries = `-- name: EntryNmapEntries :many
+SELECT
+    e.kind, e.key, e.display_name, e.cpe_vendor, e.cpe_product,
+    e.match_count, e.softmatch_count, e.services, e.evidence_lines,
+    e.single_cpe_names, e.co_occurring_cpes,
+    e.lines_with_no_app_cpe, e.lines_with_dynamic_cpe, e.lines_with_multi_cpe,
+    COALESCE(e.approved_product_key, '')::text AS approved_product_key,
+    COALESCE(ap.name, '')::text AS approved_product_name,
+    e.approved_via,
+    e.resolution,
+    COALESCE(e.inferred_product_key, '')::text AS inferred_product_key,
+    COALESCE(ip.name, '')::text AS inferred_product_name,
+    e.resolution_detail,
+    e.ignored, e.ignore_reason, e.ignore_note
+FROM nmap_entries e
+LEFT JOIN products ap ON ap.key = e.approved_product_key
+LEFT JOIN products ip ON ip.key = e.inferred_product_key
+WHERE e.approved_product_key = $1 OR e.inferred_product_key = $1
+ORDER BY (e.approved_product_key IS NOT NULL) DESC, e.match_count DESC, e.kind ASC, e.key ASC
+`
+
+type EntryNmapEntriesRow struct {
+	Kind                string
+	Key                 string
+	DisplayName         string
+	CpeVendor           string
+	CpeProduct          string
+	MatchCount          int32
+	SoftmatchCount      int32
+	Services            json.RawMessage
+	EvidenceLines       json.RawMessage
+	SingleCpeNames      json.RawMessage
+	CoOccurringCpes     json.RawMessage
+	LinesWithNoAppCpe   int32
+	LinesWithDynamicCpe int32
+	LinesWithMultiCpe   int32
+	ApprovedProductKey  string
+	ApprovedProductName string
+	ApprovedVia         string
+	Resolution          string
+	InferredProductKey  string
+	InferredProductName string
+	ResolutionDetail    string
+	Ignored             bool
+	IgnoreReason        string
+	IgnoreNote          string
+}
+
+func (q *Queries) EntryNmapEntries(ctx context.Context, productKey sql.NullString) ([]EntryNmapEntriesRow, error) {
+	rows, err := q.db.QueryContext(ctx, entryNmapEntries, productKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EntryNmapEntriesRow{}
+	for rows.Next() {
+		var i EntryNmapEntriesRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.Key,
+			&i.DisplayName,
+			&i.CpeVendor,
+			&i.CpeProduct,
+			&i.MatchCount,
+			&i.SoftmatchCount,
+			&i.Services,
+			&i.EvidenceLines,
+			&i.SingleCpeNames,
+			&i.CoOccurringCpes,
+			&i.LinesWithNoAppCpe,
+			&i.LinesWithDynamicCpe,
+			&i.LinesWithMultiCpe,
+			&i.ApprovedProductKey,
+			&i.ApprovedProductName,
+			&i.ApprovedVia,
+			&i.Resolution,
+			&i.InferredProductKey,
+			&i.InferredProductName,
+			&i.ResolutionDetail,
+			&i.Ignored,
+			&i.IgnoreReason,
+			&i.IgnoreNote,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const insertNmapEntries = `-- name: InsertNmapEntries :exec

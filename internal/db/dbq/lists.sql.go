@@ -53,7 +53,11 @@ WHERE ($1::boolean = (p.retired_at IS NOT NULL))
   AND ($2::text = '' OR strpos(lower(p.name), lower($2::text)) > 0 OR strpos(lower(p.key), lower($2::text)) > 0
        OR EXISTS (SELECT 1 FROM product_aliases a WHERE a.product_key = p.key AND strpos(lower(a.alias), lower($2::text)) > 0)
        OR strpos(lower(COALESCE(v.name, '')), lower($2::text)) > 0)
-  AND ($3::text = '' OR $3::text = ANY (p.sources))
+  AND (
+      $3::text = ''
+      OR ($3::text = 'nmap' AND EXISTS (SELECT 1 FROM nmap_entries ne WHERE ne.approved_product_key = p.key))
+      OR ($3::text <> 'nmap' AND $3::text = ANY (p.sources))
+  )
   AND ($4::text = '' OR jsonb_exists(p.methods, $4::text))
   AND ($5::int = 0 OR EXISTS (SELECT 1 FROM product_categories pc WHERE pc.product_key = p.key AND pc.category_id = $5::int))
   AND ($6::text = '' OR p.vendor_key = $6::text)
@@ -832,7 +836,11 @@ WHERE ($1::boolean = (p.retired_at IS NOT NULL))
   AND ($2::text = '' OR strpos(lower(p.name), lower($2::text)) > 0 OR strpos(lower(p.key), lower($2::text)) > 0
        OR EXISTS (SELECT 1 FROM product_aliases a WHERE a.product_key = p.key AND strpos(lower(a.alias), lower($2::text)) > 0)
        OR strpos(lower(COALESCE(v.name, '')), lower($2::text)) > 0)
-  AND ($3::text = '' OR $3::text = ANY (p.sources))
+  AND (
+      $3::text = ''
+      OR ($3::text = 'nmap' AND EXISTS (SELECT 1 FROM nmap_entries ne WHERE ne.approved_product_key = p.key))
+      OR ($3::text <> 'nmap' AND $3::text = ANY (p.sources))
+  )
   AND ($4::text = '' OR jsonb_exists(p.methods, $4::text))
   AND ($5::int = 0 OR EXISTS (SELECT 1 FROM product_categories pc WHERE pc.product_key = p.key AND pc.category_id = $5::int))
   AND ($6::text = '' OR p.vendor_key = $6::text)

@@ -65,7 +65,7 @@ func TestEntriesListShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	if b.Page != 1 || b.PageSize != 50 || b.HasMore || b.Total != 1 || len(b.Items) != 1 ||
-		len(b.Filters.Sources) != 4 || len(b.Filters.Methods) != 1 || b.Filters.Methods[0] != "headers" ||
+		len(b.Filters.Sources) != 5 || len(b.Filters.Methods) != 1 || b.Filters.Methods[0] != "headers" ||
 		len(b.Filters.Categories) != 1 || b.Filters.Categories[0]["name"] != "Web servers" {
 		t.Fatalf("%s", w.Body)
 	}

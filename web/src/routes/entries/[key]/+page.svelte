@@ -10,6 +10,7 @@
 	import {
 		fieldLabel, fieldValueText, methodLabel, relationTarget, replacementChoices, replacementSearch, safeLink, sourceLabel
 	} from '#lib/entries.js';
+	import { resolutionLabel, resolutionVariant } from '#lib/nmapMappings.js';
 	import type { EntryRow, FieldValue } from '#lib/types.js';
 
 	let { data } = $props();
@@ -87,6 +88,7 @@
 			{#if e.retired}<Badge variant="destructive">Retired</Badge>{/if}
 			{#if e.disagreement_count > 0}<Badge variant="secondary">Sources disagree</Badge>{/if}
 			{#each e.sources as s (s)}<Badge variant="secondary">{sourceLabel(s)}</Badge>{/each}
+			{#if e.nmap_entries?.some((n) => n.approved_product_key === e.key)}<Badge variant="secondary">Nmap</Badge>{/if}
 		</div>
 	</div>
 
@@ -206,6 +208,57 @@
 			</Table.Root>
 		</CardContent>
 	</Card>
+
+	{#if e.nmap_entries?.length}
+		<Card>
+			<CardHeader class="flex flex-row items-center justify-between">
+				<CardTitle>Nmap mappings ({e.nmap_entries.length})</CardTitle>
+				<Button variant="outline" size="sm" href={'/nmap-mappings?q=' + encodeURIComponent(e.key) + '&ignored=all'}>
+					Manage in Nmap mappings
+				</Button>
+			</CardHeader>
+			<CardContent class="p-0">
+				<Table.Root>
+					<Table.Header>
+						<Table.Row>
+							<Table.Head>Raw Nmap entry</Table.Head>
+							<Table.Head>Services</Table.Head>
+							<Table.Head>Matches</Table.Head>
+							<Table.Head>Status</Table.Head>
+						</Table.Row>
+					</Table.Header>
+					<Table.Body>
+						{#each e.nmap_entries as n (n.kind + ':' + n.key)}
+							<Table.Row>
+								<Table.Cell class="whitespace-normal align-top">
+									<div class="flex flex-wrap items-center gap-1.5">
+										<Badge variant="outline" class="text-[10px] uppercase">{n.kind === 'cpe' ? 'CPE' : 'Name'}</Badge>
+										<span class="font-medium">{n.display_name}</span>
+									</div>
+									<div class="mt-0.5 break-all font-mono text-[11px] text-muted-foreground">{n.key}</div>
+								</Table.Cell>
+								<Table.Cell class="whitespace-normal align-top">
+									<div class="flex flex-wrap gap-1">
+										{#each n.services as svc (svc)}<Badge variant="secondary" class="text-[10px]">{svc}</Badge>{/each}
+									</div>
+								</Table.Cell>
+								<Table.Cell class="align-top text-sm">
+									{n.match_count}{#if n.softmatch_count > 0} <span class="text-xs text-muted-foreground">(+{n.softmatch_count} soft)</span>{/if}
+								</Table.Cell>
+								<Table.Cell class="align-top text-sm">
+									<div class="flex flex-wrap items-center gap-1.5">
+										<Badge variant={resolutionVariant(n.resolution)}>{resolutionLabel(n.resolution)}</Badge>
+										{#if n.approved_via}<span class="text-xs text-muted-foreground">via {n.approved_via}</span>{/if}
+										{#if n.ignored}<Badge variant="outline">Ignored: {n.ignore_reason}</Badge>{/if}
+									</div>
+								</Table.Cell>
+							</Table.Row>
+						{/each}
+					</Table.Body>
+				</Table.Root>
+			</CardContent>
+		</Card>
+	{/if}
 
 	<Card>
 		<CardHeader><CardTitle>Services</CardTitle></CardHeader>

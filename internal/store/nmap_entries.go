@@ -762,3 +762,32 @@ func nmapEntryFromListRow(r dbq.ListNmapEntriesRow) NmapEntry {
 		IgnoreNote:          r.IgnoreNote,
 	}
 }
+
+func nmapEntryFromEntryRow(r dbq.EntryNmapEntriesRow) NmapEntry {
+	return NmapEntry{
+		Kind:                r.Kind,
+		Key:                 r.Key,
+		DisplayName:         r.DisplayName,
+		CPEVendor:           r.CpeVendor,
+		CPEProduct:          r.CpeProduct,
+		MatchCount:          int(r.MatchCount),
+		SoftmatchCount:      int(r.SoftmatchCount),
+		Services:            decodeJSONStrings(r.Services),
+		EvidenceLines:       decodeEvidenceLines(r.EvidenceLines),
+		SingleCPENames:      decodeJSONStrings(r.SingleCpeNames),
+		CoOccurringCPEs:     decodeJSONStrings(r.CoOccurringCpes),
+		LinesWithNoAppCPE:   int(r.LinesWithNoAppCpe),
+		LinesWithDynamicCPE: int(r.LinesWithDynamicCpe),
+		LinesWithMultiCPE:   int(r.LinesWithMultiCpe),
+		ApprovedProductKey:  r.ApprovedProductKey,
+		ApprovedProductName: r.ApprovedProductName,
+		ApprovedVia:         r.ApprovedVia,
+		Resolution:          r.Resolution,
+		InferredProductKey:  r.InferredProductKey,
+		InferredProductName: r.InferredProductName,
+		ResolutionDetail:    r.ResolutionDetail,
+		Ignored:             r.Ignored,
+		IgnoreReason:        r.IgnoreReason,
+		IgnoreNote:          r.IgnoreNote,
+	}
+}

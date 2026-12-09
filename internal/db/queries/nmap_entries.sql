@@ -142,3 +142,23 @@ SELECT DISTINCT s.service::text AS service
 FROM nmap_entries e,
      LATERAL jsonb_array_elements_text(e.services) AS s(service)
 ORDER BY service;
+
+-- name: EntryNmapEntries :many
+SELECT
+    e.kind, e.key, e.display_name, e.cpe_vendor, e.cpe_product,
+    e.match_count, e.softmatch_count, e.services, e.evidence_lines,
+    e.single_cpe_names, e.co_occurring_cpes,
+    e.lines_with_no_app_cpe, e.lines_with_dynamic_cpe, e.lines_with_multi_cpe,
+    COALESCE(e.approved_product_key, '')::text AS approved_product_key,
+    COALESCE(ap.name, '')::text AS approved_product_name,
+    e.approved_via,
+    e.resolution,
+    COALESCE(e.inferred_product_key, '')::text AS inferred_product_key,
+    COALESCE(ip.name, '')::text AS inferred_product_name,
+    e.resolution_detail,
+    e.ignored, e.ignore_reason, e.ignore_note
+FROM nmap_entries e
+LEFT JOIN products ap ON ap.key = e.approved_product_key
+LEFT JOIN products ip ON ip.key = e.inferred_product_key
+WHERE e.approved_product_key = @product_key OR e.inferred_product_key = @product_key
+ORDER BY (e.approved_product_key IS NOT NULL) DESC, e.match_count DESC, e.kind ASC, e.key ASC;
