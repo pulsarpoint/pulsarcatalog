@@ -157,3 +157,18 @@ UPDATE imports SET status = 'merge_failed', error = @error WHERE id = @id;
 UPDATE products SET replaced_by = NULL
 WHERE replaced_by IS NOT NULL AND key IN (SELECT jsonb_array_elements_text(@keys::jsonb))
 RETURNING key;
+
+-- Record the exact source input heads consumed by a successful merge.
+-- name: DeleteStaleCatalogueSourceHeads :exec
+DELETE FROM catalogue_source_heads
+WHERE source NOT IN (SELECT source FROM source_input_heads);
+
+-- name: SyncCatalogueSourceHeads :exec
+INSERT INTO catalogue_source_heads (source, import_id, version, generation, merged_at)
+SELECT source, import_id, version, generation, @merged_at::timestamptz
+FROM source_input_heads
+ON CONFLICT (source) DO UPDATE SET
+    import_id  = EXCLUDED.import_id,
+    version    = EXCLUDED.version,
+    generation = EXCLUDED.generation,
+    merged_at  = EXCLUDED.merged_at;

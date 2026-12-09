@@ -19,6 +19,11 @@ const PageSize = 50
 // two never run at the same time.
 const lockCatalogue = 7050201
 
+// lockUnknownNamesClient is the class key for the 2-argument per-client advisory
+// transaction lock in ReplaceUnknownNames so concurrent submissions from the same client
+// never interleave DELETE and INSERT.
+const lockUnknownNamesClient int32 = 7050203
+
 // Store reads and writes the catalogue's tables.
 type Store struct {
 	db *sql.DB
@@ -31,6 +36,10 @@ type Store struct {
 	// beforeExportMarks, when set (only by tests), is called inside ExportLocal between
 	// reading source_records and reading local_marks to verify snapshot isolation.
 	beforeExportMarks func()
+
+	// beforeInsertUnknownNames, when set (only by tests), is called inside
+	// ReplaceUnknownNames after DELETE and before INSERT for a client.
+	beforeInsertUnknownNames func(client string)
 }
 
 // New returns a Store on the pool.

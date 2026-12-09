@@ -155,6 +155,9 @@ func (s *Store) ApplyLocal(ctx context.Context, b source.Batch, pulled local.Pul
 	if err := q.FinishImport(ctx, dbq.FinishImportParams{ID: id, FinishedAt: sql.NullTime{Time: now, Valid: true}, Counts: counts}); err != nil {
 		return LocalApply{}, db.CleanError(err)
 	}
+	if err := q.AdvanceSourceInputHead(ctx, dbq.AdvanceSourceInputHeadParams{Source: source.Local, ImportID: id, Version: fingerprint}); err != nil {
+		return LocalApply{}, db.CleanError(err)
+	}
 	if err := q.UpsertLocalApply(ctx, dbq.UpsertLocalApplyParams{Fingerprint: fingerprint, AppliedAt: appliedAt}); err != nil {
 		return LocalApply{}, db.CleanError(err)
 	}
@@ -279,6 +282,9 @@ func (s *Store) WriteLocalDefinition(ctx context.Context, q *dbq.Queries, key st
 	if err := q.FinishImport(ctx, dbq.FinishImportParams{ID: id, FinishedAt: sql.NullTime{Time: now, Valid: true}, Counts: counts}); err != nil {
 		return "", 0, db.CleanError(err)
 	}
+	if err := q.AdvanceSourceInputHead(ctx, dbq.AdvanceSourceInputHeadParams{Source: source.Local, ImportID: id, Version: "accept " + mark}); err != nil {
+		return "", 0, db.CleanError(err)
+	}
 	return mark, id, nil
 }
 
@@ -328,6 +334,9 @@ func (s *Store) WriteLocalNetworkService(ctx context.Context, q *dbq.Queries, ke
 		return "", 0, fmt.Errorf("write local network service: %w", err)
 	}
 	if err := q.FinishImport(ctx, dbq.FinishImportParams{ID: id, FinishedAt: sql.NullTime{Time: now, Valid: true}, Counts: counts}); err != nil {
+		return "", 0, db.CleanError(err)
+	}
+	if err := q.AdvanceSourceInputHead(ctx, dbq.AdvanceSourceInputHeadParams{Source: source.Local, ImportID: id, Version: "network_service " + mark}); err != nil {
 		return "", 0, db.CleanError(err)
 	}
 	return mark, id, nil

@@ -49,12 +49,9 @@ SELECT r.product_key, r.kind, r.target, COALESCE(r.target_key, '')::text AS targ
 FROM product_relations r
 ORDER BY r.product_key COLLATE "C", r.kind COLLATE "C", r.target COLLATE "C";
 
--- The version of each source the merged tables hold: the newest import of the source whose
--- merge succeeded.
+-- The exact source versions materialized by the last successful merge.
 -- name: PublishSourceVersions :many
-SELECT DISTINCT ON (source) source, version FROM imports
-WHERE status = 'merged' AND source <> 'merge'
-ORDER BY source, id DESC;
+SELECT source, version FROM catalogue_source_heads ORDER BY source COLLATE "C";
 
 -- name: NewestPublishedVersion :one
 SELECT version, content_sha256 FROM published_versions ORDER BY version DESC LIMIT 1;

@@ -136,6 +136,12 @@ func (s *Store) mergeIn(ctx context.Context, q *dbq.Queries, importID int64, now
 			return merge.Report{}, fmt.Errorf("merge: import %d does not exist", importID)
 		}
 	}
+	if err := q.DeleteStaleCatalogueSourceHeads(ctx); err != nil {
+		return merge.Report{}, fmt.Errorf("merge: recording source heads: %w", db.CleanError(err))
+	}
+	if err := q.SyncCatalogueSourceHeads(ctx, now); err != nil {
+		return merge.Report{}, fmt.Errorf("merge: recording source heads: %w", db.CleanError(err))
+	}
 	// a publish follows every merge (it finds out whether the content changed)
 	if err := q.SetPublishPending(ctx); err != nil {
 		return merge.Report{}, fmt.Errorf("merge: %w", db.CleanError(err))

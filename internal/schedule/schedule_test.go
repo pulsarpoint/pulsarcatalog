@@ -317,6 +317,9 @@ func TestRegistryMergesARunWhoseMergeFailed(t *testing.T) {
 	if _, err := r.d.ExecContext(t.Context(), `UPDATE imports SET status = 'merge_failed', error = 'x' WHERE source = 'registry'`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := r.d.ExecContext(t.Context(), `DELETE FROM catalogue_source_heads WHERE source = 'registry'`); err != nil {
+		t.Fatal(err)
+	}
 	s.Registry(t.Context()) // the same run
 	if n := r.count(`SELECT count(*) FROM imports WHERE source = 'registry'`); n != 1 {
 		t.Fatalf("the run was imported again (%d imports)", n)

@@ -24,7 +24,8 @@ type UnknownName struct {
 	Sample     string    `json:"sample"`
 }
 
-// ReplaceUnknownNames replaces the client's whole list with names, in one transaction. A
+// ReplaceUnknownNames replaces the client's whole list with names, in one transaction
+// serialized per client so concurrent submissions never interleave DELETE and INSERT. A
 // failure (a name twice, a value the table refuses) leaves the old list as it was.
 func (s *Store) ReplaceUnknownNames(ctx context.Context, client string, names []UnknownName, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -32,9 +33,15 @@ func (s *Store) ReplaceUnknownNames(ctx context.Context, client string, names []
 		return db.CleanError(err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, lockUnknownNamesClient, client); err != nil {
+		return db.CleanError(err)
+	}
 	q := s.q.WithTx(tx)
 	if err := q.DeleteUnknownNames(ctx, client); err != nil {
 		return db.CleanError(err)
+	}
+	if s.beforeInsertUnknownNames != nil {
+		s.beforeInsertUnknownNames(client)
 	}
 	for _, n := range names {
 		places, err := json.Marshal(append([]string{}, n.Places...))

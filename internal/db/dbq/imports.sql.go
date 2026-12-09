@@ -12,6 +12,29 @@ import (
 	"time"
 )
 
+const advanceSourceInputHead = `-- name: AdvanceSourceInputHead :exec
+INSERT INTO source_input_heads (source, import_id, version, generation)
+VALUES ($1, $2, $3, 1)
+ON CONFLICT (source) DO UPDATE SET
+    import_id  = EXCLUDED.import_id,
+    version    = EXCLUDED.version,
+    generation = source_input_heads.generation + 1
+`
+
+type AdvanceSourceInputHeadParams struct {
+	Source   string
+	ImportID int64
+	Version  string
+}
+
+// AdvanceSourceInputHead records the import whose records now live in source_records for
+// @source, advancing generation monotonically even when an earlier running import ID
+// commits after a higher one.
+func (q *Queries) AdvanceSourceInputHead(ctx context.Context, arg AdvanceSourceInputHeadParams) error {
+	_, err := q.db.ExecContext(ctx, advanceSourceInputHead, arg.Source, arg.ImportID, arg.Version)
+	return err
+}
+
 const allRecords = `-- name: AllRecords :many
 SELECT source, kind, key, document FROM source_records
 ORDER BY source, kind COLLATE "C", key COLLATE "C"
@@ -188,21 +211,25 @@ func (q *Queries) InsertRunningImport(ctx context.Context, arg InsertRunningImpo
 }
 
 const lastImport = `-- name: LastImport :one
-SELECT id, version, status FROM imports WHERE source = $1 AND status NOT IN ('running', 'failed') ORDER BY id DESC LIMIT 1
+SELECT s.import_id AS id, s.version,
+       (c.source IS NOT NULL AND c.generation = s.generation AND c.import_id = s.import_id)::boolean AS merged
+FROM source_input_heads s
+LEFT JOIN catalogue_source_heads c ON c.source = s.source
+WHERE s.source = $1
 `
 
 type LastImportRow struct {
 	ID      int64
 	Version string
-	Status  string
+	Merged  bool
 }
 
-// The newest import of a source that read its source (not one still running or one that
-// failed), with its status: one whose merge failed is read but not merged.
+// The current committed input head of a source and whether the last successful merge
+// materialized it.
 func (q *Queries) LastImport(ctx context.Context, source string) (LastImportRow, error) {
 	row := q.db.QueryRowContext(ctx, lastImport, source)
 	var i LastImportRow
-	err := row.Scan(&i.ID, &i.Version, &i.Status)
+	err := row.Scan(&i.ID, &i.Version, &i.Merged)
 	return i, err
 }
 
@@ -284,18 +311,15 @@ func (q *Queries) SourceHashes(ctx context.Context, source string) ([]SourceHash
 }
 
 const unmergedImports = `-- name: UnmergedImports :many
-SELECT id FROM (
-    SELECT DISTINCT ON (source) id, status FROM imports
-    WHERE source <> 'merge' AND status NOT IN ('running', 'failed')
-    ORDER BY source, id DESC
-) newest
-WHERE status IN ('imported', 'merge_failed')
-ORDER BY id
+SELECT s.import_id
+FROM source_input_heads s
+LEFT JOIN catalogue_source_heads c ON c.source = s.source
+WHERE c.source IS NULL OR c.generation <> s.generation OR c.import_id <> s.import_id
+ORDER BY s.import_id
 `
 
-// The newest import of each source that read its source (not running, not failed; the
-// merges' own rows are no source) when it is not merged: stored and its merge not run, or
-// its merge failed. An older one is not: a newer import of the source holds its records.
+// Sources whose current committed input head has not been materialized by a successful merge
+// yet (either never merged, or advanced since the last merge).
 func (q *Queries) UnmergedImports(ctx context.Context) ([]int64, error) {
 	rows, err := q.db.QueryContext(ctx, unmergedImports)
 	if err != nil {
@@ -304,11 +328,11 @@ func (q *Queries) UnmergedImports(ctx context.Context) ([]int64, error) {
 	defer rows.Close()
 	items := []int64{}
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var import_id int64
+		if err := rows.Scan(&import_id); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, import_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

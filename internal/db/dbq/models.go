@@ -26,6 +26,14 @@ type BackupSetting struct {
 	UpdatedAt  sql.NullTime
 }
 
+type CatalogueSourceHead struct {
+	Source     string
+	ImportID   int64
+	Version    string
+	Generation int64
+	MergedAt   time.Time
+}
+
 type Category struct {
 	ID         int32
 	Name       string
@@ -309,6 +317,13 @@ type Session struct {
 	TokenHash string
 	UserID    int64
 	ExpiresAt time.Time
+}
+
+type SourceInputHead struct {
+	Source     string
+	ImportID   int64
+	Version    string
+	Generation int64
 }
 
 type SourceRecord struct {

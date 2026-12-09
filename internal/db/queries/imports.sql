@@ -55,19 +55,31 @@ UPDATE imports SET status = 'failed', error = @error, finished_at = @finished_at
 -- name: FailAllRunningImports :execrows
 UPDATE imports SET status = 'failed', error = @error, finished_at = @finished_at WHERE status = 'running';
 
--- The newest import of a source that read its source (not one still running or one that
--- failed), with its status: one whose merge failed is read but not merged.
--- name: LastImport :one
-SELECT id, version, status FROM imports WHERE source = $1 AND status NOT IN ('running', 'failed') ORDER BY id DESC LIMIT 1;
+-- AdvanceSourceInputHead records the import whose records now live in source_records for
+-- @source, advancing generation monotonically even when an earlier running import ID
+-- commits after a higher one.
+-- name: AdvanceSourceInputHead :exec
+INSERT INTO source_input_heads (source, import_id, version, generation)
+VALUES (@source, @import_id, @version, 1)
+ON CONFLICT (source) DO UPDATE SET
+    import_id  = EXCLUDED.import_id,
+    version    = EXCLUDED.version,
+    generation = source_input_heads.generation + 1;
 
--- The newest import of each source that read its source (not running, not failed; the
--- merges' own rows are no source) when it is not merged: stored and its merge not run, or
--- its merge failed. An older one is not: a newer import of the source holds its records.
+-- The current committed input head of a source and whether the last successful merge
+-- materialized it.
+-- name: LastImport :one
+SELECT s.import_id AS id, s.version,
+       (c.source IS NOT NULL AND c.generation = s.generation AND c.import_id = s.import_id)::boolean AS merged
+FROM source_input_heads s
+LEFT JOIN catalogue_source_heads c ON c.source = s.source
+WHERE s.source = $1;
+
+-- Sources whose current committed input head has not been materialized by a successful merge
+-- yet (either never merged, or advanced since the last merge).
 -- name: UnmergedImports :many
-SELECT id FROM (
-    SELECT DISTINCT ON (source) id, status FROM imports
-    WHERE source <> 'merge' AND status NOT IN ('running', 'failed')
-    ORDER BY source, id DESC
-) newest
-WHERE status IN ('imported', 'merge_failed')
-ORDER BY id;
+SELECT s.import_id
+FROM source_input_heads s
+LEFT JOIN catalogue_source_heads c ON c.source = s.source
+WHERE c.source IS NULL OR c.generation <> s.generation OR c.import_id <> s.import_id
+ORDER BY s.import_id;

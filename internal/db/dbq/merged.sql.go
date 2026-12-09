@@ -135,6 +135,17 @@ func (q *Queries) DeleteProductSourceRecords(ctx context.Context) error {
 	return err
 }
 
+const deleteStaleCatalogueSourceHeads = `-- name: DeleteStaleCatalogueSourceHeads :exec
+DELETE FROM catalogue_source_heads
+WHERE source NOT IN (SELECT source FROM source_input_heads)
+`
+
+// Record the exact source input heads consumed by a successful merge.
+func (q *Queries) DeleteStaleCatalogueSourceHeads(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteStaleCatalogueSourceHeads)
+	return err
+}
+
 const failMerge = `-- name: FailMerge :exec
 UPDATE imports SET status = 'merge_failed', error = $1 WHERE id = $2
 `
@@ -397,6 +408,22 @@ type RetireVendorsParams struct {
 
 func (q *Queries) RetireVendors(ctx context.Context, arg RetireVendorsParams) error {
 	_, err := q.db.ExecContext(ctx, retireVendors, arg.Now, arg.Keys)
+	return err
+}
+
+const syncCatalogueSourceHeads = `-- name: SyncCatalogueSourceHeads :exec
+INSERT INTO catalogue_source_heads (source, import_id, version, generation, merged_at)
+SELECT source, import_id, version, generation, $1::timestamptz
+FROM source_input_heads
+ON CONFLICT (source) DO UPDATE SET
+    import_id  = EXCLUDED.import_id,
+    version    = EXCLUDED.version,
+    generation = EXCLUDED.generation,
+    merged_at  = EXCLUDED.merged_at
+`
+
+func (q *Queries) SyncCatalogueSourceHeads(ctx context.Context, mergedAt time.Time) error {
+	_, err := q.db.ExecContext(ctx, syncCatalogueSourceHeads, mergedAt)
 	return err
 }
 

@@ -520,9 +520,7 @@ func (q *Queries) PublishServices(ctx context.Context) ([]PublishServicesRow, er
 }
 
 const publishSourceVersions = `-- name: PublishSourceVersions :many
-SELECT DISTINCT ON (source) source, version FROM imports
-WHERE status = 'merged' AND source <> 'merge'
-ORDER BY source, id DESC
+SELECT source, version FROM catalogue_source_heads ORDER BY source COLLATE "C"
 `
 
 type PublishSourceVersionsRow struct {
@@ -530,8 +528,7 @@ type PublishSourceVersionsRow struct {
 	Version string
 }
 
-// The version of each source the merged tables hold: the newest import of the source whose
-// merge succeeded.
+// The exact source versions materialized by the last successful merge.
 func (q *Queries) PublishSourceVersions(ctx context.Context) ([]PublishSourceVersionsRow, error) {
 	rows, err := q.db.QueryContext(ctx, publishSourceVersions)
 	if err != nil {
