@@ -31,7 +31,7 @@ func TestExportLocalReadsOneConsistentSnapshot(t *testing.T) {
 		Exposure:  "avoid_public",
 		Summary:   "Version one summary.",
 		NmapNames: []string{"redis"},
-	}, true, "admin", now)
+	}, true, "", "admin", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestExportLocalReadsOneConsistentSnapshot(t *testing.T) {
 			Exposure:  "avoid_public",
 			Summary:   "Version two summary.",
 			NmapNames: []string{"redis"},
-		}, false, "admin", now.Add(time.Minute))
+		}, false, v1.Revision, "admin", now.Add(time.Minute))
 	}
 
 	exp, err := st.ExportLocal(ctx)

@@ -36,9 +36,11 @@
 	let editing = $state(false);
 	let saving = $state(false);
 	let errorMsg = $state('');
+	let staleConflict = $state(false);
 	let savedNote = $state('');
 
 	// Editable form state populated when entering edit mode.
+	let formRevision = $state('');
 	let formName = $state('');
 	let formCategory = $state('other');
 	let formExposure = $state('avoid_public');
@@ -52,7 +54,9 @@
 
 	function startEdit() {
 		errorMsg = '';
+		staleConflict = false;
 		savedNote = '';
+		formRevision = svc.revision;
 		formName = svc.name;
 		formCategory = svc.category;
 		formExposure = svc.exposure;
@@ -69,6 +73,12 @@
 	function cancelEdit() {
 		editing = false;
 		errorMsg = '';
+		staleConflict = false;
+	}
+
+	async function reloadLatest() {
+		await invalidateAll();
+		startEdit();
 	}
 
 	function addPort() {
@@ -94,6 +104,7 @@
 	async function saveEdit(e: SubmitEvent) {
 		e.preventDefault();
 		errorMsg = '';
+		staleConflict = false;
 		savedNote = '';
 		const validatedPorts: DefaultPort[] = [];
 		for (const p of formPorts) {
@@ -108,6 +119,7 @@
 		saving = true;
 		try {
 			const res = await api.updateNetworkService(svc.key, {
+				revision: formRevision,
 				name: formName.trim(),
 				category: formCategory,
 				exposure: formExposure,
@@ -132,7 +144,12 @@
 			else savedNote = 'Saved changes.';
 			await invalidateAll();
 		} catch (err) {
-			errorMsg = err instanceof ApiError ? err.message : 'Could not save the network service.';
+			if (err instanceof ApiError) {
+				errorMsg = err.message;
+				staleConflict = err.status === 409;
+			} else {
+				errorMsg = 'Could not save the network service.';
+			}
 		} finally {
 			saving = false;
 		}
@@ -181,7 +198,12 @@
 		<form class="flex flex-col gap-6" onsubmit={saveEdit}>
 			{#if errorMsg}
 				<Alert.Root variant="destructive">
-					<Alert.Description>{errorMsg}</Alert.Description>
+					<Alert.Description class="flex flex-wrap items-center justify-between gap-2">
+						<span>{errorMsg}</span>
+						{#if staleConflict}
+							<Button type="button" variant="outline" size="sm" onclick={reloadLatest}>Reload latest</Button>
+						{/if}
+					</Alert.Description>
 				</Alert.Root>
 			{/if}
 

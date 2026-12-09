@@ -20,6 +20,10 @@ SELECT kind, key, edit_mark FROM local_marks ORDER BY kind, key;
 SELECT kind, key, edit_mark, edited_by, edited_at FROM local_marks WHERE kind = $1 AND key = $2;
 
 -- name: LocalNetworkServiceRecords :many
-SELECT key, document FROM source_records
+SELECT key, document, content_hash FROM source_records
 WHERE source = 'local' AND kind = 'network_service'
 ORDER BY key COLLATE "C";
+
+-- name: LocalNetworkServiceHash :one
+SELECT content_hash FROM source_records
+WHERE source = 'local' AND kind = 'network_service' AND key = $1;

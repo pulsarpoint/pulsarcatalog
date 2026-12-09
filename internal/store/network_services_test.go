@@ -118,11 +118,11 @@ func TestSaveNetworkServiceValidationAndCollision(t *testing.T) {
 			{Port: 5555, Transport: "tcp", TLS: "none"},
 		},
 		SecurityNotes: []string{"Restrict to private networks."},
-	}, true, "owner", at)
+	}, true, "", "owner", at)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if created.Key != "custom-db" || created.EditMark == "" || created.EditedBy != "owner" {
+	if created.Key != "custom-db" || created.EditMark == "" || created.EditedBy != "owner" || created.Revision == "" {
 		t.Fatalf("created detail: %+v", created)
 	}
 
@@ -133,7 +133,7 @@ func TestSaveNetworkServiceValidationAndCollision(t *testing.T) {
 		Exposure:  "avoid_public",
 		Summary:   "Dup.",
 		NmapNames: []string{"other-alias"},
-	}, true, "owner", at); !errors.Is(err, store.ErrNetworkServiceExists) {
+	}, true, "", "owner", at); !errors.Is(err, store.ErrNetworkServiceExists) {
 		t.Fatalf("duplicate create: %v, want ErrNetworkServiceExists", err)
 	}
 
@@ -144,7 +144,7 @@ func TestSaveNetworkServiceValidationAndCollision(t *testing.T) {
 		Exposure:  "restricted",
 		Summary:   "Missing.",
 		NmapNames: []string{"missing"},
-	}, false, "owner", at); !errors.Is(err, store.ErrNotFound) {
+	}, false, "rev", "owner", at); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("update missing: %v, want ErrNotFound", err)
 	}
 
@@ -155,7 +155,7 @@ func TestSaveNetworkServiceValidationAndCollision(t *testing.T) {
 		Exposure:  "avoid_public",
 		Summary:   "Claims cdb.",
 		NmapNames: []string{"cdb"},
-	}, true, "owner", at); !errors.Is(err, store.ErrNetworkServiceInvalid) || !strings.Contains(err.Error(), "custom-db") {
+	}, true, "", "owner", at); !errors.Is(err, store.ErrNetworkServiceInvalid) || !strings.Contains(err.Error(), "custom-db") {
 		t.Fatalf("alias collision: %v", err)
 	}
 
@@ -166,11 +166,22 @@ func TestSaveNetworkServiceValidationAndCollision(t *testing.T) {
 		Exposure:  "avoid_public",
 		Summary:   "Bad.",
 		NmapNames: []string{"tcpwrapped"},
-	}, true, "owner", at); !errors.Is(err, store.ErrNetworkServiceInvalid) {
+	}, true, "", "owner", at); !errors.Is(err, store.ErrNetworkServiceInvalid) {
 		t.Fatalf("reserved alias: %v", err)
 	}
 
-	// Update succeeds, changes summary & mark, and sets publish pending.
+	// Update with empty or stale revision is refused with ErrNetworkServiceStale.
+	if _, err := st.SaveNetworkService(ctx, "custom-db", local.NetworkService{
+		Name:      "Stale",
+		Category:  "database",
+		Exposure:  "avoid_public",
+		Summary:   "Missing revision.",
+		NmapNames: []string{"custom-db", "cdb"},
+	}, false, "", "owner", at.Add(time.Minute)); !errors.Is(err, store.ErrNetworkServiceStale) {
+		t.Fatalf("missing revision: %v, want ErrNetworkServiceStale", err)
+	}
+
+	// Update succeeds with current revision, changes summary/mark/revision, and sets publish pending.
 	updated, err := st.SaveNetworkService(ctx, "custom-db", local.NetworkService{
 		Name:      "Custom DB v2",
 		Category:  "database",
@@ -180,12 +191,27 @@ func TestSaveNetworkServiceValidationAndCollision(t *testing.T) {
 		Notices: []local.Notice{{
 			ID: "2026-01", Title: "Default auth off", Body: "Enable authentication.", Severity: "high", PublishedAt: "2026-12-09",
 		}},
-	}, false, "owner", at.Add(time.Minute))
+	}, false, created.Revision, "owner", at.Add(time.Minute))
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if updated.Name != "Custom DB v2" || updated.EditMark == created.EditMark || len(updated.Notices) != 1 {
+	if updated.Name != "Custom DB v2" || updated.EditMark == created.EditMark || updated.Revision == created.Revision || len(updated.Notices) != 1 {
 		t.Fatalf("updated: %+v", updated)
+	}
+
+	// A second admin submitting with the pre-update revision is rejected and does not overwrite v2.
+	if _, err := st.SaveNetworkService(ctx, "custom-db", local.NetworkService{
+		Name:      "Concurrent overwrite",
+		Category:  "database",
+		Exposure:  "avoid_public",
+		Summary:   "Should fail.",
+		NmapNames: []string{"custom-db", "cdb"},
+	}, false, created.Revision, "other-admin", at.Add(2*time.Minute)); !errors.Is(err, store.ErrNetworkServiceStale) {
+		t.Fatalf("stale update: %v, want ErrNetworkServiceStale", err)
+	}
+	still, err := st.NetworkService(ctx, "custom-db")
+	if err != nil || still.Name != "Custom DB v2" {
+		t.Fatalf("after rejected stale update: %+v %v", still, err)
 	}
 	pending, _, err := st.PublishState(ctx)
 	if err != nil || !pending {
@@ -214,13 +240,17 @@ func TestSameKeyRedisProductAndNetworkServiceRoundTrip(t *testing.T) {
 	}
 
 	// Admin edits ONLY the network_service "redis".
+	beforeRedis, err := st.NetworkService(ctx, "redis")
+	if err != nil {
+		t.Fatal(err)
+	}
 	edited, err := st.SaveNetworkService(ctx, "redis", local.NetworkService{
 		Name:      "Redis",
 		Category:  "cache_queue",
 		Exposure:  "avoid_public",
 		Summary:   "Admin edited summary.",
 		NmapNames: []string{"redis", "redis-server"},
-	}, false, "admin", at.Add(time.Minute))
+	}, false, beforeRedis.Revision, "admin", at.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,6 +411,10 @@ func TestNetworkServicesPublishGatingAndRollback(t *testing.T) {
 	}
 
 	// 3. Editing a security note changes ContentHash and produces version 3.
+	redisBefore, err := st.NetworkService(ctx, "redis")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.SaveNetworkService(ctx, "redis", local.NetworkService{
 		Name:          "Redis",
 		Category:      "cache_queue",
@@ -388,7 +422,7 @@ func TestNetworkServicesPublishGatingAndRollback(t *testing.T) {
 		Summary:       "In-memory cache.",
 		NmapNames:     []string{"redis"},
 		SecurityNotes: []string{"Never expose port 6379 publicly."},
-	}, false, "admin", at.Add(2*time.Minute)); err != nil {
+	}, false, redisBefore.Revision, "admin", at.Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	v3, err := svcOn.Make(ctx)
@@ -450,13 +484,17 @@ func TestNetworkServicesAliasUniquenessAcrossEffectiveDefinitions(t *testing.T) 
 	// 2. Unpulled edit mark scenario: admin edits svc-a to claim "moved-alias".
 	// Folder 3 reverts svc-a (dropping "moved-alias") and gives "moved-alias" to svc-b,
 	// without pulling svc-a's mark -> svc-a is left alone, so effective definitions collide.
+	beforeA, err := st.NetworkService(ctx, "svc-a")
+	if err != nil {
+		t.Fatal(err)
+	}
 	editedA, err := st.SaveNetworkService(ctx, "svc-a", local.NetworkService{
 		Name:      "Service A",
 		Category:  "other",
 		Exposure:  "avoid_public",
 		Summary:   "A edited.",
 		NmapNames: []string{"svc-a", "shared-alias", "moved-alias"},
-	}, false, "admin", at.Add(2*time.Minute))
+	}, false, beforeA.Revision, "admin", at.Add(2*time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,7 +566,7 @@ func TestSaveNetworkServiceMergesPendingFolderApply(t *testing.T) {
 		Exposure:  "avoid_public",
 		Summary:   "Created in admin UI.",
 		NmapNames: []string{"admin-svc"},
-	}, true, "admin", at.Add(time.Minute)); err != nil {
+	}, true, "", "admin", at.Add(time.Minute)); err != nil {
 		t.Fatalf("SaveNetworkService: %v", err)
 	}
 

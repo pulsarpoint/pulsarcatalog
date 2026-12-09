@@ -22,6 +22,7 @@ const NetworkServicesPageSize = 50
 var (
 	ErrNetworkServiceExists  = errors.New("a network service with this key already exists")
 	ErrNetworkServiceInvalid = errors.New("invalid network service")
+	ErrNetworkServiceStale   = errors.New("this network service changed since you opened it")
 )
 
 // NetworkServiceFilter filters and sorts ListNetworkServices in SQL.
@@ -64,13 +65,19 @@ type LinkedProduct struct {
 	Retired bool   `json:"retired"`
 }
 
-// NetworkServiceDetail is one network service with resolved linked products and edit-mark metadata.
+// NetworkServiceDetail is one network service with resolved linked products, edit-mark
+// metadata, and an opaque Revision token for optimistic concurrency checks on update.
 type NetworkServiceDetail struct {
 	NetworkServiceRow
+	Revision       string          `json:"revision"`
 	LinkedProducts []LinkedProduct `json:"linked_products"`
 	EditMark       string          `json:"edit_mark,omitempty"`
 	EditedBy       string          `json:"edited_by,omitempty"`
 	EditedAt       *time.Time      `json:"edited_at,omitempty"`
+}
+
+func networkServiceRevision(contentHash, editMark string) string {
+	return contentHash + ":" + editMark
 }
 
 // ListNetworkServices returns one page of network services matching f, filtered, sorted,
@@ -135,10 +142,17 @@ func (s *Store) ListNetworkServices(ctx context.Context, f NetworkServiceFilter,
 	}, nil
 }
 
-// NetworkService returns one network service by key with its resolved linked products and
-// edit mark, or ErrNotFound.
+// NetworkService returns one network service by key with its resolved linked products,
+// edit mark, and revision token read from one REPEATABLE READ snapshot, or ErrNotFound.
 func (s *Store) NetworkService(ctx context.Context, key string) (NetworkServiceDetail, error) {
-	r, err := s.q.NetworkServiceByKey(ctx, key)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return NetworkServiceDetail{}, db.CleanError(err)
+	}
+	defer tx.Rollback()
+	q := s.q.WithTx(tx)
+
+	r, err := q.NetworkServiceByKey(ctx, key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return NetworkServiceDetail{}, ErrNotFound
 	}
@@ -163,7 +177,7 @@ func (s *Store) NetworkService(ctx context.Context, key string) (NetworkServiceD
 		if err != nil {
 			return NetworkServiceDetail{}, fmt.Errorf("network service %q products: %w", key, err)
 		}
-		found, err := s.q.LinkedProductsByKeys(ctx, keysJSON)
+		found, err := q.LinkedProductsByKeys(ctx, keysJSON)
 		if err != nil {
 			return NetworkServiceDetail{}, db.CleanError(err)
 		}
@@ -184,7 +198,7 @@ func (s *Store) NetworkService(ctx context.Context, key string) (NetworkServiceD
 		}
 	}
 
-	mark, err := s.q.LocalMarkByKindKey(ctx, dbq.LocalMarkByKindKeyParams{
+	mark, err := q.LocalMarkByKindKey(ctx, dbq.LocalMarkByKindKeyParams{
 		Kind: local.KindNetworkService, Key: key,
 	})
 	switch {
@@ -197,15 +211,24 @@ func (s *Store) NetworkService(ctx context.Context, key string) (NetworkServiceD
 		t := mark.EditedAt.UTC()
 		detail.EditedAt = &t
 	}
+
+	hash, err := q.LocalNetworkServiceHash(ctx, key)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return NetworkServiceDetail{}, db.CleanError(err)
+	}
+	detail.Revision = networkServiceRevision(hash, detail.EditMark)
 	return detail, nil
 }
 
 // SaveNetworkService creates (when createOnly is true) or updates (when createOnly is false)
 // one curated network service in a single transaction under the catalogue lock: validates
-// the document and global alias uniqueness against all effective local definitions, writes
-// the local source_record and (network_service, key) edit mark, and runs the full merge so
-// any earlier unmerged local folder apply is materialized together with this edit.
-func (s *Store) SaveNetworkService(ctx context.Context, key string, in local.NetworkService, createOnly bool, by string, now time.Time) (NetworkServiceDetail, error) {
+// the document and global alias uniqueness against all effective local definitions, verifies
+// expectedRevision on updates (returning ErrNetworkServiceStale on mismatch), writes the
+// local source_record and (network_service, key) edit mark, and runs the full merge so any
+// earlier unmerged local folder apply is materialized together with this edit.
+func (s *Store) SaveNetworkService(ctx context.Context, key string, in local.NetworkService, createOnly bool, expectedRevision, by string, now time.Time) (NetworkServiceDetail, error) {
 	key = strings.ToLower(strings.TrimSpace(key))
 	ns := local.NormalizeNetworkService(in)
 	if err := local.CheckNetworkService(key, ns); err != nil {
@@ -227,17 +250,19 @@ func (s *Store) SaveNetworkService(ctx context.Context, key string, in local.Net
 	}
 	q := s.q.WithTx(tx)
 
-	// Check existence and alias uniqueness against all local network_service records (including
-	// any unmerged folder apply) before writing.
+	// Check existence, optimistic revision, and alias uniqueness against all local
+	// network_service records (including any unmerged folder apply) before writing.
 	existing, err := q.LocalNetworkServiceRecords(ctx)
 	if err != nil {
 		return NetworkServiceDetail{}, db.CleanError(err)
 	}
 	exists := false
+	currentHash := ""
 	claimed := make(map[string]string)
 	for _, r := range existing {
 		if r.Key == key {
 			exists = true
+			currentHash = r.ContentHash
 			continue
 		}
 		other, err := local.DecodeNetworkService(r.Document)
@@ -254,6 +279,22 @@ func (s *Store) SaveNetworkService(ctx context.Context, key string, in local.Net
 	}
 	if !exists && !createOnly {
 		return NetworkServiceDetail{}, ErrNotFound
+	}
+	if !createOnly {
+		currentMark := ""
+		mark, err := q.LocalMarkByKindKey(ctx, dbq.LocalMarkByKindKeyParams{
+			Kind: local.KindNetworkService, Key: key,
+		})
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return NetworkServiceDetail{}, db.CleanError(err)
+		default:
+			currentMark = mark.EditMark
+		}
+		if expectedRevision == "" || expectedRevision != networkServiceRevision(currentHash, currentMark) {
+			return NetworkServiceDetail{}, ErrNetworkServiceStale
+		}
 	}
 	for _, a := range ns.NmapNames {
 		if owner, ok := claimed[a]; ok {

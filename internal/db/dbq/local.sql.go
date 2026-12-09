@@ -119,15 +119,28 @@ func (q *Queries) LocalMarks(ctx context.Context) ([]LocalMarksRow, error) {
 	return items, nil
 }
 
+const localNetworkServiceHash = `-- name: LocalNetworkServiceHash :one
+SELECT content_hash FROM source_records
+WHERE source = 'local' AND kind = 'network_service' AND key = $1
+`
+
+func (q *Queries) LocalNetworkServiceHash(ctx context.Context, key string) (string, error) {
+	row := q.db.QueryRowContext(ctx, localNetworkServiceHash, key)
+	var content_hash string
+	err := row.Scan(&content_hash)
+	return content_hash, err
+}
+
 const localNetworkServiceRecords = `-- name: LocalNetworkServiceRecords :many
-SELECT key, document FROM source_records
+SELECT key, document, content_hash FROM source_records
 WHERE source = 'local' AND kind = 'network_service'
 ORDER BY key COLLATE "C"
 `
 
 type LocalNetworkServiceRecordsRow struct {
-	Key      string
-	Document json.RawMessage
+	Key         string
+	Document    json.RawMessage
+	ContentHash string
 }
 
 func (q *Queries) LocalNetworkServiceRecords(ctx context.Context) ([]LocalNetworkServiceRecordsRow, error) {
@@ -139,7 +152,7 @@ func (q *Queries) LocalNetworkServiceRecords(ctx context.Context) ([]LocalNetwor
 	items := []LocalNetworkServiceRecordsRow{}
 	for rows.Next() {
 		var i LocalNetworkServiceRecordsRow
-		if err := rows.Scan(&i.Key, &i.Document); err != nil {
+		if err := rows.Scan(&i.Key, &i.Document, &i.ContentHash); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

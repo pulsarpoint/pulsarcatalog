@@ -54,6 +54,7 @@ func (s *Server) networkService(w http.ResponseWriter, r *http.Request) {
 
 type networkServicePayload struct {
 	Key              string              `json:"key"`
+	Revision         string              `json:"revision"`
 	Name             string              `json:"name"`
 	Category         string              `json:"category"`
 	Exposure         string              `json:"exposure"`
@@ -88,7 +89,7 @@ func (s *Server) createNetworkService(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
 		return
 	}
-	s.saveNetworkService(w, r, body.Key, body.toLocal(), true)
+	s.saveNetworkService(w, r, body.Key, body.toLocal(), true, "")
 }
 
 // updateNetworkService answers PUT /api/network-services/{key}.
@@ -98,17 +99,20 @@ func (s *Server) updateNetworkService(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
 		return
 	}
-	s.saveNetworkService(w, r, r.PathValue("key"), body.toLocal(), false)
+	s.saveNetworkService(w, r, r.PathValue("key"), body.toLocal(), false, body.Revision)
 }
 
-func (s *Server) saveNetworkService(w http.ResponseWriter, r *http.Request, key string, ns local.NetworkService, createOnly bool) {
-	detail, err := s.st.SaveNetworkService(r.Context(), key, ns, createOnly, Username(r.Context()), s.clock())
+func (s *Server) saveNetworkService(w http.ResponseWriter, r *http.Request, key string, ns local.NetworkService, createOnly bool, expectedRevision string) {
+	detail, err := s.st.SaveNetworkService(r.Context(), key, ns, createOnly, expectedRevision, Username(r.Context()), s.clock())
 	switch {
 	case errors.Is(err, store.ErrNetworkServiceInvalid):
 		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	case errors.Is(err, store.ErrNetworkServiceExists):
 		httpx.WriteErr(w, http.StatusConflict, "conflict", "a network service with this key already exists")
+		return
+	case errors.Is(err, store.ErrNetworkServiceStale):
+		httpx.WriteErr(w, http.StatusConflict, "conflict", "This network service changed since you opened it. Reload the page and apply your edits again.")
 		return
 	case errors.Is(err, store.ErrNotFound):
 		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such network service")

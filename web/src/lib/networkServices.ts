@@ -45,6 +45,7 @@ export type LinkedProduct = {
 };
 
 export type NetworkServiceDetail = NetworkServiceRow & {
+	revision: string;
 	linked_products: LinkedProduct[];
 	edit_mark?: string;
 	edited_by?: string;
@@ -53,6 +54,7 @@ export type NetworkServiceDetail = NetworkServiceRow & {
 
 export type NetworkServiceForm = {
 	key?: string;
+	revision?: string;
 	name: string;
 	category: string;
 	exposure: string;

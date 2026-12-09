@@ -94,9 +94,10 @@ func TestNetworkServiceListDetailCreateAndUpdate(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil {
 		t.Fatal(err)
 	}
-	if saved.Service.Key != "nats" || saved.Service.EditMark == "" {
+	if saved.Service.Key != "nats" || saved.Service.EditMark == "" || saved.Service.Revision == "" {
 		t.Fatalf("saved: %+v", saved.Service)
 	}
+	rev1 := saved.Service.Revision
 
 	// Duplicate create returns 409 conflict.
 	errCode(t, e.do("POST", "/api/network-services", createBody, "", c), http.StatusConflict, "conflict")
@@ -112,8 +113,19 @@ func TestNetworkServiceListDetailCreateAndUpdate(t *testing.T) {
 	}`
 	errCode(t, e.do("POST", "/api/network-services", dupAlias, "", c), http.StatusBadRequest, "bad_request")
 
-	// Update existing service.
+	// Update without revision returns 409 conflict.
+	missingRev := `{
+		"name": "NATS Messaging",
+		"category": "messaging",
+		"exposure": "avoid_public",
+		"summary": "Missing revision.",
+		"nmap_names": ["nats"]
+	}`
+	errCode(t, e.do("PUT", "/api/network-services/nats", missingRev, "", c), http.StatusConflict, "conflict")
+
+	// Update existing service with current revision succeeds.
 	updateBody := `{
+		"revision": "` + rev1 + `",
 		"name": "NATS Messaging",
 		"category": "messaging",
 		"exposure": "avoid_public",
@@ -129,9 +141,12 @@ func TestNetworkServiceListDetailCreateAndUpdate(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil {
 		t.Fatal(err)
 	}
-	if saved.Service.Name != "NATS Messaging" || saved.Service.Category != "messaging" || len(saved.Service.NmapNames) != 2 {
+	if saved.Service.Name != "NATS Messaging" || saved.Service.Category != "messaging" || len(saved.Service.NmapNames) != 2 || saved.Service.Revision == rev1 {
 		t.Fatalf("updated: %+v", saved.Service)
 	}
+
+	// Re-submitting the stale rev1 returns 409 conflict and leaves the newer edit intact.
+	errCode(t, e.do("PUT", "/api/network-services/nats", updateBody, "", c), http.StatusConflict, "conflict")
 
 	// Update missing key returns 404.
 	errCode(t, e.do("PUT", "/api/network-services/nope", updateBody, "", c), http.StatusNotFound, "not_found")
