@@ -204,11 +204,13 @@ type ProviderRange struct {
 }
 
 type ProviderRangeSet struct {
-	Source     string
-	Kind       string
-	Provider   string
-	RangesHash string
-	Skipped    int32
+	Source          string
+	Kind            string
+	Provider        string
+	RangesHash      string
+	Skipped         int32
+	DatesUnreadable int32
+	Masked          int32
 }
 
 type PublishState struct {

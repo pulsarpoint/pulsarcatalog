@@ -5,8 +5,10 @@
 -- transaction that writes the records.
 --
 -- provider_range_sets is one row per provider record whose ranges are stored: the hash of the
--- ranges the import was given (a provider whose ranges did not change is not written again) and
--- how many entries were skipped because their CIDR or a date did not parse. It references the
+-- ranges the import was given (a provider whose ranges did not change is not written again);
+-- how many entries were skipped because their CIDR did not parse; how many dates did not parse
+-- and are stored empty (their range is kept); how many CIDRs had host bits set and are stored
+-- as their block. It references the
 -- record, so a provider that leaves the registry loses its ranges with its record; a record
 -- without a row here was imported without its ranges (before this table existed), and the
 -- registry poll imports the bucket again (internal/schedule/registry.go).
@@ -15,7 +17,9 @@ CREATE TABLE provider_range_sets (
     kind        TEXT NOT NULL DEFAULT 'provider' CHECK (kind = 'provider'),
     provider    TEXT NOT NULL PRIMARY KEY,
     ranges_hash TEXT NOT NULL,
-    skipped     INTEGER NOT NULL CHECK (skipped >= 0),
+    skipped          INTEGER NOT NULL CHECK (skipped >= 0),
+    dates_unreadable INTEGER NOT NULL CHECK (dates_unreadable >= 0),
+    masked           INTEGER NOT NULL CHECK (masked >= 0),
     FOREIGN KEY (source, kind, provider) REFERENCES source_records (source, kind, key) ON DELETE CASCADE
 );
 

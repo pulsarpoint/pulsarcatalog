@@ -43,39 +43,53 @@ type rangeRow struct {
 	RestoredAt    string  `json:"restored_at"`
 }
 
-// rangeSet is one provider's ranges as the import writes them: the rows that parse, how many
-// entries did not, the first of those in words, and the hash of what the batch gave.
+// rangeSet is one provider's ranges as the import writes them: the rows, the hash of what the
+// batch gave, and what the import could not take as written: the entries skipped (their CIDR
+// does not parse), the dates stored empty (they do not parse; their range is kept) and the
+// CIDRs with host bits set (stored as their block). first* name the first of each in words.
 type rangeSet struct {
-	provider string
-	rows     []rangeRow
-	skipped  int
-	firstBad string
-	hash     string
+	provider                        string
+	rows                            []rangeRow
+	hash                            string
+	skipped, dates, masked          int
+	firstSkip, firstDate, firstMask string
 }
 
-// dateLayout is the day resolution of the documents' lifecycle dates.
+// dateLayout is the day resolution of the documents' lifecycle dates (provider-recon's
+// model.DateLayout).
 const dateLayout = "2006-01-02"
 
-// checkRange says why an entry cannot be stored ("" when it can): its CIDR must be a block
-// Postgres's cidr takes (no host bits set, no zone) and each of its dates a day.
-func checkRange(r source.Range) string {
+// readRange turns an entry into its row. ok is false when its CIDR does not parse: only then is
+// a range lost. A CIDR with host bits set is kept as its block (masked); a date that is not a
+// day is stored empty and named in badDates. Losing a range is worse than losing a date.
+func readRange(ord int, r source.Range) (row rangeRow, ok, masked bool, badDates []string) {
 	p, err := netip.ParsePrefix(r.CIDR)
-	if err != nil || p != p.Masked() {
-		return fmt.Sprintf("%q is not a CIDR block", r.CIDR)
+	if err != nil {
+		return rangeRow{}, false, false, nil
 	}
-	for _, d := range []string{r.FirstSeen, r.LastSeen, r.MissingSince, r.RemovedAt, r.RestoredAt} {
-		if d == "" {
+	row = rangeRow{Ord: ord, Service: r.Service, CIDR: p.Masked().String(), Region: r.Region, FeedTag: r.FeedTag,
+		Confidence: r.Confidence, Note: r.Note, Source: r.Source, Collector: r.Collector, SourceURL: r.SourceURL,
+		SourceVersion: r.SourceVersion, Status: r.Status, RemovalAction: r.RemovalAction}
+	for _, d := range []struct {
+		in  string
+		out *string
+	}{{r.FirstSeen, &row.FirstSeen}, {r.LastSeen, &row.LastSeen}, {r.MissingSince, &row.MissingSince},
+		{r.RemovedAt, &row.RemovedAt}, {r.RestoredAt, &row.RestoredAt}} {
+		if d.in == "" {
 			continue
 		}
-		if _, err := time.Parse(dateLayout, d); err != nil {
-			return fmt.Sprintf("%q has the date %q, which is not a day", r.CIDR, d)
+		if _, err := time.Parse(dateLayout, d.in); err != nil {
+			badDates = append(badDates, d.in)
+			continue
 		}
+		*d.out = d.in
 	}
-	return ""
+	return row, true, p != p.Masked(), badDates
 }
 
 // prepareRanges reads each record's ranges out of the batch (a record the map does not name
-// has an empty set; a batch without the map is refused) and gives the warnings for the entries it skips: one per provider.
+// has an empty set; a batch without the map is refused) and gives the warnings for what it could
+// not take as written: one per provider and kind.
 func prepareRanges(b source.Batch) ([]rangeSet, []string, error) {
 	if b.Ranges == nil {
 		// a reader that gave no ranges at all; taken as "none" it would delete every stored range
@@ -95,29 +109,50 @@ func prepareRanges(b source.Batch) ([]rangeSet, []string, error) {
 		sum := sha256.Sum256(raw)
 		set := rangeSet{provider: rec.Key, rows: make([]rangeRow, 0, len(given)), hash: hex.EncodeToString(sum[:])}
 		for i, r := range given {
-			if why := checkRange(r); why != "" {
+			row, ok, masked, badDates := readRange(i, r)
+			if !ok {
 				if set.skipped == 0 {
-					set.firstBad = fmt.Sprintf("service %q: %s", r.Service, why)
+					set.firstSkip = fmt.Sprintf("service %q, %q", r.Service, r.CIDR)
 				}
 				set.skipped++
 				continue
 			}
-			set.rows = append(set.rows, rangeRow{Ord: i, Service: r.Service, CIDR: r.CIDR, Region: r.Region, FeedTag: r.FeedTag,
-				Confidence: r.Confidence, Note: r.Note, Source: r.Source, Collector: r.Collector, SourceURL: r.SourceURL,
-				SourceVersion: r.SourceVersion, Status: r.Status, FirstSeen: r.FirstSeen, LastSeen: r.LastSeen,
-				MissingSince: r.MissingSince, RemovedAt: r.RemovedAt, RemovalAction: r.RemovalAction, RestoredAt: r.RestoredAt})
+			if masked {
+				if set.masked == 0 {
+					set.firstMask = fmt.Sprintf("service %q, %q stored as %s", r.Service, r.CIDR, row.CIDR)
+				}
+				set.masked++
+			}
+			if len(badDates) > 0 {
+				if set.dates == 0 {
+					set.firstDate = fmt.Sprintf("service %q, %s: %q", r.Service, r.CIDR, badDates[0])
+				}
+				set.dates += len(badDates)
+			}
+			set.rows = append(set.rows, row)
 		}
 		if set.skipped > 0 {
-			warnings = append(warnings, fmt.Sprintf("provider %q: %d address ranges skipped (the first: %s)", rec.Key, set.skipped, set.firstBad))
+			warnings = append(warnings, fmt.Sprintf("provider %q: %d address ranges skipped, their CIDR does not parse (the first: %s)",
+				rec.Key, set.skipped, set.firstSkip))
+		}
+		if set.dates > 0 {
+			warnings = append(warnings, fmt.Sprintf("provider %q: %d dates unreadable, stored empty and their ranges kept (the first: %s)",
+				rec.Key, set.dates, set.firstDate))
+		}
+		if set.masked > 0 {
+			warnings = append(warnings, fmt.Sprintf("provider %q: %d CIDR with host bits set, kept as its block (the first: %s)",
+				rec.Key, set.masked, set.firstMask))
 		}
 		sets = append(sets, set)
 	}
 	return sets, warnings, nil
 }
 
-// rangesResult says what an import did to the ranges.
+// rangesResult says what an import did to the ranges, and what of the batch's it could not take
+// as written (every provider's, written or not).
 type rangesResult struct {
-	providers, rows, skipped int
+	providers, rows        int
+	skipped, dates, masked int
 }
 
 // writeRanges writes the sets whose hash differs from the stored one (or that have none): the
@@ -136,10 +171,13 @@ func writeRanges(ctx context.Context, q *dbq.Queries, sets []rangeSet) (rangesRe
 	var res rangesResult
 	for _, s := range sets {
 		res.skipped += s.skipped
+		res.dates += s.dates
+		res.masked += s.masked
 		if h, ok := have[s.provider]; ok && h == s.hash {
 			continue
 		}
-		if err := q.UpsertRangeSet(ctx, dbq.UpsertRangeSetParams{Provider: s.provider, RangesHash: s.hash, Skipped: int32(s.skipped)}); err != nil {
+		if err := q.UpsertRangeSet(ctx, dbq.UpsertRangeSetParams{Provider: s.provider, RangesHash: s.hash, Skipped: int32(s.skipped),
+			DatesUnreadable: int32(s.dates), Masked: int32(s.masked)}); err != nil {
 			return rangesResult{}, fmt.Errorf("provider %q: %w", s.provider, db.CleanError(err))
 		}
 		if err := q.DeleteProviderRanges(ctx, s.provider); err != nil {

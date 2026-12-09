@@ -551,17 +551,27 @@ func (q *Queries) SearchRanges(ctx context.Context, arg SearchRangesParams) ([]S
 }
 
 const upsertRangeSet = `-- name: UpsertRangeSet :exec
-INSERT INTO provider_range_sets (provider, ranges_hash, skipped) VALUES ($1, $2, $3)
-ON CONFLICT (provider) DO UPDATE SET ranges_hash = EXCLUDED.ranges_hash, skipped = EXCLUDED.skipped
+INSERT INTO provider_range_sets (provider, ranges_hash, skipped, dates_unreadable, masked)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (provider) DO UPDATE SET ranges_hash = EXCLUDED.ranges_hash, skipped = EXCLUDED.skipped,
+    dates_unreadable = EXCLUDED.dates_unreadable, masked = EXCLUDED.masked
 `
 
 type UpsertRangeSetParams struct {
-	Provider   string
-	RangesHash string
-	Skipped    int32
+	Provider        string
+	RangesHash      string
+	Skipped         int32
+	DatesUnreadable int32
+	Masked          int32
 }
 
 func (q *Queries) UpsertRangeSet(ctx context.Context, arg UpsertRangeSetParams) error {
-	_, err := q.db.ExecContext(ctx, upsertRangeSet, arg.Provider, arg.RangesHash, arg.Skipped)
+	_, err := q.db.ExecContext(ctx, upsertRangeSet,
+		arg.Provider,
+		arg.RangesHash,
+		arg.Skipped,
+		arg.DatesUnreadable,
+		arg.Masked,
+	)
 	return err
 }

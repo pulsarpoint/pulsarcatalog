@@ -13,8 +13,10 @@
 SELECT provider, ranges_hash FROM provider_range_sets;
 
 -- name: UpsertRangeSet :exec
-INSERT INTO provider_range_sets (provider, ranges_hash, skipped) VALUES (@provider, @ranges_hash, @skipped)
-ON CONFLICT (provider) DO UPDATE SET ranges_hash = EXCLUDED.ranges_hash, skipped = EXCLUDED.skipped;
+INSERT INTO provider_range_sets (provider, ranges_hash, skipped, dates_unreadable, masked)
+VALUES (@provider, @ranges_hash, @skipped, @dates_unreadable, @masked)
+ON CONFLICT (provider) DO UPDATE SET ranges_hash = EXCLUDED.ranges_hash, skipped = EXCLUDED.skipped,
+    dates_unreadable = EXCLUDED.dates_unreadable, masked = EXCLUDED.masked;
 
 -- name: DeleteProviderRanges :exec
 DELETE FROM provider_ranges WHERE provider = @provider;

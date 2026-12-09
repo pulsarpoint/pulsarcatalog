@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"gocloud.dev/blob/memblob"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
@@ -265,18 +268,21 @@ func TestAFailedImportLeavesTheRangesAsTheyWere(t *testing.T) {
 	}
 }
 
-// An entry whose CIDR (or a date) does not parse is skipped, counted on the import and on the
-// provider's set, and named in a warning; the import itself succeeds.
-func TestABadRangeIsSkippedAndReported(t *testing.T) {
+// Only an entry whose CIDR does not parse is skipped. A CIDR with host bits set is kept as its
+// block, and a date that does not parse is stored empty: losing a range is worse than losing a
+// date. Each is counted on the import and the provider's set and named in a warning; the import
+// itself succeeds.
+func TestOnlyARangeWithoutACIDRIsSkipped(t *testing.T) {
 	st, d := newStoreDB(t)
 	ctx := t.Context()
 	rec, good := genProvider(t, "acme", 0, "2026-12-01", 3)
 	bad := []source.Range{
 		{Service: "acme.s0", CIDR: "not-a-cidr", Status: "active"},
-		{Service: "acme.s0", CIDR: "10.0.0.1/24", Status: "active"}, // host bits set: no CIDR block
 		{Service: "acme.s0", CIDR: "10.0.0.0/33", Status: "active"},
 		{Service: "acme.s0", CIDR: "", Status: "active"},
-		{Service: "acme.s0", CIDR: "10.9.0.0/16", Status: "active", FirstSeen: "2026-13-01"},
+		{Service: "acme.s0", CIDR: "10.0.0.1/24", Status: "active", FirstSeen: "2026-01-01"},                 // host bits set
+		{Service: "acme.s0", CIDR: "10.9.0.0/16", Status: "active", FirstSeen: "2026-13-01"},                 // a date that is no day
+		{Service: "acme.s0", CIDR: "10.8.0.0/16", Status: "removed", RemovedAt: "1 Dec 2026", LastSeen: "x"}, // two
 	}
 	all := append(append([]source.Range{}, good[:1]...), bad...)
 	all = append(all, good[1:]...)
@@ -284,22 +290,154 @@ func TestABadRangeIsSkippedAndReported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := storedRanges(t, d, "acme"); !reflect.DeepEqual(got, good) {
-		t.Errorf("stored %+v, want the three good ones", got)
+	want := append(append([]source.Range{}, good[:1]...),
+		source.Range{Service: "acme.s0", CIDR: "10.0.0.0/24", Status: "active", FirstSeen: "2026-01-01"},
+		source.Range{Service: "acme.s0", CIDR: "10.9.0.0/16", Status: "active"},
+		source.Range{Service: "acme.s0", CIDR: "10.8.0.0/16", Status: "removed"})
+	want = append(want, good[1:]...)
+	if got := storedRanges(t, d, "acme"); !reflect.DeepEqual(got, want) {
+		t.Errorf("stored\n%+v\nwant\n%+v", got, want)
 	}
-	if c := importCounts(t, st, res.ID); c["ranges_skipped"] != 5 || c["ranges"] != 3 {
+	if c := importCounts(t, st, res.ID); c["ranges_skipped"] != 3 || c["ranges"] != 6 || c["ranges_dates_unreadable"] != 3 || c["ranges_masked"] != 1 {
 		t.Errorf("counts %v", c)
 	}
-	if n := countOf(t, d, `SELECT skipped FROM provider_range_sets WHERE provider = 'acme'`); n != 5 {
-		t.Errorf("the set says %d skipped", n)
+	var skipped, dates, masked int
+	if err := d.QueryRowContext(ctx, `SELECT skipped, dates_unreadable, masked FROM provider_range_sets WHERE provider = 'acme'`).Scan(&skipped, &dates, &masked); err != nil {
+		t.Fatal(err)
+	}
+	if skipped != 3 || dates != 3 || masked != 1 {
+		t.Errorf("the set says %d skipped, %d dates, %d masked", skipped, dates, masked)
 	}
 	row, err := st.ImportByID(ctx, res.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(row.Warnings) != 2 || row.Warnings[0] != "from the reader" || !strings.Contains(row.Warnings[1], `"acme"`) ||
-		!strings.Contains(row.Warnings[1], "5 address ranges skipped") || !strings.Contains(row.Warnings[1], "not-a-cidr") {
+	w := strings.Join(row.Warnings, "\n")
+	if len(row.Warnings) != 4 || row.Warnings[0] != "from the reader" || !strings.Contains(w, `provider "acme": 3 address ranges skipped`) ||
+		!strings.Contains(w, "not-a-cidr") || !strings.Contains(w, `provider "acme": 3 dates unreadable`) || !strings.Contains(w, "2026-13-01") ||
+		!strings.Contains(w, `provider "acme": 1 CIDR with host bits set`) || !strings.Contains(w, "10.0.0.1/24") {
 		t.Errorf("warnings %q", row.Warnings)
+	}
+}
+
+// bucketBatch reads provider documents of testdata/registry/providers through a bucket, as the
+// registry poll does.
+func bucketBatch(t *testing.T, files ...string) source.Batch {
+	t.Helper()
+	bk := memblob.OpenBucket(nil)
+	t.Cleanup(func() { bk.Close() })
+	var slugs []string
+	for _, f := range files {
+		raw, err := os.ReadFile(testdata.Path("registry", "providers", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		slug := strings.TrimSuffix(f, ".json")
+		slugs = append(slugs, `"`+slug+`"`)
+		if err := bk.WriteAll(t.Context(), "providers/"+slug+"/latest.json", raw, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	index := `{"runs":[{"run_id":"r1","published_at":"2026-12-08T03:00:00Z"}],"providers":[` + strings.Join(slugs, ",") + `]}`
+	if err := bk.WriteAll(t.Context(), "changes/index.json", []byte(index), nil); err != nil {
+		t.Fatal(err)
+	}
+	b, err := registry.ReadBucket(t.Context(), bk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// docRanges reads a document's ranges straight from its JSON, apart from the registry's types:
+// every field the document has, in the document's order.
+func docRanges(t *testing.T, file string) []source.Range {
+	t.Helper()
+	raw, err := os.ReadFile(testdata.Path("registry", "providers", file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Services []struct {
+			Key      string `json:"service_key"`
+			Evidence struct {
+				IPRanges []map[string]any `json:"ip_ranges"`
+			} `json:"evidence"`
+		} `json:"services"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	known := map[string]bool{"cidr": true, "region": true, "feed_tag": true, "confidence": true, "note": true, "source": true,
+		"collector": true, "source_url": true, "source_version": true, "status": true, "first_seen": true, "last_seen": true,
+		"missing_since": true, "removed_at": true, "removal_action": true, "restored_at": true}
+	str := func(m map[string]any, k string) string { s, _ := m[k].(string); return s }
+	out := []source.Range{}
+	for _, s := range doc.Services {
+		for _, m := range s.Evidence.IPRanges {
+			for k := range m {
+				if !known[k] {
+					t.Fatalf("%s: a range has the field %q, which the import does not keep", file, k)
+				}
+			}
+			c, _ := m["confidence"].(float64)
+			out = append(out, source.Range{Service: s.Key, CIDR: str(m, "cidr"), Region: str(m, "region"), FeedTag: str(m, "feed_tag"),
+				Confidence: c, Note: str(m, "note"), Source: str(m, "source"), Collector: str(m, "collector"), SourceURL: str(m, "source_url"),
+				SourceVersion: str(m, "source_version"), Status: str(m, "status"), FirstSeen: str(m, "first_seen"), LastSeen: str(m, "last_seen"),
+				MissingSince: str(m, "missing_since"), RemovedAt: str(m, "removed_at"), RemovalAction: str(m, "removal_action"),
+				RestoredAt: str(m, "restored_at")})
+		}
+	}
+	return out
+}
+
+// A real document (Cloudflare's, 22 active ranges, IPv4 and IPv6) is kept whole: every range
+// with every field, none skipped, no date lost.
+func TestTheRealCloudflareDocumentKeepsEveryRange(t *testing.T) {
+	st, d := newStoreDB(t)
+	res, err := st.Import(t.Context(), bucketBatch(t, "cloudflare.json"), nil, "cli", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := docRanges(t, "cloudflare.json")
+	if len(want) != 22 {
+		t.Fatalf("the document has %d ranges", len(want))
+	}
+	if got := storedRanges(t, d, "cloudflare"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored\n%+v\nwant\n%+v", got, want)
+	}
+	if c := importCounts(t, st, res.ID); c["ranges"] != 22 || c["ranges_skipped"] != 0 || c["ranges_dates_unreadable"] != 0 || c["ranges_masked"] != 0 {
+		t.Errorf("counts %v", c)
+	}
+	if n := countOf(t, d, `SELECT count(*) FROM provider_ranges WHERE family(cidr) = 6`); n == 0 {
+		t.Error("no IPv6 range")
+	}
+}
+
+// Every life a range has in provider-recon (active, missing, removed by grace or by the
+// definition, restored, and a BGP range) is kept as the document writes it.
+func TestEveryLifeOfARangeIsKept(t *testing.T) {
+	st, d := newStoreDB(t)
+	res, err := st.Import(t.Context(), bucketBatch(t, "cloudflare.json", "examplecloud.json"), nil, "cli", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := storedRanges(t, d, "examplecloud"), docRanges(t, "examplecloud.json"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored\n%+v\nwant\n%+v", got, want)
+	}
+	if c := importCounts(t, st, res.ID); c["ranges"] != 28 || c["ranges_skipped"] != 0 || c["ranges_dates_unreadable"] != 0 {
+		t.Errorf("counts %v", c)
+	}
+	for q, want := range map[string]int{
+		`status = 'missing' AND missing_since = '2026-12-06'`:                                                   1,
+		`status = 'removed' AND removal_action = 'grace_expired' AND missing_since IS NOT NULL`:                 1,
+		`status = 'removed' AND removal_action = 'definition_removed' AND service_key = 'examplecloud.storage'`: 1,
+		`status = 'active' AND restored_at = '2026-11-20' AND removed_at IS NULL`:                               1,
+		`source = 'bgp' AND collector = 'ripestat_announced' AND confidence = 0.8 AND family(cidr) = 6`:         1,
+	} {
+		if n := countOf(t, d, `SELECT count(*) FROM provider_ranges WHERE provider = 'examplecloud' AND `+q); n != want {
+			t.Errorf("%s: %d", q, n)
+		}
 	}
 }
 
