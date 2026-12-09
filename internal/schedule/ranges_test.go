@@ -54,6 +54,11 @@ func TestRangesArriveWithoutABucketChange(t *testing.T) {
 	if n := r.count(`SELECT count(*) FROM provider_ranges`); n != 4 {
 		t.Fatalf("%d ranges after the first import; log: %s", n, r.log.String())
 	}
+	// the run's result says what the import did to the ranges, not only the Imports page
+	if n := r.count(`SELECT count(*) FROM schedule_runs WHERE name = 'registry'
+		AND last_result LIKE '%ranges: 4 written for 2 providers, 0 skipped, 0 dates unreadable%'`); n != 1 {
+		t.Errorf("the run's result does not say what the import did to the ranges")
+	}
 	// the database of a deployment before the ranges were kept: the records, no ranges
 	if _, err := r.d.ExecContext(t.Context(), `DELETE FROM provider_range_sets`); err != nil {
 		t.Fatal(err)
