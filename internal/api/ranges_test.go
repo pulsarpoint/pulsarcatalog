@@ -206,8 +206,9 @@ func TestProviderRanges(t *testing.T) {
 }
 
 type rangesDetail struct {
-	Ranges   rangeCounts `json:"ranges"`
-	Services []struct {
+	ActiveRanges int         `json:"active_ranges"`
+	Ranges       rangeCounts `json:"ranges"`
+	Services     []struct {
 		ServiceKey   string       `json:"service_key"`
 		ActiveRanges int          `json:"active_ranges"`
 		Ranges       *rangeCounts `json:"ranges"`
@@ -215,14 +216,16 @@ type rangesDetail struct {
 }
 
 // A provider's page counts each service's stored ranges by status (null for a service without
-// any), and the record's summary (active_ranges: the ranges not removed) agrees with the table
-// for every service of every provider of the fixture.
+// any), and its "active" is the table's status active. The record's summary, which no page
+// shows any more, counts every range that is not removed: for every service of every provider
+// of the fixture it equals the table's active + missing, so the two cannot drift apart unseen.
 func TestTheSummaryAgreesWithTheStoredRanges(t *testing.T) {
 	e := newEnv(t)
 	c, provs, _ := e.providersSignedIn()
 	var acme rangesDetail
 	get(t, e, c, "/api/providers/acme", &acme)
-	if acme.Ranges != (rangeCounts{Active: 2, Missing: 1, Removed: 1}) || len(acme.Services) != 2 || acme.Services[0].Ranges == nil ||
+	if acme.ActiveRanges != 2 || acme.Ranges != (rangeCounts{Active: 2, Missing: 1, Removed: 1}) || len(acme.Services) != 2 ||
+		acme.Services[0].ActiveRanges != 2 || acme.Services[0].Ranges == nil ||
 		*acme.Services[0].Ranges != (rangeCounts{Active: 2, Missing: 1, Removed: 1}) || acme.Services[1].Ranges != nil {
 		t.Fatalf("acme %+v", acme)
 	}
@@ -236,8 +239,8 @@ func TestTheSummaryAgreesWithTheStoredRanges(t *testing.T) {
 			if s.Ranges != nil {
 				stored = s.Ranges.Active + s.Ranges.Missing
 			}
-			if s.ActiveRanges != stored {
-				t.Errorf("%s %s: the summary says %d, the table %d", slug, s.ServiceKey, s.ActiveRanges, stored)
+			if sum := p.Ranges[s.ServiceKey].Active; sum != stored {
+				t.Errorf("%s %s: the summary says %d, the table %d active + missing", slug, s.ServiceKey, sum, stored)
 			}
 			checked++
 		}

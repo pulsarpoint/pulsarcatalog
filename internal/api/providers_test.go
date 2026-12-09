@@ -100,6 +100,52 @@ func (e *env) providersSignedIn() (*http.Cookie, map[string]registry.Provider, s
 	return sessionCookie(e.t, e.login("owner", goodPassword, "")), provs, b.Version
 }
 
+// tableRanges is what the pages count of a provider's (or a service's) ranges: those whose
+// status is active, those missing, and the collectors of the active ones.
+type tableRanges struct {
+	active, missing int
+	feeds           []string
+}
+
+// fixtureRanges counts the fixture's ranges (only small.json's acme has any) by provider and
+// by provider + "/" + service key, as the pages do.
+func fixtureRanges(t *testing.T) map[string]tableRanges {
+	t.Helper()
+	small, err := registry.ReadFile(testdata.Path("registry", "small.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]tableRanges{}
+	add := func(k string, r source.Range) {
+		c := out[k]
+		switch r.Status {
+		case "active":
+			c.active++
+			if !slices.Contains(c.feeds, r.Collector) {
+				c.feeds = append(c.feeds, r.Collector)
+				slices.Sort(c.feeds)
+			}
+		case "missing":
+			c.missing++
+		}
+		out[k] = c
+	}
+	for slug, rs := range small.Ranges {
+		for _, r := range rs {
+			add(slug, r)
+			add(slug+"/"+r.Service, r)
+		}
+	}
+	return out
+}
+
+func orNone(f []string) []string {
+	if f == nil {
+		return []string{}
+	}
+	return f
+}
+
 type providerItem struct {
 	Slug         string   `json:"slug"`
 	DisplayName  string   `json:"display_name"`
@@ -109,6 +155,7 @@ type providerItem struct {
 	RuleCount    int      `json:"rule_count"`
 	Removed      int      `json:"removed_rule_count"`
 	ActiveRanges int      `json:"active_ranges"`
+	Missing      int      `json:"missing_ranges"`
 	Feeds        []string `json:"feeds"`
 	VendorKey    *string  `json:"vendor_key"`
 }
@@ -245,19 +292,17 @@ func TestProvidersList(t *testing.T) {
 		t.Fatalf("first page: page %d size %d more %v items %d total %d", first.Page, first.PageSize, first.HasMore, len(first.Items), first.Total)
 	}
 	// the totals and the filter values cover every provider, whatever the filter
-	services, ranges := 0, 0
+	tr := fixtureRanges(t)
+	services, ranges := 0, tr["acme"].active
 	cats := map[string]bool{}
 	for _, p := range provs {
 		services += len(p.Document.Services)
-		for _, r := range p.Ranges {
-			ranges += r.Active
-		}
 		if p.Document.Category != "" {
 			cats[p.Document.Category] = true
 		}
 	}
 	want := providerTotals{Providers: len(provs), Services: services, ActiveRanges: ranges}
-	if first.Totals != want || ranges != 3 || services != 276 {
+	if first.Totals != want || ranges != 2 || services != 276 {
 		t.Errorf("totals %+v, want %+v", first.Totals, want)
 	}
 	if wantCats := slices.Sorted(func(yield func(string) bool) {
@@ -288,20 +333,15 @@ func TestProvidersList(t *testing.T) {
 		if !ok {
 			t.Fatalf("unknown provider %q", it.Slug)
 		}
-		rules, removed, active, feeds := 0, 0, 0, []string{}
+		rules, removed := 0, 0
 		for _, s := range p.Document.Services {
 			rules += sumRules(s.Evidence)
 			removed += removedRules(s.Evidence)
 		}
-		for _, r := range p.Ranges {
-			active += r.Active
-			feeds = append(feeds, r.Feeds...)
-		}
-		slices.Sort(feeds)
-		feeds = slices.Compact(feeds)
+		active, feeds := tr[it.Slug].active, orNone(tr[it.Slug].feeds)
 		if it.DisplayName != p.Document.DisplayName || it.Category != p.Document.Category || it.Country != p.Document.Country ||
 			it.ServiceCount != len(p.Document.Services) || it.RuleCount != rules || it.Removed != removed || it.ActiveRanges != active ||
-			!slices.Equal(it.Feeds, feeds) || it.Feeds == nil {
+			it.Missing != tr[it.Slug].missing || !slices.Equal(it.Feeds, feeds) || it.Feeds == nil {
 			t.Errorf("%s: %+v; want services %d rules %d ranges %d feeds %v", it.Slug, it, len(p.Document.Services), rules, active, feeds)
 		}
 		// every registry provider is a vendor under its slug
@@ -310,7 +350,7 @@ func TestProvidersList(t *testing.T) {
 		}
 	}
 	acme := all[slices.IndexFunc(all, func(i providerItem) bool { return i.Slug == "acme" })]
-	if acme.ActiveRanges != 3 || !slices.Equal(acme.Feeds, []string{"azure", "bgp", "ripe"}) {
+	if acme.ActiveRanges != 2 || acme.Missing != 1 || !slices.Equal(acme.Feeds, []string{"azure", "bgp"}) {
 		t.Errorf("acme %+v", acme)
 	}
 
@@ -465,9 +505,9 @@ func TestProviderDetail(t *testing.T) {
 			if (s.Guidance == nil) != (ws.Guidance == nil) || (s.Guidance != nil && *s.Guidance != *ws.Guidance) {
 				t.Errorf("%s/%s guidance %+v, want %+v", slug, ws.Key, s.Guidance, ws.Guidance)
 			}
-			r := p.Ranges[ws.Key]
-			if s.ActiveRanges != r.Active || !slices.Equal(s.Feeds, r.Feeds) || s.Feeds == nil {
-				t.Errorf("%s/%s ranges %d %v, want %d %v", slug, ws.Key, s.ActiveRanges, s.Feeds, r.Active, r.Feeds)
+			r := fixtureRanges(t)[slug+"/"+ws.Key]
+			if s.ActiveRanges != r.active || !slices.Equal(s.Feeds, orNone(r.feeds)) || s.Feeds == nil {
+				t.Errorf("%s/%s ranges %d %v, want %d %v", slug, ws.Key, s.ActiveRanges, s.Feeds, r.active, r.feeds)
 			}
 			// the rules, grouped by kind: every kind present, each with the document's rules
 			// in the document's order, removed ones included and marked
@@ -552,10 +592,11 @@ func TestProviderServicesList(t *testing.T) {
 	}
 	wants := map[string]want{} // by provider slug + "/" + service key
 	types := map[string]int{}
+	tr := fixtureRanges(t)
 	for slug, p := range provs {
 		for _, s := range p.Document.Services {
 			wants[slug+"/"+s.Key] = want{s.DisplayName, slug, p.Document.DisplayName, s.ServiceTypes, sumRules(s.Evidence),
-				removedRules(s.Evidence), p.Ranges[s.Key].Active}
+				removedRules(s.Evidence), tr[slug+"/"+s.Key].active}
 			for _, ty := range s.ServiceTypes {
 				types[ty]++
 			}
@@ -737,39 +778,64 @@ func TestARemovedServiceHasNoEntry(t *testing.T) {
 	}
 }
 
-// The active ranges of a provider are its services' ranges, in the list and on its page alike: a
-// range summary under a key no service has is not counted, and an "active" that is not a whole
-// number counts 0 and breaks nothing.
-func TestActiveRangesAreTheServices(t *testing.T) {
+// One "active" on every page: the stored ranges whose status is active, never the record's
+// summary (which counts every range not removed: here 7, a number the document's own summary
+// could say). Missing ranges are counted beside. A service key the document lists twice is one
+// set of ranges: they are counted on its first service only, so the services add up to the
+// provider.
+func TestActiveIsTheStoredRangesStatusActive(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
 	doc := `{"document":{"version":"provider-recon/v1","slug":"delta","display_name":"Delta","category":"cloud","aliases":[],"provider_keys":[],
 		"services":[{"service_key":"delta.a","display_name":"A","service_types":["iaas"],"traits":[],"evidence":{}},
-		            {"service_key":"delta.b","display_name":"B","service_types":["iaas"],"traits":[],"evidence":{}}],
+		            {"service_key":"delta.b","display_name":"B","service_types":["iaas"],"traits":[],"evidence":{}},
+		            {"service_key":"delta.a","display_name":"A again","service_types":["iaas"],"traits":[],"evidence":{}}],
 		"collection":{"collected_at":"2026-12-01T00:00:00Z","collectors":{},"content_hash":"x"},"candidates":[]},
-		"ranges":{"delta.a":{"active":2,"feeds":["x"]},"delta.b":{"active":2.5,"feeds":["y"]},"stray":{"active":7,"feeds":["z"]}}}`
-	rec := source.Record{Kind: "provider", Key: "delta", Document: json.RawMessage(doc)}
-	if _, err := e.st.Import(ctx, source.Batch{Source: source.Registry, Version: "v", Ranges: map[string][]source.Range{}, Records: []source.Record{rec}}, nil, "cli", e.clk.now()); err != nil {
+		"ranges":{"delta.a":{"active":7,"feeds":["z"]}}}`
+	r := func(svc, cidr, status, collector string) source.Range {
+		return source.Range{Service: svc, CIDR: cidr, Status: status, Collector: collector, Confidence: 1, Source: "official_feed"}
+	}
+	b := source.Batch{Source: source.Registry, Version: "v", Records: []source.Record{{Kind: "provider", Key: "delta", Document: json.RawMessage(doc)}},
+		Ranges: map[string][]source.Range{"delta": {r("delta.a", "10.0.0.0/24", "active", "x"), r("delta.a", "10.0.1.0/24", "missing", "y"),
+			r("delta.a", "10.0.2.0/24", "removed", "w"), r("delta.b", "10.1.0.0/24", "active", "y"), r("delta.b", "10.1.1.0/24", "quarantined", "q")}}}
+	if _, err := e.st.Import(ctx, b, nil, "cli", e.clk.now()); err != nil {
 		t.Fatal(err)
 	}
 	c := e.owner()
 	var l providerList
 	get(t, e, c, "/api/providers", &l)
-	if len(l.Items) != 1 || l.Items[0].ActiveRanges != 2 || !slices.Equal(l.Items[0].Feeds, []string{"x", "y"}) || l.Totals.ActiveRanges != 2 {
+	if len(l.Items) != 1 || l.Items[0].ActiveRanges != 2 || l.Items[0].Missing != 1 || !slices.Equal(l.Items[0].Feeds, []string{"x", "y"}) ||
+		l.Totals.ActiveRanges != 2 {
 		t.Errorf("list %+v, totals %+v", l.Items, l.Totals)
 	}
-	ranges := map[string]int{}
+	ranges := map[string][]int{}
 	for _, it := range allServices(t, e, c, "") {
-		ranges[it.ServiceKey] = it.ActiveRanges
+		ranges[it.ServiceKey] = append(ranges[it.ServiceKey], it.ActiveRanges)
 	}
-	if ranges["delta.a"] != 2 || ranges["delta.b"] != 0 || len(ranges) != 2 {
+	if !slices.Equal(ranges["delta.a"], []int{1, 0}) && !slices.Equal(ranges["delta.a"], []int{0, 1}) || !slices.Equal(ranges["delta.b"], []int{1}) {
 		t.Errorf("services %v", ranges)
 	}
-	var d providerDetail
+	var first serviceList
+	get(t, e, c, "/api/provider-services?sort=provider", &first)
+	if len(first.Items) != 3 || first.Items[0].DisplayName != "A" || first.Items[0].ActiveRanges != 1 || first.Items[2].ActiveRanges != 0 {
+		t.Errorf("in the document's order %+v", first.Items)
+	}
+	var d struct {
+		ActiveRanges int         `json:"active_ranges"`
+		Ranges       rangeCounts `json:"ranges"`
+		Services     []struct {
+			ActiveRanges int          `json:"active_ranges"`
+			Feeds        []string     `json:"feeds"`
+			Ranges       *rangeCounts `json:"ranges"`
+		} `json:"services"`
+	}
 	get(t, e, c, "/api/providers/delta", &d)
-	if d.ActiveRanges != 2 || len(d.Services) != 2 || d.Services[0].ActiveRanges != 2 || d.Services[1].ActiveRanges != 0 ||
-		!slices.Equal(d.Services[1].Feeds, []string{"y"}) {
-		t.Errorf("detail %d %+v", d.ActiveRanges, d.Services)
+	if d.ActiveRanges != 2 || d.Ranges != (rangeCounts{Active: 2, Missing: 1, Removed: 1, Other: 1}) || len(d.Services) != 3 ||
+		d.Services[0].ActiveRanges != 1 || !slices.Equal(d.Services[0].Feeds, []string{"x"}) ||
+		d.Services[0].Ranges == nil || *d.Services[0].Ranges != (rangeCounts{Active: 1, Missing: 1, Removed: 1}) ||
+		d.Services[1].ActiveRanges != 1 || *d.Services[1].Ranges != (rangeCounts{Active: 1, Other: 1}) ||
+		d.Services[2].ActiveRanges != 0 || d.Services[2].Ranges != nil {
+		t.Errorf("detail %+v", d)
 	}
 	if got := allProviders(t, e, c, "has_ranges=1"); len(got) != 1 {
 		t.Errorf("has_ranges=1: %v", slugsOf(got))

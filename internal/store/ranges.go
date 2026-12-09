@@ -400,15 +400,22 @@ func (s *Store) ProviderRangeFilters(ctx context.Context, slug string) (services
 	return services, sources, db.CleanError(err)
 }
 
-// rangeCountsByService counts a provider's ranges by service key and status.
-func (s *Store) rangeCountsByService(ctx context.Context, slug string) (map[string]RangeCounts, error) {
+// serviceRanges is a service key's stored ranges by status and the collectors of its active ones.
+type serviceRanges struct {
+	counts RangeCounts
+	feeds  []string
+}
+
+// rangesByService counts a provider's ranges by service key and status.
+func (s *Store) rangesByService(ctx context.Context, slug string) (map[string]serviceRanges, error) {
 	rows, err := s.q.ProviderRangeServices(ctx, slug)
 	if err != nil {
 		return nil, db.CleanError(err)
 	}
-	out := make(map[string]RangeCounts, len(rows))
+	out := make(map[string]serviceRanges, len(rows))
 	for _, r := range rows {
-		out[r.ServiceKey] = RangeCounts{Active: int(r.Active), Missing: int(r.Missing), Removed: int(r.Removed), Other: int(r.Other)}
+		out[r.ServiceKey] = serviceRanges{counts: RangeCounts{Active: int(r.Active), Missing: int(r.Missing), Removed: int(r.Removed),
+			Other: int(r.Other)}, feeds: strs(r.Feeds)}
 	}
 	return out, nil
 }

@@ -124,13 +124,15 @@ FROM provider_range_sets s LEFT JOIN provider_ranges r ON r.provider = s.provide
 WHERE s.provider = @provider::text
 GROUP BY s.skipped, s.dates_unreadable, s.masked;
 
--- Each service key of a provider that has ranges, with its ranges by status.
+-- Each service key of a provider that has ranges, with its ranges by status and the collectors
+-- of its active ones.
 -- name: ProviderRangeServices :many
 SELECT r.service_key,
     count(*) FILTER (WHERE r.status = 'active')::int AS active,
     count(*) FILTER (WHERE r.status = 'missing')::int AS missing,
     count(*) FILTER (WHERE r.status = 'removed')::int AS removed,
-    count(*) FILTER (WHERE r.status NOT IN ('active', 'missing', 'removed'))::int AS other
+    count(*) FILTER (WHERE r.status NOT IN ('active', 'missing', 'removed'))::int AS other,
+    COALESCE(jsonb_agg(DISTINCT r.collector COLLATE "C" ORDER BY r.collector COLLATE "C") FILTER (WHERE r.status = 'active' AND r.collector <> ''), '[]'::jsonb)::jsonb AS feeds
 FROM provider_ranges r WHERE r.provider = @provider::text
 GROUP BY r.service_key ORDER BY r.service_key COLLATE "C";
 

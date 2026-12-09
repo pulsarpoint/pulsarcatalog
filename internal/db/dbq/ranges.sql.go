@@ -404,7 +404,8 @@ SELECT r.service_key,
     count(*) FILTER (WHERE r.status = 'active')::int AS active,
     count(*) FILTER (WHERE r.status = 'missing')::int AS missing,
     count(*) FILTER (WHERE r.status = 'removed')::int AS removed,
-    count(*) FILTER (WHERE r.status NOT IN ('active', 'missing', 'removed'))::int AS other
+    count(*) FILTER (WHERE r.status NOT IN ('active', 'missing', 'removed'))::int AS other,
+    COALESCE(jsonb_agg(DISTINCT r.collector COLLATE "C" ORDER BY r.collector COLLATE "C") FILTER (WHERE r.status = 'active' AND r.collector <> ''), '[]'::jsonb)::jsonb AS feeds
 FROM provider_ranges r WHERE r.provider = $1::text
 GROUP BY r.service_key ORDER BY r.service_key COLLATE "C"
 `
@@ -415,9 +416,11 @@ type ProviderRangeServicesRow struct {
 	Missing    int32
 	Removed    int32
 	Other      int32
+	Feeds      json.RawMessage
 }
 
-// Each service key of a provider that has ranges, with its ranges by status.
+// Each service key of a provider that has ranges, with its ranges by status and the collectors
+// of its active ones.
 func (q *Queries) ProviderRangeServices(ctx context.Context, provider string) ([]ProviderRangeServicesRow, error) {
 	rows, err := q.db.QueryContext(ctx, providerRangeServices, provider)
 	if err != nil {
@@ -433,6 +436,7 @@ func (q *Queries) ProviderRangeServices(ctx context.Context, provider string) ([
 			&i.Missing,
 			&i.Removed,
 			&i.Other,
+			&i.Feeds,
 		); err != nil {
 			return nil, err
 		}

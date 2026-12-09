@@ -162,6 +162,33 @@ func TestAnAddressSearchUsesTheIndex(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	t.Logf("SearchRanges for an address through the store: %v", time.Since(t0).Round(time.Microsecond))
+	// the providers' lists count each provider's and service's active ranges from the table
+	for name, run := range map[string]func() error{
+		"Providers (sort=ranges) with its count and totals": func() error {
+			if _, _, err := st.Providers(ctx, store.ProviderFilter{Sort: "ranges"}, 1); err != nil {
+				return err
+			}
+			if _, err := st.CountProviders(ctx, store.ProviderFilter{}); err != nil {
+				return err
+			}
+			_, err := st.ProviderTotals(ctx)
+			return err
+		},
+		"ProviderServices (sort=ranges) with its count": func() error {
+			if _, _, err := st.ProviderServices(ctx, store.ProviderServiceFilter{Sort: "ranges"}, 1); err != nil {
+				return err
+			}
+			_, err := st.CountProviderServices(ctx, store.ProviderServiceFilter{})
+			return err
+		},
+		"Provider microsoft": func() error { _, err := st.Provider(ctx, "microsoft"); return err },
+	} {
+		t0 = time.Now()
+		if err := run(); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("%s: %v", name, time.Since(t0).Round(time.Microsecond))
+	}
 	// the lists without a block read every row: measured, not asserted
 	for _, f := range []store.RangeFilter{{}, {Query: "region-7"}} {
 		for _, page := range []int64{1, 1000} {
