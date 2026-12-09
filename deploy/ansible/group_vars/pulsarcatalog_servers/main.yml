@@ -29,3 +29,8 @@ pulsarcatalog_backup_s3:
   secret_key: "{{ vault_pulsarcatalog_backup_s3_secret_key | default('') }}"
 # The prefix of the dumps in the backup bucket (shared with PulsarProtect's backups).
 pulsarcatalog_backup_s3_prefix: pulsarcatalog/
+
+# Include top-level network_services in published snapshots (PC_PUBLISH_NETWORK_SERVICES).
+# Keep false until every reader accepts network_services; flip back to false and deploy to
+# roll back via a newer snapshot version that omits the field.
+pulsarcatalog_publish_network_services: false

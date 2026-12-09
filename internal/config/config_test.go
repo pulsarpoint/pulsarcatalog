@@ -115,3 +115,31 @@ func TestLoadBackupPrefix(t *testing.T) {
 		t.Error("a prefix alone switches the backup on")
 	}
 }
+
+func TestLoadPublishNetworkServices(t *testing.T) {
+	t.Setenv("PC_DATABASE_URL", "postgres://x")
+	t.Setenv("PC_PUBLISH_NETWORK_SERVICES", "")
+	c, err := config.Load()
+	if err != nil || c.PublishNetworkServices {
+		t.Fatalf("default: %v %v", c.PublishNetworkServices, err)
+	}
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{
+		{"true", true},
+		{"1", true},
+		{"false", false},
+		{"0", false},
+	} {
+		t.Setenv("PC_PUBLISH_NETWORK_SERVICES", tc.raw)
+		c, err := config.Load()
+		if err != nil || c.PublishNetworkServices != tc.want {
+			t.Fatalf("%q: got %v, err=%v, want %v", tc.raw, c.PublishNetworkServices, err, tc.want)
+		}
+	}
+	t.Setenv("PC_PUBLISH_NETWORK_SERVICES", "not-a-bool")
+	if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "PC_PUBLISH_NETWORK_SERVICES") {
+		t.Fatalf("bad value: %v", err)
+	}
+}
