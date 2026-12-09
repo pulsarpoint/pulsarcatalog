@@ -1,0 +1,11 @@
+{
+  "name": "OpenSSH",
+  "description": "Open-source suite of Secure Shell (SSH) remote access and file transfer tools.",
+  "website": "https://www.openssh.com",
+  "oss": true,
+  "cpe_vendor": "openbsd",
+  "cpe_product": "openssh",
+  "nmap_aliases": [
+    "OpenSSH"
+  ]
+}

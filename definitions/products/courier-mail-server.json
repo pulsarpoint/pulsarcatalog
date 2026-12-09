@@ -1,0 +1,13 @@
+{
+  "name": "Courier Mail Server",
+  "description": "Integrated mail/groupware server providing SMTP, IMAP, and POP3.",
+  "website": "https://www.courier-mta.org",
+  "oss": true,
+  "cpe_vendor": "courier-mta",
+  "cpe_product": "courier_mail_server",
+  "nmap_aliases": [
+    "Courier Imapd",
+    "Courier Pop3d",
+    "Courier ESMTP"
+  ]
+}

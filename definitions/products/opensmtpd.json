@@ -3,5 +3,10 @@
   "layer": "mail_server",
   "banner_patterns": [
     "(?i)\\bopensmtpd\\b"
+  ],
+  "cpe_vendor": "openbsd",
+  "cpe_product": "opensmtpd",
+  "nmap_aliases": [
+    "OpenSMTPD"
   ]
 }

@@ -1,0 +1,11 @@
+{
+  "name": "dnsmasq",
+  "description": "Lightweight DNS forwarder and DHCP server.",
+  "website": "https://thekelleys.org.uk/dnsmasq/doc.html",
+  "oss": true,
+  "cpe_vendor": "thekelleys",
+  "cpe_product": "dnsmasq",
+  "nmap_aliases": [
+    "dnsmasq"
+  ]
+}

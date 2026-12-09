@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/pulsarpoint/pulsarcatalog/cpe"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 )
@@ -105,20 +106,22 @@ type Category struct {
 // product, when its vendor is retired too); ReplacedBy is "" when no replacement is known.
 // Names are every name a source declares for it, Aliases every alias.
 type Product struct {
-	Key         string   `json:"key"`
-	Name        string   `json:"name"`
-	Vendor      string   `json:"vendor"`
-	Description string   `json:"description"`
-	Website     string   `json:"website"`
-	Icon        string   `json:"icon"`
-	SaaS        *bool    `json:"saas"`
-	OSS         *bool    `json:"oss"`
-	Protocol    bool     `json:"protocol"`
-	Categories  []int    `json:"categories"`
-	Names       []string `json:"names"`
-	Aliases     []string `json:"aliases"`
-	Retired     bool     `json:"retired"`
-	ReplacedBy  string   `json:"replaced_by"`
+	Key         string    `json:"key"`
+	Name        string    `json:"name"`
+	Vendor      string    `json:"vendor"`
+	Description string    `json:"description"`
+	Website     string    `json:"website"`
+	Icon        string    `json:"icon"`
+	SaaS        *bool     `json:"saas"`
+	OSS         *bool     `json:"oss"`
+	Protocol    bool      `json:"protocol"`
+	Categories  []int     `json:"categories"`
+	Names       []string  `json:"names"`
+	Aliases     []string  `json:"aliases"`
+	CPEs        *[]string `json:"cpes,omitempty"`
+	NmapAliases *[]string `json:"nmap_aliases,omitempty"`
+	Retired     bool      `json:"retired"`
+	ReplacedBy  string    `json:"replaced_by"`
 }
 
 // Service is a registry service of a product.
@@ -198,12 +201,19 @@ type BuildOption func(*buildOptions)
 
 type buildOptions struct {
 	includeNetworkServices bool
+	includeProductCPEs     bool
 }
 
 // WithNetworkServices enables or disables including network_services in the published
 // snapshot. Disabled by default until readers accept the field.
 func WithNetworkServices(include bool) BuildOption {
 	return func(o *buildOptions) { o.includeNetworkServices = include }
+}
+
+// WithProductCPEs enables or disables including cpes and nmap_aliases on published products.
+// Disabled by default until readers accept the fields.
+func WithProductCPEs(include bool) BuildOption {
+	return func(o *buildOptions) { o.includeProductCPEs = include }
 }
 
 // Build reads the snapshot from the joined tables with q. For a consistent read, q works
@@ -250,7 +260,7 @@ func Build(ctx context.Context, q *dbq.Queries, sources map[string]string, opts 
 		s.Categories = append(s.Categories, Category{ID: int(c.ID), Name: c.Name, Groups: groups, Priority: int(c.Priority)})
 	}
 
-	if s.Products, err = products(ctx, q); err != nil {
+	if s.Products, err = products(ctx, q, o.includeProductCPEs); err != nil {
 		return fail("products", err)
 	}
 
@@ -354,8 +364,9 @@ func Build(ctx context.Context, q *dbq.Queries, sources map[string]string, opts 
 	return s, rep, nil
 }
 
-// products reads every product, living and retired, with its names, aliases and categories.
-func products(ctx context.Context, q *dbq.Queries) ([]Product, error) {
+// products reads every product, living and retired, with its names, aliases, categories,
+// and (when includeCPEs is true) canonical product-level CPEs and scoped Nmap aliases.
+func products(ctx context.Context, q *dbq.Queries, includeCPEs bool) ([]Product, error) {
 	rows, err := q.PublishProducts(ctx)
 	if err != nil {
 		return nil, err
@@ -382,11 +393,43 @@ func products(ctx context.Context, q *dbq.Queries) ([]Product, error) {
 	for _, c := range cats {
 		catsOf[c.ProductKey] = append(catsOf[c.ProductKey], int(c.CategoryID))
 	}
+
+	var cpesOf, nmapAliasesOf map[string][]string
+	if includeCPEs {
+		cpesOf = map[string][]string{}
+		nmapAliasesOf = map[string][]string{}
+		cpeRows, err := q.PublishProductCPEs(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range cpeRows {
+			ak, err := cpe.NewApplicationKey(c.CpeVendor, c.CpeProduct)
+			if err != nil {
+				continue
+			}
+			cpesOf[c.ProductKey] = append(cpesOf[c.ProductKey], ak.FormattedString())
+		}
+		nmapRows, err := q.PublishProductNmapAliases(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, na := range nmapRows {
+			nmapAliasesOf[na.ProductKey] = append(nmapAliasesOf[na.ProductKey], na.Alias)
+		}
+	}
+
 	out := make([]Product, 0, len(rows))
 	for _, p := range rows {
-		out = append(out, Product{Key: p.Key, Name: p.Name, Vendor: p.VendorKey, Description: p.Description, Website: p.Website,
+		prod := Product{Key: p.Key, Name: p.Name, Vendor: p.VendorKey, Description: p.Description, Website: p.Website,
 			Icon: p.Icon, SaaS: boolOf(p.Saas), OSS: boolOf(p.Oss), Protocol: p.Protocol, Categories: sorted(catsOf[p.Key]),
-			Names: sorted(namesOf[p.Key]), Aliases: sorted(aliasesOf[p.Key]), Retired: p.Retired, ReplacedBy: p.ReplacedBy})
+			Names: sorted(namesOf[p.Key]), Aliases: sorted(aliasesOf[p.Key]), Retired: p.Retired, ReplacedBy: p.ReplacedBy}
+		if includeCPEs {
+			c := sorted(cpesOf[p.Key])
+			na := sorted(nmapAliasesOf[p.Key])
+			prod.CPEs = &c
+			prod.NmapAliases = &na
+		}
+		out = append(out, prod)
 	}
 	slices.SortFunc(out, func(a, b Product) int { return strings.Compare(a.Key, b.Key) })
 	return out, nil

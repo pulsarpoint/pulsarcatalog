@@ -1,0 +1,11 @@
+{
+  "name": "Docker",
+  "description": "Container runtime and daemon API.",
+  "website": "https://www.docker.com",
+  "oss": true,
+  "cpe_vendor": "docker",
+  "cpe_product": "docker",
+  "nmap_aliases": [
+    "Docker remote API"
+  ]
+}

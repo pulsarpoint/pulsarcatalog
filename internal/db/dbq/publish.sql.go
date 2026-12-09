@@ -252,6 +252,40 @@ func (q *Queries) PublishProductAliases(ctx context.Context) ([]PublishProductAl
 	return items, nil
 }
 
+const publishProductCPEs = `-- name: PublishProductCPEs :many
+SELECT product_key, cpe_vendor, cpe_product FROM product_cpes
+ORDER BY product_key COLLATE "C", cpe_vendor COLLATE "C", cpe_product COLLATE "C"
+`
+
+type PublishProductCPEsRow struct {
+	ProductKey string
+	CpeVendor  string
+	CpeProduct string
+}
+
+func (q *Queries) PublishProductCPEs(ctx context.Context) ([]PublishProductCPEsRow, error) {
+	rows, err := q.db.QueryContext(ctx, publishProductCPEs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PublishProductCPEsRow{}
+	for rows.Next() {
+		var i PublishProductCPEsRow
+		if err := rows.Scan(&i.ProductKey, &i.CpeVendor, &i.CpeProduct); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const publishProductCategories = `-- name: PublishProductCategories :many
 SELECT product_key, category_id FROM product_categories ORDER BY product_key COLLATE "C", category_id
 `
@@ -298,6 +332,39 @@ func (q *Queries) PublishProductNames(ctx context.Context) ([]PublishProductName
 	for rows.Next() {
 		var i PublishProductNamesRow
 		if err := rows.Scan(&i.ProductKey, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const publishProductNmapAliases = `-- name: PublishProductNmapAliases :many
+SELECT product_key, alias FROM product_nmap_aliases
+ORDER BY product_key COLLATE "C", alias COLLATE "C"
+`
+
+type PublishProductNmapAliasesRow struct {
+	ProductKey string
+	Alias      string
+}
+
+func (q *Queries) PublishProductNmapAliases(ctx context.Context) ([]PublishProductNmapAliasesRow, error) {
+	rows, err := q.db.QueryContext(ctx, publishProductNmapAliases)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PublishProductNmapAliasesRow{}
+	for rows.Next() {
+		var i PublishProductNmapAliasesRow
+		if err := rows.Scan(&i.ProductKey, &i.Alias); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

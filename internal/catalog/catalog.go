@@ -51,8 +51,9 @@ type Service struct {
 	// the backup bucket, which is never a target
 	backupEndpoint, backupBucket string
 
-	// publishNetworkServices gates including network_services in snapshots (off by default).
+	// publishNetworkServices and publishProductCPEs gate optional snapshot fields (off by default).
 	publishNetworkServices bool
+	publishProductCPEs     bool
 
 	// bg is the context the background pushes run with (serve's, so a stop ends them); nil:
 	// no background push, the caller pushes (the commands). wg waits for them.
@@ -91,6 +92,11 @@ func WithLog(logf func(format string, args ...any)) Option { return func(s *Serv
 // WithPublishNetworkServices enables or disables including network_services in snapshots.
 func WithPublishNetworkServices(include bool) Option {
 	return func(s *Service) { s.publishNetworkServices = include }
+}
+
+// WithPublishProductCPEs enables or disables including cpes and nmap_aliases on products in snapshots.
+func WithPublishProductCPEs(include bool) Option {
+	return func(s *Service) { s.publishProductCPEs = include }
 }
 
 // New returns the service on st.
@@ -358,7 +364,10 @@ func (s *Service) cycle(ctx context.Context, lock *store.PublishLock) (int64, er
 }
 
 func (s *Service) make(ctx context.Context, lock *store.PublishLock) (int64, error) {
-	snap, rep, err := s.st.PublishSnapshot(ctx, publish.WithNetworkServices(s.publishNetworkServices))
+	snap, rep, err := s.st.PublishSnapshot(ctx,
+		publish.WithNetworkServices(s.publishNetworkServices),
+		publish.WithProductCPEs(s.publishProductCPEs),
+	)
 	if err != nil {
 		return 0, err
 	}

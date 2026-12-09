@@ -8,7 +8,9 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/pulsarpoint/pulsarcatalog/cpe"
 	"github.com/pulsarpoint/pulsarcatalog/definitions"
+	"github.com/pulsarpoint/pulsarcatalog/internal/names"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 )
@@ -46,8 +48,8 @@ func TestReadTheDefinitions(t *testing.T) {
 	if b.Source != source.Local || b.Version == "" {
 		t.Fatalf("batch %q %q", b.Source, b.Version)
 	}
-	if n := len(keys(b, local.KindProduct)); n != 16 {
-		t.Errorf("%d product records", n)
+	if n := len(keys(b, local.KindProduct)); n < 70 {
+		t.Errorf("got %d product records, want >= 70", n)
 	}
 	if n := len(keys(b, local.KindProtocolMark)); n != 12 {
 		t.Errorf("%d protocol_mark records", n)
@@ -329,6 +331,178 @@ func TestReadNetworkServiceValidation(t *testing.T) {
 	for _, c := range cases {
 		if _, err := local.Read(withNS(c.files)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got err %v, want substring %q", c.name, err, c.want)
+		}
+	}
+}
+
+func TestReadProductCPEAndNmapAliasValidation(t *testing.T) {
+	withProducts := func(files map[string]string) fstest.MapFS {
+		m := fstest.MapFS{
+			"protocols.json": {Data: []byte(`["IMAP"]`)},
+			"pulled.json":    {Data: []byte(`{}`)},
+		}
+		for k, v := range files {
+			m["products/"+k+".json"] = &fstest.MapFile{Data: []byte(v)}
+		}
+		return m
+	}
+
+	good := `{
+		"name": "Example Daemon",
+		"cpe_vendor": "example",
+		"cpe_product": "daemon",
+		"cpe_aliases": ["cpe:2.3:a:legacy_example:daemon:*:*:*:*:*:*:*:*"],
+		"nmap_aliases": ["Example Daemon", "exampled"]
+	}`
+	if _, err := local.Read(withProducts(map[string]string{"example": good})); err != nil {
+		t.Fatalf("valid product refused: %v", err)
+	}
+
+	cases := []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{
+			"half-set cpe_vendor",
+			map[string]string{"x": `{"name":"X","cpe_vendor":"example"}`},
+			"cpe_vendor and cpe_product",
+		},
+		{
+			"half-set cpe_product",
+			map[string]string{"x": `{"name":"X","cpe_product":"daemon"}`},
+			"cpe_vendor and cpe_product",
+		},
+		{
+			"versioned cpe_alias refused",
+			map[string]string{"x": `{"name":"X","cpe_aliases":["cpe:2.3:a:example:daemon:1.0:*:*:*:*:*:*:*"]}`},
+			"cpe_aliases",
+		},
+		{
+			"uri cpe_alias refused",
+			map[string]string{"x": `{"name":"X","cpe_aliases":["cpe:/a:example:daemon"]}`},
+			"cpe_aliases",
+		},
+		{
+			"os cpe_alias refused",
+			map[string]string{"x": `{"name":"X","cpe_aliases":["cpe:2.3:o:linux:linux_kernel:*:*:*:*:*:*:*:*"]}`},
+			"cpe_aliases",
+		},
+		{
+			"duplicate cpe across products",
+			map[string]string{
+				"a": `{"name":"A","cpe_vendor":"example","cpe_product":"daemon"}`,
+				"b": `{"name":"B","cpe_aliases":["cpe:2.3:a:example:daemon:*:*:*:*:*:*:*:*"]}`,
+			},
+			"already claimed",
+		},
+		{
+			"empty nmap_alias",
+			map[string]string{"x": `{"name":"X","nmap_aliases":["   "]}`},
+			"nmap_aliases",
+		},
+		{
+			"duplicate nmap_alias within product",
+			map[string]string{"x": `{"name":"X","nmap_aliases":["OpenSSH","openssh"]}`},
+			"duplicate alias",
+		},
+		{
+			"duplicate nmap_alias across products",
+			map[string]string{
+				"a": `{"name":"A","nmap_aliases":["Postfix smtpd"]}`,
+				"b": `{"name":"B","nmap_aliases":["postfix smtpd"]}`,
+			},
+			"already claimed",
+		},
+	}
+	for _, tc := range cases {
+		if _, err := local.Read(withProducts(tc.files)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got err %v, want substring %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestSeedNmapProductsResolveCleanly(t *testing.T) {
+	b, err := local.Read(definitions.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	byCPE := map[cpe.ApplicationKey]string{}
+	byNmapAlias := map[string]string{}
+	for _, r := range b.Records {
+		if r.Kind != local.KindProduct {
+			continue
+		}
+		p, err := local.DecodeProduct(r.Document)
+		if err != nil {
+			t.Fatalf("%s: %v", r.Key, err)
+		}
+		keys, err := local.ProductCPEKeys(p)
+		if err != nil {
+			t.Fatalf("%s: %v", r.Key, err)
+		}
+		for _, k := range keys {
+			byCPE[k] = r.Key
+		}
+		for _, a := range p.NmapAliases {
+			byNmapAlias[names.Normalize(a)] = r.Key
+		}
+	}
+
+	wantCPEs := map[string]string{
+		"cpe:/a:openbsd:openssh:9.6p1":          "openssh",
+		"cpe:/a:apache:http_server:2.4.58":      "apache-http-server",
+		"cpe:/a:igor_sysoev:nginx:1.25.4":       "nginx",
+		"cpe:/a:f5:nginx:1.25.4":                "nginx",
+		"cpe:/a:postfix:postfix:3.8.6":          "postfix",
+		"cpe:/a:exim:exim:4.97":                 "exim",
+		"cpe:/a:dovecot:dovecot:2.3.21":         "dovecot",
+		"cpe:/a:postgresql:postgresql:16.2":     "postgresql",
+		"cpe:/a:redis:redis:7.2.4":              "redis",
+		"cpe:/a:haproxy:haproxy:2.9.6":          "haproxy",
+		"cpe:/a:samba:samba:4.19.5":             "samba",
+		"cpe:/a:microsoft:iis:10.0":             "iis",
+		"cpe:/a:isc:bind:9.18.24":               "isc-bind",
+		"cpe:/a:vsftpd_project:vsftpd:3.0.5":    "vsftpd",
+		"cpe:/a:proftpd:proftpd:1.3.8":          "proftpd",
+		"cpe:/a:mariadb:mariadb:11.3.2":         "mariadb",
+		"cpe:/a:oracle:mysql:8.0.36":            "mysql",
+		"cpe:/a:mongodb:mongodb:7.0.8":          "mongodb",
+		"cpe:/a:elastic:elasticsearch:8.13.0":   "elasticsearch",
+		"cpe:/a:pivotal_software:rabbitmq:3.13": "rabbitmq",
+	}
+	for raw, want := range wantCPEs {
+		parsed, err := cpe.Parse(raw)
+		if err != nil {
+			t.Fatalf("cpe.Parse(%q): %v", raw, err)
+		}
+		k, ok := parsed.ApplicationKey()
+		if !ok {
+			t.Fatalf("%q: not an application key", raw)
+		}
+		if got := byCPE[k]; got != want {
+			t.Errorf("CPE %q -> %q, want %q", raw, got, want)
+		}
+	}
+
+	wantAliases := map[string]string{
+		"OpenSSH":               "openssh",
+		"Apache httpd":          "apache-http-server",
+		"Postfix smtpd":         "postfix",
+		"Exim smtpd":            "exim",
+		"Dovecot imapd":         "dovecot",
+		"PostgreSQL DB":         "postgresql",
+		"Redis key-value store": "redis",
+		"HAProxy http proxy":    "haproxy",
+		"Samba smbd":            "samba",
+		"Microsoft IIS httpd":   "iis",
+		"ISC BIND":              "isc-bind",
+		"vsftpd":                "vsftpd",
+		"ProFTPD":               "proftpd",
+	}
+	for raw, want := range wantAliases {
+		if got := byNmapAlias[names.Normalize(raw)]; got != want {
+			t.Errorf("nmap alias %q -> %q, want %q", raw, got, want)
 		}
 	}
 }

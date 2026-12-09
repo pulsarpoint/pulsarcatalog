@@ -34,3 +34,8 @@ pulsarcatalog_backup_s3_prefix: pulsarcatalog/
 # Keep false until every reader accepts network_services; flip back to false and deploy to
 # roll back via a newer snapshot version that omits the field.
 pulsarcatalog_publish_network_services: false
+
+# Include per-product cpes and nmap_aliases in published snapshots (PC_PUBLISH_PRODUCT_CPES).
+# Keep false until every reader accepts products[].cpes and products[].nmap_aliases; flip back
+# to false and deploy to roll back via a newer snapshot version that omits both fields.
+pulsarcatalog_publish_product_cpes: false

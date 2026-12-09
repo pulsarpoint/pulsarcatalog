@@ -113,6 +113,18 @@ JOIN source_records sr ON sr.source = psr.source AND sr.kind = psr.record_kind A
 WHERE psr.product_key = $1
 ORDER BY psr.source COLLATE "C", psr.record_kind COLLATE "C", psr.record_key COLLATE "C";
 
+-- name: EntryCPEs :many
+SELECT cpe_vendor, cpe_product, source
+FROM product_cpes
+WHERE product_key = $1
+ORDER BY cpe_vendor COLLATE "C", cpe_product COLLATE "C";
+
+-- name: EntryNmapAliases :many
+SELECT alias
+FROM product_nmap_aliases
+WHERE product_key = $1
+ORDER BY alias COLLATE "C";
+
 -- The vendors list. KEEP IN STEP: the WHERE clause of ListVendors and of CountVendors must be
 -- edited together (sqlc cannot share a fragment). An empty text or false is off.
 

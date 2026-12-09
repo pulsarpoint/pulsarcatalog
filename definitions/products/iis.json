@@ -3,5 +3,14 @@
   "aliases": [
     "microsoft-iis"
   ],
-  "upstream_fallback": true
+  "upstream_fallback": true,
+  "cpe_vendor": "microsoft",
+  "cpe_product": "internet_information_services",
+  "cpe_aliases": [
+    "cpe:2.3:a:microsoft:iis:*:*:*:*:*:*:*:*"
+  ],
+  "nmap_aliases": [
+    "Microsoft IIS httpd",
+    "Microsoft IIS ftpd"
+  ]
 }

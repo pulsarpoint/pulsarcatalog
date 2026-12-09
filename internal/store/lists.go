@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/pulsarpoint/pulsarcatalog/cpe"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
@@ -279,6 +280,8 @@ type EntryDetail struct {
 	Pricing           []string          `json:"pricing"`
 	CPEVendor         string            `json:"cpe_vendor"`
 	CPEProduct        string            `json:"cpe_product"`
+	CPEs              []string          `json:"cpes"`
+	NmapAliases       []string          `json:"nmap_aliases"`
 	Sources           []string          `json:"sources"`
 	Methods           map[string]int    `json:"methods"`
 	DetectionCount    int               `json:"detection_count"`
@@ -352,6 +355,24 @@ func (s *Store) Entry(ctx context.Context, key string) (EntryDetail, error) {
 	for i, a := range aliases {
 		d.Aliases[i] = AliasSource{Alias: a.Alias, Source: a.Source}
 	}
+	cpes, err := s.q.EntryCPEs(ctx, key)
+	if err != nil {
+		return EntryDetail{}, db.CleanError(err)
+	}
+	d.CPEs = make([]string, 0, len(cpes))
+	for _, c := range cpes {
+		if ak, err := cpe.NewApplicationKey(c.CpeVendor, c.CpeProduct); err == nil {
+			d.CPEs = append(d.CPEs, ak.FormattedString())
+		}
+	}
+	nmapAliases, err := s.q.EntryNmapAliases(ctx, key)
+	if err != nil {
+		return EntryDetail{}, db.CleanError(err)
+	}
+	if nmapAliases == nil {
+		nmapAliases = []string{}
+	}
+	d.NmapAliases = nmapAliases
 	cats, err := s.q.EntryCategories(ctx, key)
 	if err != nil {
 		return EntryDetail{}, db.CleanError(err)

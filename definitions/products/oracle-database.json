@@ -1,0 +1,11 @@
+{
+  "name": "Oracle Database",
+  "description": "Multi-model relational database management system from Oracle.",
+  "website": "https://www.oracle.com/database/",
+  "oss": false,
+  "cpe_vendor": "oracle",
+  "cpe_product": "database_server",
+  "nmap_aliases": [
+    "Oracle TNS listener"
+  ]
+}

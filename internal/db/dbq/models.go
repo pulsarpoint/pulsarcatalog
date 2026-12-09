@@ -152,10 +152,23 @@ type ProductCategory struct {
 	CategoryID int32
 }
 
+type ProductCpe struct {
+	CpeVendor  string
+	CpeProduct string
+	ProductKey string
+	Source     string
+}
+
 type ProductName struct {
 	ProductKey string
 	Name       string
 	Source     string
+}
+
+type ProductNmapAlias struct {
+	Normalized string
+	Alias      string
+	ProductKey string
 }
 
 type ProductRelation struct {

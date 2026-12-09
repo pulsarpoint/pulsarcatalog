@@ -1,0 +1,11 @@
+{
+  "name": "OpenVPN",
+  "description": "TLS-based virtual private network daemon.",
+  "website": "https://openvpn.net",
+  "oss": true,
+  "cpe_vendor": "openvpn",
+  "cpe_product": "openvpn",
+  "nmap_aliases": [
+    "OpenVPN"
+  ]
+}

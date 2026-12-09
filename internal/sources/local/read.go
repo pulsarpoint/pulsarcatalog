@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/pulsarpoint/pulsarcatalog/cpe"
+	"github.com/pulsarpoint/pulsarcatalog/internal/names"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
 
@@ -42,10 +44,12 @@ type Product struct {
 	Icon              *string  `json:"icon,omitempty"`
 	CPEVendor         *string  `json:"cpe_vendor,omitempty"`
 	CPEProduct        *string  `json:"cpe_product,omitempty"`
+	CPEAliases        []string `json:"cpe_aliases,omitempty"`
 	SaaS              *bool    `json:"saas,omitempty"`
 	OSS               *bool    `json:"oss,omitempty"`
 	Categories        []int    `json:"categories,omitempty"`
 	Aliases           []string `json:"aliases,omitempty"`
+	NmapAliases       []string `json:"nmap_aliases,omitempty"`
 	BannerPatterns    []string `json:"banner_patterns,omitempty"`
 	ServerPatterns    []string `json:"server_patterns,omitempty"`
 	PoweredByPatterns []string `json:"powered_by_patterns,omitempty"`
@@ -85,6 +89,68 @@ func CheckGoPatterns(p Product) error {
 	return nil
 }
 
+// ProductCPEKeys validates and returns the deduplicated application CPE keys declared by
+// p (its cpe_vendor/cpe_product pair plus its canonical cpe_aliases).
+func ProductCPEKeys(p Product) ([]cpe.ApplicationKey, error) {
+	var out []cpe.ApplicationKey
+	seen := map[cpe.ApplicationKey]bool{}
+	var v, prod string
+	if p.CPEVendor != nil {
+		v = strings.TrimSpace(*p.CPEVendor)
+	}
+	if p.CPEProduct != nil {
+		prod = strings.TrimSpace(*p.CPEProduct)
+	}
+	if (v == "") != (prod == "") {
+		return nil, fmt.Errorf("cpe_vendor and cpe_product must both be set or both empty")
+	}
+	if v != "" {
+		k, err := cpe.NewApplicationKey(v, prod)
+		if err != nil {
+			return nil, fmt.Errorf("cpe_vendor/cpe_product: %w", err)
+		}
+		seen[k] = true
+		out = append(out, k)
+	}
+	for _, raw := range p.CPEAliases {
+		k, err := cpe.ParseProductClaim(raw)
+		if err != nil {
+			return nil, fmt.Errorf("cpe_aliases: %q: %w", raw, err)
+		}
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
+	return out, nil
+}
+
+// CheckProduct validates a local product's Go regex patterns, CPE claims, and Nmap aliases.
+func CheckProduct(p Product) error {
+	if err := CheckGoPatterns(p); err != nil {
+		return err
+	}
+	if _, err := ProductCPEKeys(p); err != nil {
+		return err
+	}
+	seenNmap := map[string]bool{}
+	for _, raw := range p.NmapAliases {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			return fmt.Errorf("nmap_aliases: empty alias")
+		}
+		norm := names.Normalize(t)
+		if norm == "" {
+			return fmt.Errorf("nmap_aliases: %q normalizes to empty", raw)
+		}
+		if seenNmap[norm] {
+			return fmt.Errorf("nmap_aliases: duplicate alias %q", raw)
+		}
+		seenNmap[norm] = true
+	}
+	return nil
+}
+
 // Fingerprint is the lowercase hex SHA-256 over the sorted names and the bytes of every
 // file in fsys.
 func Fingerprint(fsys fs.FS) (string, error) {
@@ -118,14 +184,14 @@ func Fingerprint(fsys fs.FS) (string, error) {
 // Read turns the definitions in fsys into one batch. It writes nothing. pulled.json is
 // not read yet.
 func Read(fsys fs.FS) (source.Batch, error) {
-	names, err := fs.Glob(fsys, ProductsDir+"/*.json")
+	productFiles, err := fs.Glob(fsys, ProductsDir+"/*.json")
 	if err != nil {
 		return source.Batch{}, fmt.Errorf("local: %s: %w", ProductsDir, err)
 	}
-	if len(names) == 0 {
+	if len(productFiles) == 0 {
 		return source.Batch{}, fmt.Errorf("local: %s: no product files (*.json)", ProductsDir)
 	}
-	sort.Strings(names)
+	sort.Strings(productFiles)
 	fail := func(rel string, err error) (source.Batch, error) {
 		return source.Batch{}, fmt.Errorf("local: %s: %w", rel, err)
 	}
@@ -135,7 +201,9 @@ func Read(fsys fs.FS) (source.Batch, error) {
 	}
 
 	var recs []source.Record
-	for _, rel := range names {
+	cpeOwner := map[cpe.ApplicationKey]string{}
+	nmapAliasOwner := map[string]string{}
+	for _, rel := range productFiles {
 		data, err := fs.ReadFile(fsys, rel)
 		if err != nil {
 			return fail(rel, err)
@@ -151,14 +219,29 @@ func Read(fsys fs.FS) (source.Batch, error) {
 		if p.Name == "" {
 			return fail(rel, fmt.Errorf("the product has no name"))
 		}
-		if err := CheckGoPatterns(p); err != nil {
+		if err := CheckProduct(p); err != nil {
 			return fail(rel, err)
+		}
+		key := strings.TrimSuffix(path.Base(rel), ".json")
+		cpes, _ := ProductCPEKeys(p)
+		for _, k := range cpes {
+			if prev, ok := cpeOwner[k]; ok {
+				return fail(rel, fmt.Errorf("cpe %q is already claimed by product %q", k.FormattedString(), prev))
+			}
+			cpeOwner[k] = key
+		}
+		for _, raw := range p.NmapAliases {
+			norm := names.Normalize(strings.TrimSpace(raw))
+			if prev, ok := nmapAliasOwner[norm]; ok {
+				return fail(rel, fmt.Errorf("nmap_aliases: %q is already claimed by product %q", raw, prev))
+			}
+			nmapAliasOwner[norm] = key
 		}
 		c, err := compact(data)
 		if err != nil {
 			return fail(rel, err)
 		}
-		recs = append(recs, source.Record{Kind: KindProduct, Key: strings.TrimSuffix(path.Base(rel), ".json"), Document: c})
+		recs = append(recs, source.Record{Kind: KindProduct, Key: key, Document: c})
 	}
 
 	nsNames, err := fs.Glob(fsys, NetworkServicesDir+"/*.json")

@@ -1,0 +1,11 @@
+{
+  "name": "ClickHouse",
+  "description": "Open-source column-oriented OLAP database management system.",
+  "website": "https://clickhouse.com",
+  "oss": true,
+  "cpe_vendor": "clickhouse",
+  "cpe_product": "clickhouse",
+  "nmap_aliases": [
+    "ClickHouse"
+  ]
+}

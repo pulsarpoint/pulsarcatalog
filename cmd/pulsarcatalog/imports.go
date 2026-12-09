@@ -125,6 +125,7 @@ func openCatalog(cfg *config.Config, st *store.Store, opts ...catalog.Option) *c
 		catalog.WithOpener(openTarget),
 		catalog.WithBackupBucket(cfg.BackupS3.Endpoint, cfg.BackupS3.Bucket),
 		catalog.WithPublishNetworkServices(cfg.PublishNetworkServices),
+		catalog.WithPublishProductCPEs(cfg.PublishProductCPEs),
 	}, opts...)...)
 }
 

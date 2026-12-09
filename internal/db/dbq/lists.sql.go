@@ -195,6 +195,42 @@ func (q *Queries) EntryAliases(ctx context.Context, productKey string) ([]EntryA
 	return items, nil
 }
 
+const entryCPEs = `-- name: EntryCPEs :many
+SELECT cpe_vendor, cpe_product, source
+FROM product_cpes
+WHERE product_key = $1
+ORDER BY cpe_vendor COLLATE "C", cpe_product COLLATE "C"
+`
+
+type EntryCPEsRow struct {
+	CpeVendor  string
+	CpeProduct string
+	Source     string
+}
+
+func (q *Queries) EntryCPEs(ctx context.Context, productKey string) ([]EntryCPEsRow, error) {
+	rows, err := q.db.QueryContext(ctx, entryCPEs, productKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EntryCPEsRow{}
+	for rows.Next() {
+		var i EntryCPEsRow
+		if err := rows.Scan(&i.CpeVendor, &i.CpeProduct, &i.Source); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const entryCategories = `-- name: EntryCategories :many
 SELECT c.id, c.name FROM product_categories pc JOIN categories c ON c.id = pc.category_id
 WHERE pc.product_key = $1 ORDER BY lower(c.name), c.id
@@ -393,6 +429,36 @@ func (q *Queries) EntryNames(ctx context.Context, productKey string) ([]EntryNam
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const entryNmapAliases = `-- name: EntryNmapAliases :many
+SELECT alias
+FROM product_nmap_aliases
+WHERE product_key = $1
+ORDER BY alias COLLATE "C"
+`
+
+func (q *Queries) EntryNmapAliases(ctx context.Context, productKey string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, entryNmapAliases, productKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var alias string
+		if err := rows.Scan(&alias); err != nil {
+			return nil, err
+		}
+		items = append(items, alias)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

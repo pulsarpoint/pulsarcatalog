@@ -208,6 +208,17 @@ type (
 		Alias      string `json:"alias"`
 		Source     string `json:"source"`
 	}
+	productCPERow struct {
+		CPEVendor  string `json:"cpe_vendor"`
+		CPEProduct string `json:"cpe_product"`
+		ProductKey string `json:"product_key"`
+		Source     string `json:"source"`
+	}
+	productNmapAliasRow struct {
+		Normalized string `json:"normalized"`
+		Alias      string `json:"alias"`
+		ProductKey string `json:"product_key"`
+	}
 	serviceRow struct {
 		Key          string          `json:"key"`
 		ProductKey   string          `json:"product_key"`
@@ -335,6 +346,8 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 		products        = make([]productRow, 0, len(res.Products))
 		names           = []nameRow{}
 		aliases         = []aliasRow{}
+		productCPEs     = []productCPERow{}
+		productNmapAls  = []productNmapAliasRow{}
 		services        = []serviceRow{}
 		productCats     = []productCategoryRow{}
 		relations       = []relationRow{}
@@ -370,6 +383,12 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 		}
 		for _, a := range p.Aliases {
 			aliases = append(aliases, aliasRow{ProductKey: p.Key, Alias: a.Name, Source: a.Source})
+		}
+		for _, c := range p.CPEs {
+			productCPEs = append(productCPEs, productCPERow{CPEVendor: c.Vendor, CPEProduct: c.Product, ProductKey: p.Key, Source: c.Source})
+		}
+		for _, na := range p.NmapAliases {
+			productNmapAls = append(productNmapAls, productNmapAliasRow{Normalized: na.Normalized, Alias: na.Alias, ProductKey: p.Key})
 		}
 		for _, sv := range p.Services {
 			services = append(services, serviceRow{Key: sv.Key, ProductKey: p.Key, DisplayName: sv.DisplayName,
@@ -430,7 +449,7 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 	}
 
 	var docs struct {
-		vendorKeys, productKeys, vendors, products, names, aliases, services, productCats, relations,
+		vendorKeys, productKeys, vendors, products, names, aliases, productCPEs, productNmapAls, services, productCats, relations,
 		sourceRecords, fields, categories, detections, fingerprints, nsKeys, networkServices, nsAliases json.RawMessage
 	}
 	for _, e := range []struct {
@@ -438,7 +457,8 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 		v   any
 	}{
 		{&docs.vendorKeys, vendorKeys}, {&docs.productKeys, productKeys}, {&docs.vendors, vendors}, {&docs.products, products},
-		{&docs.names, names}, {&docs.aliases, aliases}, {&docs.services, services}, {&docs.productCats, productCats},
+		{&docs.names, names}, {&docs.aliases, aliases}, {&docs.productCPEs, productCPEs}, {&docs.productNmapAls, productNmapAls},
+		{&docs.services, services}, {&docs.productCats, productCats},
 		{&docs.relations, relations}, {&docs.sourceRecords, sourceRecords}, {&docs.fields, fields},
 		{&docs.categories, categories}, {&docs.detections, detections}, {&docs.fingerprints, fingerprints},
 		{&docs.nsKeys, nsKeys}, {&docs.networkServices, networkServices}, {&docs.nsAliases, nsAliases},
@@ -492,6 +512,10 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 		}},
 		{"product services", func() error { return replace(ctx, q.DeleteProductServices, q.InsertProductServices, docs.services) }},
 		{"product aliases", func() error { return replace(ctx, q.DeleteProductAliases, q.InsertProductAliases, docs.aliases) }},
+		{"product cpes", func() error { return replace(ctx, q.DeleteProductCPEs, q.InsertProductCPEs, docs.productCPEs) }},
+		{"product nmap aliases", func() error {
+			return replace(ctx, q.DeleteProductNmapAliases, q.InsertProductNmapAliases, docs.productNmapAls)
+		}},
 		{"product categories", func() error {
 			return replace(ctx, q.DeleteProductCategories, q.InsertProductCategories, docs.productCats)
 		}},

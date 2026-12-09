@@ -1,0 +1,11 @@
+{
+  "name": "PostgreSQL",
+  "description": "Open-source object-relational database management system.",
+  "website": "https://www.postgresql.org",
+  "oss": true,
+  "cpe_vendor": "postgresql",
+  "cpe_product": "postgresql",
+  "nmap_aliases": [
+    "PostgreSQL DB"
+  ]
+}

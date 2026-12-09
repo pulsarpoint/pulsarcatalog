@@ -48,7 +48,7 @@ From Nmap 7.98's `nmap-service-probes` (`/opt/homebrew/share/nmap/nmap-service-p
   PulsarCatalog's existing `products` catalogue so software detectable by Nmap is covered too,
   connected to the `network_services` those products speak.
 - Use one shared pure-Go CPE parsing and normalization package
-  (`github.com/pulsarpoint/pulsarprotectcontracts/cpe`) across both PulsarCatalog and
+  (`github.com/pulsarpoint/pulsarcatalog/cpe`) across both PulsarCatalog and
   PulsarProtect so both repositories parse, escape, and normalize CPE URIs (`cpe:/…`) and CPE
   2.3 formatted strings (`cpe:2.3:…`) identically.
 
@@ -77,7 +77,7 @@ From Nmap 7.98's `nmap-service-probes` (`/opt/homebrew/share/nmap/nmap-service-p
 
 ### 1. Shared CPE parsing, canonical CPEs, and conflict handling
 
-Both PulsarCatalog and PulsarProtect import `github.com/pulsarpoint/pulsarprotectcontracts/cpe`
+Both PulsarCatalog and PulsarProtect import `github.com/pulsarpoint/pulsarcatalog/cpe`
 (specified in `2026-12-09-shared-cpe-parsing-design.md`):
 
 - **Strict parsing and normalization:** `cpe.Parse` parses both NISTIR 7695 §6.1 URI bindings
@@ -272,7 +272,7 @@ detections.
 
 ## Tests that must exist
 
-- **Shared `cpe` package (`github.com/pulsarpoint/pulsarprotectcontracts/cpe`):**
+- **Shared `cpe` package (`github.com/pulsarpoint/pulsarcatalog/cpe`):**
   - All acceptance fixtures from `2026-12-09-shared-cpe-parsing-design.md`: equivalent URI and
     CPE 2.3 formatted strings, escaped colons/asterisks (`%3A`/`\:`, `%2A`/`\*`), wildcards
     (`%02` → no `ApplicationKey`), packed URI editions (`~~pro~linux~x64~`), NA versions (`-`),

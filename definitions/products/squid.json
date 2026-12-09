@@ -1,0 +1,11 @@
+{
+  "name": "Squid",
+  "description": "Caching forward and reverse HTTP proxy server.",
+  "website": "https://www.squid-cache.org",
+  "oss": true,
+  "cpe_vendor": "squid-cache",
+  "cpe_product": "squid",
+  "nmap_aliases": [
+    "Squid http proxy"
+  ]
+}

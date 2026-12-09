@@ -1,0 +1,11 @@
+{
+  "name": "MariaDB",
+  "description": "Community-developed fork of the MySQL relational database.",
+  "website": "https://mariadb.org",
+  "oss": true,
+  "cpe_vendor": "mariadb",
+  "cpe_product": "mariadb",
+  "nmap_aliases": [
+    "MariaDB"
+  ]
+}

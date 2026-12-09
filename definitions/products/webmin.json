@@ -1,0 +1,11 @@
+{
+  "name": "Webmin",
+  "description": "Web-based interface for Unix and Linux system administration.",
+  "website": "https://webmin.com",
+  "oss": true,
+  "cpe_vendor": "webmin",
+  "cpe_product": "webmin",
+  "nmap_aliases": [
+    "MiniServ"
+  ]
+}

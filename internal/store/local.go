@@ -242,7 +242,7 @@ func (s *Store) WriteLocalDefinition(ctx context.Context, q *dbq.Queries, key st
 	if p.Name == "" {
 		return "", 0, fmt.Errorf("write local definition %q: the product has no name", key)
 	}
-	if err := local.CheckGoPatterns(p); err != nil {
+	if err := local.CheckProduct(p); err != nil {
 		return "", 0, fmt.Errorf("write local definition %q: %w", key, err)
 	}
 	var compact bytes.Buffer

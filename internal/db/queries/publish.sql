@@ -23,6 +23,14 @@ SELECT product_key, alias FROM product_aliases GROUP BY product_key, alias ORDER
 -- name: PublishProductCategories :many
 SELECT product_key, category_id FROM product_categories ORDER BY product_key COLLATE "C", category_id;
 
+-- name: PublishProductCPEs :many
+SELECT product_key, cpe_vendor, cpe_product FROM product_cpes
+ORDER BY product_key COLLATE "C", cpe_vendor COLLATE "C", cpe_product COLLATE "C";
+
+-- name: PublishProductNmapAliases :many
+SELECT product_key, alias FROM product_nmap_aliases
+ORDER BY product_key COLLATE "C", alias COLLATE "C";
+
 -- name: PublishServices :many
 SELECT key, product_key, display_name, to_jsonb(service_types)::jsonb AS service_types, to_jsonb(traits)::jsonb AS traits,
     to_jsonb(legacy_keys)::jsonb AS legacy_keys, guidance

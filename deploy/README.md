@@ -238,3 +238,8 @@ controls `PC_PUBLISH_NETWORK_SERVICES` in `/opt/pulsarcatalog/.env` (default `fa
 snapshots. To enable publishing, set `pulsarcatalog_publish_network_services: true` and run
 `make deploy`. To roll back for an older reader, set it back to `false` and deploy: PulsarCatalog
 will publish a newer snapshot version that omits `network_services`.
+
+`pulsarcatalog_publish_product_cpes` controls `PC_PUBLISH_PRODUCT_CPES` (default `false`) in the
+same way for `products[].cpes` and `products[].nmap_aliases`. Leave it `false` until every reader
+accepts both fields; flip back to `false` and deploy to roll back via a newer snapshot version
+that omits them.

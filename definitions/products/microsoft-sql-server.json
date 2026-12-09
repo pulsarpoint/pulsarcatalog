@@ -1,0 +1,11 @@
+{
+  "name": "Microsoft SQL Server",
+  "description": "Microsoft relational database management system.",
+  "website": "https://www.microsoft.com/sql-server",
+  "oss": false,
+  "cpe_vendor": "microsoft",
+  "cpe_product": "sql_server",
+  "nmap_aliases": [
+    "Microsoft SQL Server"
+  ]
+}

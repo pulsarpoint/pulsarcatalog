@@ -110,6 +110,8 @@ export type EntryDetail = {
 	replaced_by_log: ReplacedByEvent[];
 	names: NameSource[];
 	aliases: AliasSource[];
+	cpes: string[];
+	nmap_aliases: string[];
 	categories: Category[];
 	/** id → name of every category id in any source's categories field value (an id with no category is left out) */
 	category_names: Record<string, string>;

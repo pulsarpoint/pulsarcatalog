@@ -1,0 +1,11 @@
+{
+  "name": "Microsoft Terminal Services",
+  "description": "Windows Remote Desktop Services (RDP) remote graphical access server.",
+  "website": "https://learn.microsoft.com/windows-server/remote/remote-desktop-services/",
+  "oss": false,
+  "cpe_vendor": "microsoft",
+  "cpe_product": "terminal_services",
+  "nmap_aliases": [
+    "Microsoft Terminal Services"
+  ]
+}

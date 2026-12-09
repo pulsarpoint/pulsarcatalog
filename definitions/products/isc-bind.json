@@ -1,0 +1,11 @@
+{
+  "name": "ISC BIND",
+  "description": "Reference open-source DNS server (named).",
+  "website": "https://www.isc.org/bind/",
+  "oss": true,
+  "cpe_vendor": "isc",
+  "cpe_product": "bind",
+  "nmap_aliases": [
+    "ISC BIND"
+  ]
+}

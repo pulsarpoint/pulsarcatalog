@@ -1,0 +1,11 @@
+{
+  "name": "Jenkins",
+  "description": "Open-source automation and CI/CD server.",
+  "website": "https://www.jenkins.io",
+  "oss": true,
+  "cpe_vendor": "jenkins",
+  "cpe_product": "jenkins",
+  "nmap_aliases": [
+    "Jenkins"
+  ]
+}

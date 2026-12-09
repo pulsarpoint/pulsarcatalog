@@ -1,0 +1,11 @@
+{
+  "name": "OpenLDAP",
+  "description": "Open-source implementation of the Lightweight Directory Access Protocol.",
+  "website": "https://www.openldap.org",
+  "oss": true,
+  "cpe_vendor": "openldap",
+  "cpe_product": "openldap",
+  "nmap_aliases": [
+    "OpenLDAP"
+  ]
+}

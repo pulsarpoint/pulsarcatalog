@@ -54,6 +54,10 @@ type Config struct {
 	// published snapshots include the top-level network_services list. Kept false until
 	// every reader accepts the field.
 	PublishNetworkServices bool
+
+	// PublishProductCPEs is PC_PUBLISH_PRODUCT_CPES (default false): when true, published
+	// products include cpes and nmap_aliases. Kept false until every reader accepts them.
+	PublishProductCPEs bool
 }
 
 // DefaultBackupPrefix is the prefix of the dumps when PC_BACKUP_S3_PREFIX is not set.
@@ -106,6 +110,13 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("PC_PUBLISH_NETWORK_SERVICES: %w", err)
 		}
 		c.PublishNetworkServices = b
+	}
+	if v := strings.TrimSpace(os.Getenv("PC_PUBLISH_PRODUCT_CPES")); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("PC_PUBLISH_PRODUCT_CPES: %w", err)
+		}
+		c.PublishProductCPEs = b
 	}
 	return c, nil
 }

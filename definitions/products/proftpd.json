@@ -1,0 +1,11 @@
+{
+  "name": "ProFTPD",
+  "description": "Configurable open-source FTP and SFTP server.",
+  "website": "http://www.proftpd.org",
+  "oss": true,
+  "cpe_vendor": "proftpd",
+  "cpe_product": "proftpd",
+  "nmap_aliases": [
+    "ProFTPD"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "vsftpd",
+  "description": "Very Secure FTP Daemon for Unix and Linux systems.",
+  "website": "https://security.appspot.com/vsftpd.html",
+  "oss": true,
+  "cpe_vendor": "vsftpd_project",
+  "cpe_product": "vsftpd",
+  "nmap_aliases": [
+    "vsftpd"
+  ]
+}

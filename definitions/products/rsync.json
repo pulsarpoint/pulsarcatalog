@@ -1,0 +1,11 @@
+{
+  "name": "rsync",
+  "description": "Fast incremental file transfer and synchronization daemon.",
+  "website": "https://rsync.samba.org",
+  "oss": true,
+  "cpe_vendor": "samba",
+  "cpe_product": "rsync",
+  "nmap_aliases": [
+    "rsyncd"
+  ]
+}

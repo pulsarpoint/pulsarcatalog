@@ -1,0 +1,11 @@
+{
+  "name": "Apache ZooKeeper",
+  "description": "Centralized service for maintaining distributed configuration and coordination.",
+  "website": "https://zookeeper.apache.org",
+  "oss": true,
+  "cpe_vendor": "apache",
+  "cpe_product": "zookeeper",
+  "nmap_aliases": [
+    "Apache ZooKeeper"
+  ]
+}

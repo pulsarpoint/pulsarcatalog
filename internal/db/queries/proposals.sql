@@ -65,6 +65,20 @@ LIMIT 1;
 -- name: LocalProductKeys :many
 SELECT key FROM source_records WHERE source = 'local' AND kind = 'product';
 
+-- Living product owning an approved application CPE pair, if any.
+-- name: LivingProductCPEOwner :one
+SELECT c.product_key
+FROM product_cpes c
+JOIN products p ON p.key = c.product_key
+WHERE p.retired_at IS NULL AND c.cpe_vendor = $1 AND c.cpe_product = $2;
+
+-- Living product owning a normalized port-scanner alias, if any.
+-- name: LivingProductNmapAliasOwner :one
+SELECT a.product_key
+FROM product_nmap_aliases a
+JOIN products p ON p.key = a.product_key
+WHERE p.retired_at IS NULL AND a.normalized = $1;
+
 -- Every name and alias of the living entries, the key's order first (Go normalises and
 -- compares them: names.Normalize is NFKC and case folding, which SQL does not have).
 -- name: LivingProductNames :many

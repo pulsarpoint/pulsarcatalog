@@ -3,5 +3,12 @@
   "layer": "mail_server",
   "banner_patterns": [
     "(?i)microsoft esmtp mail service|exchange server"
+  ],
+  "cpe_vendor": "microsoft",
+  "cpe_product": "exchange_server",
+  "nmap_aliases": [
+    "Microsoft Exchange smtpd",
+    "Microsoft Exchange imapd",
+    "Microsoft Exchange pop3d"
   ]
 }

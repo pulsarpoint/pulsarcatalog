@@ -1,0 +1,11 @@
+{
+  "name": "FileZilla Server",
+  "description": "Open-source FTP and FTPS server.",
+  "website": "https://filezilla-project.org",
+  "oss": true,
+  "cpe_vendor": "filezilla-project",
+  "cpe_product": "filezilla_server",
+  "nmap_aliases": [
+    "FileZilla ftpd"
+  ]
+}

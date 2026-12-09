@@ -182,6 +182,26 @@
 							</Table.Cell>
 						</Table.Row>
 					{/if}
+					{#if e.cpes?.length}
+						<Table.Row>
+							<Table.Cell class="align-top font-medium">CPEs</Table.Cell>
+							<Table.Cell colspan={3} class="whitespace-normal">
+								<div class="flex flex-wrap gap-1">
+									{#each e.cpes as c (c)}<Badge variant="outline" class="font-mono text-xs">{c}</Badge>{/each}
+								</div>
+							</Table.Cell>
+						</Table.Row>
+					{/if}
+					{#if e.nmap_aliases?.length}
+						<Table.Row>
+							<Table.Cell class="align-top font-medium">Nmap aliases</Table.Cell>
+							<Table.Cell colspan={3} class="whitespace-normal">
+								<div class="flex flex-wrap gap-1">
+									{#each e.nmap_aliases as a (a)}<Badge variant="outline" class="font-mono text-xs">{a}</Badge>{/each}
+								</div>
+							</Table.Cell>
+						</Table.Row>
+					{/if}
 				</Table.Body>
 			</Table.Root>
 		</CardContent>

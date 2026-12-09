@@ -1,0 +1,11 @@
+{
+  "name": "Envoy",
+  "description": "Cloud-native edge and service proxy.",
+  "website": "https://www.envoyproxy.io",
+  "oss": true,
+  "cpe_vendor": "envoyproxy",
+  "cpe_product": "envoy",
+  "nmap_aliases": [
+    "Envoy proxy"
+  ]
+}

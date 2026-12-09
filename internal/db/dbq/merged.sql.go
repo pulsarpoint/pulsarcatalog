@@ -99,12 +99,30 @@ func (q *Queries) DeleteProductAliases(ctx context.Context) error {
 	return err
 }
 
+const deleteProductCPEs = `-- name: DeleteProductCPEs :exec
+DELETE FROM product_cpes
+`
+
+func (q *Queries) DeleteProductCPEs(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteProductCPEs)
+	return err
+}
+
 const deleteProductCategories = `-- name: DeleteProductCategories :exec
 DELETE FROM product_categories
 `
 
 func (q *Queries) DeleteProductCategories(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, deleteProductCategories)
+	return err
+}
+
+const deleteProductNmapAliases = `-- name: DeleteProductNmapAliases :exec
+DELETE FROM product_nmap_aliases
+`
+
+func (q *Queries) DeleteProductNmapAliases(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteProductNmapAliases)
 	return err
 }
 
@@ -239,6 +257,17 @@ func (q *Queries) InsertProductAliases(ctx context.Context, rows json.RawMessage
 	return err
 }
 
+const insertProductCPEs = `-- name: InsertProductCPEs :exec
+INSERT INTO product_cpes (cpe_vendor, cpe_product, product_key, source)
+SELECT r.cpe_vendor, r.cpe_product, r.product_key, r.source
+FROM jsonb_to_recordset($1::jsonb) AS r (cpe_vendor text, cpe_product text, product_key text, source text)
+`
+
+func (q *Queries) InsertProductCPEs(ctx context.Context, rows json.RawMessage) error {
+	_, err := q.db.ExecContext(ctx, insertProductCPEs, rows)
+	return err
+}
+
 const insertProductCategories = `-- name: InsertProductCategories :exec
 INSERT INTO product_categories (product_key, category_id)
 SELECT r.product_key, r.category_id FROM jsonb_to_recordset($1::jsonb) AS r (product_key text, category_id int)
@@ -256,6 +285,17 @@ SELECT r.product_key, r.name, r.source FROM jsonb_to_recordset($1::jsonb) AS r (
 
 func (q *Queries) InsertProductNames(ctx context.Context, rows json.RawMessage) error {
 	_, err := q.db.ExecContext(ctx, insertProductNames, rows)
+	return err
+}
+
+const insertProductNmapAliases = `-- name: InsertProductNmapAliases :exec
+INSERT INTO product_nmap_aliases (normalized, alias, product_key)
+SELECT r.normalized, r.alias, r.product_key
+FROM jsonb_to_recordset($1::jsonb) AS r (normalized text, alias text, product_key text)
+`
+
+func (q *Queries) InsertProductNmapAliases(ctx context.Context, rows json.RawMessage) error {
+	_, err := q.db.ExecContext(ctx, insertProductNmapAliases, rows)
 	return err
 }
 

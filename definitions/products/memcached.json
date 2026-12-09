@@ -1,0 +1,11 @@
+{
+  "name": "Memcached",
+  "description": "Distributed in-memory object caching daemon.",
+  "website": "https://memcached.org",
+  "oss": true,
+  "cpe_vendor": "memcached",
+  "cpe_product": "memcached",
+  "nmap_aliases": [
+    "Memcached"
+  ]
+}

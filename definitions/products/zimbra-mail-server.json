@@ -3,5 +3,12 @@
   "layer": "mail_server",
   "banner_patterns": [
     "(?i)\\bzimbra\\b"
+  ],
+  "cpe_vendor": "synacor",
+  "cpe_product": "zimbra_collaboration_suite",
+  "nmap_aliases": [
+    "Zimbra smtpd",
+    "Zimbra imapd",
+    "Zimbra pop3d"
   ]
 }

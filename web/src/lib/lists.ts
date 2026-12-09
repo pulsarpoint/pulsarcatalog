@@ -109,6 +109,8 @@ const SECTIONS: [string, string][] = [
 	['rules_not_understood', 'Rules not understood'],
 	['relations_without_target', 'Relations whose target is no entry'],
 	['network_service_unknown_products', 'Network service linked products not found'],
+	['duplicate_product_cpes', 'Duplicate product CPEs'],
+	['duplicate_nmap_aliases', 'Duplicate Nmap aliases'],
 	['records_not_read', 'Records the merge could not read']
 ];
 

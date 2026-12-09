@@ -3,5 +3,12 @@
   "layer": "mail_server",
   "banner_patterns": [
     "(?i)\\bkerio\\b"
+  ],
+  "cpe_vendor": "kerio",
+  "cpe_product": "connect",
+  "nmap_aliases": [
+    "Kerio Connect smtpd",
+    "Kerio Connect imapd",
+    "Kerio Connect pop3d"
   ]
 }

@@ -1,0 +1,11 @@
+{
+  "name": "strongSwan",
+  "description": "Open-source IPsec-based VPN solution.",
+  "website": "https://www.strongswan.org",
+  "oss": true,
+  "cpe_vendor": "strongswan",
+  "cpe_product": "strongswan",
+  "nmap_aliases": [
+    "strongSwan"
+  ]
+}

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pulsarpoint/pulsarcatalog/cpe"
+	namerules "github.com/pulsarpoint/pulsarcatalog/internal/names"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
@@ -62,6 +64,8 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		RulesWithoutProduct:           []string{},
 		RelationsWithoutTarget:        []RelationNote{},
 		NetworkServiceUnknownProducts: []KeyNote{},
+		DuplicateProductCPEs:          []CPECollision{},
+		DuplicateNmapAliases:          []NmapAliasCollision{},
 		RecordsNotRead:                notRead,
 	}
 	cands := buildCandidates(decls, services, &rep)
@@ -147,6 +151,8 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		}
 		pp, hasPP := f.pp[ci]
 		p.Aliases = aliasesOf(c, &pp, hasPP)
+		p.CPEs = candidateCPEs(&p, &pp, hasPP)
+		p.NmapAliases = candidateNmapAliases(&pp, hasPP)
 		wt, hasWap := f.wap[ci]
 		p.Relations = relationsOf(wt, hasWap, target)
 		for _, r := range p.Relations {
@@ -170,6 +176,8 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		res.Products = append(res.Products, p)
 	}
 	slices.SortFunc(res.Products, func(a, b Product) int { return strings.Compare(a.Key, b.Key) })
+	suppressDuplicateProductCPEs(res.Products, &rep)
+	suppressDuplicateNmapAliases(res.Products, &rep)
 	keyOfService := map[string]string{}
 	for _, p := range res.Products {
 		for _, s := range p.Services {
@@ -230,8 +238,151 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 	for _, l := range [][]KeyNote{rep.NumberedKeys, rep.IdentityChanged, rep.Retired, rep.New, rep.Returned, rep.UnknownVendorKeys, rep.UnknownCategories, rep.VendorsJoinedTwice, rep.NetworkServiceUnknownProducts} {
 		slices.SortFunc(l, compareNotes)
 	}
+	slices.SortFunc(rep.DuplicateProductCPEs, func(a, b CPECollision) int { return strings.Compare(a.CPE, b.CPE) })
+	slices.SortFunc(rep.DuplicateNmapAliases, func(a, b NmapAliasCollision) int { return strings.Compare(a.Alias, b.Alias) })
 	res.Report = rep
 	return res, nil
+}
+
+// candidateCPEs collects all valid, deduplicated application CPE keys for one living
+// product: its winning cpe_vendor/cpe_product pair plus any curated local cpe_aliases.
+func candidateCPEs(p *Product, pp *local.Product, hasPP bool) []ProductCPE {
+	byKey := map[cpe.ApplicationKey]string{}
+	add := func(k cpe.ApplicationKey, src string) {
+		if _, ok := byKey[k]; !ok {
+			byKey[k] = src
+		}
+	}
+	if p.CPEVendor != "" && p.CPEProduct != "" {
+		if k, err := cpe.NewApplicationKey(p.CPEVendor, p.CPEProduct); err == nil {
+			src := source.Wappalyzer
+			for _, fv := range p.Fields {
+				if fv.Field == "cpe" && fv.Wins {
+					src = fv.Source
+					break
+				}
+			}
+			add(k, src)
+		}
+	}
+	if hasPP {
+		for _, raw := range pp.CPEAliases {
+			if k, err := cpe.ParseProductClaim(raw); err == nil {
+				add(k, source.Local)
+			}
+		}
+	}
+	if len(byKey) == 0 {
+		return nil
+	}
+	out := make([]ProductCPE, 0, len(byKey))
+	for k, src := range byKey {
+		out = append(out, ProductCPE{Vendor: k.Vendor(), Product: k.Product(), Source: src})
+	}
+	slices.SortFunc(out, func(a, b ProductCPE) int {
+		return cmp.Or(strings.Compare(a.Vendor, b.Vendor), strings.Compare(a.Product, b.Product))
+	})
+	return out
+}
+
+// candidateNmapAliases collects deduplicated port-scanner aliases from a local product file.
+func candidateNmapAliases(pp *local.Product, hasPP bool) []NmapAlias {
+	if !hasPP || len(pp.NmapAliases) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []NmapAlias
+	for _, raw := range pp.NmapAliases {
+		t := strings.TrimSpace(raw)
+		norm := namerules.Normalize(t)
+		if t == "" || norm == "" || seen[norm] {
+			continue
+		}
+		seen[norm] = true
+		out = append(out, NmapAlias{Normalized: norm, Alias: t})
+	}
+	slices.SortFunc(out, func(a, b NmapAlias) int {
+		return cmp.Or(strings.Compare(a.Alias, b.Alias), strings.Compare(a.Normalized, b.Normalized))
+	})
+	return out
+}
+
+// suppressDuplicateProductCPEs finds application CPEs claimed by more than one living
+// product, reports them in rep.DuplicateProductCPEs, and omits them from every product's
+// approved CPEs so contested CPEs never resolve arbitrarily.
+func suppressDuplicateProductCPEs(products []Product, rep *Report) {
+	type key struct{ vendor, product string }
+	owners := map[key][]string{}
+	for _, p := range products {
+		for _, c := range p.CPEs {
+			k := key{c.Vendor, c.Product}
+			owners[k] = append(owners[k], p.Key)
+		}
+	}
+	contested := map[key]bool{}
+	for k, prods := range owners {
+		if len(prods) > 1 {
+			contested[k] = true
+			slices.Sort(prods)
+			ak, _ := cpe.NewApplicationKey(k.vendor, k.product)
+			rep.DuplicateProductCPEs = append(rep.DuplicateProductCPEs, CPECollision{
+				CPE:      ak.FormattedString(),
+				Products: prods,
+			})
+		}
+	}
+	if len(contested) == 0 {
+		return
+	}
+	for i := range products {
+		if len(products[i].CPEs) == 0 {
+			continue
+		}
+		kept := products[i].CPEs[:0]
+		for _, c := range products[i].CPEs {
+			if !contested[key{c.Vendor, c.Product}] {
+				kept = append(kept, c)
+			}
+		}
+		products[i].CPEs = kept
+	}
+}
+
+// suppressDuplicateNmapAliases finds normalized Nmap aliases claimed by more than one living
+// product, reports them in rep.DuplicateNmapAliases, and omits them from every product.
+func suppressDuplicateNmapAliases(products []Product, rep *Report) {
+	owners := map[string][]string{}
+	for _, p := range products {
+		for _, a := range p.NmapAliases {
+			owners[a.Normalized] = append(owners[a.Normalized], p.Key)
+		}
+	}
+	contested := map[string]bool{}
+	for norm, prods := range owners {
+		if len(prods) > 1 {
+			contested[norm] = true
+			slices.Sort(prods)
+			rep.DuplicateNmapAliases = append(rep.DuplicateNmapAliases, NmapAliasCollision{
+				Alias:    norm,
+				Products: prods,
+			})
+		}
+	}
+	if len(contested) == 0 {
+		return
+	}
+	for i := range products {
+		if len(products[i].NmapAliases) == 0 {
+			continue
+		}
+		kept := products[i].NmapAliases[:0]
+		for _, a := range products[i].NmapAliases {
+			if !contested[a.Normalized] {
+				kept = append(kept, a)
+			}
+		}
+		products[i].NmapAliases = kept
+	}
 }
 
 // The short fixed reasons of records_not_read: never the record's content.

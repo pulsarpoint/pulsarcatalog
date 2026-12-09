@@ -1,0 +1,11 @@
+{
+  "name": "TightVNC",
+  "description": "Cross-platform VNC remote desktop server and viewer.",
+  "website": "https://www.tightvnc.com",
+  "oss": true,
+  "cpe_vendor": "tightvnc",
+  "cpe_product": "tightvnc",
+  "nmap_aliases": [
+    "TightVNC"
+  ]
+}

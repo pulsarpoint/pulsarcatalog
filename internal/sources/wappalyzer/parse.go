@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/pulsarpoint/pulsarcatalog/cpe"
 )
 
 type Technology struct {
@@ -293,22 +295,18 @@ func firstByte(raw json.RawMessage) byte {
 	return raw[0]
 }
 
-// parseCPE returns the vendor and product of a CPE 2.3 string ("*" and "-" are empty).
+// parseCPE parses a Wappalyzer CPE string via the shared NISTIR 7695 parser and returns
+// its canonical lowercase application vendor and product when part is "a" and both are literals.
 func parseCPE(s string) (vendor, product string, ok bool) {
-	if !strings.HasPrefix(s, "cpe:2.3:") {
+	n, err := cpe.Parse(strings.TrimSpace(s))
+	if err != nil {
 		return "", "", false
 	}
-	f := strings.Split(s, ":")
-	if len(f) < 5 {
+	k, ok := n.ApplicationKey()
+	if !ok {
 		return "", "", false
 	}
-	clean := func(x string) string {
-		if x == "*" || x == "-" {
-			return ""
-		}
-		return x
-	}
-	return clean(f[3]), clean(f[4]), true
+	return k.Vendor(), k.Product(), true
 }
 
 // SplitTags cuts a pattern written with tags (`text\;version:\1\;confidence:50`) into the

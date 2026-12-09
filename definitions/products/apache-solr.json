@@ -1,0 +1,11 @@
+{
+  "name": "Apache Solr",
+  "description": "Open-source enterprise search platform built on Apache Lucene.",
+  "website": "https://solr.apache.org",
+  "oss": true,
+  "cpe_vendor": "apache",
+  "cpe_product": "solr",
+  "nmap_aliases": [
+    "Apache Solr"
+  ]
+}

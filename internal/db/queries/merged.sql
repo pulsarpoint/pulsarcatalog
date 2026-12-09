@@ -82,6 +82,22 @@ DELETE FROM product_aliases;
 INSERT INTO product_aliases (product_key, alias, source)
 SELECT r.product_key, r.alias, r.source FROM jsonb_to_recordset(@rows::jsonb) AS r (product_key text, alias text, source text);
 
+-- name: DeleteProductCPEs :exec
+DELETE FROM product_cpes;
+
+-- name: InsertProductCPEs :exec
+INSERT INTO product_cpes (cpe_vendor, cpe_product, product_key, source)
+SELECT r.cpe_vendor, r.cpe_product, r.product_key, r.source
+FROM jsonb_to_recordset(@rows::jsonb) AS r (cpe_vendor text, cpe_product text, product_key text, source text);
+
+-- name: DeleteProductNmapAliases :exec
+DELETE FROM product_nmap_aliases;
+
+-- name: InsertProductNmapAliases :exec
+INSERT INTO product_nmap_aliases (normalized, alias, product_key)
+SELECT r.normalized, r.alias, r.product_key
+FROM jsonb_to_recordset(@rows::jsonb) AS r (normalized text, alias text, product_key text);
+
 -- name: DeleteProductCategories :exec
 DELETE FROM product_categories;
 

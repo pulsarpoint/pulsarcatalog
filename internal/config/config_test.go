@@ -143,3 +143,31 @@ func TestLoadPublishNetworkServices(t *testing.T) {
 		t.Fatalf("bad value: %v", err)
 	}
 }
+
+func TestLoadPublishProductCPEs(t *testing.T) {
+	t.Setenv("PC_DATABASE_URL", "postgres://x")
+	t.Setenv("PC_PUBLISH_PRODUCT_CPES", "")
+	c, err := config.Load()
+	if err != nil || c.PublishProductCPEs {
+		t.Fatalf("default: %v %v", c.PublishProductCPEs, err)
+	}
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{
+		{"true", true},
+		{"1", true},
+		{"false", false},
+		{"0", false},
+	} {
+		t.Setenv("PC_PUBLISH_PRODUCT_CPES", tc.raw)
+		c, err := config.Load()
+		if err != nil || c.PublishProductCPEs != tc.want {
+			t.Fatalf("%q: got %v, err=%v, want %v", tc.raw, c.PublishProductCPEs, err, tc.want)
+		}
+	}
+	t.Setenv("PC_PUBLISH_PRODUCT_CPES", "not-a-bool")
+	if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "PC_PUBLISH_PRODUCT_CPES") {
+		t.Fatalf("bad value: %v", err)
+	}
+}
