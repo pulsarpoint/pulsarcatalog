@@ -21,11 +21,13 @@
 		NETWORK_SERVICE_EXPOSURES,
 		NOTICE_SEVERITIES,
 		parseLines,
+		parseOptionalPort,
 		parseTokens,
 		TLS_MODES,
 		TRANSPORTS,
 		type DefaultPort,
-		type Notice
+		type Notice,
+		type PortInputValue
 	} from '#lib/networkServices.js';
 
 	let { data } = $props();
@@ -45,7 +47,7 @@
 	let formImplicitTLS = $state('');
 	let formProducts = $state('');
 	let formNotes = $state('');
-	let formPorts = $state<DefaultPort[]>([]);
+	let formPorts = $state<{ port: PortInputValue; transport: string; tls: string }[]>([]);
 	let formNotices = $state<Notice[]>([]);
 
 	function startEdit() {
@@ -93,11 +95,14 @@
 		e.preventDefault();
 		errorMsg = '';
 		savedNote = '';
+		const validatedPorts: DefaultPort[] = [];
 		for (const p of formPorts) {
-			if (!Number.isInteger(Number(p.port)) || Number(p.port) < 1 || Number(p.port) > 65535) {
+			const parsed = parseOptionalPort(p.port);
+			if (parsed.error || parsed.port === null) {
 				errorMsg = 'Every default port must be an integer between 1 and 65535.';
 				return;
 			}
+			validatedPorts.push({ port: parsed.port, transport: p.transport, tls: p.tls });
 		}
 
 		saving = true;
@@ -109,11 +114,7 @@
 				summary: formSummary.trim(),
 				nmap_names: parseTokens(formAliases),
 				implicit_tls_names: parseTokens(formImplicitTLS),
-				default_ports: formPorts.map((p) => ({
-					port: Number(p.port),
-					transport: p.transport,
-					tls: p.tls
-				})),
+				default_ports: validatedPorts,
 				products: parseTokens(formProducts),
 				security_notes: parseLines(formNotes),
 				notices: formNotices.map((n) => ({

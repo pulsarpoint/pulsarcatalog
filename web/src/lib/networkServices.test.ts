@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	buildCreateNetworkServiceForm,
 	categoryLabel,
 	emptyNetworkServiceFilters,
 	exposureBadgeVariant,
@@ -8,6 +9,7 @@ import {
 	networkServiceFiltersFromURL,
 	networkServicesHref,
 	parseLines,
+	parseOptionalPort,
 	parseTokens
 } from './networkServices';
 
@@ -35,5 +37,64 @@ describe('networkServices helpers', () => {
 		expect(formatPort({ port: 6379, transport: 'tcp', tls: 'none' })).toBe('6379/tcp');
 		expect(parseTokens('Redis, redis-server\n redis ')).toEqual(['redis', 'redis-server']);
 		expect(parseLines(' First note \n\nSecond note\n')).toEqual(['First note', 'Second note']);
+	});
+
+	it('handles numeric, null, empty, and invalid bound default-port values when creating a service', () => {
+		expect(parseOptionalPort(null)).toEqual({ port: null });
+		expect(parseOptionalPort(undefined)).toEqual({ port: null });
+		expect(parseOptionalPort('')).toEqual({ port: null });
+		expect(parseOptionalPort('  ')).toEqual({ port: null });
+		expect(parseOptionalPort(4222)).toEqual({ port: 4222 });
+		expect(parseOptionalPort('6379')).toEqual({ port: 6379 });
+		expect(parseOptionalPort(0).error).toBeTruthy();
+		expect(parseOptionalPort(65536).error).toBeTruthy();
+		expect(parseOptionalPort(42.5).error).toBeTruthy();
+		expect(parseOptionalPort(Number.NaN).error).toBeTruthy();
+		expect(parseOptionalPort('abc').error).toBeTruthy();
+
+		// Svelte binds <input type="number"> to a number after entry.
+		const withPort = buildCreateNetworkServiceForm({
+			key: 'NATS',
+			name: ' NATS ',
+			category: 'cache_queue',
+			exposure: 'avoid_public',
+			summary: 'Messaging system.',
+			aliases: '',
+			port: 4222,
+			transport: 'tcp',
+			tls: 'starttls',
+			notes: 'Keep off public internet.'
+		});
+		expect(withPort.error).toBeUndefined();
+		expect(withPort.form).toEqual({
+			key: 'nats',
+			name: 'NATS',
+			category: 'cache_queue',
+			exposure: 'avoid_public',
+			summary: 'Messaging system.',
+			nmap_names: ['nats'],
+			implicit_tls_names: [],
+			default_ports: [{ port: 4222, transport: 'tcp', tls: 'starttls' }],
+			products: [],
+			security_notes: ['Keep off public internet.'],
+			notices: []
+		});
+
+		// Svelte binds <input type="number"> to null after clearing it.
+		const clearedPort = buildCreateNetworkServiceForm({
+			key: 'nats',
+			name: 'NATS',
+			category: 'cache_queue',
+			exposure: 'avoid_public',
+			summary: 'Messaging system.',
+			aliases: 'nats, nats-server',
+			port: null,
+			transport: 'tcp',
+			tls: 'none',
+			notes: ''
+		});
+		expect(clearedPort.error).toBeUndefined();
+		expect(clearedPort.form?.default_ports).toEqual([]);
+		expect(clearedPort.form?.nmap_names).toEqual(['nats', 'nats-server']);
 	});
 });

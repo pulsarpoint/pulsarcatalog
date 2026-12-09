@@ -12,6 +12,7 @@
 	import * as Table from '#lib/components/ui/table';
 	import { api, ApiError } from '#lib/api.js';
 	import {
+		buildCreateNetworkServiceForm,
 		categoryLabel,
 		emptyNetworkServiceFilters,
 		exposureBadgeVariant,
@@ -21,11 +22,10 @@
 		NETWORK_SERVICE_EXPOSURES,
 		NETWORK_SERVICE_SORTS,
 		networkServicesHref,
-		parseLines,
-		parseTokens,
 		TLS_MODES,
 		TRANSPORTS,
-		type NetworkServiceFilters
+		type NetworkServiceFilters,
+		type PortInputValue
 	} from '#lib/networkServices.js';
 
 	let { data } = $props();
@@ -52,7 +52,7 @@
 	let newExposure = $state('avoid_public');
 	let newSummary = $state('');
 	let newAliases = $state('');
-	let newPort = $state('');
+	let newPort = $state<PortInputValue>('');
 	let newTransport = $state('tcp');
 	let newTLS = $state('none');
 	let newNotes = $state('');
@@ -75,34 +75,26 @@
 	async function submitCreate(e: SubmitEvent) {
 		e.preventDefault();
 		createErr = '';
-		const key = newKey.trim().toLowerCase();
-		const aliases = parseTokens(newAliases || key);
-		const defaultPorts = [];
-		const portTrim = newPort.trim();
-		if (portTrim) {
-			const portNum = Number(portTrim);
-			if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
-				createErr = 'Default port must be an integer between 1 and 65535.';
-				return;
-			}
-			defaultPorts.push({ port: portNum, transport: newTransport, tls: newTLS });
+		const built = buildCreateNetworkServiceForm({
+			key: newKey,
+			name: newName,
+			category: newCategory,
+			exposure: newExposure,
+			summary: newSummary,
+			aliases: newAliases,
+			port: newPort,
+			transport: newTransport,
+			tls: newTLS,
+			notes: newNotes
+		});
+		if (built.error || !built.form) {
+			createErr = built.error ?? 'Invalid network service form.';
+			return;
 		}
 
 		saving = true;
 		try {
-			const res = await api.createNetworkService({
-				key,
-				name: newName.trim(),
-				category: newCategory,
-				exposure: newExposure,
-				summary: newSummary.trim(),
-				nmap_names: aliases,
-				implicit_tls_names: [],
-				default_ports: defaultPorts,
-				products: [],
-				security_notes: parseLines(newNotes),
-				notices: []
-			});
+			const res = await api.createNetworkService(built.form);
 			createOpen = false;
 			await goto('/network-services/' + encodeURIComponent(res.service.key));
 		} catch (err) {

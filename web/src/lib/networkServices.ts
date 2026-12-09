@@ -164,6 +164,68 @@ export function parseLines(raw: string): string[] {
 		.filter((l) => l.length > 0);
 }
 
+export type PortInputValue = number | string | null | undefined;
+
+/** Parses a bound numeric or text port input: empty/null/undefined returns port: null. */
+export function parseOptionalPort(raw: PortInputValue): { port: number | null; error?: string } {
+	if (raw === null || raw === undefined) return { port: null };
+	let num: number;
+	if (typeof raw === 'string') {
+		const trimmed = raw.trim();
+		if (trimmed === '') return { port: null };
+		num = Number(trimmed);
+	} else if (typeof raw === 'number') {
+		num = raw;
+	} else {
+		return { port: null, error: 'Default port must be an integer between 1 and 65535.' };
+	}
+	if (!Number.isInteger(num) || num < 1 || num > 65535) {
+		return { port: null, error: 'Default port must be an integer between 1 and 65535.' };
+	}
+	return { port: num };
+}
+
+export type CreateNetworkServiceInput = {
+	key: string;
+	name: string;
+	category: string;
+	exposure: string;
+	summary: string;
+	aliases: string;
+	port: PortInputValue;
+	transport: string;
+	tls: string;
+	notes: string;
+};
+
+/** Builds the POST /api/network-services payload from the create sheet inputs. */
+export function buildCreateNetworkServiceForm(
+	input: CreateNetworkServiceInput
+): { form?: NetworkServiceForm; error?: string } {
+	const key = input.key.trim().toLowerCase();
+	const parsedPort = parseOptionalPort(input.port);
+	if (parsedPort.error) {
+		return { error: parsedPort.error };
+	}
+	const defaultPorts: DefaultPort[] =
+		parsedPort.port === null ? [] : [{ port: parsedPort.port, transport: input.transport, tls: input.tls }];
+	return {
+		form: {
+			key,
+			name: input.name.trim(),
+			category: input.category,
+			exposure: input.exposure,
+			summary: input.summary.trim(),
+			nmap_names: parseTokens(input.aliases || key),
+			implicit_tls_names: [],
+			default_ports: defaultPorts,
+			products: [],
+			security_notes: parseLines(input.notes),
+			notices: []
+		}
+	};
+}
+
 export function networkServiceParams(f: NetworkServiceFilters, page: number): URLSearchParams {
 	const p = new URLSearchParams();
 	if (f.q) p.set('q', f.q);
