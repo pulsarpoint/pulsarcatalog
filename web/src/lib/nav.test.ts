@@ -1,16 +1,63 @@
 import { describe, expect, it } from 'vitest';
-import { active, nav } from './nav';
+import { active, activeHref, breadcrumbFor, nav, navGroups } from './nav';
 
 describe('the navigation', () => {
-	it('lists every page once, Keys after Backups', () => {
-		expect(nav.map((n) => n.href)).toEqual(['/', '/vendors', '/providers', '/detections', '/unknown', '/proposals', '/imports', '/publishing', '/backups', '/keys']);
+	it('lists every page once across three groups, Keys after Backups', () => {
+		expect(navGroups.map((g) => g.label)).toEqual(['Catalogue', 'Curation', 'Operations']);
+		expect(nav.map((n) => n.href)).toEqual([
+			'/',
+			'/vendors',
+			'/providers',
+			'/detections',
+			'/unknown',
+			'/proposals',
+			'/imports',
+			'/publishing',
+			'/backups',
+			'/keys'
+		]);
 		expect(nav.find((n) => n.href === '/keys')?.label).toBe('Keys');
 	});
+
 	it('marks the page shown', () => {
 		expect(active('/keys', '/keys')).toBe(true);
 		expect(active('/keys', '/backups')).toBe(false);
 		expect(active('/', '/')).toBe(true);
 		expect(active('/', '/entries/nginx')).toBe(true);
 		expect(active('/', '/keys')).toBe(false);
+		expect(activeHref('/vendors/cloudflare')).toBe('/vendors');
+		expect(activeHref('/providers/aws')).toBe('/providers');
+		expect(activeHref('/proposals/42')).toBe('/proposals');
+		expect(activeHref('/imports/7')).toBe('/imports');
+		expect(activeHref('/login')).toBeNull();
+	});
+
+	it('builds breadcrumbs for list and detail pages', () => {
+		expect(breadcrumbFor('/')).toEqual([{ label: 'Entries' }]);
+		expect(breadcrumbFor('/publishing')).toEqual([{ label: 'Publishing' }]);
+		expect(breadcrumbFor('/entries/nginx')).toEqual([
+			{ label: 'Entries', href: '/' },
+			{ label: 'nginx' }
+		]);
+		expect(breadcrumbFor('/entries/c%2B%2B')).toEqual([
+			{ label: 'Entries', href: '/' },
+			{ label: 'c++' }
+		]);
+		expect(breadcrumbFor('/vendors/google')).toEqual([
+			{ label: 'Vendors', href: '/vendors' },
+			{ label: 'google' }
+		]);
+		expect(breadcrumbFor('/providers/cloudflare')).toEqual([
+			{ label: 'Providers', href: '/providers' },
+			{ label: 'cloudflare' }
+		]);
+		expect(breadcrumbFor('/proposals/42')).toEqual([
+			{ label: 'Proposals', href: '/proposals' },
+			{ label: 'Proposal #42' }
+		]);
+		expect(breadcrumbFor('/imports/7')).toEqual([
+			{ label: 'Imports', href: '/imports' },
+			{ label: 'Import #7' }
+		]);
 	});
 });

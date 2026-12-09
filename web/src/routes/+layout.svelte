@@ -1,45 +1,33 @@
 <script lang="ts">
 	import '../app.css';
-	import { goto, invalidateAll } from '$app/navigation';
-	import { page } from '$app/state';
-	import { api } from '#lib/api.js';
-	import { active, nav } from '#lib/nav.js';
-	import { Button } from '#lib/components/ui/button';
+	import { ModeWatcher } from 'mode-watcher';
+	import * as Sidebar from '#lib/components/ui/sidebar';
+	import { SIDEBAR_COOKIE_NAME } from '#lib/components/ui/sidebar/constants.js';
+	import AppSidebar from '#lib/components/shell/AppSidebar.svelte';
+	import DashboardHeader from '#lib/components/shell/DashboardHeader.svelte';
 
 	let { data, children } = $props();
 
-	async function signOut() {
-		try {
-			await api.logout();
-		} finally {
-			await goto('/login');
-			await invalidateAll();
-		}
-	}
+	// The sidebar saves its state in a cookie; read it back (there is no server render).
+	let open = $state(!document.cookie.split('; ').includes(`${SIDEBAR_COOKIE_NAME}=false`));
 </script>
 
 <svelte:head><title>PulsarCatalog</title></svelte:head>
 
+<ModeWatcher />
+
 {#if data.user}
-	<header class="border-b bg-card">
-		<div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
-			<a href="/" class="font-semibold">PulsarCatalog</a>
-			<nav class="flex flex-wrap gap-1 text-sm">
-				{#each nav as n (n.href)}
-					<a
-						href={n.href}
-						class="rounded-md px-3 py-1.5 hover:bg-muted {active(n.href, page.url.pathname) ? 'bg-muted font-medium' : 'text-muted-foreground'}"
-						aria-current={active(n.href, page.url.pathname) ? 'page' : undefined}>{n.label}</a
-					>
-				{/each}
-			</nav>
-			<div class="ml-auto flex items-center gap-3 text-sm">
-				<span class="text-muted-foreground">{data.user.username}</span>
-				<Button variant="outline" size="sm" onclick={signOut}>Sign out</Button>
-			</div>
-		</div>
-	</header>
+	<Sidebar.Provider bind:open style="--header-height: calc(var(--spacing) * 12);">
+		<AppSidebar user={data.user} />
+		<Sidebar.Inset class="min-w-0">
+			<DashboardHeader />
+			<main class="@container/main flex min-w-0 flex-1 flex-col px-4 py-4 md:py-6 lg:px-6">
+				{@render children()}
+			</main>
+		</Sidebar.Inset>
+	</Sidebar.Provider>
+{:else}
+	<main class="mx-auto max-w-7xl px-4 py-6">
+		{@render children()}
+	</main>
 {/if}
-<main class="mx-auto max-w-7xl px-4 py-6">
-	{@render children()}
-</main>
