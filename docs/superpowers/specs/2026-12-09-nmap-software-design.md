@@ -1,9 +1,10 @@
 # Nmap software: matching and curating software detected by port scans
 
-Short design. Companion to `2026-12-09-network-services-design.md`. Explains how PulsarCatalog
-extends its existing `products` catalogue so software detected by Nmap `-sV` (`Product`,
-`Version`, `CPEs`) resolves cleanly to central products, without polluting the catalogue with
-thousands of raw `nmap-service-probes` strings.
+Short design. Companion to `2026-12-09-network-services-design.md` and
+`2026-12-09-shared-cpe-parsing-design.md`. Explains how PulsarCatalog extends its existing
+`products` catalogue with canonical application CPEs and port-scanner aliases so software
+detected by Nmap `-sV` (`Product`, `Version`, `CPEs`, `Method`) resolves cleanly to central
+products without polluting the catalogue or changing existing web/mail detections.
 
 ## Why
 
@@ -24,7 +25,8 @@ do not match cleanly today:
 
 At the same time, Nmap `-sV` emits structured application CPEs (`cpe:/a:<vendor>:<product>`)
 for many common daemons, and PulsarCatalog's `products` table already stores `cpe_vendor` and
-`cpe_product`—it just does not publish them in the snapshot yet.
+`cpe_product`—it just does not normalize them with a shared CPE parser or publish them in the
+snapshot yet.
 
 ## Measured (2026-12-09)
 
@@ -45,6 +47,10 @@ From Nmap 7.98's `nmap-service-probes` (`/opt/homebrew/share/nmap/nmap-service-p
 - Follow the same curated, feedback-driven approach as `network_services`: extend
   PulsarCatalog's existing `products` catalogue so software detectable by Nmap is covered too,
   connected to the `network_services` those products speak.
+- Use one shared pure-Go CPE parsing and normalization package
+  (`github.com/pulsarpoint/pulsarprotectcontracts/cpe`) across both PulsarCatalog and
+  PulsarProtect so both repositories parse, escape, and normalize CPE URIs (`cpe:/…`) and CPE
+  2.3 formatted strings (`cpe:2.3:…`) identically.
 
 ## Anti-goals
 
@@ -54,46 +60,85 @@ From Nmap 7.98's `nmap-service-probes` (`/opt/homebrew/share/nmap/nmap-service-p
 - **Do not create a second product table for Nmap software:** `OpenSSH`, `PostgreSQL`,
   `Postfix`, and `Nginx` are regular `products` in PulsarCatalog—one central key per product
   across web, mail, DNS, and port scans.
-- **Do not match OS or hardware CPEs (`cpe:/o:`, `cpe:/h:`) as software products:** Only
-  application CPEs (`cpe:/a:<vendor>:<product>`) resolve to products.
+- **Do not match OS or hardware CPEs (`cpe:/o:`, `cpe:/h:`) as software products:** Valid OS
+  and hardware CPEs are normalized and retained as scan evidence, but only concrete
+  application CPEs (`part == "a"`) enter the product lookup index.
 - **Do not ship the catalogue to `pulsarprobe`:** Probes remain stateless and send raw
-  `ServiceFingerprint{Port, Transport, Service, Product, Version, Tunnel, CPEs}`; resolution
-  runs in PulsarProtect (and other readers).
-- **Do not leak customer scan targets:** Unknown Nmap product feedback carries only masked/
-  sanitized product strings, CPEs, service names, and counts—never IPs, domains, or banners.
+  `ServiceFingerprint{Port, Transport, Service, RawService, Method, Confidence, Product,
+  Version, Tunnel, CPEs}`; resolution runs in PulsarProtect (and other readers).
+- **Do not let Nmap-specific aliases alter web or mail `Catalog.Lookup`:** Port-scanner
+  aliases are scoped separately so adding a generic Nmap label can never redirect or suppress
+  existing web or mail detections.
+- **Do not leak customer scan targets:** Every outgoing feedback field (product text, decoded
+  CPE vendor/product literals, and service token) passes privacy filtering before leaving
+  PulsarProtect—never IPs, domains, hostnames, emails, or raw banners.
 
 ## What is built
 
-### 1. Publish CPEs on `products` (and allow legacy CPE pairs)
+### 1. Shared CPE parsing, canonical CPEs, and conflict handling
 
-- PulsarCatalog's `products` table already has `cpe_vendor` and `cpe_product`
-  (`0002_catalogue.up.sql`), and `local.Product` already parses them.
-- Some products have more than one real-world application CPE (for example `igor_sysoev:nginx`
-  and `f5:nginx`, `mysql:mysql` and `oracle:mysql`, or `openbsd:openssh` across versions).
-  Allow `local.Product` (and `products`) to carry additional `cpe_aliases` (`[]string` of
-  `<vendor>:<product>` pairs) alongside the primary `cpe_vendor`/`cpe_product`, all normalized
-  to lowercase `vendor:product`.
-- Validate on load/merge that no two living products claim the same application CPE pair (warn
-  or refuse duplicate claims, never silently pick an arbitrary product).
-- Publish `cpe_vendor`, `cpe_product`, and `cpes` (sorted list of all lowercase
-  `vendor:product` application CPE pairs for the product, omitted when publishing is gated off)
-  on `publish.Product` in `pulsarcatalog/v1` (included in `ContentHash`). Uses the same publish
-  gating and forward-only rollback mechanism as `2026-12-09-network-services-design.md`: omit
-  the new JSON fields until all readers accept them, and disable the gate + publish a newer
-  version if a reader must roll back.
+Both PulsarCatalog and PulsarProtect import `github.com/pulsarpoint/pulsarprotectcontracts/cpe`
+(specified in `2026-12-09-shared-cpe-parsing-design.md`):
 
-### 2. Curated seed of Nmap-detectable products and aliases
+- **Strict parsing and normalization:** `cpe.Parse` parses both NISTIR 7695 §6.1 URI bindings
+  (`cpe:/…`) and §6.2 CPE 2.3 formatted strings (`cpe:2.3:…`), preserving literal escaped
+  punctuation separately from wildcards, ANY (`*`), and NA (`-`), and lowercasing ASCII letters
+  in textual attributes.
+- **Application keys:** `Name.ApplicationKey()` returns a comparable `cpe.ApplicationKey`
+  (`{vendor, product}` decoded lowercase literals) **only** when `part == "a"` and both vendor
+  and product are concrete literals (never wildcards, ANY, NA, OS `o`, or hardware `h`).
+  Existing `cpe_vendor` and `cpe_product` fields are adapted through
+  `cpe.NewApplicationKey(vendor, product)` after auditing stored Wappalyzer-derived values so
+  escape sequences are not double-decoded.
+- **Canonical product-level representation:** Curated `cpe_aliases` on `local.Product` and the
+  published `products[].cpes` list use canonical **product-level CPE 2.3 formatted strings**
+  (`cpe:2.3:a:<vendor>:<product>:*:*:*:*:*:*:*:*`), rather than an ad-hoc `vendor:product`
+  shorthand, so escaping and round-tripping follow the CPE standard everywhere.
+- **Approved CPE ownership and conflict handling:**
+  - Resolve retired product keys via `replaced_by` before comparing ownership so equivalent
+    claims for one living product collapse cleanly.
+  - Materialize approved application CPE mappings in a dedicated child table
+    `product_cpes (cpe_vendor TEXT, cpe_product TEXT, product_key TEXT NOT NULL REFERENCES
+    products(key) ON DELETE CASCADE, PRIMARY KEY (cpe_vendor, cpe_product))`.
+  - **Local edits and proposals:** refuse any edit or proposal that claims an `ApplicationKey`
+    already owned by another living product, checked under `lockCatalogue`.
+  - **Upstream / historical collisions:** if imported upstream data (such as Wappalyzer)
+    already has two living products claiming the same `ApplicationKey`, report both products in
+    `merge.Report.DuplicateProductCPEs` and **omit** the contested CPE from `product_cpes` and
+    from the published `products[].cpes` list (so unrelated products still publish cleanly and
+    a contested CPE can never resolve arbitrarily).
+  - **Reader-side guard:** PulsarProtect runs the same ownership check when loading a snapshot
+    into its in-memory CPE index, omitting any contested `ApplicationKey` if an older or
+    malformed snapshot ever lists one twice.
+- **Gated publishing and forward-only rollback:** Publish `cpes` (and `nmap_aliases`, below) on
+  `publish.Product` in `pulsarcatalog/v1` (sorted, included in `ContentHash`), gated off by
+  default (`PC_PUBLISH_PRODUCT_CPES`, managed via Ansible `group_vars` + `env.j2` just like
+  `PC_PUBLISH_NETWORK_SERVICES`) so existing `DisallowUnknownFields()` readers keep loading
+  snapshots cleanly. Rolling back flips the gate off and publishes a higher-numbered snapshot
+  that omits the new fields.
+
+### 2. Curated seed of Nmap-detectable products and port-scanner aliases
 
 Using PulsarCatalog's existing `definitions/products/<key>.json` format (so they stay editable
 in the admin UI, covered by proposals, and synced by `export-local`/`write-local`/`guard-prod`):
 
-- **Enrich existing products** with their Nmap `p/.../` aliases and application CPEs (for
-  example `Apache httpd` + `apache:http_server` on `apache-http-server`; `Microsoft IIS httpd`
-  + `microsoft:internet_information_services` on `iis`; `Postfix smtpd` + `postfix:postfix` on
-  `postfix`; `Exim smtpd` + `exim:exim` on `exim`; `Dovecot imapd` + `dovecot:dovecot` on
-  `dovecot`; `PostgreSQL DB` + `postgresql:postgresql` on `postgresql`; `Redis key-value store`
-  + `redis:redis` on `redis`; `HAProxy http proxy` + `haproxy:haproxy` on `haproxy`; `MySQL` /
-  `MariaDB`; `MongoDB`; `Elasticsearch`; `nginx`).
+- **Scoped `nmap_aliases` vs shared `aliases`:**
+  - `local.Product` gains an optional `nmap_aliases` (`[]string`) field for port-scanner-only
+    product strings (such as `"Apache httpd"`, `"Microsoft IIS httpd"`, `"Postfix smtpd"`,
+    `"Exim smtpd"`, `"Dovecot imapd"`, `"PostgreSQL DB"`, `"Redis key-value store"`, `"HAProxy
+    http proxy"`).
+  - Existing web, mail, and DNS detectors keep calling `Catalog.Lookup(name)`, which reads only
+    `name`, `names`, and shared `aliases`—so `nmap_aliases` can **never** redirect or collide
+    with web/mail lookups.
+  - Any addition to shared `aliases` continues to be checked against existing canonical names,
+    declared names, and aliases. `nmap_aliases` are validated for uniqueness across living
+    products (with collisions reported and omitted from the Nmap alias index rather than picked
+    arbitrarily).
+  - `publish.Product` publishes `nmap_aliases` (sorted, gated with `cpes` so older readers stay
+    compatible).
+- **Enrich existing products** with their canonical `cpe_aliases` (where a product has multiple
+  real-world CPEs such as `igor_sysoev:nginx` and `f5:nginx`, or `mysql:mysql` and
+  `oracle:mysql`) and their `nmap_aliases`.
 - **Add ~50–80 high-value non-web daemon products** that Nmap frequently detects on public
   servers:
   - Remote access: `OpenSSH`, `Dropbear`, `Microsoft Terminal Services`, `TightVNC`,
@@ -107,100 +152,178 @@ in the admin UI, covered by proposals, and synced by `export-local`/`write-local
     `OpenLDAP`, `Microsoft Active Directory LDAP`, `Cyrus IMAP`, `Courier Mail Server`.
   - Infrastructure, VPN & proxies: `OpenVPN`, `StrongSwan`, `Squid`, `Traefik`, `Envoy`,
     `Docker Engine`, `Kubernetes API Server`, `Consul`, `Prometheus`, `Grafana`, `Jenkins`,
-    `Webmin`, `cPanel`, `Plesk`, `SNMP` (`Net-SNMP`).
-- Link each product to the `network_services` it speaks (via `network_services.products`, as
-  defined in `2026-12-09-network-services-design.md`).
+    `Webmin`, `cPanel`, `Plesk`, `Net-SNMP`.
+- Link products to the `network_services` they speak via `network_services.products` (owned by
+  `definitions/network_services/<key>.json`, as defined in `2026-12-09-network-services-design.md`).
 
-### 3. How PulsarProtect resolves Nmap software
+### 3. Shared port-scan product resolver in PulsarProtect
 
-When PulsarProtect resolves a `ServiceFingerprint{Port, Transport, Service, Product, Version,
-Tunnel, CPEs}` against the loaded catalogue (`cat_products`):
+One shared resolver `ResolvePortProduct(fp ServiceFingerprint)` is used consistently by:
+1. the port-scan finding card,
+2. the `network_services` service-fallback path (when `service` is `""` or `"unknown"`), and
+3. unmapped Nmap product feedback collection.
 
-1. **Application CPE match first:** Extract every `cpe:/a:<vendor>:<product>` (and CPE 2.3
-   `cpe:2.3:a:<vendor>:<product>` if present), normalize to `<vendor>:<product>`, and look up
-   in the loaded catalogue's CPE index. Follow retired product `replaced_by` chains just like
-   name lookups. Ignore `cpe:/o:` (OS) and `cpe:/h:` (hardware).
-2. **Product name / alias lookup second (and disagreement rule):** If no CPE matched and
-   `Product` is non-empty, look up `Product` via `Catalog.Lookup` (own name, declared names,
-   aliases, normalized name; following `replaced_by`). When an application CPE matches product
-   A and `Catalog.Lookup(Product)` matches a *different* product B, the structured `cpe:/a:`
-   match wins deterministically (because Nmap's CPE is curated per match rule while `p/.../`
-   prose is freer), and a warning/metric can note the disagreement so aliases stay clean.
-   *(If multiple `cpe:/a:` entries on one port resolve to different products—for example an
-   embedded library beside a daemon—pick the one that also matches `Catalog.Lookup(Product)`,
-   or the first sorted key if none matches.)*
-3. **Unmapped software (honest fallback):** If neither matched, keep and display the raw
-   `Product` and `Version` Nmap reported without inventing a catalogue link, icon, or vendor.
-   Do not drop the finding. Only confirmed detections (`method == "probed"`) are eligible for
-   unknown-name reporting.
-4. **Retroactive catch-up:** Because port scans store the raw `ServiceFingerprint`, loading a
-   new catalogue version that adds a product, alias, or CPE automatically resolves previously
-   stored port scan fingerprints on read without rescanning.
+**Explicit probe provenance dependency:** Requires the optional `ServiceFingerprint.Method`
+(`"probed"` | `"table"` | `""`) field from `2026-12-09-network-services-design.md`. Only
+confirmed Nmap service detections (`method == "probed"`) are eligible for curated product
+badges, service fallback, and unmapped-product reporting. `method == "table"` and historical
+`method == ""` fingerprints never trigger unmapped feedback and are never displayed as confirmed
+detections.
 
-### 4. Feedback and proposal loop (reusing PulsarCatalog's existing pipeline)
+**Deterministic resolution rules (no arbitrary tie-breaking, no misattributed versions):**
 
-Unmapped Nmap software reuses PulsarCatalog's existing **`unknown_names`** and **`proposals`**
-workflow rather than inventing a separate pipeline:
+1. **Parse and normalize CPEs independently:** For each entry in `fp.CPEs`, parse with
+   `cpe.Parse`. Keep raw CPE strings and normalized full CPEs (`FormattedString()`) as local
+   evidence (a single malformed CPE never discards its siblings or the finding; parser errors
+   are aggregated locally by error class). Extract `ApplicationKey` values (ignoring `cpe:/o:`
+   and `cpe:/h:`).
+2. **Resolve CPE candidates and deduplicate:** Look up each `ApplicationKey` in the loaded
+   catalogue's non-contested CPE index, resolve any retired product via `replaced_by` to its
+   living target (dropping retired products with no living replacement), and deduplicate by
+   living product key so equivalent aliases for the same product converge to one candidate.
+3. **Resolve corroborating product name:** If `fp.Product` is non-empty, look it up via
+   `Catalog.LookupNmapProduct(fp.Product)` (`nmap_aliases` first, then `Catalog.Lookup`,
+   following `replaced_by`).
+4. **Combine CPE candidates and product-name lookup:**
+   - **0 CPE candidates:** If `LookupNmapProduct` resolved to living product B, return resolved
+     product B with `fp.Version`. Otherwise return **unresolved**.
+   - **1 CPE candidate A:**
+     - If `fp.Product` is empty, unmapped, or also resolves to A: return resolved product A with
+       `fp.Version`.
+     - If `LookupNmapProduct` resolves to a **different** living product B (CPE/name
+       disagreement): do **not** attribute `fp.Product`'s `Version` to A. Return **unresolved
+       (disagreement)**, display raw `fp.Product` and `fp.Version`, and record a local
+       disagreement diagnostic/metric so aliases or CPE mappings can be fixed.
+   - **2+ distinct living CPE candidates (e.g., daemon + embedded library):**
+     - If `LookupNmapProduct` matches **exactly one** of those CPE candidates: select that
+       corroborated candidate with `fp.Version`.
+     - Otherwise: leave the product **unresolved (ambiguous)**—never break ties by alphabetical
+       product key—and display raw `fp.Product` and `fp.Version` without attaching `Version` to
+       an arbitrary library.
+5. **Honest fallback & retroactive catch-up:** For any unresolved finding, keep and display the
+   raw `Product`, `Version`, and normalized CPEs without inventing a catalogue link, icon, or
+   vendor. Loading a newer catalogue version resolves previously stored port-scan fingerprints
+   on read without rescanning.
 
-- PulsarProtect aggregates unmapped Nmap `Product` values from stored port scans through the
-  existing `unknownnames` masking pipeline (stripping hostnames, IPs, emails, and customer
-  identifiers) under detector `nmap_portscan`, carrying optional structured context (sanitized
-  `cpe:/a:<vendor>:<product>` and `nmap_service` token) and observation count.
-- In PulsarCatalog's **Curation → Unknown names** and **Proposals** pages, admins and agents
-  can:
-  - **Add an alias or CPE** to an existing product (for example mapping a new Nmap `p/.../`
-    spelling onto an existing central product),
-  - **Propose a new product** (name, vendor, description, website, `oss`/`saas`, CPE, aliases,
-    and linked `network_service`), reviewed and accepted through the existing proposals flow, or
-  - **Ignore** generic/non-product strings (for example `generic`, router firmware noise).
+### 4. Feedback and proposal loop (dedicated route, privacy-filtered, independent of remaps)
+
+- **Dedicated versioned wire contract (no overloading `POST /api/v1/unknown-names`):**
+  - Existing `POST /api/v1/unknown-names` uses `DisallowUnknownFields()`, a closed web/mail
+    place list, domain-count semantics, and primary key `(client, normalized)`. Mixing
+    endpoint-counted port-scan findings and CPE fields into that route would break strict
+    decoders and collide when the same product spelling appears in both web and port scans.
+  - Add a dedicated route `POST /api/v1/nmap-unknown-products` in PulsarCatalog (using the same
+    `client`-keyed auth and per-client serialized atomic whole-list replacement semantics so
+    retries are idempotent and never touch existing web/mail `unknown_names`).
+  - **Deployment order:** Deploy PulsarCatalog with `POST /api/v1/nmap-unknown-products` before
+    enabling the sender in PulsarProtect (older PulsarCatalog returns 404 safely without
+    affecting existing web/mail `unknown_names` reporting).
+- **Privacy filtering on every outgoing field:**
+  - Outgoing payload items carry only:
+    - `product` (filtered through `unknownnames.Mask` / identifier checks; items whose product
+      name fails privacy filtering or collapses to non-product noise are dropped),
+    - `cpe` (optional canonical product-level formatted string
+      `cpe:2.3:a:<vendor>:<product>:*:*:*:*:*:*:*:*` derived via `cpe.Parse` → `ApplicationKey`,
+      included **only** after the decoded `vendor` and `product` literals individually pass the
+      same customer/PII/identifier checks; raw CPEs, versions, and OS/hardware CPEs are never
+      exported),
+    - `nmap_service` (optional sanitized lowercase service token matching
+      `^[a-z0-9][a-z0-9._/-]*$`, excluding `""`, `"unknown"`, and `"tcpwrapped"`),
+    - `endpoint_count` (distinct `(company_id, ip, transport, port)` endpoints),
+    - `first_seen`, `last_seen`.
+  - Never export customer IPs, hostnames, domains, emails, raw banners, or unvalidated CPE
+    strings.
+- **Trigger and observation lifecycle (independent of catalogue changes):**
+  - Collection and reporting run on a periodic schedule / after port-scan persistence—not
+    coupled to `remap.go`—so newly discovered unmatched products reach curation even while the
+    catalogue version stays fixed.
+  - Counts reuse the per-endpoint coverage and 30-day rolling expiry rules from
+    `2026-12-09-network-services-design.md`: distinct `(company_id, ip, transport, port)`
+    endpoints using the most recent assessed `method == "probed"` observation per endpoint, so
+    narrower scans or `fingerprint_error` results never erase untouched ports.
+- **Proposal acceptance and service-link ownership:**
+  - Product proposals (`ProposalDefinition`) continue to accept and merge a complete
+    `local.Product` document (including `cpe_vendor`, `cpe_product`, `cpe_aliases`,
+    `nmap_aliases`), preserving all existing fields, aliases, and detection rules when updating
+    an existing product.
+  - Linking a product to a `network_service` stays owned exclusively by
+    `network_services.products` (updated in the **Network services** admin UI or
+    `definitions/network_services/<key>.json` as an explicit follow-up step once the accepted
+    product has its permanent catalogue key)—never a hidden side effect inside product proposal
+    acceptance.
 
 ### 5. Connection to PulsarProtect's software inventory (phased)
 
-- **Phase 1 (this design):** Resolve Nmap `Product` + `Version` + `CPEs` on port scan results
-  against `cat_products` (showing product icon, canonical name, vendor, description, and link
-  alongside the `network_service` card), and feed unmapped Nmap products into `unknown_names`.
+- **Phase 1 (this design):** Resolve Nmap `Product` + `Version` + `CPEs` on port-scan results
+  via the shared `ResolvePortProduct` resolver (showing product icon, canonical name, vendor,
+  description, and link alongside the `network_service` card), and feed unmapped Nmap products
+  to `POST /api/v1/nmap-unknown-products`.
 - **Phase 2 (separate follow-up):** File Nmap-detected software into `inventory_claims` as a
-  Layer 1 detector (`DetectorNmap`). Kept separate because port scans are IP-scoped while
-  service inventory items are `(host, protocol, port)`-scoped—deciding how IP-level port scan
-  findings map onto host-level inventory items (and which inventory layer non-web daemons use)
-  deserves its own short spec once Phase 1 is running on real scan data.
+  Layer 1 detector (`DetectorNmap`), once the host/machine + IP + OS port-scan data model in
+  PulsarProtect is finalized.
 
 ### Not in this step
 
 - Bulk importing `nmap-service-probes`.
-- OS fingerprinting (`nmap -O`, `cpe:/o:`) or hardware CPEs (`cpe:/h:`).
-- Automated CVE / vulnerability matching against CPEs and versions (the published CPEs lay the
-  groundwork for it later, without coupling it to this step).
-- Writing port scan findings into `inventory_claims` (Phase 2).
+- OS fingerprinting (`nmap -O`, `cpe:/o:`) or hardware CPEs (`cpe:/h:`) as products.
+- Automated CVE / vulnerability matching against CPEs and versions (the shared `cpe` parser and
+  published product CPEs lay the groundwork for it later).
+- Writing port-scan findings into `inventory_claims` (Phase 2).
 
 ## Tests that must exist
 
+- **Shared `cpe` package (`github.com/pulsarpoint/pulsarprotectcontracts/cpe`):**
+  - All acceptance fixtures from `2026-12-09-shared-cpe-parsing-design.md`: equivalent URI and
+    CPE 2.3 formatted strings, escaped colons/asterisks (`%3A`/`\:`, `%2A`/`\*`), wildcards
+    (`%02` → no `ApplicationKey`), packed URI editions (`~~pro~linux~x64~`), NA versions (`-`),
+    OS/hardware/empty CPEs (normalize with no `ApplicationKey`), classified errors for malformed
+    inputs, round-trip idempotence, and Go fuzz tests.
 - **PulsarCatalog:**
-  - `local.Read` and `merge` validate and normalize `cpe_vendor`/`cpe_product`/`cpe_aliases`,
-    rejecting or warning on duplicate application CPEs across living products.
-  - Snapshot `products` includes `cpe_vendor`, `cpe_product`, and sorted `cpes`; changing a
-    product's CPE or Nmap alias changes `ContentHash`.
-  - Seeded Nmap aliases and CPEs resolve every representative Nmap 7.98 `p/.../` and `cpe:/a:`
-    sample (`OpenSSH`, `Apache httpd`, `Postfix smtpd`, `PostgreSQL DB`, `Redis key-value
-    store`, `HAProxy http proxy`, `Samba smbd`, `Microsoft IIS httpd`, `vsftpd`, `ProFTPD`,
-    `ISC BIND`, `Dovecot imapd`) to the expected single central product key.
-  - Proposals adding a new Nmap product or adding a CPE/alias to an existing product round-trip
-    through accept → publish → `export-local`.
+  - `local.Read`, `merge`, and `Save` normalize `cpe_vendor`/`cpe_product`/`cpe_aliases` via
+    the shared `cpe` package, enforce unique approved ownership via `product_cpes` (`PRIMARY
+    KEY (cpe_vendor, cpe_product)`), refuse conflicting local edits/proposals, and suppress +
+    report upstream collisions (`DuplicateProductCPEs`).
+  - `nmap_aliases` are validated independently and never alter or collide with existing web or
+    mail `Catalog.Lookup` names/aliases.
+  - Gated publishing and forward-only rollback: when `PC_PUBLISH_PRODUCT_CPES` is off, `cpes`
+    and `nmap_aliases` are omitted completely from `publish.Product`; when on, canonical sorted
+    lists are emitted and change `ContentHash`; turning the gate off publishes a higher version
+    that an older `DisallowUnknownFields()` reader loads cleanly.
+  - Seeded Nmap aliases and CPEs resolve representative Nmap 7.98 samples (`OpenSSH`, `Apache
+    httpd`, `Postfix smtpd`, `PostgreSQL DB`, `Redis key-value store`, `HAProxy http proxy`,
+    `Samba smbd`, `Microsoft IIS httpd`, `vsftpd`, `ProFTPD`, `ISC BIND`, `Dovecot imapd`) to
+    their single expected central product key.
+  - Accepting a proposal that adds a CPE or `nmap_alias` to an existing product preserves all
+    existing fields and detection rules and round-trips through accept → publish →
+    `export-local`.
+  - `POST /api/v1/nmap-unknown-products` serializes whole-list replacement per client without
+    touching existing web/mail `unknown_names` rows.
 - **PulsarProtect:**
-  - `catalogfmt.Decode` accepts snapshots both with and without the new CPE fields on
-    `Product`.
-  - `catalogstore.Load` stores product CPEs and builds the in-memory CPE lookup index on
-    reload.
-  - Resolving a `ServiceFingerprint` matches `cpe:/a:` first, ignores `cpe:/o:` and `cpe:/h:`,
-    falls back to `Catalog.Lookup(Product)`, follows retired `replaced_by`, and leaves
-    unmapped products as raw text without dropping them.
-  - Loading a newer catalogue version that adds an alias or CPE resolves previously stored port
-    scan fingerprints without rescanning.
-  - Unknown Nmap product reports pass through PII/customer masking and never include customer
-    IPs, domains, hostnames, or raw banners.
+  - `catalogfmt.Decode` accepts snapshots both with and without `products[].cpes` and
+    `products[].nmap_aliases`, and rebuilds without stale CPE claims when absent.
+  - Shared `ResolvePortProduct` tests across port card, `network_services` fallback, and
+    feedback collector:
+    - Multiple CPEs converging to one living product (including via `replaced_by`) succeed.
+    - Multiple distinct living CPE candidates select the corroborated product when
+      `LookupNmapProduct` agrees with exactly one, and stay **unresolved** otherwise (never
+      alphabetical tie-breaking).
+    - Single CPE vs product-name disagreement stays **unresolved** and displays raw `Product`
+      and `Version` without attributing `Version` to the CPE-selected product.
+    - `cpe:/o:` and `cpe:/h:` normalize as evidence without matching products; one malformed
+      CPE does not discard valid siblings.
+    - Mixed probe versions (`method == "probed"`, `"table"`, `""`): only `"probed"` triggers
+      confirmed badges, service fallback, or feedback.
+    - Adding an `nmap_alias` never changes existing web/mail `Catalog.Lookup` results.
+  - Feedback privacy and scheduling tests:
+    - Serialized payload with synthetic customer identifiers in `Product` text and
+      percent-encoded/escaped CPE components contains zero leaked identifiers.
+    - Mixed web/mail + Nmap reports and retries never lose existing web/mail entries.
+    - Newly scanned unmatched products reach curation even when the catalogue version does not
+      change, using per-endpoint coverage and 30-day expiry.
 
 ## Left to the builder
 
-Exact column/migration names for `cpe_aliases` on PulsarCatalog and `cat_product_cpes` on
-PulsarProtect, the exact initial list of ~50–80 seeded daemon product files, and how CPE /
-service context is shown on the Unknown names admin page.
+Exact migration numbers and table/column names for `product_cpes` / `product_nmap_aliases` /
+`nmap_unknown_products` on PulsarCatalog and `cat_product_cpes` on PulsarProtect, the exact
+initial list of ~50–80 seeded daemon product files, and the admin UI layout for viewing
+unmapped Nmap products.
