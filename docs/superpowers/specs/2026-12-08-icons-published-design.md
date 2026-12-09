@@ -138,6 +138,20 @@ icons was not measured.
 
 ### PulsarProtect takes them from the catalogue bucket
 
+**Changed 2026-12-09 (the owner):** PulsarProtect does not copy the icons. When an icon is asked
+for, it reads `v1/icons/<sha256>.<ext>` from the catalogue bucket directly, finding the object by
+kind and name in the loaded version's `icons` list. Nothing changes in what PulsarCatalog
+publishes (the list, the objects, their names, the order icons → version file → pointer). What
+follows from it on this side: a reader fetches an icon object on demand for as long as a version
+is loaded, so an icon object, once pushed, is never deleted from a target (the push only writes;
+nothing in PulsarCatalog deletes from a target, and removing a target leaves its bucket as it
+is); and the reader's key on the target needs GET of `v1/icons/*` beside `v1/latest.json` and
+`v1/versions/*` (LIST is needed only by the push's own key, for Push now's repair). The text
+below, about copying into PulsarProtect's assets store, is superseded; it is kept for the
+record.
+
+*Superseded (2026-12-09):*
+
 - A load stores the version's icon list with the other `cat_` tables.
 - After a load, a task copies the icons into its assets store: kind `product` to
   `software-icons/<name>`; kind `vendor` to `provider-icons/<vendor key>.<ext>` for every
@@ -198,7 +212,8 @@ to PulsarCatalog's output with the next steps.
 - A push of a version that is replaced while it uploads icons, one of which is removed, goes
   on to the newer version and ends pushed.
 - An icon of 1,419,324 bytes and a larger one go through whole, end to end.
-- PulsarProtect: after a load the store holds every named icon under its name with the right
+- *(Superseded 2026-12-09 with the copy, see "PulsarProtect takes them from the catalogue
+  bucket"; PulsarProtect's tests follow its new reading.)* PulsarProtect: after a load the store holds every named icon under its name with the right
   bytes; an icon whose sha256 or size does not match is refused and reported; an unchanged
   icon is not fetched again; a file deleted from the store is fetched again although the
   table has its row; a changed icon replaces the old file, and its address changes only once

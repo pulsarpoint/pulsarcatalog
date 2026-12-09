@@ -1,6 +1,6 @@
 # Published fixtures
 
-Real published output of this repository, for PulsarProtect to copy: each `*.json.gz` is a
+Real published output of this repository, for PulsarProtect's tests to copy: each `*.json.gz` is a
 snapshot file as the publisher writes it (`v1/versions/1.json.gz`), each `*.latest.json` is the
 pointer beside it (`v1/latest.json`), and `icons/<sha256>.<ext>` are the icon objects the two
 snapshots list (`v1/icons/<sha256>.<ext>` in a target). Every pointer's `sha256` and `bytes` are
@@ -60,7 +60,9 @@ Each file is the object `v1/icons/<sha256>.svg` (for `image/svg+xml`) or
 it has one, stored with that content type. The same content named twice (two names, or a
 product and a vendor) is one object. An object never changes, since its name is its content,
 and a target holds every icon object of a version before its `latest.json` names that version.
-A reader checks the sha256 and the size of what it fetched against the list.
+A reader checks the sha256 and the size of what it fetched against the list. PulsarProtect
+(changed 2026-12-09) keeps no copy: it fetches an object from the bucket when the icon is asked
+for, by the loaded version's list, so an object once pushed is never deleted from a target.
 
 | object (here: `icons/…`) | bytes | listed as |
 | --- | ---: | --- |

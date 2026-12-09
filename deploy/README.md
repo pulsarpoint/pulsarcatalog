@@ -68,15 +68,22 @@ merge or a person's request; it shows its last error and is tried again on every
 and by its Push now button.
 
 - The key a target is given needs to read, list and write under its prefix (`v1/latest.json`,
-  `v1/versions/`, `v1/icons/`). Readers get keys of their own: PulsarProtect a read-only key on
-  the R2 target, companycollect's services one on the RustFS target.
+  `v1/versions/`, `v1/icons/`; the list is for Push now's repair of icon objects). Readers get
+  keys of their own: PulsarProtect a read-only key on the R2 target, companycollect's services
+  one on the RustFS target. A reader's key must allow GET of `v1/latest.json`, `v1/versions/*`
+  and `v1/icons/*`: PulsarProtect reads an icon object from the bucket when the icon is asked
+  for, by the loaded version's `icons` list (it keeps no copy); it needs no list.
+- An icon object, once pushed, is never deleted from a target: readers fetch icon objects on
+  demand for as long as a version is loaded, and an older version's objects stay valid. The push
+  only writes (nothing in PulsarCatalog deletes from a target; removing a target leaves its bucket
+  as it is), so do not clean `v1/icons/` in the store by hand either.
 - Each version's icon files go up before the version: `v1/icons/<sha256>.svg|.png`, one object
   per content, never changed, uploaded to a target once (the page shows icons pushed of icons
   total). Push now also lists the target's `v1/icons/` and uploads any that is missing. The
   first push to a target uploads about 7,000 objects one after another; its time is not measured
   yet: write it into `pushIcons` (internal/catalog/push.go) after the first real push.
 - A version with an `icons` list is refused by a PulsarProtect whose reader does not know the
-  field: deploy the PulsarProtect that reads it (and copies the icons) before a PulsarCatalog
+  field: deploy the PulsarProtect that reads it (and its icons from the bucket) before a PulsarCatalog
   that publishes it pushes to PulsarProtect's target. A version without the list is still read
   by the new PulsarProtect.
 - The backup bucket is refused as a target (readers read the targets; the dumps hold password
