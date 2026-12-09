@@ -21,14 +21,22 @@
 	const filtered = $derived(providerRangesHref(slug, filters, 1) !== providerRangesHref(slug, emptyRangeFilters, 1));
 	const num = (n: number) => n.toLocaleString('en-US');
 	const queryLine = $derived(rangeQueryLine(list.query, filters.q));
-	const stored = $derived(list.totals.active + list.totals.missing + list.totals.removed);
+	const stored = $derived(list.totals.active + list.totals.missing + list.totals.removed + list.totals.other);
 </script>
 
 <div class="space-y-4">
 	<p class="text-sm">
 		<span class="tabular">{rangeCountsLine(list.totals)}</span>
-		{#if list.skipped > 0}
-			<span class="text-muted-foreground">· {num(list.skipped)} {list.skipped === 1 ? 'entry' : 'entries'} of the document skipped (not a CIDR block or a date)</span>
+		{#if list.import.skipped > 0}
+			<span class="text-muted-foreground"
+				>· {num(list.import.skipped)} {list.import.skipped === 1 ? 'range' : 'ranges'} of the document skipped (the CIDR does not parse)</span
+			>
+		{/if}
+		{#if list.import.dates_unreadable > 0}
+			<span class="text-muted-foreground">· {num(list.import.dates_unreadable)} unreadable {list.import.dates_unreadable === 1 ? 'date' : 'dates'} left empty</span>
+		{/if}
+		{#if list.import.masked > 0}
+			<span class="text-muted-foreground">· {num(list.import.masked)} {list.import.masked === 1 ? 'CIDR' : 'CIDRs'} with host bits set, kept as the block</span>
 		{/if}
 	</p>
 

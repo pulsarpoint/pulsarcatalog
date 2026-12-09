@@ -3,7 +3,7 @@ import {
 	emptyProviderFilters, emptyRangeFilters, emptyRangeSearchFilters, emptyServiceFilters, providerFiltersFromURL, providerParams,
 	providerRangesHref, providersHref, providerServicesHref, providersView, providerTabs, providerView, rangeCountsLine, rangeFiltersFromURL,
 	rangeParams, rangeQueryLine, rangeSearchFiltersFromURL, rangeSearchHref, rangeSearchParams, RULE_KINDS, ruleCells, ruleSectionCount,
-	rulesTotal, serviceAnchors, serviceFiltersFromURL, serviceParams, sourceLine
+	rulesTotal, serviceAnchors, serviceFiltersFromURL, serviceParams, sourceLine, rangeDetails, statusKind
 } from './providers';
 
 const u = (href: string) => new URL('http://x' + href);
@@ -89,15 +89,15 @@ describe('service anchors', () => {
 
 describe('address ranges', () => {
 	it('builds the address-ranges search under the providers page and reads it back', () => {
-		const f = { q: '20.50.2.1', provider: 'microsoft', status: 'active' };
+		const f = { q: '20.50.2.1', provider: 'microsoft', service: 'azure.cloud', status: 'active', source: 'bgp', sort: 'last_seen' };
 		const href = rangeSearchHref(f, 2);
-		expect(href).toBe('/providers?view=ranges&q=20.50.2.1&provider=microsoft&status=active&page=2');
+		expect(href).toBe('/providers?view=ranges&q=20.50.2.1&provider=microsoft&service=azure.cloud&status=active&source=bgp&sort=last_seen&page=2');
 		expect(providersView(u(href))).toBe('ranges');
 		expect(rangeSearchFiltersFromURL(u(href))).toEqual(f);
 		expect(rangeSearchHref(emptyRangeSearchFilters, 1)).toBe('/providers?view=ranges');
 		// the API takes the filters without the view
-		expect(rangeSearchParams(f, 1).toString()).toBe('q=20.50.2.1&provider=microsoft&status=active');
-		expect(rangeSearchFiltersFromURL(u('/providers?view=ranges&status=odd')).status).toBe('');
+		expect(rangeSearchParams(f, 1).toString()).toBe('q=20.50.2.1&provider=microsoft&service=azure.cloud&status=active&source=bgp&sort=last_seen');
+		expect(rangeSearchFiltersFromURL(u('/providers?view=ranges&status=odd&sort=odd&service=a%20b'))).toEqual(emptyRangeSearchFilters);
 	});
 	it('has three tabs, each with its own address', () => {
 		for (const view of ['providers', 'services', 'ranges'] as const) {
@@ -122,7 +122,8 @@ describe('address ranges', () => {
 		expect(providerRangesHref('a', { ...emptyRangeFilters, service: 'a.b' }, 1)).toBe('/providers/a?view=ranges&service=a.b');
 	});
 	it('says the counts and what the search read', () => {
-		expect(rangeCountsLine({ active: 1200, missing: 1, removed: 0 })).toBe('1,200 active · 1 missing · 0 removed');
+		expect(rangeCountsLine({ active: 1200, missing: 1, removed: 0, other: 0 })).toBe('1,200 active · 1 missing · 0 removed');
+		expect(rangeCountsLine({ active: 1, missing: 0, removed: 0, other: 2 })).toBe('1 active · 0 missing · 0 removed · 2 other');
 		expect(rangeQueryLine({ kind: 'address', net: '20.50.2.1/32' }, '20.50.2.1')).toBe('Ranges that contain the address 20.50.2.1');
 		expect(rangeQueryLine({ kind: 'address', net: '2001:db8::1/128' }, '2001:DB8::1')).toBe('Ranges that contain the address 2001:db8::1');
 		expect(rangeQueryLine({ kind: 'block', net: '10.0.0.0/8' }, '10.1.2.3/8')).toBe(
@@ -130,5 +131,29 @@ describe('address ranges', () => {
 		);
 		expect(rangeQueryLine({ kind: 'text', net: '' }, 'eu-west')).toBe('Ranges whose region or feed tag has “eu-west”');
 		expect(rangeQueryLine({ kind: '', net: '' }, '')).toBe('');
+	});
+});
+
+describe('a range in detail', () => {
+	const row = {
+		service_key: 's', cidr: '192.0.2.0/24', region: '', feed_tag: '', confidence: 0.8, note: 'n', source: 'bgp', collector: 'c',
+		source_url: 'https://stat.ripe.net/x', source_version: 'v1', status: 'removed', first_seen: '2026-01-01', last_seen: '2026-02-01',
+		missing_since: '2026-02-02', removed_at: '2026-02-16', removal_action: 'grace_expired', restored_at: ''
+	};
+	it('gives every field the table leaves out, a dash for an empty one, and links only a web address', () => {
+		expect(rangeDetails(row)).toEqual([
+			{ label: 'Confidence', value: '0.8', link: false },
+			{ label: 'Note', value: 'n', link: false },
+			{ label: 'Source URL', value: 'https://stat.ripe.net/x', link: true },
+			{ label: 'Source version', value: 'v1', link: false },
+			{ label: 'Missing since', value: '2026-02-02', link: false },
+			{ label: 'Removal', value: 'grace_expired', link: false },
+			{ label: 'Restored', value: '—', link: false }
+		]);
+		expect(rangeDetails({ ...row, source_url: 'javascript:alert(1)' })[2]).toEqual({ label: 'Source URL', value: 'javascript:alert(1)', link: false });
+	});
+	it('names a status the pages know, and shows any other as it is', () => {
+		expect(statusKind('active')).toBe('active');
+		expect(statusKind('quarantined')).toBe('other');
 	});
 });

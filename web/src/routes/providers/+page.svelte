@@ -9,7 +9,7 @@
 	import * as Table from '#lib/components/ui/table';
 	import {
 		emptyProviderFilters, emptyRangeSearchFilters, emptyServiceFilters, PROVIDER_SORTS, providersHref, providerServicesHref, providerTabs,
-		RANGE_STATUSES, rangeQueryLine, rangeSearchHref, SERVICE_SORTS, sourceLine, type ProviderFilters, type RangeSearchFilters,
+		RANGE_SORTS, RANGE_STATUSES, rangeQueryLine, rangeSearchHref, SERVICE_SORTS, sourceLine, type ProviderFilters, type RangeSearchFilters,
 		type ServiceFilters
 	} from '#lib/providers.js';
 
@@ -87,6 +87,7 @@
 			<Card class="gap-1 p-4">
 				<span class="text-xs text-muted-foreground">Removed ranges</span>
 				<span class="text-2xl font-semibold tabular">{num(t.removed)}</span>
+				{#if t.other > 0}<span class="text-xs text-muted-foreground">and {num(t.other)} with another status</span>{/if}
 			</Card>
 		{:else}
 			{@const t = data.view === 'services' ? data.services.totals : data.providers.totals}
@@ -155,7 +156,25 @@
 					options={[{ value: '', label: 'Any provider' }, ...data.ranges.filters.providers.map((p) => ({ value: p.slug, label: p.name || p.slug }))]}
 					onchange={(v) => goRanges({ provider: v })}
 				/>
+				<FilterSelect
+					label="Service"
+					value={f.service}
+					options={[{ value: '', label: 'Any service' }, ...data.ranges.filters.services.map((s) => ({ value: s, label: s }))]}
+					onchange={(v) => goRanges({ service: v })}
+				/>
 				<FilterSelect label="Status" value={f.status} options={RANGE_STATUSES} onchange={(v) => goRanges({ status: v })} />
+				<FilterSelect
+					label="Source"
+					value={f.source}
+					options={[{ value: '', label: 'Any source' }, ...data.ranges.filters.sources.map((s) => ({ value: s, label: s }))]}
+					onchange={(v) => goRanges({ source: v })}
+				/>
+				<FilterSelect
+					label="Sort by"
+					value={f.sort}
+					options={[{ value: '', label: 'Most specific first' }, ...RANGE_SORTS.slice(1)]}
+					onchange={(v) => goRanges({ sort: v })}
+				/>
 			{:else if data.view === 'services'}
 				{@const f = data.serviceFilters}
 				<FilterSelect
@@ -207,7 +226,7 @@
 			<div class="space-y-2 p-6 text-sm">
 				{#if data.view === 'ranges'}
 					{@const t = data.ranges.totals}
-					{#if t.active + t.missing + t.removed === 0}
+					{#if t.active + t.missing + t.removed + t.other === 0}
 						<p>No address range has been imported yet.</p>
 					{:else}
 						<p>No range matches.</p>
@@ -286,8 +305,9 @@
 							<Table.Cell class="text-right tabular">{p.service_count}</Table.Cell>
 							<Table.Cell class="text-right tabular">{p.rule_count}</Table.Cell>
 							<Table.Cell class="text-right whitespace-normal">
-								{#if p.active_ranges > 0}
+								{#if p.active_ranges > 0 || p.missing_ranges > 0}
 									<span class="tabular">{num(p.active_ranges)}</span>
+									{#if p.missing_ranges > 0}<div class="text-xs text-muted-foreground">{num(p.missing_ranges)} missing</div>{/if}
 									<div class="text-xs text-muted-foreground">{p.feeds.join(', ')}</div>
 								{:else}—{/if}
 							</Table.Cell>

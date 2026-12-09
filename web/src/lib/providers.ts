@@ -1,3 +1,5 @@
+import { safeLink } from './entries';
+
 /** The Providers pages: their lists' addresses, the answers' types and the rules' columns. */
 
 export type ProviderSource = { version: string; imported_at: string };
@@ -12,7 +14,9 @@ export type ProviderRow = {
 	/** the rules that are not removed; the removed ones are removed_rule_count */
 	rule_count: number;
 	removed_rule_count: number;
+	/** the stored ranges whose status is active; missing_ranges those missing; feeds the collectors of the active ones */
 	active_ranges: number;
+	missing_ranges: number;
 	feeds: string[];
 	vendor_key: string | null;
 };
@@ -285,7 +289,8 @@ export function serviceAnchors(keys: string[]): string[] {
 	});
 }
 
-export type RangeCounts = { active: number; missing: number; removed: number };
+/** Ranges by status; other is a status that is none of the three, shown as it is. */
+export type RangeCounts = { active: number; missing: number; removed: number; other: number };
 
 /** One address range with every field the provider document gives it; provider is there in the search across providers. */
 export type RangeRow = {
@@ -320,7 +325,8 @@ export type ProviderRangeList = {
 	total: number;
 	provider: { slug: string; name: string };
 	totals: RangeCounts;
-	skipped: number;
+	/** what the provider's import could not take as written */
+	import: { skipped: number; dates_unreadable: number; masked: number };
 	query: RangeQuery;
 	filters: { services: string[]; sources: string[] };
 	source: ProviderSource | null;
@@ -334,15 +340,15 @@ export type RangeSearchList = {
 	total: number;
 	totals: RangeCounts;
 	query: RangeQuery;
-	filters: { providers: { slug: string; name: string }[] };
+	filters: { providers: { slug: string; name: string }[]; services: string[]; sources: string[] };
 	source: ProviderSource | null;
 };
 
 export type RangeFilters = { q: string; service: string; status: string; source: string; sort: string };
-export type RangeSearchFilters = { q: string; provider: string; status: string };
+export type RangeSearchFilters = { q: string; provider: string; service: string; status: string; source: string; sort: string };
 
 export const emptyRangeFilters: RangeFilters = { q: '', service: '', status: '', source: '', sort: '' };
-export const emptyRangeSearchFilters: RangeSearchFilters = { q: '', provider: '', status: '' };
+export const emptyRangeSearchFilters: RangeSearchFilters = { q: '', provider: '', service: '', status: '', source: '', sort: '' };
 
 export const RANGE_STATUSES = [
 	{ value: '', label: 'Any status' },
@@ -393,7 +399,10 @@ export function rangeSearchParams(f: RangeSearchFilters, page: number): URLSearc
 	const p = new URLSearchParams();
 	if (f.q) p.set('q', f.q);
 	if (f.provider) p.set('provider', f.provider);
+	if (f.service) p.set('service', f.service);
 	if (f.status) p.set('status', f.status);
+	if (f.source) p.set('source', f.source);
+	if (f.sort) p.set('sort', f.sort);
 	return finish(p, page);
 }
 
@@ -405,7 +414,14 @@ export function rangeSearchHref(f: RangeSearchFilters, page: number): string {
 
 export function rangeSearchFiltersFromURL(url: URL): RangeSearchFilters {
 	const g = (k: string) => url.searchParams.get(k) ?? '';
-	return { q: g('q'), provider: word(g('provider')), status: known(g('status'), RANGE_STATUSES) };
+	return {
+		q: g('q'),
+		provider: word(g('provider')),
+		service: word(g('service')),
+		status: known(g('status'), RANGE_STATUSES),
+		source: word(g('source')),
+		sort: known(g('sort'), RANGE_SORTS)
+	};
 }
 
 /** The tabs of the providers page, each opening its list without filters. */
@@ -419,9 +435,29 @@ export function providerTabs(current: ProvidersView): { view: ProvidersView; lab
 
 const count = (n: number) => n.toLocaleString('en-US');
 
-/** Ranges by status in words: "1,200 active · 1 missing · 0 removed". */
+/** Ranges by status in words: "1,200 active · 1 missing · 0 removed", and "· 2 other" when a status is none of these. */
 export function rangeCountsLine(c: RangeCounts): string {
-	return `${count(c.active)} active · ${count(c.missing)} missing · ${count(c.removed)} removed`;
+	const line = `${count(c.active)} active · ${count(c.missing)} missing · ${count(c.removed)} removed`;
+	return c.other > 0 ? `${line} · ${count(c.other)} other` : line;
+}
+
+/** A status the pages count by name, or "other": a status the document may carry that is none of the three. */
+export function statusKind(status: string): 'active' | 'missing' | 'removed' | 'other' {
+	return status === 'active' || status === 'missing' || status === 'removed' ? status : 'other';
+}
+
+/** The fields of a range the table's columns leave out, for its details: a dash for an empty one; link only for a web address. */
+export function rangeDetails(r: RangeRow): { label: string; value: string; link: boolean }[] {
+	const v = (s: string) => s || '—';
+	return [
+		{ label: 'Confidence', value: String(r.confidence), link: false },
+		{ label: 'Note', value: v(r.note), link: false },
+		{ label: 'Source URL', value: v(r.source_url), link: safeLink(r.source_url) },
+		{ label: 'Source version', value: v(r.source_version), link: false },
+		{ label: 'Missing since', value: v(r.missing_since), link: false },
+		{ label: 'Removal', value: v(r.removal_action), link: false },
+		{ label: 'Restored', value: v(r.restored_at), link: false }
+	];
 }
 
 /** What a search looked for, as the API read it ('' without a search). */

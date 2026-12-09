@@ -160,10 +160,15 @@ export function importCounts(counts: Record<string, number> | null | undefined):
 	}
 	if ('ranges' in c) {
 		const n = c.ranges_providers ?? 0;
-		out.push(
+		const skipped = c.ranges_skipped ?? 0;
+		const dates = c.ranges_dates_unreadable ?? 0;
+		const masked = c.ranges_masked ?? 0;
+		let line =
 			`Address ranges: ${num(c.ranges)} written for ${num(n)} ${n === 1 ? 'provider' : 'providers'} (the others unchanged), ` +
-				`${num(c.ranges_skipped ?? 0)} skipped`
-		);
+			`${num(skipped)} skipped${skipped > 0 ? ' (no CIDR)' : ''}`;
+		if (dates > 0) line += `, ${num(dates)} ${dates === 1 ? 'date' : 'dates'} unreadable (stored empty)`;
+		if (masked > 0) line += `, ${num(masked)} ${masked === 1 ? 'CIDR kept as its block' : 'CIDRs kept as their blocks'}`;
+		out.push(line);
 	}
 	if (['products', 'vendors', 'services', 'detections', 'not_evaluated'].some((k) => k in c)) {
 		out.push(

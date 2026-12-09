@@ -54,8 +54,9 @@
 						<Table.Cell class="align-top font-medium">Totals</Table.Cell>
 						<Table.Cell class="tabular">
 							{p.service_count}
-							{p.service_count === 1 ? 'service' : 'services'}, {rulesTotal(p.rule_count, p.removed_rule_count)}, {p.active_ranges} active address
-							{p.active_ranges === 1 ? 'range' : 'ranges'}
+							{p.service_count === 1 ? 'service' : 'services'}, {rulesTotal(p.rule_count, p.removed_rule_count)}; address ranges: {rangeCountsLine(
+								p.ranges
+							)}
 						</Table.Cell>
 					</Table.Row>
 				</Table.Body>
@@ -93,6 +94,7 @@
 								<Table.Cell class="text-right tabular">{s.rule_count}</Table.Cell>
 								<Table.Cell class="text-right whitespace-normal">
 									<span class="tabular">{s.active_ranges || '—'}</span>
+									{#if s.ranges && s.ranges.missing > 0}<div class="text-xs text-muted-foreground">{s.ranges.missing} missing</div>{/if}
 									{#if s.ranges}<div><a class="text-xs text-primary hover:underline" href={rangesHref(s.service_key)}>Address ranges</a></div>{/if}
 								</Table.Cell>
 								<Table.Cell class="whitespace-normal">
@@ -134,7 +136,7 @@
 						{#if s.ranges}
 							<span class="tabular">{rangeCountsLine(s.ranges)}</span>{#if s.feeds.length}<span class="text-muted-foreground">, from {s.feeds.join(', ')}</span>{/if}
 							· <a class="text-primary hover:underline" href={rangesHref(s.service_key)}>Address ranges</a>
-						{:else if s.active_ranges > 0}{s.active_ranges} active, from {s.feeds.join(', ')}{:else}—{/if}
+						{:else}—{/if}
 					</dd>
 					{#if s.legacy_keys.length}
 						<dt class="text-muted-foreground">Legacy keys</dt>
