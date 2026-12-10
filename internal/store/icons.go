@@ -198,6 +198,19 @@ func (s *Store) IconBlob(ctx context.Context, sha string) (data []byte, ok bool,
 	return r.Data, true, nil
 }
 
+// IconFile reads a stored icon file for the admin: its bytes and the content type stored with
+// it; ok is false when no blob has the content sha.
+func (s *Store) IconFile(ctx context.Context, sha string) (data []byte, contentType string, ok bool, err error) {
+	r, err := s.q.IconBlob(ctx, sha)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", false, nil
+	}
+	if err != nil {
+		return nil, "", false, db.CleanError(err)
+	}
+	return r.Data, r.ContentType, true, nil
+}
+
 // TargetIcons reads the icon objects target id holds (by sha256), as its pushes recorded them.
 func (s *Store) TargetIcons(ctx context.Context, id int32) (map[string]bool, error) {
 	rows, err := s.q.TargetIcons(ctx, id)

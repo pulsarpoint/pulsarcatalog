@@ -73,8 +73,10 @@ SELECT (CASE WHEN n.v > f.floor THEN n.v ELSE setval('published_version_seq', f.
 FROM n, f;
 
 -- name: InsertPublishedVersion :exec
-INSERT INTO published_versions (version, content_sha256, file_sha256, bytes, created_at, report)
-VALUES (@version, @content_sha256, @file_sha256, @bytes, @created_at::timestamptz, @report);
+INSERT INTO published_versions (version, content_sha256, file_sha256, bytes, created_at, report,
+    icon_names_product, icon_names_vendor, icon_files)
+VALUES (@version, @content_sha256, @file_sha256, @bytes, @created_at::timestamptz, @report,
+    @icon_names_product::bigint, @icon_names_vendor::bigint, @icon_files::bigint);
 
 -- Set in the same transaction as a merge and a change of replaced_by.
 -- name: SetPublishPending :exec
@@ -109,12 +111,14 @@ SELECT f.version, f.file, f.sha256, f.bytes, v.created_at FROM published_file f 
 
 -- What the page shows of the newest version: the file's row without its bytes.
 -- name: PublishedFileInfo :one
-SELECT f.version, f.sha256, f.bytes, v.created_at FROM published_file f JOIN published_versions v ON v.version = f.version;
+SELECT f.version, f.sha256, f.bytes, v.created_at, v.icon_names_product, v.icon_names_vendor, v.icon_files
+FROM published_file f JOIN published_versions v ON v.version = f.version;
 
 -- The published versions, newest first, with how many rules the Go check left out (from the
 -- build's report).
 -- name: ListPublishedVersions :many
-SELECT version, bytes, created_at, COALESCE(jsonb_array_length(report -> 'left_out'), 0)::bigint AS left_out
+SELECT version, bytes, created_at, COALESCE(jsonb_array_length(report -> 'left_out'), 0)::bigint AS left_out,
+    icon_names_product, icon_names_vendor, icon_files
 FROM published_versions ORDER BY version DESC LIMIT $1 OFFSET $2;
 
 -- name: CountPublishedVersions :one

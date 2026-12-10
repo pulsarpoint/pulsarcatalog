@@ -111,6 +111,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/nmap-entries/ignore", s.authed(s.ignoreNmapEntry))
 	mux.Handle("POST /api/nmap-entries/unignore", s.authed(s.unignoreNmapEntry))
 	mux.Handle("GET /api/published-versions", s.authed(s.publishedVersions))
+	mux.Handle("GET /api/icons/{sha256}", s.authed(s.icon))
 	mux.Handle("POST /api/v1/unknown-names", s.keyed("client", s.postUnknownNames))
 	mux.Handle("GET /api/unknown-names", s.authed(s.unknownNames))
 	mux.Handle("GET /api/unknown-names/{normalized}", s.authed(s.unknownName))

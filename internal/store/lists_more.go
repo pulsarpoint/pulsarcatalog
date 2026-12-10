@@ -18,6 +18,7 @@ type VendorFilter struct {
 	Search, Source string
 	Retired        bool
 	Sort           string // "name" (or "") or "products"
+	Icon           string // "" (any), "yes" (has a logo file) or "no"
 }
 
 // VendorRow is one item of the vendors list. ProductCount counts the living products.
@@ -29,10 +30,12 @@ type VendorRow struct {
 	Sources      []string `json:"sources"`
 	ProductCount int      `json:"product_count"`
 	Retired      bool     `json:"retired"`
+	Icon         string   `json:"icon"`        // the file name of the vendor's logo, or ""
+	IconSHA256   string   `json:"icon_sha256"` // the stored logo file; "" when there is none
 }
 
 func (f VendorFilter) params() (dbq.ListVendorsParams, error) {
-	if f.Source != "" && !slices.Contains(VendorSources, f.Source) {
+	if f.Source != "" && !slices.Contains(VendorSources, f.Source) || !iconFilterOK(f.Icon) {
 		return dbq.ListVendorsParams{}, ErrBadFilter
 	}
 	switch f.Sort {
@@ -40,7 +43,7 @@ func (f VendorFilter) params() (dbq.ListVendorsParams, error) {
 	default:
 		return dbq.ListVendorsParams{}, ErrBadFilter
 	}
-	return dbq.ListVendorsParams{Retired: f.Retired, Search: f.Search, Source: f.Source, Sort: f.Sort}, nil
+	return dbq.ListVendorsParams{Retired: f.Retired, Search: f.Search, Source: f.Source, Sort: f.Sort, Icon: f.Icon}, nil
 }
 
 // Vendors lists one page of the vendors that match the filter; the bool says whether more
@@ -62,7 +65,7 @@ func (s *Store) Vendors(ctx context.Context, f VendorFilter, page int64) ([]Vend
 	out := make([]VendorRow, len(rows))
 	for i, r := range rows {
 		out[i] = VendorRow{Key: r.Key, Name: r.Name, Website: r.Website, Country: r.Country, Sources: strs(r.Sources),
-			ProductCount: int(r.ProductCount), Retired: r.RetiredAt.Valid}
+			ProductCount: int(r.ProductCount), Retired: r.RetiredAt.Valid, Icon: r.Icon, IconSHA256: r.IconSha256}
 	}
 	return out, more, nil
 }
@@ -73,7 +76,7 @@ func (s *Store) CountVendors(ctx context.Context, f VendorFilter) (int64, error)
 	if err != nil {
 		return 0, err
 	}
-	n, err := s.q.CountVendors(ctx, dbq.CountVendorsParams{Retired: p.Retired, Search: p.Search, Source: p.Source})
+	n, err := s.q.CountVendors(ctx, dbq.CountVendorsParams{Retired: p.Retired, Search: p.Search, Source: p.Source, Icon: p.Icon})
 	return n, db.CleanError(err)
 }
 
@@ -94,6 +97,7 @@ type VendorDetail struct {
 	Website      string          `json:"website"`
 	Country      string          `json:"country"`
 	Icon         string          `json:"icon"`
+	IconSHA256   string          `json:"icon_sha256"` // the stored logo file; "" when there is none
 	CPEVendors   []string        `json:"cpe_vendors"`
 	ProviderKeys []string        `json:"provider_keys"`
 	Aliases      []string        `json:"aliases"`
@@ -114,7 +118,7 @@ func (s *Store) Vendor(ctx context.Context, key string) (VendorDetail, error) {
 	if err != nil {
 		return VendorDetail{}, db.CleanError(err)
 	}
-	d := VendorDetail{Key: v.Key, Name: v.Name, Description: v.Description, Website: v.Website, Country: v.Country, Icon: v.Icon,
+	d := VendorDetail{Key: v.Key, Name: v.Name, Description: v.Description, Website: v.Website, Country: v.Country, Icon: v.Icon, IconSHA256: v.IconSha256,
 		CPEVendors: strs(v.CpeVendors), ProviderKeys: strs(v.ProviderKeys), Aliases: strs(v.Aliases), Sources: strs(v.Sources),
 		Retired: v.RetiredAt.Valid, RetiredAt: nullTime(v.RetiredAt)}
 	fields, err := s.q.VendorFields(ctx, key)

@@ -12,6 +12,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
+	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
 
 // lockPublish is the key of the session advisory lock a make holds for its whole cycle (the
@@ -210,8 +211,10 @@ func (s *Store) recordVersion(ctx context.Context, lock *PublishLock, v Publishe
 	}
 	defer tx.Rollback()
 	q := s.q.WithTx(tx)
+	ic := CountIcons(v.Icons)
 	if err := q.InsertPublishedVersion(ctx, dbq.InsertPublishedVersionParams{Version: v.Version, ContentSha256: v.ContentSHA256,
-		FileSha256: v.FileSHA256, Bytes: v.Bytes, CreatedAt: v.CreatedAt.UTC().Truncate(time.Millisecond), Report: v.Report}); err != nil {
+		FileSha256: v.FileSHA256, Bytes: v.Bytes, CreatedAt: v.CreatedAt.UTC().Truncate(time.Millisecond), Report: v.Report,
+		IconNamesProduct: ic.Products, IconNamesVendor: ic.Vendors, IconFiles: ic.Files}); err != nil {
 		return db.CleanError(err)
 	}
 	replaced, err := q.PutPublishedFile(ctx, dbq.PutPublishedFileParams{Version: v.Version, File: file, Sha256: v.FileSHA256, Bytes: v.Bytes})
@@ -240,6 +243,41 @@ type PublishedFile struct {
 	SHA256    string
 	Bytes     int64
 	CreatedAt time.Time
+	Icons     *IconCounts // PublishedFileInfo only; nil when the version's icons were not counted
+}
+
+// IconCounts is how many icons a version names, by kind, and in how many distinct files.
+type IconCounts struct {
+	Names    int64 `json:"names"`    // Products + Vendors
+	Products int64 `json:"products"` // product icon names
+	Vendors  int64 `json:"vendors"`  // vendor logo names
+	Files    int64 `json:"files"`    // distinct files (one content named twice is one file)
+}
+
+// CountIcons counts a version's icon list.
+func CountIcons(icons []publish.Icon) IconCounts {
+	var c IconCounts
+	files := map[string]bool{}
+	for _, i := range icons {
+		switch i.Kind {
+		case source.IconProduct:
+			c.Products++
+		case source.IconVendor:
+			c.Vendors++
+		}
+		files[i.SHA256] = true
+	}
+	c.Names, c.Files = c.Products+c.Vendors, int64(len(files))
+	return c
+}
+
+// iconCounts reads the three columns of a version; nil when the version was made before they
+// were kept (NULL).
+func iconCounts(products, vendors, files sql.NullInt64) *IconCounts {
+	if !products.Valid || !vendors.Valid || !files.Valid {
+		return nil
+	}
+	return &IconCounts{Names: products.Int64 + vendors.Int64, Products: products.Int64, Vendors: vendors.Int64, Files: files.Int64}
 }
 
 // PublishedFile reads the file of the newest version; ok is false when no version is made yet.
@@ -263,7 +301,8 @@ func (s *Store) PublishedFileInfo(ctx context.Context) (PublishedFile, bool, err
 	if err != nil {
 		return PublishedFile{}, false, db.CleanError(err)
 	}
-	return PublishedFile{Version: r.Version, SHA256: r.Sha256, Bytes: r.Bytes, CreatedAt: r.CreatedAt}, true, nil
+	return PublishedFile{Version: r.Version, SHA256: r.Sha256, Bytes: r.Bytes, CreatedAt: r.CreatedAt,
+		Icons: iconCounts(r.IconNamesProduct, r.IconNamesVendor, r.IconFiles)}, true, nil
 }
 
 // VersionFloor reads publish_state.version_floor: the next version is above it.
