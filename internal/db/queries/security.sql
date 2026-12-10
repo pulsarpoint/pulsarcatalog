@@ -6,6 +6,10 @@ INSERT INTO sec_feeds (name, version, imported_at, counts) VALUES (@name, @versi
 ON CONFLICT (name) DO UPDATE SET version = EXCLUDED.version, imported_at = EXCLUDED.imported_at,
     counts = EXCLUDED.counts;
 
+-- A run's longest wait for data joins the counts of the feed's last import (no row: nothing).
+-- name: SetSecFeedLongestWait :exec
+UPDATE sec_feeds SET counts = counts || jsonb_build_object('longest_wait_ms', @ms::bigint) WHERE name = @name;
+
 -- name: DeleteKEV :exec
 DELETE FROM sec_kev;
 

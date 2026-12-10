@@ -259,11 +259,11 @@ func TestEveryFeedImportsOnTheFirstTick(t *testing.T) {
 		t.Fatal(err)
 	}
 	results := map[security.Feed]string{
-		security.CVEList: "3 records, 3 changed, 0 not read (" + archiveName + ")",
-		security.NVD:     "2 of 2 years read, 3 CVEs changed",
-		security.KEV:     "2 entries (2026.12.10)",
-		security.EPSS:    "2 scores (2026-12-10T12:00:21Z)",
-		security.EOL:     "2 products, 3 releases, 1 CPE identifier not read",
+		security.CVEList: "3 records, 3 changed, 0 not read (" + archiveName + ")" + wait("0"),
+		security.NVD:     "2 of 2 years read, 3 CVEs changed" + wait("0"),
+		security.KEV:     "2 entries (2026.12.10)" + wait("0"),
+		security.EPSS:    "2 scores (2026-12-10T12:00:21Z)" + wait("0"),
+		security.EOL:     "2 products, 3 releases, 1 CPE identifier not read" + wait("0"),
 	}
 	if len(list) != len(security.Feeds) {
 		t.Fatalf("%d runs", len(list))
@@ -339,7 +339,7 @@ func TestAnUnchangedNVDYearIsNotDownloaded(t *testing.T) {
 			t.Errorf("%d: .meta asked %d times, .json.gz %d", y, sr.f.hit(nvdPath(y, "meta")), sr.f.hit(nvdPath(y, "json.gz")))
 		}
 	}
-	if r := sr.runs()[security.NVD].Run; r.Result != "no change" || r.Error != "" {
+	if r := sr.runs()[security.NVD].Run; r.Result != "no change"+wait("0") || r.Error != "" {
 		t.Errorf("second day %+v", r)
 	}
 }
@@ -390,7 +390,7 @@ func TestAMissingSecFeedImportsImmediatelyAfterRestore(t *testing.T) {
 func TestNVDCurrentYear404IsSkipped(t *testing.T) {
 	sr := newSecRig(t)
 	sr.f.set(func() { delete(sr.f.nvd, lastYear) }) // January 1: the new year's file is not there yet
-	if r := sr.importNow(security.NVD); r.Run.Error != "" || r.Run.Result != "1 of 1 year read, 3 CVEs changed" {
+	if r := sr.importNow(security.NVD); r.Run.Error != "" || r.Run.Result != "1 of 1 year read, 3 CVEs changed"+wait("0") {
 		t.Fatalf("%+v", r.Run)
 	}
 	// an older year missing is a failure
@@ -437,7 +437,7 @@ func TestACancelledRunKeepsWhatItCommitted(t *testing.T) {
 	if a, b := sr.f.hit(nvdPath(nvd.FirstYear, "json.gz")), sr.f.hit(second); a != 1 || b != 2 {
 		t.Errorf("downloads: first year %d, second year %d; want 1 and 2", a, b)
 	}
-	if r := sr.runs()[security.NVD]; r.Run.Error != "" || r.Run.Result != "1 of 2 years read, 1 CVE changed" || sr.count(`SELECT count(*) FROM sec_nvd`) != 4 {
+	if r := sr.runs()[security.NVD]; r.Run.Error != "" || r.Run.Result != "1 of 2 years read, 1 CVE changed"+wait("0") || sr.count(`SELECT count(*) FROM sec_nvd`) != 4 {
 		t.Errorf("the next run %+v", r.Run)
 	}
 }
@@ -509,9 +509,109 @@ func TestACancelledCVEListRunKeepsWhatItCommittedAndTheArchive(t *testing.T) {
 	if n := sr.f.hit("/archive/" + archiveName); n != 1 {
 		t.Errorf("the kept archive was downloaded again: %d requests", n)
 	}
-	if r := sr.runs()[security.CVEList]; r.Run.Error != "" || r.Run.Result != "3 records, 2 changed, 0 not read ("+archiveName+")" ||
+	if r := sr.runs()[security.CVEList]; r.Run.Error != "" || r.Run.Result != "3 records, 2 changed, 0 not read ("+archiveName+")"+wait("0") ||
 		sr.count(`SELECT count(*) FROM sec_cves`) != 3 {
 		t.Errorf("the next run %+v", r.Run)
+	}
+}
+
+// wait is the text a run's result ends with: its longest wait for data.
+func wait(ms string) string { return "; longest wait for data " + ms + " ms" }
+
+// counted reads one number of a feed's counts.
+func counted(t *testing.T, r schedule.SecurityRun, key string) int64 {
+	t.Helper()
+	var counts map[string]int64
+	if err := json.Unmarshal(r.Counts, &counts); err != nil {
+		t.Fatalf("counts %s: %v", r.Counts, err)
+	}
+	return counts[key]
+}
+
+// Each run measures its longest wait for data: in its result and in the feed's counts. The
+// server's delay is the clock moving while the request waits for its answer.
+func TestEachRunRecordsItsLongestWaitForData(t *testing.T) {
+	sr := newSecRig(t)
+	delay := 300 * time.Millisecond
+	sr.f.set(func() {
+		sr.f.hook = func(w http.ResponseWriter, r *http.Request) bool {
+			if r.URL.Path == "/kev" {
+				sr.clk.add(delay)
+			}
+			return false
+		}
+	})
+	r := sr.importNow(security.KEV)
+	if r.Run.Error != "" || r.Run.Result != "2 entries (2026.12.10)"+wait("300") || counted(t, r, "longest_wait_ms") != 300 || counted(t, r, "entries") != 2 {
+		t.Fatalf("first run %+v %s", r.Run, r.Counts)
+	}
+	sr.clk.add(24 * time.Hour)
+	delay = 1250 * time.Millisecond
+	r = sr.importNow(security.KEV)
+	if r.Run.Error != "" || r.Run.Result != "no change (2026.12.10)"+wait("1,250") || counted(t, r, "longest_wait_ms") != 1250 {
+		t.Fatalf("second run %+v %s", r.Run, r.Counts)
+	}
+
+	// a run that failed before any request has no wait to tell
+	cfg := sr.cfg
+	src := *cfg.Security
+	src.KEVURL = "http://[::1"
+	cfg.Security = &src
+	run, err := schedule.New(cfg).StartSecurity(t.Context(), security.KEV, "goran")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if r := sr.runs()[security.KEV]; r.Run.Error == "" || r.Run.Result != "" || counted(t, r, "longest_wait_ms") != 1250 {
+		t.Fatalf("a run with no request %+v %s", r.Run, r.Counts)
+	}
+}
+
+// Two lists run at the same time on the one client: each run's figure is its own. The KEV's
+// answer is held until the EPSS run has ended; each Schedules has its own clock, which its
+// list's server moves.
+func TestARunsLongestWaitIsNotAnotherRunsAtTheSameTime(t *testing.T) {
+	sr := newSecRig(t)
+	other := &clock{t: sr.clk.now()}
+	cfg := sr.cfg
+	cfg.Clock = other.now // the same sources: the same client
+	s2 := schedule.New(cfg)
+	kevAsked, epssDone := make(chan struct{}), make(chan struct{})
+	var release sync.Once
+	t.Cleanup(func() { release.Do(func() { close(epssDone) }) })
+	sr.f.set(func() {
+		sr.f.hook = func(w http.ResponseWriter, r *http.Request) bool {
+			switch r.URL.Path {
+			case "/kev":
+				sr.clk.add(300 * time.Millisecond)
+				close(kevAsked)
+				<-epssDone
+			case "/epss":
+				other.add(900 * time.Millisecond)
+			}
+			return false
+		}
+	})
+	runKEV, err := sr.s.StartSecurity(t.Context(), security.KEV, "goran")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kevDone := make(chan struct{})
+	go func() { runKEV(); close(kevDone) }()
+	<-kevAsked
+	runEPSS, err := s2.StartSecurity(t.Context(), security.EPSS, "goran")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEPSS()
+	release.Do(func() { close(epssDone) })
+	<-kevDone
+	runs := sr.runs()
+	if r := runs[security.KEV]; r.Run.Result != "2 entries (2026.12.10)"+wait("300") || counted(t, r, "longest_wait_ms") != 300 {
+		t.Errorf("kev %+v %s", r.Run, r.Counts)
+	}
+	if r := runs[security.EPSS]; r.Run.Result != "2 scores (2026-12-10T12:00:21Z)"+wait("900") || counted(t, r, "longest_wait_ms") != 900 {
+		t.Errorf("epss %+v %s", r.Run, r.Counts)
 	}
 }
 
@@ -536,7 +636,7 @@ func TestImportNowRunsOneFeed(t *testing.T) {
 	}
 	run()
 	if r := sr.runs()[security.KEV]; !r.Run.Ran || r.Run.Running || r.Run.Finished.IsZero() || r.Run.Error != "" ||
-		r.Run.Result != "2 entries (2026.12.10)" || r.Version != "2026.12.10" {
+		r.Run.Result != "2 entries (2026.12.10)"+wait("0") || r.Version != "2026.12.10" {
 		t.Errorf("kev after its work ran: %+v", r)
 	}
 	if sr.count(`SELECT count(*) FROM sec_kev`) != 2 {
@@ -632,7 +732,7 @@ func TestTheArchiveIsRemovedAfterAnImportOrBadArchiveAndKeptAfterDownstreamFailu
 	if _, err := sr.d.ExecContext(ctx, `DROP TRIGGER test_refuse_cve ON sec_cves`); err != nil {
 		t.Fatal(err)
 	}
-	if r := sr.importNow(security.CVEList); r.Run.Error != "" || r.Run.Result != "3 records, 1 changed, 0 not read ("+good+")" {
+	if r := sr.importNow(security.CVEList); r.Run.Error != "" || r.Run.Result != "3 records, 1 changed, 0 not read ("+good+")"+wait("0") {
 		t.Fatalf("after the trigger is dropped: %+v", r.Run)
 	}
 	if n := sr.f.hit("/archive/" + good); n != 1 {
@@ -716,7 +816,7 @@ func TestSmallBatchesImportTheSame(t *testing.T) {
 			t.Cleanup(schedule.SetSecBatch(c.records, c.rows))
 			sr := newSecRig(t)
 			nvdRun, cveRun := sr.importNow(security.NVD), sr.importNow(security.CVEList)
-			if nvdRun.Run.Result != "2 of 2 years read, 3 CVEs changed" || cveRun.Run.Result != "3 records, 3 changed, 0 not read ("+archiveName+")" {
+			if nvdRun.Run.Result != "2 of 2 years read, 3 CVEs changed"+wait("0") || cveRun.Run.Result != "3 records, 3 changed, 0 not read ("+archiveName+")"+wait("0") {
 				t.Errorf("nvd %+v; cvelist %+v", nvdRun.Run, cveRun.Run)
 			}
 			if a, b, m := sr.count(`SELECT count(*) FROM sec_nvd`), sr.count(`SELECT count(*) FROM sec_cves`), sr.count(`SELECT count(*) FROM sec_cpe_matches`); a != 3 || b != 3 || m != 5 {

@@ -1723,6 +1723,21 @@ func (q *Queries) SecFeed(ctx context.Context, name string) (SecFeed, error) {
 	return i, err
 }
 
+const setSecFeedLongestWait = `-- name: SetSecFeedLongestWait :exec
+UPDATE sec_feeds SET counts = counts || jsonb_build_object('longest_wait_ms', $1::bigint) WHERE name = $2
+`
+
+type SetSecFeedLongestWaitParams struct {
+	Ms   int64
+	Name string
+}
+
+// A run's longest wait for data joins the counts of the feed's last import (no row: nothing).
+func (q *Queries) SetSecFeedLongestWait(ctx context.Context, arg SetSecFeedLongestWaitParams) error {
+	_, err := q.db.ExecContext(ctx, setSecFeedLongestWait, arg.Ms, arg.Name)
+	return err
+}
+
 const upsertCVEs = `-- name: UpsertCVEs :exec
 INSERT INTO sec_cves (id, state, published_at, updated_at, assigner, title, summary, cwes, cvss_version, cvss_score,
     cvss_severity, cvss_vector, cvss_source, record_hash)

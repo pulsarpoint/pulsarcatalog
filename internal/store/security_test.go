@@ -47,6 +47,34 @@ func TestSecFeedIsSavedAndReadBack(t *testing.T) {
 	}
 }
 
+// A run's longest wait for data goes into the feed's counts beside what the import counted; a
+// feed never imported has no row, and nothing is written.
+func TestSecFeedLongestWaitJoinsTheCounts(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	if err := st.SetSecFeedLongestWait(ctx, "kev", 712); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := st.SecFeed(ctx, "kev"); err != nil || ok {
+		t.Fatalf("a feed never imported: ok=%v err=%v", ok, err)
+	}
+	t0 := time.Date(2026, 12, 10, 8, 30, 15, 0, time.UTC)
+	if err := st.SaveSecFeed(ctx, store.SecFeed{Name: "kev", Version: "2026.12.10", ImportedAt: t0, Counts: json.RawMessage(`{"entries":1824}`)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ms := range []int64{712, 1250} {
+		if err := st.SetSecFeedLongestWait(ctx, "kev", ms); err != nil {
+			t.Fatal(err)
+		}
+		f, _, err := st.SecFeed(ctx, "kev")
+		var counts map[string]int64
+		if err != nil || json.Unmarshal(f.Counts, &counts) != nil || len(counts) != 2 || counts["entries"] != 1824 || counts["longest_wait_ms"] != ms ||
+			f.Version != "2026.12.10" || !f.ImportedAt.Equal(t0) {
+			t.Fatalf("after %d ms: %+v %s %v", ms, f, f.Counts, err)
+		}
+	}
+}
+
 func TestReplaceKEV(t *testing.T) {
 	st, d := newStoreDB(t)
 	ctx := t.Context()

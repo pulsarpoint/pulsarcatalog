@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -32,11 +33,13 @@ type SecuritySources struct {
 }
 
 // stallTimeout is how long a download may go without a byte before it fails: 10 times the
-// longest pause measured, the rule of serve.go. Measured on 2026-12-10 over two full runs of the
-// five lists (every request: 25 yearly .meta and .json.gz files of the NVD, GitHub's release
-// answer and the 695 MB archive, KEV, EPSS, endoflife.date): the longest wait for response
-// headers was 712 ms (GitHub's release answer; the NVD's at most 481 ms), the longest wait
-// between two reads of a body 348 ms (the archive).
+// longest pause measured, the rule of serve.go. Measured on 2026-12-10 on a laptop's network over
+// two full runs of the five lists (every request: 25 yearly .meta and .json.gz files of the NVD,
+// GitHub's release answer and the 695 MB archive, KEV, EPSS, endoflife.date): the longest wait
+// for response headers was 712 ms (GitHub's release answer; the NVD's at most 481 ms), the
+// longest wait between two reads of a body 348 ms (the archive). The figure is the laptop's:
+// every run now records its own longest wait (its result and its counts' longest_wait_ms), and
+// this value is to be reviewed against the production machine's figures.
 var stallTimeout = 7120 * time.Millisecond
 
 // DefaultSecuritySources reads the feeds from their public addresses.
@@ -66,9 +69,64 @@ func NewSecurityClient(base http.RoundTripper, stall time.Duration) *http.Client
 // stallGuard ends a request whose answer does not come, or whose body stops coming, for stall:
 // a timer runs while the request waits for its answer and while a Read of the body waits for
 // bytes (not while the caller works between reads), and cancels the request when it fires.
+// The same waits go into the run's waitMeter, when the request's context carries one.
 type stallGuard struct {
 	base  http.RoundTripper
 	stall time.Duration
+}
+
+// waitMeter is one run's longest wait for data: the longest of the waits the stall guard times
+// (for an answer's headers, and of a body read). The job puts it in its context, so a run that
+// shares the client with another feed's run at the same time measures only its own requests.
+// now is the schedules' clock.
+type waitMeter struct {
+	now     func() time.Time
+	mu      sync.Mutex
+	longest time.Duration
+	asked   bool // a request was made
+}
+
+type waitMeterKey struct{}
+
+// withWaitMeter returns ctx carrying a new meter on the clock now, and the meter.
+func withWaitMeter(ctx context.Context, now func() time.Time) (context.Context, *waitMeter) {
+	m := &waitMeter{now: now}
+	return context.WithValue(ctx, waitMeterKey{}, m), m
+}
+
+// waitMeterOf is the meter ctx carries, or nil.
+func waitMeterOf(ctx context.Context) *waitMeter {
+	m, _ := ctx.Value(waitMeterKey{}).(*waitMeter)
+	return m
+}
+
+// start is the time a wait starts (zero on a nil meter).
+func (m *waitMeter) start() time.Time {
+	if m == nil {
+		return time.Time{}
+	}
+	return m.now()
+}
+
+// waited records a wait that started at start.
+func (m *waitMeter) waited(start time.Time) {
+	if m == nil {
+		return
+	}
+	d := m.now().Sub(start)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.asked = true
+	if d > m.longest {
+		m.longest = d
+	}
+}
+
+// read is the longest wait; ok is false when no request was made.
+func (m *waitMeter) read() (longest time.Duration, ok bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.longest, m.asked
 }
 
 func (g *stallGuard) stalled() error {
@@ -76,11 +134,14 @@ func (g *stallGuard) stalled() error {
 }
 
 func (g *stallGuard) RoundTrip(req *http.Request) (*http.Response, error) {
+	meter := waitMeterOf(req.Context())
 	ctx, cancel := context.WithCancel(req.Context())
 	fired := new(atomic.Bool)
+	start := meter.start()
 	timer := time.AfterFunc(g.stall, func() { fired.Store(true); cancel() })
 	resp, err := g.base.RoundTrip(req.WithContext(ctx))
 	timer.Stop()
+	meter.waited(start)
 	if err != nil {
 		cancel()
 		if fired.Load() {
@@ -88,7 +149,7 @@ func (g *stallGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		return nil, err
 	}
-	resp.Body = &stallBody{ReadCloser: resp.Body, g: g, timer: timer, fired: fired, cancel: cancel}
+	resp.Body = &stallBody{ReadCloser: resp.Body, g: g, timer: timer, fired: fired, cancel: cancel, meter: meter}
 	return resp, nil
 }
 
@@ -98,12 +159,15 @@ type stallBody struct {
 	timer  *time.Timer
 	fired  *atomic.Bool
 	cancel context.CancelFunc
+	meter  *waitMeter
 }
 
 func (b *stallBody) Read(p []byte) (int, error) {
+	start := b.meter.start()
 	b.timer.Reset(b.g.stall)
 	n, err := b.ReadCloser.Read(p)
 	b.timer.Stop()
+	b.meter.waited(start)
 	if err != nil && b.fired.Load() {
 		return n, b.g.stalled()
 	}
@@ -281,8 +345,28 @@ func (s *Schedules) step(ctx context.Context, name, text string) {
 	}
 }
 
-// importSecurity is a list's work; it says what it did.
+// importSecurity is a list's work; it says what it did. The run's longest wait for data ends
+// its result ("; longest wait for data 712 ms") when it made a request, and after a run that
+// succeeded joins the counts of the list's last import as longest_wait_ms.
 func (s *Schedules) importSecurity(ctx context.Context, feed security.Feed) (string, error) {
+	ctx, meter := withWaitMeter(ctx, s.c.Clock)
+	result, err := s.importFeed(ctx, feed)
+	longest, asked := meter.read()
+	if !asked {
+		return result, err
+	}
+	if err == nil {
+		err = s.c.Store.SetSecFeedLongestWait(ctx, string(feed), longest.Milliseconds())
+	}
+	text := "longest wait for data " + number(int(longest.Milliseconds())) + " ms"
+	if result != "" {
+		text = result + "; " + text
+	}
+	return text, err
+}
+
+// importFeed is the import of one list.
+func (s *Schedules) importFeed(ctx context.Context, feed security.Feed) (string, error) {
 	switch feed {
 	case security.CVEList:
 		return s.importCVEList(ctx)

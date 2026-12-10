@@ -43,6 +43,12 @@ func (s *Store) SaveSecFeed(ctx context.Context, f SecFeed) error {
 		ImportedAt: f.ImportedAt.UTC().Truncate(time.Millisecond), Counts: counts}))
 }
 
+// SetSecFeedLongestWait writes a run's longest wait for data, in milliseconds, into the counts of
+// the feed's last import as longest_wait_ms; a feed never imported is left as it is.
+func (s *Store) SetSecFeedLongestWait(ctx context.Context, name string, ms int64) error {
+	return db.CleanError(s.q.SetSecFeedLongestWait(ctx, dbq.SetSecFeedLongestWaitParams{Ms: ms, Name: name}))
+}
+
 // ReplaceKEV replaces the whole KEV table and saves the feed's state in one transaction; on an
 // error the table and the state stay as they were.
 func (s *Store) ReplaceKEV(ctx context.Context, version string, entries []security.KEVEntry, now time.Time) error {
