@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
-	SECURITY_SCHEDULE, affectedRange, cleanVulnFilters, cpeChip, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, pageParam, partLabel, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, affectedRange, securityScheduleLine, cleanVulnFilters, cpeChip, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, pageParam, partLabel, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
 import type { AffectedName, BackupRun, CpeMatch, EolRelease, ImportList, SecurityFeed, SecurityFeedName } from './types';
 
 const run = (r: Partial<BackupRun>): BackupRun => ({ started_at: '2026-12-10T10:00:00Z', finished_at: null, running: false, result: '', error: '', ...r });
 const feed = (name: SecurityFeedName, r: BackupRun | null): SecurityFeed => ({ feed: name, run: r, version: '', imported_at: null, counts: {} });
 const list = (security: SecurityFeed[]): ImportList => ({
-	items: [], page: 1, page_size: 50, has_more: false, total: 0, sources: [], registry: { configured: true, check: null }, security
+	items: [], page: 1, page_size: 50, has_more: false, total: 0, sources: [], registry: { configured: true, check: null }, security, security_scheduled: true
 });
 const at = (t: string) => t.slice(11, 16);
 
@@ -76,6 +76,10 @@ describe('the security list cards', () => {
 	});
 	it('say how often the service imports', () => {
 		expect(SECURITY_SCHEDULE).toBe('The service imports each list once a day.');
+		expect(securityScheduleLine(list([]))).toBe('The service imports each list once a day.');
+	});
+	it('say when the daily import is off on this machine', () => {
+		expect(securityScheduleLine({ ...list([]), security_scheduled: false })).toBe('The daily import is off on this machine. Use Import now.');
 	});
 });
 

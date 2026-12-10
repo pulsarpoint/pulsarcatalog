@@ -145,7 +145,9 @@ not encrypted, which a bare `ansible-playbook` does not.
 The service imports five public lists by itself, each once a day: the CVE list (cve.org), the
 NVD's yearly files, CISA KEV, EPSS and endoflife.date. On a new machine they start at the first
 tick; the Imports page shows each one's last run and starts one by hand ("Import now"). Nothing
-needs setting up: the lists are public and need no key.
+needs setting up: the lists are public and need no key. `PC_SECURITY_SCHEDULE=off` turns only
+the daily import off (the development stack sets it; "Import now" still works); production does
+not set it.
 
 Every run of the CVE list that finds a new archive (in practice every day: a new one is published
 each midnight) downloads and unpacks it again, so it needs about 1.5 GB of temporary disk in the

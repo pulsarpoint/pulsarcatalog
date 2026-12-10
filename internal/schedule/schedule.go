@@ -41,6 +41,9 @@ type Config struct {
 	TempDir        string       // where a restore downloads its dump and the CVE list its archive; "" is os.TempDir()
 
 	Security *SecuritySources // where the security lists are read from; nil: the security jobs are off
+	// SecurityScheduleOff (PC_SECURITY_SCHEDULE=off, a development stack): the tick starts no
+	// security list by itself; with Security set, "Import now" still imports one.
+	SecurityScheduleOff bool
 
 	// BackupBlocked says why the backup bucket may not be used now ("" when it may): serve's
 	// says so when it is a publish target's bucket (readers read it; the dumps hold password and

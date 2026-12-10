@@ -43,6 +43,11 @@ type Config struct {
 	// BackupPrefix is PC_BACKUP_S3_PREFIX, the prefix of the dumps' names in the backup bucket
 	// (shared with PulsarProtect's backups), DefaultBackupPrefix when not set.
 	BackupPrefix string
+
+	// SecuritySchedule is PC_SECURITY_SCHEDULE: unset or "on" (true), the security lists are
+	// imported once a day by themselves; "off" (false, a development stack), serve's tick leaves
+	// them alone and only "Import now" imports one. Production does not set it.
+	SecuritySchedule bool
 }
 
 // DefaultBackupPrefix is the prefix of the dumps when PC_BACKUP_S3_PREFIX is not set.
@@ -80,6 +85,13 @@ func Load() (*Config, error) {
 	}
 	if c.DatabaseURL == "" {
 		return nil, errors.New("PC_DATABASE_URL is not set")
+	}
+	switch os.Getenv("PC_SECURITY_SCHEDULE") {
+	case "", "on":
+		c.SecuritySchedule = true
+	case "off":
+	default:
+		return nil, errors.New(`PC_SECURITY_SCHEDULE must be "on" or "off" (unset is "on")`)
 	}
 	if h := os.Getenv("PC_SECRET_KEY"); h != "" {
 		k, err := secret.ParseKey(h)

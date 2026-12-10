@@ -101,15 +101,16 @@ func TestARestartStopsServeWithItsOwnExitStatus(t *testing.T) {
 	}
 }
 
-// serve imports the security lists from their public addresses; no setting turns them off. (The
-// test binary takes them away in TestMain; this test puts serve's own back.)
+// serve imports the security lists from their public addresses, once a day with the settings'
+// default; no setting takes the sources away (PC_SECURITY_SCHEDULE=off only stops the daily
+// tick). (The test binary takes them away in TestMain; this test puts serve's own back.)
 func TestServeTurnsTheSecurityListsOn(t *testing.T) {
 	underTest := securitySources
 	securitySources = productionSecuritySources
 	t.Cleanup(func() { securitySources = underTest })
-	sched, closeSchedules := openSchedules(t.Context(), &config.Config{}, nil, nil, func(string, ...any) {}, func() {})
+	sched, closeSchedules := openSchedules(t.Context(), &config.Config{SecuritySchedule: true}, nil, nil, func(string, ...any) {}, func() {})
 	defer closeSchedules()
-	if !sched.SecurityConfigured() {
+	if !sched.SecurityConfigured() || !sched.SecurityScheduled() {
 		t.Error("the security lists are off in serve")
 	}
 }

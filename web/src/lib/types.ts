@@ -221,6 +221,8 @@ export type ImportList = {
 	registry: { configured: boolean; check: BackupRun | null };
 	/** The five security lists, or none when the jobs are off on this process. */
 	security: SecurityFeed[];
+	/** Whether the service imports the lists by itself once a day (false with PC_SECURITY_SCHEDULE=off: only Import now). */
+	security_scheduled: boolean;
 };
 export type ImportDetail = ImportItem & { report: Record<string, unknown>; warnings: string[] };
 

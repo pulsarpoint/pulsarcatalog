@@ -1,7 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/config"
@@ -26,5 +29,26 @@ func TestServeUnderTestReadsNoSecurityList(t *testing.T) {
 	defer closeSchedules()
 	if sched.SecurityConfigured() {
 		t.Error("serve under test has the security lists' sources")
+	}
+}
+
+// PC_SECURITY_SCHEDULE=off reaches the schedules: the lists keep their sources (the cards and
+// "Import now" work) and the tick leaves them alone, which serve logs once.
+func TestServePassesTheSecuritySchedule(t *testing.T) {
+	old := securitySources
+	t.Cleanup(func() { securitySources = old })
+	securitySources = func() *schedule.SecuritySources { return &schedule.SecuritySources{} } // never asked here
+	for _, on := range []bool{true, false} {
+		var logged []string
+		logf := func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+		sched, closeSchedules := openSchedules(t.Context(), &config.Config{SecuritySchedule: on}, nil, nil, logf, func() {})
+		closeSchedules()
+		if !sched.SecurityConfigured() || sched.SecurityScheduled() != on {
+			t.Errorf("schedule %v: configured %v, scheduled %v", on, sched.SecurityConfigured(), sched.SecurityScheduled())
+		}
+		said := slices.ContainsFunc(logged, func(l string) bool { return strings.Contains(l, "PC_SECURITY_SCHEDULE=off") })
+		if said == on {
+			t.Errorf("schedule %v: logged %q", on, logged)
+		}
 	}
 }

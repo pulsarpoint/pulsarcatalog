@@ -811,6 +811,40 @@ func TestImportNowRunsOneFeed(t *testing.T) {
 	}
 }
 
+// With the daily schedule off (PC_SECURITY_SCHEDULE=off) the tick starts no list and asks no
+// feed; the lists are still set up, so "Import now" imports.
+func TestWithTheDailyScheduleOffOnlyImportNowImports(t *testing.T) {
+	sr := newSecRig(t)
+	cfg := sr.cfg
+	cfg.SecurityScheduleOff = true
+	s := schedule.New(cfg)
+	if !s.SecurityConfigured() || s.SecurityScheduled() {
+		t.Fatalf("configured %v, scheduled %v", s.SecurityConfigured(), s.SecurityScheduled())
+	}
+	if !sr.s.SecurityScheduled() {
+		t.Fatal("the schedule is off by default")
+	}
+	s.Security(t.Context())
+	sr.clk.add(48 * time.Hour)
+	s.Security(t.Context())
+	if n := sr.f.total(); n != 0 {
+		t.Fatalf("the tick asked the feeds %d times", n)
+	}
+	for f, r := range sr.runs() {
+		if r.Run.Ran {
+			t.Errorf("%s ran by itself: %+v", f, r.Run)
+		}
+	}
+	run, err := s.StartSecurity(t.Context(), security.KEV, "goran")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if r := sr.runs()[security.KEV]; r.Run.Error != "" || r.Version != "2026.12.10" || sr.count(`SELECT count(*) FROM sec_kev`) != 2 {
+		t.Errorf("Import now: %+v", r)
+	}
+}
+
 func TestTheArchiveIsRemovedAfterAnImportOrBadArchiveAndKeptAfterDownstreamFailure(t *testing.T) {
 	sr := newSecRig(t)
 	ctx := t.Context()

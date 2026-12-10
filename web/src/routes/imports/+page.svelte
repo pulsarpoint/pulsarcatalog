@@ -9,7 +9,7 @@
 	import { api, ApiError } from '#lib/api.js';
 	import { iconCountsLine } from '#lib/icons.js';
 	import { formatBytes, importCounts, importFailed, importStatusLabel } from '#lib/lists.js';
-	import { feedCards, SECURITY_SCHEDULE } from '#lib/security.js';
+	import { feedCards, securityScheduleLine } from '#lib/security.js';
 	import type { SecurityFeedName } from '#lib/types.js';
 	import { REGISTRY_POLL, anyRunning, importCards, mergeAction, mergeLine, newestMerge, registryCheckLine, type ImportAction } from '#lib/imports.js';
 
@@ -127,7 +127,7 @@
 		<div class="space-y-3">
 			<div>
 				<h2 class="text-lg font-semibold">Security lists</h2>
-				<p class="mt-1 text-sm text-muted-foreground">{SECURITY_SCHEDULE}</p>
+				<p class="mt-1 text-sm text-muted-foreground">{securityScheduleLine(list)}</p>
 			</div>
 			<div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
 				{#each feeds as f (f.feed)}

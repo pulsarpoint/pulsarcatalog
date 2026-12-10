@@ -15,7 +15,8 @@ function list(over: { sources?: Record<string, ImportView | null>; configured?: 
 		items: [], page: 1, page_size: 50, has_more: false, total: 0,
 		sources: names.map((source) => ({ source, import: over.sources?.[source] ?? null })),
 		registry: { configured: over.configured ?? true, check: over.check ?? null },
-		security: over.security ?? []
+		security: over.security ?? [],
+		security_scheduled: true
 	};
 }
 

@@ -62,6 +62,8 @@ services:
       PC_DATABASE_URL: postgres://pc:pc@postgres:5432/pc?sslmode=disable
       PC_LISTEN: 0.0.0.0:9020
       PC_SECRET_KEY: d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0 # development only
+      # no daily download of the security lists (695 MB, 1.5 GB of database): Import now still works
+      PC_SECURITY_SCHEDULE: "off"
     env_file:
       - path: .env
         required: false

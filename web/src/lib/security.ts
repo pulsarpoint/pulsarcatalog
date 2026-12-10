@@ -1,8 +1,13 @@
 /** The Security lists cards of the Imports page: five public lists, each with its last run and its button. */
 import type { AffectedName, BackupRun, CpeMatch, EolRelease, ImportList, SecurityFeedName } from './types';
 
-/** The sentence beside the section's title. */
+/** The sentence beside the section's title when the service imports the lists by itself. */
 export const SECURITY_SCHEDULE = 'The service imports each list once a day.';
+
+/** The sentence beside the section's title: the daily import, or that it is off on this machine (PC_SECURITY_SCHEDULE=off). */
+export function securityScheduleLine(list: ImportList): string {
+	return list.security_scheduled ? SECURITY_SCHEDULE : 'The daily import is off on this machine. Use Import now.';
+}
 
 /** A card: one list, where it comes from, its last run in one line, whether that run failed, and why "Import now" cannot be pressed ("" when it can). */
 export type FeedCard = { feed: SecurityFeedName; title: string; from: string; line: string; failed: boolean; disabled: string };

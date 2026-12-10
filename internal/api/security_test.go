@@ -34,6 +34,12 @@ type securityPage struct {
 // and End of life fixtures. When hold is not nil, the KEV answer waits until it is closed.
 func (e *env) withSecurity(hold <-chan struct{}) {
 	e.t.Helper()
+	e.withSecuritySchedule(hold, false)
+}
+
+// withSecuritySchedule is withSecurity with the daily schedule off when off (PC_SECURITY_SCHEDULE=off).
+func (e *env) withSecuritySchedule(hold <-chan struct{}, off bool) {
+	e.t.Helper()
 	fixture := func(name string) []byte {
 		b, err := os.ReadFile(filepath.Join("..", "security", "testdata", name))
 		if err != nil {
@@ -58,7 +64,7 @@ func (e *env) withSecurity(hold <-chan struct{}) {
 	e.t.Cleanup(srv.Close)
 	e.srv.SetSchedules(schedule.New(schedule.Config{Store: e.st, Catalog: e.cat, Clock: e.clk.now, Logf: func(string, ...any) {},
 		Security: &schedule.SecuritySources{Client: schedule.NewSecurityClient(srv.Client().Transport, time.Minute),
-			KEVURL: srv.URL + "/kev", EOLURL: srv.URL + "/eol"}}))
+			KEVURL: srv.URL + "/kev", EOLURL: srv.URL + "/eol"}, SecurityScheduleOff: off}))
 }
 
 func TestImportsListsTheSecurityFeeds(t *testing.T) {
@@ -80,6 +86,32 @@ func TestImportsListsTheSecurityFeeds(t *testing.T) {
 		if f.Feed != string(security.Feeds[i]) || f.Run != nil || f.Version != "" || f.ImportedAt != nil || string(f.Counts) != "{}" {
 			t.Errorf("%d: %+v", i, f)
 		}
+	}
+}
+
+// security_scheduled says whether the service imports the lists by itself: false with the
+// daily schedule off (PC_SECURITY_SCHEDULE=off) and when the jobs are off.
+func TestImportsSaysWhetherTheListsAreScheduled(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	scheduled := func() string {
+		t.Helper()
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(e.do("GET", "/api/imports", "", "", c).Body.Bytes(), &raw); err != nil {
+			t.Fatal(err)
+		}
+		return string(raw["security_scheduled"])
+	}
+	if got := scheduled(); got != "false" {
+		t.Errorf("jobs off: %s", got)
+	}
+	e.withSecuritySchedule(nil, false)
+	if got := scheduled(); got != "true" {
+		t.Errorf("scheduled: %s", got)
+	}
+	e.withSecuritySchedule(nil, true)
+	if got := scheduled(); got != "false" {
+		t.Errorf("schedule off: %s", got)
 	}
 }
 

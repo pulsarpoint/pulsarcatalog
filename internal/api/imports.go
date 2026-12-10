@@ -107,6 +107,7 @@ func (s *Server) imports(w http.ResponseWriter, r *http.Request) {
 	}
 	body := listFrame(items, page, more, total)
 	body["security"] = sec
+	body["security_scheduled"] = s.sched.SecurityScheduled() // false with PC_SECURITY_SCHEDULE=off: only "Import now" imports
 	body["sources"] = sources
 	body["registry"] = map[string]any{"configured": s.sched.RegistryConfigured(), "check": viewRun(check)}
 	httpx.WriteJSON(w, http.StatusOK, body)

@@ -113,3 +113,24 @@ func TestLoadBackupPrefix(t *testing.T) {
 		t.Error("a prefix alone switches the backup on")
 	}
 }
+
+// PC_SECURITY_SCHEDULE turns only the security lists' daily import off (a development stack):
+// unset or "on" is the daily import, "off" none; any other value is refused naming the setting
+// and its two values.
+func TestLoadSecuritySchedule(t *testing.T) {
+	t.Setenv("PC_DATABASE_URL", "postgres://x")
+	for value, want := range map[string]bool{"": true, "on": true, "off": false} {
+		t.Setenv("PC_SECURITY_SCHEDULE", value)
+		c, err := config.Load()
+		if err != nil || c.SecuritySchedule != want {
+			t.Errorf("%q: %v %v", value, c, err)
+		}
+	}
+	for _, bad := range []string{"OFF", "false", "0", "no"} {
+		t.Setenv("PC_SECURITY_SCHEDULE", bad)
+		_, err := config.Load()
+		if err == nil || !strings.Contains(err.Error(), "PC_SECURITY_SCHEDULE") || !strings.Contains(err.Error(), `"on"`) || !strings.Contains(err.Error(), `"off"`) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}

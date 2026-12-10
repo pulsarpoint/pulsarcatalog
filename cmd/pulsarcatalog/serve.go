@@ -174,7 +174,10 @@ var securitySources = schedule.DefaultSecuritySources
 func openSchedules(ctx context.Context, cfg *config.Config, st *store.Store, svc *catalog.Service, logf func(string, ...any), restart func()) (*schedule.Schedules, func()) {
 	sc := schedule.Config{Store: st, Catalog: svc, Clock: time.Now, Logf: logf,
 		DatabaseURL: cfg.DatabaseURL, BackupPrefix: cfg.BackupPrefix, Restart: restart,
-		Security: securitySources()}
+		Security: securitySources(), SecurityScheduleOff: !cfg.SecuritySchedule}
+	if sc.SecurityScheduleOff {
+		logf("the security lists' daily import is off (PC_SECURITY_SCHEDULE=off); Import now still imports one")
+	}
 	var closers []func()
 	if cfg.RegistryS3.Set() {
 		if b, err := registry.OpenBucket(cfg.RegistryS3); err != nil {

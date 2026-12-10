@@ -222,10 +222,14 @@ func securityName(f security.Feed) string { return "security-" + string(f) }
 // SecurityConfigured says whether the security lists have their sources in this process.
 func (s *Schedules) SecurityConfigured() bool { return s.c.Security != nil }
 
+// SecurityScheduled says whether the tick imports the security lists by itself (once a day).
+func (s *Schedules) SecurityScheduled() bool { return s.c.Security != nil && !s.c.SecurityScheduleOff }
+
 // Security is serve's tick (in its own goroutine): each feed runs when due under securityDue,
-// one after another, each with its own lock and schedule_runs row. Off without sources.
+// one after another, each with its own lock and schedule_runs row. Off without sources, and
+// when the daily schedule is off (SecurityScheduleOff: only "Import now" imports).
 func (s *Schedules) Security(ctx context.Context) {
-	if s.c.Security == nil {
+	if !s.SecurityScheduled() {
 		return
 	}
 	for _, f := range security.Feeds {
