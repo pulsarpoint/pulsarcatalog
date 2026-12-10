@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { sourceLabel } from './entries';
 import { REGISTRY_NOT_SET, anyRunning, importCards, mergeAction, mergeLine, registryCheckLine } from './imports';
-import type { BackupRun, ImportList, ImportView } from './types';
+import type { BackupRun, ImportList, ImportView, SecurityFeed } from './types';
 
 const imp = (status: string, over: Partial<ImportView> = {}): ImportView => ({
 	id: 7, version: 'v', status, started_at: '2026-12-10T10:00:00Z', finished_at: null, imported_by: 'owner', counts: {}, warning_count: 0, error: '', ...over
@@ -9,12 +9,13 @@ const imp = (status: string, over: Partial<ImportView> = {}): ImportView => ({
 const check = (r: Partial<BackupRun>): BackupRun => ({ started_at: '2026-12-10T10:00:00Z', finished_at: null, running: false, result: '', error: '', ...r });
 
 // the sources as GET /api/imports gives them: never the internal definitions
-function list(over: { sources?: Record<string, ImportView | null>; configured?: boolean; check?: BackupRun | null } = {}): ImportList {
+function list(over: { sources?: Record<string, ImportView | null>; configured?: boolean; check?: BackupRun | null; security?: SecurityFeed[] } = {}): ImportList {
 	const names = ['wappalyzer', 'registry', 'nmap', 'merge'];
 	return {
 		items: [], page: 1, page_size: 50, has_more: false, total: 0,
 		sources: names.map((source) => ({ source, import: over.sources?.[source] ?? null })),
-		registry: { configured: over.configured ?? true, check: over.check ?? null }
+		registry: { configured: over.configured ?? true, check: over.check ?? null },
+		security: over.security ?? []
 	};
 }
 
@@ -92,5 +93,10 @@ describe('the page looks again', () => {
 		expect(anyRunning(list({ sources: { nmap: imp('running') } }))).toBe(true);
 		expect(anyRunning(list({ sources: { merge: imp('running') } }))).toBe(true);
 		expect(anyRunning(list({ check: check({ running: true }) }))).toBe(true);
+	});
+	it('while a security list imports', () => {
+		const feed = (running: boolean): SecurityFeed => ({ feed: 'kev', run: check({ running }), version: '', imported_at: null, counts: {} });
+		expect(anyRunning(list({ security: [feed(false)] }))).toBe(false);
+		expect(anyRunning(list({ security: [feed(false), feed(true)] }))).toBe(true);
 	});
 });

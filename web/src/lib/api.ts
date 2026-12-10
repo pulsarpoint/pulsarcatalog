@@ -1,4 +1,4 @@
-import type { AcceptResult, BackupsView, CPEOptions, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
+import type { AcceptResult, BackupsView, CPEOptions, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, SecurityFeedName, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
 import type { ProviderDetail, ProviderList, ProviderRangeList, ProviderServiceList, RangeSearchList } from './providers';
 import type { NetworkServiceDetail, NetworkServiceForm, NetworkServiceList, NetworkServiceSaveResult } from './networkServices';
 import type { CreateProductFromNmapPayload, MapNmapPayload, NmapEntry, NmapEntryList, NmapMutationResult } from './nmapMappings';
@@ -152,6 +152,8 @@ export const api = {
 	startNmap: (ref = '') => request<{ id: number }>('POST', '/api/imports/nmap', { ref }),
 	/** Runs the registry check now (what the 5-minute poll runs); the Imports page shows its result. */
 	startRegistry: () => request<{ ok: boolean }>('POST', '/api/imports/registry'),
+	/** Starts one security list's import now; 409 when it runs already or the jobs are off. */
+	startSecurity: (feed: SecurityFeedName) => request<{ ok: boolean }>('POST', '/api/imports/security/' + encodeURIComponent(feed)),
 	/** Merges the stored records now in a row of its own. */
 	startMerge: () => request<{ id: number }>('POST', '/api/imports/merge'),
 	nmapEntries: (params: URLSearchParams) => {

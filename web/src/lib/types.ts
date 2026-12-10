@@ -207,6 +207,9 @@ export type ImportView = {
 	error: string; // why it failed; "" when it did not
 };
 export type ImportItem = ImportView & { source: string };
+export type SecurityFeedName = 'cvelist' | 'nvd' | 'kev' | 'epss' | 'eol';
+/** A security list: its last run (null when never run; while running, result is the step it is at). */
+export type SecurityFeed = { feed: SecurityFeedName; run: BackupRun | null; version: string; imported_at: string | null; counts: Record<string, number> };
 export type ImportList = {
 	items: ImportItem[];
 	page: number;
@@ -216,6 +219,8 @@ export type ImportList = {
 	sources: { source: string; import: ImportView | null }[];
 	/** The registry poll: whether its bucket is set up (never its address) and its last check (null when never). */
 	registry: { configured: boolean; check: BackupRun | null };
+	/** The five security lists, or none when the jobs are off on this process. */
+	security: SecurityFeed[];
 };
 export type ImportDetail = ImportItem & { report: Record<string, unknown>; warnings: string[] };
 

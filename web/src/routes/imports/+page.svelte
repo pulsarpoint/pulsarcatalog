@@ -9,6 +9,8 @@
 	import { api, ApiError } from '#lib/api.js';
 	import { iconCountsLine } from '#lib/icons.js';
 	import { formatBytes, importCounts, importFailed, importStatusLabel } from '#lib/lists.js';
+	import { feedCards, SECURITY_SCHEDULE } from '#lib/security.js';
+	import type { SecurityFeedName } from '#lib/types.js';
 	import { REGISTRY_POLL, anyRunning, importCards, mergeAction, mergeLine, newestMerge, registryCheckLine, type ImportAction } from '#lib/imports.js';
 
 	let { data } = $props();
@@ -16,11 +18,12 @@
 	const versions = $derived(data.versions);
 	const looking = $derived(anyRunning(list));
 	const cards = $derived(importCards(list));
+	const feeds = $derived(feedCards(list, when));
 	const merge = $derived(mergeAction(list));
 	const lastMerge = $derived(newestMerge(list));
 
 	// the action being started, and the refusal of the last start (by action)
-	let starting = $state<ImportAction | ''>('');
+	let starting = $state<ImportAction | SecurityFeedName | ''>('');
 	let startErrors = $state<Record<string, string>>({});
 	const starts: Record<ImportAction, () => Promise<unknown>> = {
 		wappalyzer: () => api.startWappalyzer(''),
@@ -28,11 +31,11 @@
 		registry: () => api.startRegistry(),
 		merge: () => api.startMerge()
 	};
-	async function start(action: ImportAction) {
+	async function start(action: ImportAction | SecurityFeedName) {
 		starting = action;
 		startErrors = { ...startErrors, [action]: '' };
 		try {
-			await starts[action]();
+			await (action in starts ? starts[action as ImportAction]() : api.startSecurity(action as SecurityFeedName));
 			await invalidateAll();
 		} catch (e) {
 			startErrors = { ...startErrors, [action]: e instanceof ApiError ? e.message : 'It could not be started.' };
@@ -41,7 +44,7 @@
 		}
 	}
 
-	// while an import, a merge or the registry check runs, the page looks again every few seconds
+	// while an import, a merge, the registry check or a security list runs, the page looks again every few seconds
 	onMount(() => {
 		const t = setInterval(() => {
 			if (looking) void invalidateAll();
@@ -119,6 +122,33 @@
 			</Card>
 		{/each}
 	</div>
+
+	{#if feeds.length > 0}
+		<div class="space-y-3">
+			<div>
+				<h2 class="text-lg font-semibold">Security lists</h2>
+				<p class="mt-1 text-sm text-muted-foreground">{SECURITY_SCHEDULE}</p>
+			</div>
+			<div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+				{#each feeds as f (f.feed)}
+					<Card>
+						<CardHeader><CardTitle>{f.title}</CardTitle></CardHeader>
+						<CardContent class="space-y-2 text-sm">
+							<p class="text-muted-foreground">{f.from}</p>
+							<p>{f.line}</p>
+							<div class="border-t pt-3">
+								<Button size="sm" variant="secondary" onclick={() => start(f.feed)} disabled={starting !== '' || f.disabled !== ''}>
+									{starting === f.feed ? 'Starting...' : 'Import now'}
+								</Button>
+								{#if f.disabled}<p class="mt-2 text-muted-foreground">{f.disabled}</p>{/if}
+								{#if startErrors[f.feed]}<p class="mt-2 text-destructive" role="alert">{startErrors[f.feed]}</p>{/if}
+							</div>
+						</CardContent>
+					</Card>
+				{/each}
+			</div>
+		</div>
+	{/if}
 
 	<Card class="p-0">
 		<CardHeader><CardTitle>History</CardTitle></CardHeader>
