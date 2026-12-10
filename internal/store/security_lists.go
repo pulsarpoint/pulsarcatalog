@@ -131,7 +131,8 @@ type cveQuery struct {
 }
 
 // check judges the filter's values and reads its query: trimmed and upper-cased, "2024-63"
-// becomes "CVE-2024-63", and any text that is not the beginning of a CVE id matches nothing.
+// becomes "CVE-2024-63", a text every id starts with ("C" up to "CVE-") is no condition, and any
+// text that is not the beginning of a CVE id matches nothing.
 func (f CVEFilter) check() (cveQuery, error) {
 	switch f.Severity {
 	case "", "critical", "high", "medium", "low", "none", "unscored":
@@ -156,7 +157,7 @@ func (f CVEFilter) check() (cveQuery, error) {
 		return cveQuery{}, ErrBadFilter
 	}
 	q := strings.ToUpper(strings.TrimSpace(f.Query))
-	if q == "" {
+	if strings.HasPrefix("CVE-", q) { // "" too
 		return cveQuery{}, nil
 	}
 	if cveYearRE.MatchString(q) {

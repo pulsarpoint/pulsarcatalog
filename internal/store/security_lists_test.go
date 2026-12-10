@@ -147,6 +147,23 @@ func TestCVEsAreListedNewestFirst(t *testing.T) {
 	}
 }
 
+// A text that every CVE id starts with ("C" up to "CVE-") is no condition: the list is the whole
+// one, read by the statement of the whole list, not by a range of all ids (which a generic plan
+// sorts whole: 1.5 s on the full data of 2026-12-10).
+func TestCVEQueryEveryIDStartsWithIsNoCondition(t *testing.T) {
+	for _, q := range []string{"c", "CV", " cve ", "CVE-"} {
+		if got, err := (CVEFilter{Query: q}).check(); err != nil || got != (cveQuery{}) {
+			t.Errorf("%q: %+v, %v; want no condition", q, got, err)
+		}
+	}
+	if got, _ := (CVEFilter{Query: "CVE-2"}).check(); got != (cveQuery{prefix: "CVE-2"}) {
+		t.Errorf("CVE-2: %+v", got)
+	}
+	if got, _ := (CVEFilter{Query: "CVEX"}).check(); !got.none {
+		t.Errorf("CVEX: %+v, want none", got)
+	}
+}
+
 func TestCVEFilters(t *testing.T) {
 	st := catalogue(t)
 	p := securityFixture(t, st)
@@ -160,6 +177,10 @@ func TestCVEFilters(t *testing.T) {
 		{CVEFilter{Query: " 2024-6387 "}, []string{a}},
 		{CVEFilter{Query: "2024"}, []string{a}},
 		{CVEFilter{Query: "CVE-"}, []string{c, b, a}},
+		{CVEFilter{Query: "cve"}, []string{c, b, a}},
+		{CVEFilter{Query: " C "}, []string{c, b, a}},
+		{CVEFilter{Query: "CVE-", Sort: "epss"}, []string{a, b, c}},
+		{CVEFilter{Query: "CVEX"}, []string{}},
 		{CVEFilter{Query: "openssh"}, []string{}},
 		{CVEFilter{Query: "CVE-2024-6387%"}, []string{}},
 		{CVEFilter{Severity: "critical"}, []string{b, a}},
