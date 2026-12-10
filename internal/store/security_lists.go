@@ -189,7 +189,7 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 	limit, offset := int32(PageSize+1), int32((Page(pageNo)-1)*PageSize)
 	var rows []dbq.ListCVEsRow
 	switch {
-	case f.Product != "":
+	case f.Product != "": // a product's CVEs are all linked: Linked is no condition here
 		got, err := s.q.ListCVEsOfProduct(ctx, dbq.ListCVEsOfProductParams{Product: f.Product, CpeVendor: f.CPEVendor,
 			CpeProduct: f.CPEProduct, CpePart: f.CPEPart, Q: cq.prefix, Kev: f.KEV, Severity: f.Severity, Sort: f.Sort,
 			PageLimit: limit, PageOffset: offset})
