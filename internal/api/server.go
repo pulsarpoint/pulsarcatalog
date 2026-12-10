@@ -104,6 +104,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/imports/nmap", s.authed(s.startNmap))
 	mux.Handle("POST /api/imports/registry", s.authed(s.startRegistry))
 	mux.Handle("POST /api/imports/security/{feed}", s.authed(s.startSecurity))
+	mux.Handle("GET /api/vulnerabilities", s.authed(s.vulnerabilities))
+	mux.Handle("GET /api/vulnerabilities/{id}", s.authed(s.vulnerability))
 	mux.Handle("POST /api/imports/merge", s.authed(s.startMerge))
 	mux.Handle("GET /api/nmap-entries", s.authed(s.nmapEntries))
 	mux.Handle("GET /api/nmap-entries/detail", s.authed(s.nmapEntry))

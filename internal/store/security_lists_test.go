@@ -1,0 +1,492 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security"
+)
+
+// secDay is midnight UTC of a YYYY-MM-DD day.
+func secDay(t *testing.T, s string) time.Time {
+	t.Helper()
+	d, err := time.Parse(time.DateOnly, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// securityFixture writes the vulnerabilities the list tests read, on top of the catalogue of
+// catalogue(t): a catalogue product (returned) gets the application CPE openbsd:openssh, and
+//
+//	CVE-2024-6387  published 2024-07-01; the record's score 8.1 high (CNA), NVD's 9.1 critical;
+//	               NVD matches a openbsd:openssh and o redhat:enterprise_linux; in KEV; EPSS 0.61234
+//	CVE-2025-1000  published 2025-03-01; the record's score 9.8 critical from an ADP; no NVD item;
+//	               a CNA match a acme:widget; EPSS 0.00100
+//	CVE-2025-2000  published 2025-06-01; no score, no matches, no EPSS
+//	CVE-2024-0002  rejected
+func securityFixture(t *testing.T, st *Store) ProductRef {
+	t.Helper()
+	ctx := t.Context()
+	var p ProductRef
+	if err := st.db.QueryRowContext(ctx, `SELECT key, name FROM products WHERE retired_at IS NULL ORDER BY key LIMIT 1`).Scan(&p.Key, &p.Name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx, `INSERT INTO product_cpes (cpe_vendor, cpe_product, product_key, source) VALUES ('openbsd', 'openssh', $1, 'test')`, p.Key); err != nil {
+		t.Fatal(err)
+	}
+	cves := []security.CVE{
+		{ID: "CVE-2024-6387", State: "published", Published: secDay(t, "2024-07-01"), Updated: time.Date(2024, 7, 9, 12, 30, 0, 0, time.UTC),
+			Assigner: "redhat", Title: "regreSSHion", Summary: "A signal handler race condition in sshd.", CWEs: []string{"CWE-364"},
+			CVSS:       security.CVSS{Version: "3.1", Score: 8.1, Severity: "high", Vector: "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"},
+			CVSSSource: "cna",
+			Affected: []security.NameAffected{
+				{Vendor: "OpenBSD", Product: "OpenSSH", DefaultStatus: "unaffected", Version: "8.5p1", LessThan: "9.8p1", VersionType: "custom", Status: "affected"},
+				{Vendor: "Red Hat", Product: "Red Hat Enterprise Linux 9", DefaultStatus: "affected", Version: "0", LessThanOrEqual: "9.4", VersionType: "rpm", Status: "affected"},
+			},
+			Hash: "h6387"},
+		{ID: "CVE-2025-1000", State: "published", Published: secDay(t, "2025-03-01"), Title: "Widget overflow",
+			CVSS:       security.CVSS{Version: "3.1", Score: 9.8, Severity: "critical", Vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"},
+			CVSSSource: "adp",
+			CPEs:       []security.CPEMatch{{Source: "cna", Part: "a", Vendor: "acme", Product: "widget", Version: "1.0"}},
+			Hash:       "h1000"},
+		{ID: "CVE-2025-2000", State: "published", Published: secDay(t, "2025-06-01"), Title: "Not scored yet", Hash: "h2000"},
+		{ID: "CVE-2024-0002", State: "rejected", Published: secDay(t, "2024-01-05"), Hash: "h0002"},
+	}
+	if err := st.WriteCVEs(ctx, cves); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.WriteNVD(ctx, []security.NVDItem{{ID: "CVE-2024-6387", Status: "Analyzed", Modified: time.Date(2024, 9, 30, 8, 0, 0, 0, time.UTC),
+		CVSS: security.CVSS{Version: "3.1", Score: 9.1, Severity: "critical", Vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"},
+		Matches: []security.CPEMatch{
+			{Source: "nvd", Part: "a", Vendor: "openbsd", Product: "openssh", StartIncluding: "8.5", EndExcluding: "9.8"},
+			{Source: "nvd", Part: "o", Vendor: "redhat", Product: "enterprise_linux", Version: "9.0"},
+		}, Hash: "n6387"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceKEV(ctx, "2026.12.10", []security.KEVEntry{{CVE: "CVE-2024-6387", VendorProject: "OpenBSD", Product: "OpenSSH",
+		Name: "OpenBSD OpenSSH Signal Handler Race Condition Vulnerability", DateAdded: "2024-07-02", DueDate: "2024-07-23",
+		ShortDescription: "A race condition in sshd.", RequiredAction: "Apply the update.", Notes: "https://www.openssh.com/txt/release-9.8"}}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceEPSS(ctx, "2026-12-10", []security.EPSSScore{{CVE: "CVE-2024-6387", Score: "0.61234", Percentile: "0.98123"},
+		{CVE: "CVE-2025-1000", Score: "0.00100", Percentile: "0.21000"}}, at); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// cveIDs lists the first page's ids for the filter and checks that the count agrees.
+func cveIDs(t *testing.T, st *Store, f CVEFilter) []string {
+	t.Helper()
+	rows, _, err := st.CVEs(t.Context(), f, 1)
+	if err != nil {
+		t.Fatalf("%+v: %v", f, err)
+	}
+	ids := []string{}
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+	}
+	n, err := st.CountCVEs(t.Context(), f)
+	if err != nil || n != int64(len(ids)) {
+		t.Errorf("%+v: count %d (%v), the list has %d", f, n, err, len(ids))
+	}
+	return ids
+}
+
+func TestCVEsAreListedNewestFirst(t *testing.T) {
+	st := catalogue(t)
+	securityFixture(t, st)
+	if got, want := cveIDs(t, st, CVEFilter{}), []string{"CVE-2025-2000", "CVE-2025-1000", "CVE-2024-6387"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v, want %v", got, want)
+	}
+}
+
+func TestCVEFilters(t *testing.T) {
+	st := catalogue(t)
+	p := securityFixture(t, st)
+	const a, b, c = "CVE-2024-6387", "CVE-2025-1000", "CVE-2025-2000"
+	for _, tc := range []struct {
+		f    CVEFilter
+		want []string
+	}{
+		{CVEFilter{Query: "CVE-2025"}, []string{c, b}},
+		{CVEFilter{Query: "cve-2024-6387"}, []string{a}},
+		{CVEFilter{Query: " 2024-6387 "}, []string{a}},
+		{CVEFilter{Query: "2024"}, []string{a}},
+		{CVEFilter{Query: "CVE-"}, []string{c, b, a}},
+		{CVEFilter{Query: "openssh"}, []string{}},
+		{CVEFilter{Query: "CVE-2024-6387%"}, []string{}},
+		{CVEFilter{Severity: "critical"}, []string{b, a}},
+		{CVEFilter{Severity: "high"}, []string{}},
+		{CVEFilter{Severity: "unscored"}, []string{c}},
+		{CVEFilter{Severity: "none"}, []string{}},
+		{CVEFilter{KEV: true}, []string{a}},
+		{CVEFilter{Linked: true}, []string{a}},
+		{CVEFilter{Product: p.Key}, []string{a}},
+		{CVEFilter{Product: "no-such"}, []string{}},
+		{CVEFilter{CPEVendor: "redhat", CPEProduct: "enterprise_linux"}, []string{a}},
+		{CVEFilter{CPEVendor: "redhat", CPEProduct: "enterprise_linux", CPEPart: "o"}, []string{a}},
+		{CVEFilter{CPEVendor: "redhat", CPEProduct: "enterprise_linux", CPEPart: "a"}, []string{}},
+		{CVEFilter{CPEVendor: "acme", CPEProduct: "widget"}, []string{b}},
+		{CVEFilter{Sort: "epss"}, []string{a, b, c}},
+		// several filters: the first in the dispatch order drives, the others are conditions
+		{CVEFilter{Product: p.Key, KEV: true, Severity: "critical", Query: "2024", Sort: "epss"}, []string{a}},
+		{CVEFilter{Product: p.Key, CPEVendor: "acme", CPEProduct: "widget"}, []string{}},
+		{CVEFilter{CPEVendor: "acme", CPEProduct: "widget", Query: "CVE-2024"}, []string{}},
+		{CVEFilter{CPEVendor: "openbsd", CPEProduct: "openssh", Linked: true, KEV: true}, []string{a}},
+		{CVEFilter{Query: "CVE-2025", KEV: true}, []string{}},
+		{CVEFilter{Query: "CVE-2025", Severity: "unscored"}, []string{c}},
+		{CVEFilter{Query: "CVE-2025", Sort: "epss"}, []string{b, c}},
+		{CVEFilter{KEV: true, Severity: "high"}, []string{}},
+		{CVEFilter{Linked: true, Sort: "epss"}, []string{a}},
+		{CVEFilter{Severity: "critical", Sort: "epss"}, []string{a, b}},
+		{CVEFilter{Severity: "unscored", Sort: "epss"}, []string{c}},
+	} {
+		if got := cveIDs(t, st, tc.f); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%+v: %v, want %v", tc.f, got, tc.want)
+		}
+	}
+	for _, f := range []CVEFilter{
+		{CPEVendor: "acme"}, {CPEProduct: "widget"}, {CPEPart: "a"}, {CPEPart: "x", CPEVendor: "acme", CPEProduct: "widget"},
+		{Severity: "urgent"}, {Sort: "name"},
+	} {
+		if _, _, err := st.CVEs(t.Context(), f, 1); !errors.Is(err, ErrBadFilter) {
+			t.Errorf("%+v: list %v, want ErrBadFilter", f, err)
+		}
+		if _, err := st.CountCVEs(t.Context(), f); !errors.Is(err, ErrBadFilter) {
+			t.Errorf("%+v: count %v, want ErrBadFilter", f, err)
+		}
+	}
+}
+
+// genericPlans is a dbq.DBTX on one connection that, before running a query, prepares it and
+// explains its generic plan (the plan a statement the driver keeps prepared falls to). The
+// pattern of ranges_test.go's genericPlanner, in this package so the store's own dispatch runs.
+type genericPlans struct {
+	c     *sql.Conn
+	t     *testing.T
+	n     int
+	plans []string
+}
+
+func (p *genericPlans) explain(ctx context.Context, q string, a ...any) {
+	p.n++
+	name := fmt.Sprintf("generic_cves_%d", p.n)
+	if _, err := p.c.ExecContext(ctx, "PREPARE "+name+" AS "+q); err != nil {
+		p.t.Fatalf("prepare: %v\n%s", err, q)
+	}
+	lits := make([]string, len(a))
+	for i, v := range a {
+		switch x := v.(type) {
+		case string:
+			lits[i] = "'" + strings.ReplaceAll(x, "'", "''") + "'"
+		case json.RawMessage:
+			lits[i] = "'" + strings.ReplaceAll(string(x), "'", "''") + "'"
+		case bool, int32, int64, int:
+			lits[i] = fmt.Sprint(x)
+		default:
+			p.t.Fatalf("an argument of type %T", v)
+		}
+	}
+	rows, err := p.c.QueryContext(ctx, "EXPLAIN EXECUTE "+name+"("+strings.Join(lits, ", ")+")")
+	if err != nil {
+		p.t.Fatalf("explain: %v", err)
+	}
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
+		var l string
+		if err := rows.Scan(&l); err != nil {
+			p.t.Fatal(err)
+		}
+		lines = append(lines, l)
+	}
+	p.plans = append(p.plans, strings.Join(lines, "\n"))
+}
+func (p *genericPlans) ExecContext(ctx context.Context, q string, a ...any) (sql.Result, error) {
+	return p.c.ExecContext(ctx, q, a...)
+}
+func (p *genericPlans) PrepareContext(ctx context.Context, q string) (*sql.Stmt, error) {
+	return p.c.PrepareContext(ctx, q)
+}
+func (p *genericPlans) QueryContext(ctx context.Context, q string, a ...any) (*sql.Rows, error) {
+	p.explain(ctx, q, a...)
+	return p.c.QueryContext(ctx, q, a...)
+}
+func (p *genericPlans) QueryRowContext(ctx context.Context, q string, a ...any) *sql.Row {
+	p.explain(ctx, q, a...)
+	return p.c.QueryRowContext(ctx, q, a...)
+}
+
+// Each list statement, and its count, reaches its rows through the intended index or driving
+// table in the generic plan (sequential scans off, so a plan that can use an index does): the
+// two whole-table lists walk their index in order with no sort, a CVE id prefix is a range of
+// the text_pattern_ops index, and KEV, a product and a CPE start from their own table and reach
+// sec_cves by its key.
+func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
+	st := catalogue(t)
+	p := securityFixture(t, st)
+	ctx := t.Context()
+	// 2,000 more published CVEs, each with an EPSS score and half with an NVD item, so that the
+	// tables are not tiny when they are analysed
+	var more []security.CVE
+	var items []security.NVDItem
+	scores := []security.EPSSScore{{CVE: "CVE-2024-6387", Score: "0.61234", Percentile: "0.98123"},
+		{CVE: "CVE-2025-1000", Score: "0.00100", Percentile: "0.21000"}}
+	for i := range 2000 {
+		id := fmt.Sprintf("CVE-2023-%d", 10000+i)
+		more = append(more, security.CVE{ID: id, State: "published", Published: secDay(t, "2023-01-01").Add(time.Duration(i) * time.Hour),
+			CVSS: security.CVSS{Version: "3.1", Score: float64(i%100) / 10, Severity: "medium"}, CVSSSource: "cna", Hash: id})
+		scores = append(scores, security.EPSSScore{CVE: id, Score: fmt.Sprintf("0.%05d", i), Percentile: "0.50000"})
+		if i%2 == 0 {
+			items = append(items, security.NVDItem{ID: id, Status: "Analyzed", CVSS: security.CVSS{Version: "3.1", Score: 7.5, Severity: "high"},
+				Matches: []security.CPEMatch{{Source: "nvd", Part: "a", Vendor: "vendor", Product: fmt.Sprintf("product%d", i%50)}}, Hash: id})
+		}
+	}
+	if err := st.WriteCVEs(ctx, more); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.WriteNVD(ctx, items); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceEPSS(ctx, "v", scores, at); err != nil {
+		t.Fatal(err)
+	}
+	c, err := st.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for _, q := range []string{`SET plan_cache_mode = force_generic_plan`, `SET enable_seqscan = off`,
+		`ANALYZE sec_cves`, `ANALYZE sec_nvd`, `ANALYZE sec_cpe_matches`, `ANALYZE sec_kev`, `ANALYZE sec_epss`, `ANALYZE product_cpes`} {
+		if _, err := c.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pl := &genericPlans{c: c, t: t}
+	ps := &Store{db: st.db, q: dbq.New(pl)}
+	driven := []string{"sec_cves_published", "sec_epss_score", "~>=~"} // never in a driven statement
+	for _, tc := range []struct {
+		name                string
+		f                   CVEFilter
+		list, count, absent []string
+	}{
+		{"newest first", CVEFilter{}, []string{"Index Scan using sec_cves_published on sec_cves c"}, []string{"on sec_cves c"}, []string{"Sort Key"}},
+		{"epss", CVEFilter{Sort: "epss"}, []string{"sec_epss_score on sec_epss e", "Index Cond: (id = e.cve_id)"}, []string{"on sec_cves c"}, []string{"Sort Key"}},
+		{"id prefix", CVEFilter{Query: "CVE-2023-1"}, []string{"sec_cves_id_prefix", "Index Cond: ((id ~>=~ $1) AND (id ~<~ $2))"},
+			[]string{"sec_cves_id_prefix", "Index Cond: ((id ~>=~ $1) AND (id ~<~ $2))"}, []string{"sec_cves_published", "sec_epss_score"}},
+		{"kev", CVEFilter{KEV: true}, []string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"}, []string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"}, driven},
+		{"product", CVEFilter{Product: p.Key}, []string{"Index Cond: (product_key = $1)", "Index Cond: (id = m.cve_id)"},
+			[]string{"Index Cond: (product_key = $1)", "Index Cond: (id = m.cve_id)"}, driven},
+		{"cpe", CVEFilter{CPEVendor: "openbsd", CPEProduct: "openssh"}, []string{"sec_cpe_matches_product", "Index Cond: ((vendor = $1) AND (product = $2))", "Index Cond: (id = m.cve_id)"},
+			[]string{"sec_cpe_matches_product", "Index Cond: ((vendor = $1) AND (product = $2))", "Index Cond: (id = m.cve_id)"}, driven},
+	} {
+		check := func(what, plan string, want, absent []string) {
+			for _, w := range want {
+				if !strings.Contains(plan, w) {
+					t.Errorf("%s: the %s's generic plan has no %q:\n%s", tc.name, what, w, plan)
+				}
+			}
+			for _, w := range absent {
+				if strings.Contains(plan, w) {
+					t.Errorf("%s: the %s's generic plan has %q:\n%s", tc.name, what, w, plan)
+				}
+			}
+		}
+		pl.plans = nil
+		if _, _, err := ps.CVEs(ctx, tc.f, 1); err != nil || len(pl.plans) == 0 {
+			t.Fatalf("%s: %v, %d plans", tc.name, err, len(pl.plans))
+		}
+		check("list", pl.plans[0], tc.list, tc.absent)
+		pl.plans = nil
+		if _, err := ps.CountCVEs(ctx, tc.f); err != nil || len(pl.plans) != 1 {
+			t.Fatalf("%s count: %v, %d plans", tc.name, err, len(pl.plans))
+		}
+		check("count", pl.plans[0], tc.count, nil)
+	}
+}
+
+func TestACVERowSaysWhereItsScoreIsFrom(t *testing.T) {
+	st := catalogue(t)
+	p := securityFixture(t, st)
+	rows, _, err := st.CVEs(t.Context(), CVEFilter{}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]CVERow{}
+	for _, r := range rows {
+		by[r.ID] = r
+	}
+	a := by["CVE-2024-6387"]
+	if a.Score == nil || *a.Score != 9.1 || a.Severity != "critical" || a.ScoreSource != "nvd" || !a.KEV ||
+		a.EPSS == nil || *a.EPSS != 0.61234 || !reflect.DeepEqual(a.Products, []ProductRef{p}) {
+		t.Errorf("6387: %+v", a)
+	}
+	if a.PublishedAt == nil || !a.PublishedAt.Equal(secDay(t, "2024-07-01")) || a.PublishedAt.Location() != time.UTC ||
+		a.Title != "regreSSHion" || a.Summary != "A signal handler race condition in sshd." {
+		t.Errorf("6387: %+v", a)
+	}
+	b := by["CVE-2025-1000"]
+	if b.Score == nil || *b.Score != 9.8 || b.Severity != "critical" || b.ScoreSource != "adp" || b.KEV ||
+		b.EPSS == nil || *b.EPSS != 0.001 || b.Products == nil || len(b.Products) != 0 {
+		t.Errorf("1000: %+v", b)
+	}
+	c := by["CVE-2025-2000"]
+	if c.Score != nil || c.Severity != "" || c.ScoreSource != "" || c.EPSS != nil || c.Products == nil || len(c.Products) != 0 {
+		t.Errorf("2000: %+v", c)
+	}
+}
+
+func TestCVEsArePaged(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	var cves []security.CVE
+	var scores []security.EPSSScore
+	for i := range PageSize + 1 {
+		id := fmt.Sprintf("CVE-2025-%d", 10000+i)
+		cves = append(cves, security.CVE{ID: id, State: "published", Published: secDay(t, "2025-01-01").Add(time.Duration(i) * time.Hour), Hash: id})
+		if i > 0 { // the oldest has no EPSS score: with sort=epss it is the last
+			scores = append(scores, security.EPSSScore{CVE: id, Score: fmt.Sprintf("0.%05d", i), Percentile: "0.5"})
+		}
+	}
+	if err := st.WriteCVEs(ctx, cves); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceEPSS(ctx, "v", scores, at); err != nil {
+		t.Fatal(err)
+	}
+	for _, sort := range []string{"", "epss"} {
+		f := CVEFilter{Sort: sort}
+		rows, more, err := st.CVEs(ctx, f, 1)
+		if err != nil || len(rows) != PageSize || !more {
+			t.Fatalf("sort %q page 1: %d rows, more %v (%v)", sort, len(rows), more, err)
+		}
+		if rows[0].ID != "CVE-2025-10050" {
+			t.Errorf("sort %q: page 1 starts with %s", sort, rows[0].ID)
+		}
+		rows, more, err = st.CVEs(ctx, f, 2)
+		if err != nil || len(rows) != 1 || more || rows[0].ID != "CVE-2025-10000" {
+			t.Fatalf("sort %q page 2: %+v, more %v (%v)", sort, rows, more, err)
+		}
+		if rows, more, err = st.CVEs(ctx, f, 3); err != nil || len(rows) != 0 || more {
+			t.Fatalf("sort %q page 3: %+v, more %v (%v)", sort, rows, more, err)
+		}
+	}
+}
+
+func TestCVESummary(t *testing.T) {
+	st := catalogue(t)
+	securityFixture(t, st)
+	ctx := t.Context()
+	if err := st.SaveSecFeed(ctx, SecFeed{Name: "cvelist", ImportedAt: at, Counts: []byte(`{"records":5,"published":7}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveSecFeed(ctx, SecFeed{Name: "nvd", ImportedAt: at, Counts: []byte(`{"items":9,"with_cpe":5}`)}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := st.CVESummary(ctx)
+	if err != nil || s != (CVESummary{Published: 7, WithCPE: 5, InKEV: 1, Linked: 1}) {
+		t.Fatalf("%+v %v", s, err)
+	}
+}
+
+func TestCVEDetail(t *testing.T) {
+	st := catalogue(t)
+	p := securityFixture(t, st)
+	ctx := t.Context()
+	d, err := st.CVE(ctx, "CVE-2024-6387")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.ID != "CVE-2024-6387" || d.State != "published" || d.Assigner != "redhat" || !reflect.DeepEqual(d.CWEs, []string{"CWE-364"}) ||
+		d.UpdatedAt == nil || !d.UpdatedAt.Equal(time.Date(2024, 7, 9, 12, 30, 0, 0, time.UTC)) || d.UpdatedAt.Location() != time.UTC {
+		t.Errorf("%+v", d)
+	}
+	if d.Record == nil || *d.Record != (CVSSView{Version: "3.1", Score: 8.1, Severity: "high", Vector: "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"}) {
+		t.Errorf("record %+v", d.Record)
+	}
+	if d.NVD == nil || *d.NVD != (CVSSView{Version: "3.1", Score: 9.1, Severity: "critical", Vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}) {
+		t.Errorf("nvd %+v", d.NVD)
+	}
+	if d.NVDStatus != "Analyzed" || d.NVDModifiedAt == nil || !d.NVDModifiedAt.Equal(time.Date(2024, 9, 30, 8, 0, 0, 0, time.UTC)) {
+		t.Errorf("nvd status %q at %v", d.NVDStatus, d.NVDModifiedAt)
+	}
+	if d.KEVEntry == nil || d.KEVEntry.DateAdded != "2024-07-02" || d.KEVEntry.DueDate == nil || *d.KEVEntry.DueDate != "2024-07-23" ||
+		d.KEVEntry.VendorProject != "OpenBSD" || d.KEVEntry.RequiredAction != "Apply the update." {
+		t.Errorf("kev %+v", d.KEVEntry)
+	}
+	if d.EPSSPercentile == nil || *d.EPSSPercentile != 0.98123 || d.EPSS == nil || *d.EPSS != 0.61234 {
+		t.Errorf("epss %v %v", d.EPSS, d.EPSSPercentile)
+	}
+	if d.Score == nil || *d.Score != 9.1 || d.ScoreSource != "nvd" || !d.KEV || !reflect.DeepEqual(d.Products, []ProductRef{p}) {
+		t.Errorf("row %+v", d.CVERow)
+	}
+
+	ms, more, total, err := st.CVEMatches(ctx, "CVE-2024-6387", 1)
+	if err != nil || len(ms) != 2 || more || total != 2 {
+		t.Fatalf("matches %+v more %v total %d (%v)", ms, more, total, err)
+	}
+	want := []CPEMatchRow{
+		{Source: "nvd", Part: "a", Vendor: "openbsd", Product: "openssh", StartIncluding: "8.5", EndExcluding: "9.8", Owner: &p},
+		{Source: "nvd", Part: "o", Vendor: "redhat", Product: "enterprise_linux", Version: "9.0"},
+	}
+	if !reflect.DeepEqual(ms, want) {
+		t.Errorf("matches %+v", ms)
+	}
+	as, more, total, err := st.CVEAffected(ctx, "CVE-2024-6387", 1)
+	if err != nil || more || total != 2 || !reflect.DeepEqual(as, []AffectedRow{
+		{Vendor: "OpenBSD", Product: "OpenSSH", DefaultStatus: "unaffected", Version: "8.5p1", LessThan: "9.8p1", VersionType: "custom", Status: "affected"},
+		{Vendor: "Red Hat", Product: "Red Hat Enterprise Linux 9", DefaultStatus: "affected", Version: "0", LessThanOrEqual: "9.4", VersionType: "rpm", Status: "affected"},
+	}) {
+		t.Errorf("affected %+v more %v total %d (%v)", as, more, total, err)
+	}
+
+	b, err := st.CVE(ctx, "CVE-2025-1000")
+	if err != nil || b.NVD != nil || b.KEVEntry != nil || b.Record == nil || b.Record.Score != 9.8 || b.NVDModifiedAt != nil ||
+		b.CWEs == nil || len(b.CWEs) != 0 {
+		t.Errorf("1000: %+v (%v)", b, err)
+	}
+	if ms, _, total, err := st.CVEMatches(ctx, "CVE-2025-1000", 1); err != nil || total != 1 || len(ms) != 1 || ms[0].Source != "cna" || ms[0].Owner != nil {
+		t.Errorf("1000 matches %+v total %d (%v)", ms, total, err)
+	}
+	if c, err := st.CVE(ctx, "CVE-2025-2000"); err != nil || c.Record != nil || c.EPSSPercentile != nil || c.Products == nil {
+		t.Errorf("2000: %+v (%v)", c, err)
+	}
+	r, err := st.CVE(ctx, "CVE-2024-0002")
+	if err != nil || r.State != "rejected" {
+		t.Errorf("rejected: %+v (%v)", r, err)
+	}
+	if _, err := st.CVE(ctx, "CVE-1999-9999"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown: %v", err)
+	}
+}
+
+func TestVulnerabilitiesOnAnEmptyDatabase(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	for _, f := range []CVEFilter{{}, {Sort: "epss"}, {KEV: true}, {Query: "CVE-2024"}, {Product: "x"}, {CPEVendor: "a", CPEProduct: "b"}} {
+		rows, more, err := st.CVEs(ctx, f, 1)
+		if err != nil || rows == nil || len(rows) != 0 || more {
+			t.Errorf("%+v: %v more %v (%v)", f, rows, more, err)
+		}
+		if n, err := st.CountCVEs(ctx, f); err != nil || n != 0 {
+			t.Errorf("%+v: count %d (%v)", f, n, err)
+		}
+	}
+	if rows, _, err := st.CVEs(ctx, CVEFilter{Sort: "epss"}, 4); err != nil || len(rows) != 0 {
+		t.Errorf("epss page 4: %v (%v)", rows, err)
+	}
+	if s, err := st.CVESummary(ctx); err != nil || s != (CVESummary{}) {
+		t.Errorf("summary %+v (%v)", s, err)
+	}
+}

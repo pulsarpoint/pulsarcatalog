@@ -6,11 +6,13 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
 	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
 // securityView is one security list on the Imports page: its last run, and the state of its
@@ -67,4 +69,85 @@ func (s *Server) startSecurity(w http.ResponseWriter, r *http.Request) {
 	}
 	s.background(run)
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
+}
+
+// vulnerabilities answers GET /api/vulnerabilities: one page of the published CVEs that match
+// the filter, the number that match, and the page's summary. A flag is on only for the value 1.
+func (s *Server) vulnerabilities(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	f := store.CVEFilter{Query: q.Get("q"), Severity: q.Get("severity"), KEV: q.Get("kev") == "1", Linked: q.Get("linked") == "1",
+		Product: q.Get("product"), CPEPart: q.Get("cpe_part"), CPEVendor: q.Get("cpe_vendor"), CPEProduct: q.Get("cpe_product"),
+		Sort: q.Get("sort")}
+	page := pageParam(r)
+	rows, more, err := s.st.CVEs(r.Context(), f, page)
+	var total int64
+	var sum store.CVESummary
+	if err == nil {
+		total, err = s.st.CountCVEs(r.Context(), f)
+	}
+	if err == nil {
+		sum, err = s.st.CVESummary(r.Context())
+	}
+	if errors.Is(err, store.ErrBadFilter) {
+		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "a filter is not valid")
+		return
+	}
+	if err != nil {
+		slog.Error("vulnerabilities list failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the vulnerabilities")
+		return
+	}
+	body := listFrame(rows, page, more, total)
+	body["summary"] = map[string]int64{"published": sum.Published, "with_cpe": sum.WithCPE, "in_kev": sum.InKEV, "linked": sum.Linked}
+	httpx.WriteJSON(w, http.StatusOK, body)
+}
+
+// subList is one paged list inside a detail answer.
+type subList struct {
+	Items   any   `json:"items"`
+	Page    int64 `json:"page"`
+	HasMore bool  `json:"has_more"`
+	Total   int64 `json:"total"`
+}
+
+// namedPage reads a page number from the query parameter name, as pageParam reads ?page=.
+func namedPage(r *http.Request, name string) int64 {
+	page, err := strconv.ParseInt(r.URL.Query().Get(name), 10, 64)
+	if err != nil {
+		page = 1
+	}
+	return store.Page(page)
+}
+
+// vulnerability answers GET /api/vulnerabilities/{id}?mpage=&apage=: a CVE's page, with one
+// page of its CPE match rows (mpage) and of its "affected" statements (apage). 404 for an id
+// that is no CVE; a rejected CVE is found.
+func (s *Server) vulnerability(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	d, err := s.st.CVE(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such CVE")
+		return
+	}
+	mpage, apage := namedPage(r, "mpage"), namedPage(r, "apage")
+	var matches []store.CPEMatchRow
+	var affected []store.AffectedRow
+	var mmore, amore bool
+	var mtotal, atotal int64
+	if err == nil {
+		matches, mmore, mtotal, err = s.st.CVEMatches(r.Context(), id, mpage)
+	}
+	if err == nil {
+		affected, amore, atotal, err = s.st.CVEAffected(r.Context(), id, apage)
+	}
+	if err != nil {
+		slog.Error("vulnerability failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the CVE")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		store.CVEDetail
+		Matches  subList `json:"matches"`
+		Affected subList `json:"affected"`
+	}{d, subList{matches, mpage, mmore, mtotal}, subList{affected, apage, amore, atotal}})
 }

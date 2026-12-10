@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -145,4 +146,125 @@ func TestImportNowFromAnotherOriginIsRefused(t *testing.T) {
 	e := newEnv(t)
 	c := e.signedIn()
 	errCode(t, e.do("POST", "/api/imports/security/kev", "", "", c, "Origin", "https://evil.test"), 403, "forbidden")
+}
+
+// withVulnerabilities writes CVE-2024-6387 (published 2024-07-01, NVD's score 9.1 critical,
+// two NVD matches of which openbsd:openssh is an application CPE of a catalogue product, two
+// "affected" rows, in KEV, an EPSS score) and CVE-2025-1000 (not in KEV), and signs in.
+func (e *env) withVulnerabilities() *http.Cookie {
+	e.t.Helper()
+	c := e.signedIn()
+	ctx := e.t.Context()
+	var key string
+	if err := e.d.QueryRowContext(ctx, `SELECT key FROM products ORDER BY key LIMIT 1`).Scan(&key); err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.d.ExecContext(ctx, `INSERT INTO product_cpes (cpe_vendor, cpe_product, product_key, source) VALUES ('openbsd', 'openssh', $1, 'test')`, key); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.st.WriteCVEs(ctx, []security.CVE{
+		{ID: "CVE-2024-6387", State: "published", Published: time.Date(2024, 7, 1, 0, 0, 0, 0, time.UTC), Title: "regreSSHion",
+			CVSS: security.CVSS{Version: "3.1", Score: 8.1, Severity: "high"}, CVSSSource: "cna",
+			Affected: []security.NameAffected{{Vendor: "OpenBSD", Product: "OpenSSH", Version: "8.5p1", LessThan: "9.8p1", Status: "affected"},
+				{Vendor: "Red Hat", Product: "Enterprise Linux", Version: "0", Status: "affected"}}, Hash: "a"},
+		{ID: "CVE-2025-1000", State: "published", Published: time.Date(2025, 3, 1, 0, 0, 0, 0, time.UTC), Hash: "b"},
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.st.WriteNVD(ctx, []security.NVDItem{{ID: "CVE-2024-6387", Status: "Analyzed",
+		CVSS: security.CVSS{Version: "3.1", Score: 9.1, Severity: "critical"},
+		Matches: []security.CPEMatch{{Source: "nvd", Part: "a", Vendor: "openbsd", Product: "openssh", EndExcluding: "9.8"},
+			{Source: "nvd", Part: "o", Vendor: "redhat", Product: "enterprise_linux", Version: "9.0"}}, Hash: "n"}}); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.st.ReplaceKEV(ctx, "v", []security.KEVEntry{{CVE: "CVE-2024-6387", DateAdded: "2024-07-02"}}, e.clk.now()); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.st.ReplaceEPSS(ctx, "v", []security.EPSSScore{{CVE: "CVE-2024-6387", Score: "0.61234", Percentile: "0.98123"}}, e.clk.now()); err != nil {
+		e.t.Fatal(err)
+	}
+	return c
+}
+
+func TestVulnerabilitiesAPI(t *testing.T) {
+	e := newEnv(t)
+	c := e.withVulnerabilities()
+	var l struct {
+		Items    []map[string]json.RawMessage `json:"items"`
+		Page     int                          `json:"page"`
+		PageSize int                          `json:"page_size"`
+		HasMore  bool                         `json:"has_more"`
+		Total    int                          `json:"total"`
+		Summary  map[string]int64             `json:"summary"`
+	}
+	get(t, e, c, "/api/vulnerabilities?kev=1", &l)
+	if len(l.Items) != 1 || l.Total != 1 || l.Page != 1 || l.PageSize != 50 || l.HasMore {
+		t.Fatalf("%+v", l)
+	}
+	it := l.Items[0]
+	for _, k := range []string{"id", "published_at", "title", "summary", "severity", "score", "score_source", "kev", "epss", "products"} {
+		if _, ok := it[k]; !ok {
+			t.Errorf("no %q in %v", k, it)
+		}
+	}
+	if string(it["id"]) != `"CVE-2024-6387"` || string(it["score_source"]) != `"nvd"` || string(it["kev"]) != "true" ||
+		string(it["published_at"]) != `"2024-07-01T00:00:00Z"` || !strings.HasPrefix(string(it["products"]), `[{"key":`) {
+		t.Errorf("%v", it)
+	}
+	if want := map[string]int64{"published": 0, "with_cpe": 0, "in_kev": 1, "linked": 1}; !reflect.DeepEqual(l.Summary, want) {
+		t.Errorf("summary %v, want %v", l.Summary, want)
+	}
+	var all struct {
+		Items []struct {
+			ID       string            `json:"id"`
+			Products []json.RawMessage `json:"products"`
+		} `json:"items"`
+	}
+	get(t, e, c, "/api/vulnerabilities?q=2025&severity=unscored", &all)
+	if len(all.Items) != 1 || all.Items[0].ID != "CVE-2025-1000" || all.Items[0].Products == nil {
+		t.Errorf("%+v", all)
+	}
+	errCode(t, e.do("GET", "/api/vulnerabilities?severity=urgent", "", "", c), 400, "bad_request")
+	errCode(t, e.do("GET", "/api/vulnerabilities?cpe_vendor=acme", "", "", c), 400, "bad_request")
+	errCode(t, e.do("GET", "/api/vulnerabilities", "", "", nil), 401, "unauthorized")
+}
+
+func TestVulnerabilityAPI(t *testing.T) {
+	e := newEnv(t)
+	c := e.withVulnerabilities()
+	var d struct {
+		ID          string          `json:"id"`
+		State       string          `json:"state"`
+		PublishedAt string          `json:"published_at"`
+		NVD         json.RawMessage `json:"nvd"`
+		Record      json.RawMessage `json:"record"`
+		KEVEntry    json.RawMessage `json:"kev_entry"`
+		CWEs        []string        `json:"cwes"`
+		Matches     struct {
+			Items   []map[string]any `json:"items"`
+			Page    int              `json:"page"`
+			HasMore bool             `json:"has_more"`
+			Total   int              `json:"total"`
+		} `json:"matches"`
+		Affected struct {
+			Items []map[string]any `json:"items"`
+			Total int              `json:"total"`
+		} `json:"affected"`
+	}
+	get(t, e, c, "/api/vulnerabilities/CVE-2024-6387?mpage=1&apage=1", &d)
+	if d.ID != "CVE-2024-6387" || d.State != "published" || d.PublishedAt != "2024-07-01T00:00:00Z" || d.CWEs == nil {
+		t.Errorf("%+v", d)
+	}
+	if d.Matches.Total != 2 || len(d.Matches.Items) != 2 || d.Matches.Page != 1 || d.Matches.HasMore || d.Affected.Total != 2 || len(d.Affected.Items) != 2 {
+		t.Errorf("matches %+v affected %+v", d.Matches, d.Affected)
+	}
+	if d.Matches.Items[0]["owner"] == nil || d.Matches.Items[1]["owner"] != nil || d.Matches.Items[0]["end_excluding"] != "9.8" {
+		t.Errorf("matches %+v", d.Matches.Items)
+	}
+	if !strings.Contains(string(d.NVD), `"score":9.1`) || !strings.Contains(string(d.Record), `"score":8.1`) ||
+		!strings.Contains(string(d.KEVEntry), `"date_added":"2024-07-02"`) {
+		t.Errorf("nvd %s record %s kev %s", d.NVD, d.Record, d.KEVEntry)
+	}
+	errCode(t, e.do("GET", "/api/vulnerabilities/CVE-1999-9999", "", "", c), 404, "not_found")
+	errCode(t, e.do("GET", "/api/vulnerabilities/CVE-2024-6387", "", "", nil), 401, "unauthorized")
 }
