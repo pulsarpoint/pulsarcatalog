@@ -161,6 +161,10 @@ func (r *restarter) exitCode(code int) int {
 	return code
 }
 
+// securitySources is where serve reads the security lists from: their public addresses. Only
+// the test binary replaces it (TestMain), so that no test reaches a real host through serve.
+var securitySources = schedule.DefaultSecuritySources
+
 // openSchedules opens the buckets of the registry poll and the backup and returns the
 // schedules with the close of what it opened; restart is what a restore calls after the swap.
 // A schedule whose setting is empty is off, and the line saying so is logged once, here; one
@@ -170,7 +174,7 @@ func (r *restarter) exitCode(code int) int {
 func openSchedules(ctx context.Context, cfg *config.Config, st *store.Store, svc *catalog.Service, logf func(string, ...any), restart func()) (*schedule.Schedules, func()) {
 	sc := schedule.Config{Store: st, Catalog: svc, Clock: time.Now, Logf: logf,
 		DatabaseURL: cfg.DatabaseURL, BackupPrefix: cfg.BackupPrefix, Restart: restart,
-		Security: schedule.DefaultSecuritySources()}
+		Security: securitySources()}
 	var closers []func()
 	if cfg.RegistryS3.Set() {
 		if b, err := registry.OpenBucket(cfg.RegistryS3); err != nil {
