@@ -333,3 +333,135 @@ func (s *Store) SaveNVDFile(ctx context.Context, year int, sha256 string, now ti
 	return db.CleanError(s.q.SaveNVDFile(ctx, dbq.SaveNVDFileParams{Year: int32(year), Sha256: sha256,
 		ImportedAt: now.UTC().Truncate(time.Millisecond)}))
 }
+
+// CVEHashes is every stored CVE id with the hash of the record it was read from.
+func (s *Store) CVEHashes(ctx context.Context) (map[string]string, error) {
+	rows, err := s.q.CVEHashes(ctx)
+	if err != nil {
+		return nil, db.CleanError(err)
+	}
+	out := make(map[string]string, len(rows))
+	for _, r := range rows {
+		out[r.ID] = r.RecordHash
+	}
+	return out, nil
+}
+
+// WriteCVEs upserts the records and replaces, for each, its sec_cna_affected rows and its
+// sec_cpe_matches rows with source 'cna' or 'adp' (rows of source 'nvd' stay). A rejected record
+// keeps its sec_cves row and has no rows in the two others. One transaction, in statements of
+// batchRows rows. An id twice in one call is written once, the last record winning.
+func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {
+	type cveRow struct {
+		ID        string   `json:"id"`
+		State     string   `json:"state"`
+		Published string   `json:"published_at"`
+		Updated   string   `json:"updated_at"`
+		Assigner  string   `json:"assigner"`
+		Title     string   `json:"title"`
+		Summary   string   `json:"summary"`
+		CWEs      []string `json:"cwes"`
+		Version   string   `json:"cvss_version"`
+		Score     float64  `json:"cvss_score"`
+		Severity  string   `json:"cvss_severity"`
+		Vector    string   `json:"cvss_vector"`
+		Source    string   `json:"cvss_source"`
+		Hash      string   `json:"record_hash"`
+	}
+	type affectedRow struct {
+		CVE     string `json:"cve_id"`
+		Ord     int    `json:"ord"`
+		Vendor  string `json:"vendor"`
+		Product string `json:"product"`
+		Default string `json:"default_status"`
+		Version string `json:"version"`
+		Less    string `json:"less_than"`
+		LessEq  string `json:"less_than_or_equal"`
+		Type    string `json:"version_type"`
+		Status  string `json:"status"`
+	}
+	type matchRow struct {
+		CVE     string `json:"cve_id"`
+		Source  string `json:"source"`
+		Ord     int    `json:"ord"`
+		Part    string `json:"part"`
+		Vendor  string `json:"vendor"`
+		Product string `json:"product"`
+		Version string `json:"version"`
+		Update  string `json:"update"`
+		StartIn string `json:"start_including"`
+		StartEx string `json:"start_excluding"`
+		EndIn   string `json:"end_including"`
+		EndEx   string `json:"end_excluding"`
+		Rest    string `json:"rest"`
+	}
+	last := make(map[string]int, len(recs))
+	for i, r := range recs {
+		last[r.ID] = i
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return db.CleanError(err)
+	}
+	defer tx.Rollback()
+	q := s.q.WithTx(tx)
+	for start := 0; start < len(recs); start += batchRows {
+		var crows []cveRow
+		var arows []affectedRow
+		var mrows []matchRow
+		var ids []string
+		for i := start; i < min(start+batchRows, len(recs)); i++ {
+			r := recs[i]
+			if last[r.ID] != i {
+				continue
+			}
+			ids = append(ids, r.ID)
+			row := cveRow{ID: r.ID, State: r.State, Assigner: r.Assigner, Title: r.Title, Summary: r.Summary,
+				CWEs: r.CWEs, Version: r.CVSS.Version, Score: r.CVSS.Score, Severity: r.CVSS.Severity,
+				Vector: r.CVSS.Vector, Source: r.CVSSSource, Hash: r.Hash}
+			if row.CWEs == nil {
+				row.CWEs = []string{}
+			}
+			if !r.Published.IsZero() {
+				row.Published = r.Published.UTC().Format(time.RFC3339Nano)
+			}
+			if !r.Updated.IsZero() {
+				row.Updated = r.Updated.UTC().Format(time.RFC3339Nano)
+			}
+			crows = append(crows, row)
+			for j, a := range r.Affected {
+				arows = append(arows, affectedRow{r.ID, j, a.Vendor, a.Product, a.DefaultStatus, a.Version,
+					a.LessThan, a.LessThanOrEqual, a.VersionType, a.Status})
+			}
+			ords := map[string]int{}
+			for _, m := range r.CPEs {
+				mrows = append(mrows, matchRow{r.ID, m.Source, ords[m.Source], m.Part, m.Vendor, m.Product, m.Version,
+					m.Update, m.StartIncluding, m.StartExcluding, m.EndIncluding, m.EndExcluding, m.Rest})
+				ords[m.Source]++
+			}
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		idData, err := json.Marshal(ids)
+		if err != nil {
+			return err
+		}
+		if err := q.DeleteCVEAffected(ctx, idData); err != nil {
+			return db.CleanError(err)
+		}
+		if err := q.DeleteCVEMatches(ctx, idData); err != nil {
+			return db.CleanError(err)
+		}
+		if err := insertBatches(crows, func(data []byte) error { return q.UpsertCVEs(ctx, data) }); err != nil {
+			return err
+		}
+		if err := insertBatches(arows, func(data []byte) error { return q.InsertCVEAffected(ctx, data) }); err != nil {
+			return err
+		}
+		if err := insertBatches(mrows, func(data []byte) error { return q.InsertCVEMatches(ctx, data) }); err != nil {
+			return err
+		}
+	}
+	return db.CleanError(tx.Commit())
+}

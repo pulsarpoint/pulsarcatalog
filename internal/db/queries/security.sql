@@ -83,3 +83,50 @@ SELECT sha256 FROM sec_nvd_files WHERE year = $1;
 -- name: SaveNVDFile :exec
 INSERT INTO sec_nvd_files (year, sha256, imported_at) VALUES (@year, @sha256, @imported_at)
 ON CONFLICT (year) DO UPDATE SET sha256 = EXCLUDED.sha256, imported_at = EXCLUDED.imported_at;
+
+-- Every CVE of the list with the hash of the record it was read from.
+-- name: CVEHashes :many
+SELECT id, record_hash FROM sec_cves;
+
+-- The rows come as a JSON array; a time that is not a time fails the statement. An empty time is
+-- NULL, so is the score of a record with no score. cwes is a JSON array of texts.
+-- name: UpsertCVEs :exec
+INSERT INTO sec_cves (id, state, published_at, updated_at, assigner, title, summary, cwes, cvss_version, cvss_score,
+    cvss_severity, cvss_vector, cvss_source, record_hash)
+SELECT u.id, u.state, NULLIF(u.published_at, '')::timestamptz, NULLIF(u.updated_at, '')::timestamptz, u.assigner,
+       u.title, u.summary, ARRAY(SELECT jsonb_array_elements_text(u.cwes)), u.cvss_version,
+       CASE WHEN u.cvss_version = '' THEN NULL ELSE u.cvss_score::numeric END, u.cvss_severity, u.cvss_vector,
+       u.cvss_source, u.record_hash
+FROM jsonb_to_recordset(@rows::jsonb) AS u (id text, state text, published_at text, updated_at text, assigner text,
+     title text, summary text, cwes jsonb, cvss_version text, cvss_score text, cvss_severity text, cvss_vector text,
+     cvss_source text, record_hash text)
+ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state, published_at = EXCLUDED.published_at,
+    updated_at = EXCLUDED.updated_at, assigner = EXCLUDED.assigner, title = EXCLUDED.title,
+    summary = EXCLUDED.summary, cwes = EXCLUDED.cwes, cvss_version = EXCLUDED.cvss_version,
+    cvss_score = EXCLUDED.cvss_score, cvss_severity = EXCLUDED.cvss_severity, cvss_vector = EXCLUDED.cvss_vector,
+    cvss_source = EXCLUDED.cvss_source, record_hash = EXCLUDED.record_hash;
+
+-- name: DeleteCVEAffected :exec
+DELETE FROM sec_cna_affected WHERE cve_id IN (SELECT jsonb_array_elements_text(@ids::jsonb));
+
+-- Only the rows of sources 'cna' and 'adp' go; the NVD rows of the same CVEs stay.
+-- name: DeleteCVEMatches :exec
+DELETE FROM sec_cpe_matches WHERE source IN ('cna', 'adp') AND cve_id IN (SELECT jsonb_array_elements_text(@ids::jsonb));
+
+-- name: InsertCVEAffected :exec
+INSERT INTO sec_cna_affected (cve_id, ord, vendor, product, default_status, version, less_than, less_than_or_equal,
+    version_type, status)
+SELECT u.cve_id, u.ord, u.vendor, u.product, u.default_status, u.version, u.less_than, u.less_than_or_equal,
+       u.version_type, u.status
+FROM jsonb_to_recordset(@rows::jsonb) AS u (cve_id text, ord int, vendor text, product text, default_status text,
+     version text, less_than text, less_than_or_equal text, version_type text, status text);
+
+-- "update" is quoted: UPDATE is a reserved word. The source comes with each row.
+-- name: InsertCVEMatches :exec
+INSERT INTO sec_cpe_matches (cve_id, source, ord, part, vendor, product, version, "update", start_including,
+    start_excluding, end_including, end_excluding, rest)
+SELECT u.cve_id, u.source, u.ord, u.part, u.vendor, u.product, u.version, u."update", u.start_including,
+       u.start_excluding, u.end_including, u.end_excluding, u.rest
+FROM jsonb_to_recordset(@rows::jsonb) AS u (cve_id text, source text, ord int, part text, vendor text, product text,
+     version text, "update" text, start_including text, start_excluding text, end_including text, end_excluding text,
+     rest text);

@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/security"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/cvelist"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security/nvd"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
@@ -357,5 +359,113 @@ func TestNVDFileHash(t *testing.T) {
 	}
 	if h, _ := st.NVDFileHash(ctx, 2023); h != "" {
 		t.Fatalf("other year %q", h)
+	}
+}
+
+func cveFixtures(t *testing.T) []security.CVE {
+	t.Helper()
+	var out []security.CVE
+	for _, id := range []string{"CVE-2024-6387", "CVE-2024-0002", "CVE-2025-1000"} {
+		raw, err := os.ReadFile("../security/testdata/cve/" + id + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, _, err := cvelist.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func TestWriteCVEs(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	count := func(q string) int {
+		t.Helper()
+		var n int
+		if err := d.QueryRowContext(ctx, q).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	recs := cveFixtures(t)
+	if err := st.WriteCVEs(ctx, recs); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(`SELECT count(*) FROM sec_cves`); n != 3 {
+		t.Fatalf("sec_cves %d", n)
+	}
+	if n := count(`SELECT count(*) FROM sec_cna_affected`); n != 4 {
+		t.Fatalf("sec_cna_affected %d", n)
+	}
+	if n := count(`SELECT count(*) FROM sec_cpe_matches WHERE source = 'cna' AND cve_id = 'CVE-2024-6387'`); n != 1 {
+		t.Fatalf("cna matches of 6387: %d", n)
+	}
+	if n := count(`SELECT count(*) FROM sec_cpe_matches WHERE cve_id = 'CVE-2025-1000' AND ((source = 'cna' AND ord = 0) OR (source = 'adp' AND ord = 0))`); n != 2 {
+		t.Fatalf("matches of 1000: %d", n)
+	}
+	var end string
+	if err := d.QueryRowContext(ctx, `SELECT end_excluding FROM sec_cpe_matches WHERE cve_id = 'CVE-2025-1000' AND source = 'cna'`).Scan(&end); err != nil || end != "2.0.1" {
+		t.Fatalf("end %q %v", end, err)
+	}
+	hashes, err := st.CVEHashes(ctx)
+	if err != nil || len(hashes) != 3 {
+		t.Fatalf("hashes %v %v", hashes, err)
+	}
+	for _, r := range recs {
+		if hashes[r.ID] != r.Hash || r.Hash == "" {
+			t.Fatalf("hash of %s: %q want %q", r.ID, hashes[r.ID], r.Hash)
+		}
+	}
+	var cwes, severity, source string
+	var score sql.NullString
+	var pub sql.NullTime
+	if err := d.QueryRowContext(ctx, `SELECT to_jsonb(cwes)::text, cvss_severity, cvss_source, cvss_score::text, published_at FROM sec_cves WHERE id = 'CVE-2024-6387'`).Scan(&cwes, &severity, &source, &score, &pub); err != nil {
+		t.Fatal(err)
+	}
+	if cwes != `["CWE-364"]` || severity != "high" || source != "cna" || score.String != "8.1" || !pub.Time.Equal(recs[0].Published) {
+		t.Fatalf("row %s %s %s %v %v", cwes, severity, source, score, pub)
+	}
+	var nullScore bool
+	var nullSource string
+	var nullPub bool
+	if err := d.QueryRowContext(ctx, `SELECT cvss_score IS NULL, cvss_source, published_at IS NULL FROM sec_cves WHERE id = 'CVE-2024-0002'`).Scan(&nullScore, &nullSource, &nullPub); err != nil || !nullScore || nullSource != "" || nullPub {
+		t.Fatalf("unscored row: %v %q %v %v", nullScore, nullSource, nullPub, err)
+	}
+
+	// A record again as rejected: its affected and cna/adp matches go, its nvd match stays.
+	if _, err := d.ExecContext(ctx, `INSERT INTO sec_cpe_matches (cve_id, source, ord, part, vendor, product) VALUES ('CVE-2024-6387', 'nvd', 0, 'a', 'openbsd', 'openssh')`); err != nil {
+		t.Fatal(err)
+	}
+	again := security.CVE{ID: "CVE-2024-6387", State: "rejected", Hash: "new"}
+	if err := st.WriteCVEs(ctx, []security.CVE{again}); err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	if err := d.QueryRowContext(ctx, `SELECT state FROM sec_cves WHERE id = 'CVE-2024-6387'`).Scan(&state); err != nil || state != "rejected" {
+		t.Fatalf("state %q %v", state, err)
+	}
+	if n := count(`SELECT count(*) FROM sec_cna_affected WHERE cve_id = 'CVE-2024-6387'`); n != 0 {
+		t.Fatalf("affected left %d", n)
+	}
+	if n := count(`SELECT count(*) FROM sec_cpe_matches WHERE cve_id = 'CVE-2024-6387' AND source IN ('cna', 'adp')`); n != 0 {
+		t.Fatalf("cna matches left %d", n)
+	}
+	if n := count(`SELECT count(*) FROM sec_cpe_matches WHERE cve_id = 'CVE-2024-6387' AND source = 'nvd'`); n != 1 {
+		t.Fatalf("nvd match lost: %d", n)
+	}
+}
+
+func TestWriteCVEsInBatches(t *testing.T) {
+	st, d := newStoreDB(t)
+	t.Cleanup(store.SetBatchRows(2))
+	if err := st.WriteCVEs(t.Context(), cveFixtures(t)); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := d.QueryRowContext(t.Context(), `SELECT count(*) FROM sec_cpe_matches`).Scan(&n); err != nil || n != 3 {
+		t.Fatalf("rows %d %v", n, err)
 	}
 }

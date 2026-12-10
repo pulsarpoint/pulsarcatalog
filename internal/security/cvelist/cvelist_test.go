@@ -1,0 +1,346 @@
+package cvelist
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/security"
+)
+
+func fixture(t *testing.T, id string) []byte {
+	t.Helper()
+	b, err := os.ReadFile("../testdata/cve/" + id + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestParseAPublishedRecord(t *testing.T) {
+	c, refused, err := Parse(fixture(t, "CVE-2024-6387"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ID != "CVE-2024-6387" || c.State != "published" || c.Assigner != "redhat" ||
+		c.Title != "Openssh: regresshion" || c.Summary != "A race condition in sshd." {
+		t.Fatalf("record %+v", c)
+	}
+	if want := time.Date(2024, 7, 1, 12, 37, 25, 431_000_000, time.UTC); !c.Published.Equal(want) {
+		t.Fatalf("published %v", c.Published)
+	}
+	if want := time.Date(2025, 9, 25, 3, 55, 18, 0, time.UTC); !c.Updated.Equal(want) {
+		t.Fatalf("updated %v", c.Updated)
+	}
+	if !reflect.DeepEqual(c.CWEs, []string{"CWE-364"}) {
+		t.Fatalf("cwes %v", c.CWEs)
+	}
+	if want := (security.CVSS{Version: "3.1", Score: 8.1, Severity: "high", Vector: "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"}); c.CVSS != want || c.CVSSSource != "cna" {
+		t.Fatalf("cvss %+v %q", c.CVSS, c.CVSSSource)
+	}
+	wantAff := []security.NameAffected{
+		{Vendor: "OpenBSD", Product: "OpenSSH", DefaultStatus: "unaffected", Version: "8.5p1", LessThan: "9.8p1", VersionType: "custom", Status: "affected"},
+		{Vendor: "OpenBSD", Product: "OpenSSH", DefaultStatus: "unaffected", Version: "4.4p1", LessThanOrEqual: "4.4p1", VersionType: "custom", Status: "affected"},
+		{Vendor: "Red Hat", Product: "Red Hat Enterprise Linux 9", DefaultStatus: "affected"},
+	}
+	if !reflect.DeepEqual(c.Affected, wantAff) {
+		t.Fatalf("affected %+v", c.Affected)
+	}
+	wantCPE := []security.CPEMatch{{Source: "cna", Part: "a", Vendor: "openbsd", Product: "openssh"}}
+	if !reflect.DeepEqual(c.CPEs, wantCPE) || refused != 1 {
+		t.Fatalf("cpes %+v refused %d", c.CPEs, refused)
+	}
+	sum := sha256.Sum256(fixture(t, "CVE-2024-6387"))
+	if c.Hash != hex.EncodeToString(sum[:]) {
+		t.Fatalf("hash %q", c.Hash)
+	}
+}
+
+func TestParseARejectedRecord(t *testing.T) {
+	c, _, err := Parse(fixture(t, "CVE-2024-0002"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.State != "rejected" || len(c.Affected) != 0 || len(c.CPEs) != 0 || c.Summary != "Not a vulnerability." {
+		t.Fatalf("record %+v", c)
+	}
+}
+
+func TestParseTakesAnADPScoreWhenThePublisherGivesNone(t *testing.T) {
+	c, refused, err := Parse(fixture(t, "CVE-2025-1000"))
+	if err != nil || refused != 0 {
+		t.Fatalf("%v %d", err, refused)
+	}
+	if c.Title != "" || c.CVSSSource != "adp" || c.CVSS.Version != "3.1" || c.CVSS.Score != 9.8 || c.CVSS.Severity != "critical" {
+		t.Fatalf("record %+v", c)
+	}
+	want := []security.CPEMatch{
+		{Source: "cna", Part: "a", Vendor: "acme", Product: "widget", EndExcluding: "2.0.1"},
+		{Source: "adp", Part: "a", Vendor: "acme", Product: "widget_pro"},
+	}
+	if !reflect.DeepEqual(c.CPEs, want) {
+		t.Fatalf("cpes %+v", c.CPEs)
+	}
+}
+
+func TestParseHandlesZonelessDatesCVSSv2AndMultipleADPs(t *testing.T) {
+	raw := `{"cveMetadata":{"cveId":"CVE-2019-1234","state":"PUBLISHED","datePublished":"2019-11-14T18:15:00"},
+	"containers":{"cna":{"affected":[{"vendor":"x","product":"N/A","cpes":["cpe:2.3:a:x:y:1.0:*:*:*:*:*:*:*"]}],
+	  "metrics":[{"cvssV2_0":{"version":"2.0","baseScore":7.5,"vectorString":"AV:N/AC:L/Au:N/C:P/I:P/A:P"}}]},
+	 "adp":[{"affected":[{"cpes":["cpe:2.3:a:p:q:*:*:*:*:*:*:*:*"]}]},{"affected":[{"cpes":["cpe:2.3:a:r:s:*:*:*:*:*:*:*:*"]}]}]}}`
+	c, _, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2019, 11, 14, 18, 15, 0, 0, time.UTC); !c.Published.Equal(want) || !c.Updated.IsZero() {
+		t.Fatalf("dates %v %v", c.Published, c.Updated)
+	}
+	if c.CVSS.Version != "2.0" || c.CVSS.Severity != "high" || c.CVSSSource != "cna" {
+		t.Fatalf("cvss %+v", c.CVSS)
+	}
+	if len(c.Affected) != 0 {
+		t.Fatalf("affected %+v", c.Affected)
+	}
+	if len(c.CPEs) != 3 || c.CPEs[0].Source != "cna" || c.CPEs[1].Vendor != "p" || c.CPEs[2].Vendor != "r" {
+		t.Fatalf("cpes %+v", c.CPEs)
+	}
+}
+
+func TestParseRefusesWhatIsNotARecord(t *testing.T) {
+	for _, raw := range []string{`{}`, `{"cveMetadata":{"state":"PUBLISHED"}}`, `{"cveMetadata":{"cveId":"CVE-1-2","state":"PUBLISHED"}}`, `not json`} {
+		if _, _, err := Parse([]byte(raw)); err == nil {
+			t.Errorf("%q: no error", raw)
+		}
+	}
+}
+
+func buildArchive(t *testing.T, dir string, inner map[string]string) string {
+	t.Helper()
+	var innerBuf bytes.Buffer
+	iw := zip.NewWriter(&innerBuf)
+	for name, body := range inner {
+		w, err := iw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Write([]byte(body))
+	}
+	if err := iw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "2026-12-10_all_CVEs_at_midnight.zip.zip")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ow := zip.NewWriter(f)
+	w, err := ow.Create("cves.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Write(innerBuf.Bytes())
+	if err := ow.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	return path
+}
+
+func hashOf(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+
+func TestReadArchive(t *testing.T) {
+	dir := t.TempDir()
+	rejected := fixture(t, "CVE-2024-0002")
+	path := buildArchive(t, dir, map[string]string{
+		"cves/2024/6xxx/CVE-2024-6387.json": string(fixture(t, "CVE-2024-6387")),
+		"cves/2024/0xxx/CVE-2024-0002.json": string(rejected),
+		"cves/2025/1xxx/CVE-2025-1000.json": string(fixture(t, "CVE-2025-1000")),
+		"cves/delta.json":                   `{}`,
+		"cves/deltaLog.json":                `[]`,
+		"cves/2025/1xxx/CVE-2025-1001.json": "not json",
+	})
+	known := map[string]string{"CVE-2024-0002": hashOf(rejected), "CVE-2025-1000": "another hash"}
+	got := map[string]security.CVE{}
+	st, err := ReadArchive(path, known, func(c security.CVE) error { got[c.ID] = c; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Stats{Records: 4, Unchanged: 1, Refused: 1, CPERefused: 1}); st != want {
+		t.Fatalf("stats %+v", st)
+	}
+	if len(got) != 2 || got["CVE-2024-6387"].Hash == "" || got["CVE-2025-1000"].Hash == "" {
+		t.Fatalf("got %+v", got)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Fatalf("files left: %v", entries)
+	}
+}
+
+func TestReadArchiveErrors(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad.zip.zip")
+	os.WriteFile(bad, []byte("not a zip"), 0o644)
+	if _, err := ReadArchive(bad, nil, func(security.CVE) error { return nil }); !errors.Is(err, ErrBadArchive) {
+		t.Fatalf("bad outer: %v", err)
+	}
+	path := buildArchive(t, dir, map[string]string{"cves/2024/6xxx/CVE-2024-6387.json": string(fixture(t, "CVE-2024-6387"))})
+	boom := errors.New("boom")
+	if _, err := ReadArchive(path, nil, func(security.CVE) error { return boom }); !errors.Is(err, boom) || errors.Is(err, ErrBadArchive) {
+		t.Fatalf("fn error: %v", err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 2 {
+		t.Fatalf("files left: %v", entries)
+	}
+	old := maxArchiveBytes
+	maxArchiveBytes = 100
+	defer func() { maxArchiveBytes = old }()
+	if _, err := ReadArchive(path, nil, func(security.CVE) error { return nil }); !errors.Is(err, ErrBadArchive) || !strings.Contains(err.Error(), "100") {
+		t.Fatalf("over cap: %v", err)
+	}
+}
+
+func TestLatestFindsTheMidnightAsset(t *testing.T) {
+	var path, accept, ua string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, accept, ua = r.URL.Path, r.Header.Get("Accept"), r.Header.Get("User-Agent")
+		fmt.Fprint(w, `{"assets":[{"name":"2026-12-10_delta_CVEs_at_midnight.zip","browser_download_url":"http://x/1","size":1},
+		{"name":"2026-12-10_all_CVEs_at_midnight.zip.zip","browser_download_url":"http://x/2","size":694939266},
+		{"name":"notes.txt","browser_download_url":"http://x/3","size":3}]}`)
+	}))
+	defer srv.Close()
+	rel, err := Latest(t.Context(), srv.Client(), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel != (Release{Name: "2026-12-10_all_CVEs_at_midnight.zip.zip", URL: "http://x/2", Size: 694939266}) {
+		t.Fatalf("release %+v", rel)
+	}
+	if path != "/repos/CVEProject/cvelistV5/releases/latest" || accept != "application/vnd.github+json" || ua != "pulsarcatalog" {
+		t.Fatalf("%q %q %q", path, accept, ua)
+	}
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"assets":[{"name":"a.zip","browser_download_url":"u","size":1}]}`)
+	}))
+	defer srv2.Close()
+	if _, err := Latest(t.Context(), srv2.Client(), srv2.URL); err == nil {
+		t.Fatal("no asset: no error")
+	}
+}
+
+func downloadServer(t *testing.T, body []byte, hits *atomic.Int32) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.Header.Get("User-Agent") != "pulsarcatalog" {
+			t.Errorf("user agent %q", r.Header.Get("User-Agent"))
+		}
+		w.Write(body)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+const relName = "2026-12-10_all_CVEs_at_midnight.zip.zip"
+
+func TestDownloadUsesAFileOfTheRightSize(t *testing.T) {
+	var hits atomic.Int32
+	srv := downloadServer(t, []byte("hello"), &hits)
+	dir := t.TempDir()
+	rel := Release{Name: relName, URL: srv.URL, Size: 5}
+	p1, err := Download(t.Context(), srv.Client(), rel, dir)
+	if err != nil || hits.Load() != 1 {
+		t.Fatalf("first: %v hits %d", err, hits.Load())
+	}
+	p2, err := Download(t.Context(), srv.Client(), rel, dir)
+	if err != nil || hits.Load() != 1 || p1 != p2 {
+		t.Fatalf("second: %v hits %d %q %q", err, hits.Load(), p1, p2)
+	}
+	if b, _ := os.ReadFile(p2); string(b) != "hello" {
+		t.Fatalf("content %q", b)
+	}
+}
+
+func TestAnArchiveOfTheWrongSizeIsDownloadedAgain(t *testing.T) {
+	var hits atomic.Int32
+	srv := downloadServer(t, []byte("hello"), &hits)
+	dir := t.TempDir()
+	rel := Release{Name: relName, URL: srv.URL, Size: 5}
+	p, err := Download(t.Context(), srv.Client(), rel, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(p, []byte("hel"), 0o644)
+	if _, err := Download(t.Context(), srv.Client(), rel, dir); err != nil || hits.Load() != 2 {
+		t.Fatalf("%v hits %d", err, hits.Load())
+	}
+	if b, _ := os.ReadFile(p); string(b) != "hello" {
+		t.Fatalf("content %q", b)
+	}
+}
+
+func TestADownloadCutShortIsAnErrorAndLeavesNoFile(t *testing.T) {
+	for name, size := range map[string]int64{"short": 10, "long": 3} {
+		var hits atomic.Int32
+		srv := downloadServer(t, []byte("hello"), &hits)
+		dir := t.TempDir()
+		p, err := Download(t.Context(), srv.Client(), Release{Name: relName, URL: srv.URL, Size: size}, dir)
+		if err == nil {
+			t.Fatalf("%s: no error (%s)", name, p)
+		}
+		if entries, _ := os.ReadDir(filepath.Join(dir, "cvelist")); len(entries) != 0 {
+			t.Fatalf("%s: files left %v", name, entries)
+		}
+	}
+}
+
+func TestDownloadRefusesOverCapOrBadNameAndCleansStaleFiles(t *testing.T) {
+	var hits atomic.Int32
+	srv := downloadServer(t, []byte("hello"), &hits)
+	dir := t.TempDir()
+	_, err := Download(t.Context(), srv.Client(), Release{Name: relName, URL: srv.URL, Size: maxArchiveBytes + 1}, dir)
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprint(maxArchiveBytes)) {
+		t.Fatalf("over cap: %v", err)
+	}
+	if _, err := Download(t.Context(), srv.Client(), Release{Name: "../x", URL: srv.URL, Size: 5}, dir); err == nil {
+		t.Fatal("bad name: no error")
+	}
+	if hits.Load() != 0 {
+		t.Fatal("a request was made")
+	}
+	// stale files of the same prefix go; the same name and size stays; unrelated files stay.
+	old := filepath.Join(dir, "cvelist", "2026-12-09_all_CVEs_at_midnight.zip.zip")
+	part := filepath.Join(dir, "cvelist", "x.part")
+	inner := filepath.Join(dir, "cvelist", "2026-12-09_all_CVEs_at_midnight.zip.zip.inner")
+	other := filepath.Join(dir, "unrelated.txt")
+	os.MkdirAll(filepath.Join(dir, "cvelist"), 0o755)
+	for _, p := range []string{old, part, inner, other} {
+		os.WriteFile(p, []byte("x"), 0o644)
+	}
+	p, err := Download(t.Context(), srv.Client(), Release{Name: relName, URL: srv.URL, Size: 5}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{old, part, inner} {
+		if _, err := os.Stat(gone); err == nil {
+			t.Errorf("%s still there", gone)
+		}
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Error("unrelated file removed")
+	}
+	if _, err := os.Stat(p); err != nil {
+		t.Error("archive missing")
+	}
+}
