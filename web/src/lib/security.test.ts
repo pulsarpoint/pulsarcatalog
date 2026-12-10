@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { SECURITY_SCHEDULE, feedCards } from './security';
-import type { BackupRun, ImportList, SecurityFeed, SecurityFeedName } from './types';
+import {
+	SECURITY_SCHEDULE, affectedRange, cveHref, emptyVulnFilters, epssPercent, feedCards, pageParam, partLabel, scoreSourceLabel, severityLabel, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+} from './security';
+import type { AffectedName, BackupRun, CpeMatch, ImportList, SecurityFeed, SecurityFeedName } from './types';
 
 const run = (r: Partial<BackupRun>): BackupRun => ({ started_at: '2026-12-10T10:00:00Z', finished_at: null, running: false, result: '', error: '', ...r });
 const feed = (name: SecurityFeedName, r: BackupRun | null): SecurityFeed => ({ feed: name, run: r, version: '', imported_at: null, counts: {} });
@@ -51,5 +53,97 @@ describe('the security list cards', () => {
 	});
 	it('say how often the service imports', () => {
 		expect(SECURITY_SCHEDULE).toBe('The service imports each list once a day.');
+	});
+});
+
+describe('the vulnerabilities address', () => {
+	it('is empty for no filter, and adds the page from 2', () => {
+		expect(vulnParams(emptyVulnFilters, 1).toString()).toBe('');
+		expect(vulnParams(emptyVulnFilters, 3).toString()).toBe('page=3');
+		expect(vulnsHref(emptyVulnFilters, 1)).toBe('/vulnerabilities');
+		expect(vulnsHref(emptyVulnFilters, 2)).toBe('/vulnerabilities?page=2');
+	});
+	it('round-trips through the address', () => {
+		const f = vulnFiltersFromURL(new URL('http://x/vulnerabilities?q=CVE-2024&kev=1&sort=epss'));
+		expect(f).toEqual({ ...emptyVulnFilters, q: 'CVE-2024', kev: true, sort: 'epss' });
+		expect(vulnsHref(f, 1)).toBe('/vulnerabilities?q=CVE-2024&kev=1&sort=epss');
+		expect(vulnFiltersFromURL(new URL('http://x' + vulnsHref(f, 1)))).toEqual(f);
+	});
+	it('uses the API’s names for every filter', () => {
+		const f = { q: 'x', severity: 'high', kev: true, linked: true, product: 'nginx', cpe_part: 'a', cpe_vendor: 'f5', cpe_product: 'nginx', sort: 'epss' };
+		const p = vulnParams(f, 1);
+		expect(Object.fromEntries(p)).toEqual({ q: 'x', severity: 'high', kev: '1', linked: '1', product: 'nginx', cpe_part: 'a', cpe_vendor: 'f5', cpe_product: 'nginx', sort: 'epss' });
+		expect(vulnFiltersFromURL(new URL('http://x/?' + p))).toEqual(f);
+	});
+});
+
+describe('the words of a CVE', () => {
+	it('name the severities', () => {
+		expect(['critical', 'high', 'medium', 'low', 'none', 'unscored', ''].map(severityLabel)).toEqual(['Critical', 'High', 'Medium', 'Low', 'None', 'Not scored', 'Not scored']);
+	});
+	it('name the score sources', () => {
+		expect(['nvd', 'cna', 'adp', ''].map(scoreSourceLabel)).toEqual(['NVD', 'Publisher', 'CISA or another ADP', '']);
+	});
+	it('show EPSS as a percentage', () => {
+		expect(epssPercent(0.61234)).toBe('61.2%');
+		expect(epssPercent(null)).toBe('—');
+	});
+});
+
+const m = (o: Partial<CpeMatch>): CpeMatch => ({
+	source: 'nvd', part: 'a', vendor: 'v', product: 'p', version: '', update: '', start_including: '', start_excluding: '', end_including: '', end_excluding: '', rest: '', owner: null, ...o
+});
+const a = (o: Partial<AffectedName>): AffectedName => ({
+	vendor: 'v', product: 'p', default_status: '', version: '', less_than: '', less_than_or_equal: '', version_type: '', status: '', ...o
+});
+
+describe('the version range of a CPE match', () => {
+	it('words each bound', () => {
+		expect(versionRange(m({ start_including: '8.5', end_excluding: '9.8' }))).toBe('from 8.5 up to (not including) 9.8');
+		expect(versionRange(m({ start_excluding: '1.0', end_including: '2.0' }))).toBe('after 1.0 up to and including 2.0');
+	});
+	it('shows an exact version, with its update', () => {
+		expect(versionRange(m({ version: '4.4' }))).toBe('4.4');
+		expect(versionRange(m({ version: '4.4', update: 'p1' }))).toBe('4.4 p1');
+	});
+	it('unescapes CPE backslashes', () => {
+		expect(versionRange(m({ version: '1.0\\+build' }))).toBe('1.0+build');
+		expect(versionRange(m({ version: '1', update: 'beta\\-2' }))).toBe('1 beta-2');
+	});
+	it('says all versions and no version', () => {
+		expect(versionRange(m({ version: '' }))).toBe('All versions');
+		expect(versionRange(m({ version: '-' }))).toBe('No version');
+	});
+	it('prefers bounds over a wildcard-free version of any', () => {
+		expect(versionRange(m({ version: '', end_excluding: '3' }))).toBe('up to (not including) 3');
+	});
+});
+
+describe('the range of an affected statement', () => {
+	it('words the bounds', () => {
+		expect(affectedRange(a({ version: '8.5p1', less_than: '9.8p1' }))).toBe('from 8.5p1 up to (not including) 9.8p1');
+		expect(affectedRange(a({ version: '*', less_than: '9.8' }))).toBe('up to (not including) 9.8');
+		expect(affectedRange(a({ version: 'unspecified', less_than_or_equal: '9.8' }))).toBe('up to and including 9.8');
+		expect(affectedRange(a({ version: '1.0', less_than_or_equal: '2.0' }))).toBe('from 1.0 up to and including 2.0');
+	});
+	it('shows a lone version, or all versions', () => {
+		expect(affectedRange(a({ version: '4.4' }))).toBe('4.4');
+		expect(affectedRange(a({}))).toBe('All versions');
+	});
+});
+
+describe('a CVE’s page address', () => {
+	it('keeps both pagers’ pages', () => {
+		expect(cveHref('CVE-2024-6387', 1, 1)).toBe('/vulnerabilities/CVE-2024-6387');
+		expect(cveHref('CVE-2024-6387', 3, 1)).toBe('/vulnerabilities/CVE-2024-6387?mpage=3');
+		expect(cveHref('CVE-2024-6387', 3, 2)).toBe('/vulnerabilities/CVE-2024-6387?mpage=3&apage=2');
+	});
+	it('reads a page number, 1 when it is missing or junk', () => {
+		expect(pageParam(new URL('http://x/?mpage=4'), 'mpage')).toBe(4);
+		expect(pageParam(new URL('http://x/?mpage=zz'), 'mpage')).toBe(1);
+		expect(pageParam(new URL('http://x/'), 'apage')).toBe(1);
+	});
+	it('names the CPE parts', () => {
+		expect(['a', 'o', 'h'].map(partLabel)).toEqual(['Application', 'Operating system', 'Device']);
 	});
 });

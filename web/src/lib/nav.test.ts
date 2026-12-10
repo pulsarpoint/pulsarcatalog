@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { active, activeHref, breadcrumbFor, nav, navGroups } from './nav';
 
 describe('the navigation', () => {
-	it('lists every page once across three groups, Keys after Backups', () => {
-		expect(navGroups.map((g) => g.label)).toEqual(['Catalogue', 'Curation', 'Operations']);
+	it('lists every page once across four groups, Keys after Backups', () => {
+		expect(navGroups.map((g) => g.label)).toEqual(['Catalogue', 'Curation', 'Security', 'Operations']);
 		expect(nav.map((n) => n.href)).toEqual([
 			'/',
 			'/vendors',
@@ -13,6 +13,7 @@ describe('the navigation', () => {
 			'/unknown',
 			'/nmap-mappings',
 			'/proposals',
+			'/vulnerabilities',
 			'/imports',
 			'/publishing',
 			'/backups',
@@ -32,6 +33,7 @@ describe('the navigation', () => {
 		expect(activeHref('/network-services/redis')).toBe('/network-services');
 		expect(activeHref('/proposals/42')).toBe('/proposals');
 		expect(activeHref('/imports/7')).toBe('/imports');
+		expect(activeHref('/vulnerabilities/CVE-2024-6387')).toBe('/vulnerabilities');
 		expect(activeHref('/login')).toBeNull();
 	});
 
@@ -61,6 +63,10 @@ describe('the navigation', () => {
 		expect(breadcrumbFor('/proposals/42')).toEqual([
 			{ label: 'Proposals', href: '/proposals' },
 			{ label: 'Proposal #42' }
+		]);
+		expect(breadcrumbFor('/vulnerabilities/CVE-2024-6387')).toEqual([
+			{ label: 'Vulnerabilities', href: '/vulnerabilities' },
+			{ label: 'CVE-2024-6387' }
 		]);
 		expect(breadcrumbFor('/imports/7')).toEqual([
 			{ label: 'Imports', href: '/imports' },

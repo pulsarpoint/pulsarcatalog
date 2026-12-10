@@ -1,5 +1,5 @@
 /** The Security lists cards of the Imports page: five public lists, each with its last run and its button. */
-import type { BackupRun, ImportList, SecurityFeedName } from './types';
+import type { AffectedName, BackupRun, CpeMatch, ImportList, SecurityFeedName } from './types';
 
 /** The sentence beside the section's title. */
 export const SECURITY_SCHEDULE = 'The service imports each list once a day.';
@@ -31,4 +31,103 @@ export function feedCards(list: ImportList, when: (t: string) => string): FeedCa
 		line: runLine(f.run, when),
 		disabled: f.run?.running ? 'This import is running.' : ''
 	}));
+}
+
+/** The filters of the Vulnerabilities list, as the address and the API carry them. */
+export type VulnFilters = { q: string; severity: string; kev: boolean; linked: boolean; product: string; cpe_part: string; cpe_vendor: string; cpe_product: string; sort: string };
+export const emptyVulnFilters: VulnFilters = { q: '', severity: '', kev: false, linked: false, product: '', cpe_part: '', cpe_vendor: '', cpe_product: '', sort: '' };
+
+export function vulnFiltersFromURL(url: URL): VulnFilters {
+	const g = (k: string) => url.searchParams.get(k) ?? '';
+	return {
+		q: g('q'), severity: g('severity'), kev: g('kev') === '1', linked: g('linked') === '1', product: g('product'),
+		cpe_part: g('cpe_part'), cpe_vendor: g('cpe_vendor'), cpe_product: g('cpe_product'), sort: g('sort')
+	};
+}
+
+/** The query the vulnerabilities API takes: the same names as the address; empty and false values are left out. */
+export function vulnParams(f: VulnFilters, page: number): URLSearchParams {
+	const p = new URLSearchParams();
+	if (f.q) p.set('q', f.q);
+	if (f.severity) p.set('severity', f.severity);
+	if (f.kev) p.set('kev', '1');
+	if (f.linked) p.set('linked', '1');
+	if (f.product) p.set('product', f.product);
+	if (f.cpe_part) p.set('cpe_part', f.cpe_part);
+	if (f.cpe_vendor) p.set('cpe_vendor', f.cpe_vendor);
+	if (f.cpe_product) p.set('cpe_product', f.cpe_product);
+	if (f.sort) p.set('sort', f.sort);
+	if (page > 1) p.set('page', String(page));
+	return p;
+}
+
+export function vulnsHref(f: VulnFilters, page: number): string {
+	const q = vulnParams(f, page).toString();
+	return q ? '/vulnerabilities?' + q : '/vulnerabilities';
+}
+
+const SEVERITIES: Record<string, string> = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', none: 'None' };
+
+export function severityLabel(s: string): string {
+	return SEVERITIES[s] ?? 'Not scored';
+}
+
+const SCORE_SOURCES: Record<string, string> = { nvd: 'NVD', cna: 'Publisher', adp: 'CISA or another ADP' };
+
+export function scoreSourceLabel(s: string): string {
+	return SCORE_SOURCES[s] ?? '';
+}
+
+export function epssPercent(v: number | null): string {
+	return v === null ? '—' : (v * 100).toFixed(1) + '%';
+}
+
+function bounds(from: string, after: string, upTo: string, below: string): string {
+	return [
+		from && `from ${from}`,
+		after && `after ${after}`,
+		upTo && `up to and including ${upTo}`,
+		below && `up to (not including) ${below}`
+	].filter(Boolean).join(' ');
+}
+
+/** CPE 2.3 escapes punctuation with a backslash; shown without. */
+const unescapeCpe = (s: string) => s.replace(/\\(.)/g, '$1');
+
+/** A CPE match's versions in words; version and update are in escaped CPE form. */
+export function versionRange(m: CpeMatch): string {
+	const r = bounds(m.start_including, m.start_excluding, m.end_including, m.end_excluding);
+	if (r) return r;
+	if (m.version === '-') return 'No version';
+	if (m.version === '' || m.version === '*') return 'All versions';
+	const v = unescapeCpe(m.version);
+	const u = m.update === '' || m.update === '*' || m.update === '-' ? '' : unescapeCpe(m.update);
+	return u ? `${v} ${u}` : v;
+}
+
+/** An "affected" statement's versions in words. */
+export function affectedRange(a: AffectedName): string {
+	const from = a.version === '*' || a.version === 'unspecified' ? '' : a.version;
+	if (a.less_than || a.less_than_or_equal) return bounds(from, '', a.less_than_or_equal, a.less_than);
+	return from || 'All versions';
+}
+
+/** The address of a CVE's page with its two pagers' pages (1 is left out). */
+export function cveHref(id: string, mpage: number, apage: number): string {
+	const p = new URLSearchParams();
+	if (mpage > 1) p.set('mpage', String(mpage));
+	if (apage > 1) p.set('apage', String(apage));
+	const q = p.toString();
+	return '/vulnerabilities/' + encodeURIComponent(id) + (q ? '?' + q : '');
+}
+
+/** A page number of the address ("" or junk is 1). */
+export function pageParam(url: URL, name: string): number {
+	const n = Number.parseInt(url.searchParams.get(name) ?? '', 10);
+	return Number.isFinite(n) && n > 1 ? n : 1;
+}
+
+/** A CPE part letter in words. */
+export function partLabel(p: string): string {
+	return p === 'a' ? 'Application' : p === 'o' ? 'Operating system' : p === 'h' ? 'Device' : p;
 }

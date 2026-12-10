@@ -366,3 +366,74 @@ export type KeysView = { items: ApiKey[] };
 
 /** The answer of POST /api/keys: the only one that holds the key. */
 export type NewKey = ApiKey & { key: string };
+
+/** A catalogue product named in a CVE's row. */
+export type CveProduct = { key: string; name: string };
+/** One item of the vulnerabilities list. */
+export type CveRow = {
+	id: string;
+	published_at: string | null;
+	title: string;
+	summary: string;
+	severity: string;
+	score: number | null;
+	score_source: string;
+	kev: boolean;
+	epss: number | null;
+	products: CveProduct[] | null;
+};
+export type CveSummary = { published: number; with_cpe: number; in_kev: number; linked: number };
+export type CveList = { items: CveRow[]; page: number; page_size: number; has_more: boolean; total: number; summary: CveSummary };
+export type CvssView = { version: string; score: number; severity: string; vector: string };
+export type KevView = {
+	vendor_project: string;
+	product: string;
+	name: string;
+	date_added: string;
+	due_date: string | null;
+	ransomware: boolean;
+	short_description: string;
+	required_action: string;
+	notes: string;
+};
+/** One CPE match row; version and update are in escaped CPE form ("" any, "-" not applicable). */
+export type CpeMatch = {
+	source: string;
+	part: string;
+	vendor: string;
+	product: string;
+	version: string;
+	update: string;
+	start_including: string;
+	start_excluding: string;
+	end_including: string;
+	end_excluding: string;
+	rest: string;
+	owner: CveProduct | null;
+};
+/** One "affected" statement of the record's publisher. */
+export type AffectedName = {
+	vendor: string;
+	product: string;
+	default_status: string;
+	version: string;
+	less_than: string;
+	less_than_or_equal: string;
+	version_type: string;
+	status: string;
+};
+export type CveSubList<T> = { items: T[]; page: number; has_more: boolean; total: number };
+export type CveDetail = CveRow & {
+	state: string;
+	assigner: string;
+	updated_at: string | null;
+	cwes: string[] | null;
+	record: CvssView | null;
+	nvd: CvssView | null;
+	nvd_status: string;
+	nvd_modified_at: string | null;
+	kev_entry: KevView | null;
+	epss_percentile: number | null;
+	matches: CveSubList<CpeMatch>;
+	affected: CveSubList<AffectedName>;
+};

@@ -10,6 +10,7 @@ import NetworkIcon from '@lucide/svelte/icons/network';
 import PackageIcon from '@lucide/svelte/icons/package';
 import RadarIcon from '@lucide/svelte/icons/radar';
 import ServerIcon from '@lucide/svelte/icons/server';
+import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
 import UploadIcon from '@lucide/svelte/icons/upload';
 
 /** One link in the dashboard sidebar. */
@@ -51,6 +52,10 @@ export const navGroups: NavGroup[] = [
 			{ href: '/nmap-mappings', label: 'Nmap mappings', icon: Link2Icon },
 			{ href: '/proposals', label: 'Proposals', icon: FileDiffIcon }
 		]
+	},
+	{
+		label: 'Security',
+		entries: [{ href: '/vulnerabilities', label: 'Vulnerabilities', icon: ShieldAlertIcon }]
 	},
 	{
 		label: 'Operations',

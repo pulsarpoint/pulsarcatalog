@@ -1,0 +1,160 @@
+<script lang="ts">
+	import { Badge } from '#lib/components/ui/badge';
+	import { Button } from '#lib/components/ui/button';
+	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
+	import * as Table from '#lib/components/ui/table';
+	import { affectedRange, cveHref, epssPercent, partLabel, severityLabel, versionRange, vulnsHref, emptyVulnFilters } from '#lib/security.js';
+	import type { CvssView } from '#lib/types.js';
+
+	let { data } = $props();
+	const c = $derived(data.cve);
+
+	const when = (t: string | null) => (t ? new Date(t).toLocaleString() : '—');
+	const day = (t: string | null) => (t ? t.slice(0, 10) : '—');
+
+	const scores = $derived([
+		{ who: c.score_source === 'adp' ? 'ADP' : 'Publisher', v: c.record },
+		{ who: 'NVD', v: c.nvd }
+	]);
+	const cpeHref = (m: { part: string; vendor: string; product: string }) =>
+		vulnsHref({ ...emptyVulnFilters, cpe_part: m.part, cpe_vendor: m.vendor, cpe_product: m.product }, 1);
+</script>
+
+<svelte:head><title>{c.id} - PulsarCatalog</title></svelte:head>
+
+{#snippet score(v: CvssView | null)}
+	{#if v}
+		<span class="tabular">{v.score.toFixed(1)}</span> <Badge variant={v.severity === 'critical' || v.severity === 'high' ? 'destructive' : 'secondary'}>{severityLabel(v.severity)}</Badge>
+		<span class="text-muted-foreground">CVSS {v.version}</span>
+		<code class="block break-all font-mono text-xs text-muted-foreground">{v.vector}</code>
+	{:else}<span class="text-muted-foreground">No score</span>{/if}
+{/snippet}
+
+<div class="space-y-6">
+	<div>
+		<a href="/vulnerabilities" class="text-sm text-muted-foreground hover:underline">Vulnerabilities</a>
+		<div class="mt-1 flex flex-wrap items-center gap-3">
+			<h1 class="text-2xl font-semibold">{c.id}</h1>
+			{#if c.state === 'rejected'}<Badge variant="destructive">Rejected</Badge>{/if}
+			{#if c.kev}<Badge variant="destructive">KEV</Badge>{/if}
+		</div>
+		{#if c.title}<p class="mt-1 text-sm">{c.title}</p>{/if}
+		<div class="mt-2 flex gap-3 text-sm">
+			<a class="text-primary hover:underline" href={'https://www.cve.org/CVERecord?id=' + encodeURIComponent(c.id)} rel="noopener noreferrer" target="_blank">cve.org</a>
+			<a class="text-primary hover:underline" href={'https://nvd.nist.gov/vuln/detail/' + encodeURIComponent(c.id)} rel="noopener noreferrer" target="_blank">NVD</a>
+		</div>
+	</div>
+
+	{#if c.summary}<p class="max-w-4xl whitespace-pre-line text-sm">{c.summary}</p>{/if}
+
+	<dl class="grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
+		<div><dt class="text-muted-foreground">Published</dt><dd>{when(c.published_at)}</dd></div>
+		<div><dt class="text-muted-foreground">Updated</dt><dd>{when(c.updated_at)}</dd></div>
+		<div><dt class="text-muted-foreground">Publisher</dt><dd>{c.assigner || '—'}</dd></div>
+		<div><dt class="text-muted-foreground">CWE</dt><dd>{c.cwes?.length ? c.cwes.join(', ') : '—'}</dd></div>
+	</dl>
+
+	<Card>
+		<CardHeader><CardTitle>Scores</CardTitle></CardHeader>
+		<CardContent class="space-y-3 text-sm">
+			{#each scores as s (s.who)}
+				<div><span class="font-medium">{s.who}</span> {@render score(s.v)}</div>
+			{/each}
+			{#if c.nvd_status}<p class="text-muted-foreground">NVD status: {c.nvd_status}{c.nvd_modified_at ? ', changed ' + when(c.nvd_modified_at) : ''}</p>{/if}
+		</CardContent>
+	</Card>
+
+	{#if c.kev_entry}
+		{@const k = c.kev_entry}
+		<Card>
+			<CardHeader><CardTitle>CISA KEV</CardTitle></CardHeader>
+			<CardContent class="space-y-1 text-sm">
+				<p class="font-medium">{k.name}</p>
+				<p>Added {day(k.date_added)}, due {day(k.due_date)}</p>
+				<p>Use in ransomware: {k.ransomware ? 'known' : 'unknown'}</p>
+				{#if k.required_action}<p>Required action: {k.required_action}</p>{/if}
+			</CardContent>
+		</Card>
+	{/if}
+
+	<Card>
+		<CardHeader><CardTitle>EPSS</CardTitle></CardHeader>
+		<CardContent class="text-sm">
+			Score {epssPercent(c.epss)}, percentile {epssPercent(c.epss_percentile)}
+		</CardContent>
+	</Card>
+
+	<Card>
+		<CardHeader><CardTitle>Affected, by the publisher</CardTitle></CardHeader>
+		<CardContent class="p-0">
+			<Table.Root>
+				<Table.Header>
+					<Table.Row>
+						<Table.Head>Vendor</Table.Head>
+						<Table.Head>Product</Table.Head>
+						<Table.Head>Versions</Table.Head>
+						<Table.Head>Status</Table.Head>
+					</Table.Row>
+				</Table.Header>
+				<Table.Body>
+					{#each c.affected.items as a, i (i)}
+						<Table.Row>
+							<Table.Cell>{a.vendor || '—'}</Table.Cell>
+							<Table.Cell>{a.product || '—'}</Table.Cell>
+							<Table.Cell>{affectedRange(a)}</Table.Cell>
+							<Table.Cell>{a.status || a.default_status || '—'}</Table.Cell>
+						</Table.Row>
+					{:else}
+						<Table.Row><Table.Cell colspan={4} class="text-muted-foreground">The publisher names no products.</Table.Cell></Table.Row>
+					{/each}
+				</Table.Body>
+			</Table.Root>
+		</CardContent>
+	</Card>
+	<div class="flex items-center justify-between text-sm">
+		<Button variant="outline" disabled={c.affected.page <= 1} href={cveHref(c.id, data.mpage, c.affected.page - 1)}>Previous</Button>
+		<span class="text-muted-foreground">Page {c.affected.page} of {c.affected.total} statements</span>
+		<Button variant="outline" disabled={!c.affected.has_more} href={cveHref(c.id, data.mpage, c.affected.page + 1)}>Next</Button>
+	</div>
+
+	<Card>
+		<CardHeader><CardTitle>Affected, by CPE</CardTitle></CardHeader>
+		<CardContent class="p-0">
+			<Table.Root>
+				<Table.Header>
+					<Table.Row>
+						<Table.Head>Source</Table.Head>
+						<Table.Head>Part</Table.Head>
+						<Table.Head>Vendor</Table.Head>
+						<Table.Head>Product</Table.Head>
+						<Table.Head>Versions</Table.Head>
+						<Table.Head>Other</Table.Head>
+						<Table.Head>Catalogue product</Table.Head>
+					</Table.Row>
+				</Table.Header>
+				<Table.Body>
+					{#each c.matches.items as m, i (i)}
+						<Table.Row>
+							<Table.Cell>{m.source}</Table.Cell>
+							<Table.Cell>{partLabel(m.part)}</Table.Cell>
+							<Table.Cell>{m.vendor}</Table.Cell>
+							<Table.Cell><a class="text-primary hover:underline" href={cpeHref(m)}>{m.product}</a></Table.Cell>
+							<Table.Cell>{versionRange(m)}</Table.Cell>
+							<Table.Cell class="font-mono text-xs">{m.rest || '—'}</Table.Cell>
+							<Table.Cell>
+								{#if m.owner}<a class="text-primary hover:underline" href={'/entries/' + encodeURIComponent(m.owner.key)}>{m.owner.name}</a>{:else}—{/if}
+							</Table.Cell>
+						</Table.Row>
+					{:else}
+						<Table.Row><Table.Cell colspan={7} class="text-muted-foreground">No CPE data.</Table.Cell></Table.Row>
+					{/each}
+				</Table.Body>
+			</Table.Root>
+		</CardContent>
+	</Card>
+	<div class="flex items-center justify-between text-sm">
+		<Button variant="outline" disabled={c.matches.page <= 1} href={cveHref(c.id, c.matches.page - 1, data.apage)}>Previous</Button>
+		<span class="text-muted-foreground">Page {c.matches.page} of {c.matches.total} rows</span>
+		<Button variant="outline" disabled={!c.matches.has_more} href={cveHref(c.id, c.matches.page + 1, data.apage)}>Next</Button>
+	</div>
+</div>

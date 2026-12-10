@@ -1,4 +1,4 @@
-import type { AcceptResult, BackupsView, CPEOptions, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, SecurityFeedName, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
+import type { AcceptResult, BackupsView, CPEOptions, CveDetail, CveList, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, SecurityFeedName, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
 import type { ProviderDetail, ProviderList, ProviderRangeList, ProviderServiceList, RangeSearchList } from './providers';
 import type { NetworkServiceDetail, NetworkServiceForm, NetworkServiceList, NetworkServiceSaveResult } from './networkServices';
 import type { CreateProductFromNmapPayload, MapNmapPayload, NmapEntry, NmapEntryList, NmapMutationResult } from './nmapMappings';
@@ -69,6 +69,14 @@ export const api = {
 	vendors: (params: URLSearchParams) => {
 		const q = params.toString();
 		return request<VendorList>('GET', '/api/vendors' + (q ? '?' + q : ''));
+	},
+	vulnerabilities: (params: URLSearchParams) => {
+		const q = params.toString();
+		return request<CveList>('GET', '/api/vulnerabilities' + (q ? '?' + q : ''));
+	},
+	vulnerability: (id: string, params: URLSearchParams) => {
+		const q = params.toString();
+		return request<CveDetail>('GET', '/api/vulnerabilities/' + encodeURIComponent(id) + (q ? '?' + q : ''));
 	},
 	vendor: (key: string) => request<VendorDetail>('GET', '/api/vendors/' + encodeURIComponent(key)),
 	providers: (params: URLSearchParams) => {
