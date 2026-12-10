@@ -99,4 +99,44 @@ match http m|^HTTP.*Noise| p/Embedded HTTP Server/
 	if detail.Ignored {
 		t.Fatalf("after unignore still ignored: %+v", detail)
 	}
+
+	// 6. Create a second product, map "embedded http server" to openssh, remap it directly to
+	// the second product via POST /api/nmap-entries/map, then unmap via POST /api/nmap-entries/unmap.
+	w = e.do("POST", "/api/nmap-entries/create-product", `{"kind":"product_name","key":"embedded http server","definition":{"name":"Alt HTTP"}}`, "", c)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create second product: %d %s", w.Code, w.Body)
+	}
+
+	w = e.do("POST", "/api/nmap-entries/map", `{"kind":"product_name","key":"embedded http server","product_key":"openssh"}`, "", c)
+	if w.Code != http.StatusOK {
+		t.Fatalf("map product_name: %d %s", w.Code, w.Body)
+	}
+	get(t, e, c, "/api/nmap-entries/detail?kind=product_name&key="+url.QueryEscape("embedded http server"), &detail)
+	if detail.ApprovedProductKey != "openssh" || detail.Resolution != "approved" {
+		t.Fatalf("after map = %+v", detail)
+	}
+
+	w = e.do("POST", "/api/nmap-entries/map", `{"kind":"product_name","key":"embedded http server","product_key":"alt-http"}`, "", c)
+	if w.Code != http.StatusOK {
+		t.Fatalf("remap product_name: %d %s", w.Code, w.Body)
+	}
+	get(t, e, c, "/api/nmap-entries/detail?kind=product_name&key="+url.QueryEscape("embedded http server"), &detail)
+	if detail.ApprovedProductKey != "alt-http" || detail.Resolution != "approved" {
+		t.Fatalf("after remap = %+v", detail)
+	}
+
+	w = e.do("POST", "/api/nmap-entries/unmap", `{"kind":"product_name","key":"embedded http server"}`, "", c)
+	if w.Code != http.StatusOK {
+		t.Fatalf("unmap product_name: %d %s", w.Code, w.Body)
+	}
+	get(t, e, c, "/api/nmap-entries/detail?kind=product_name&key="+url.QueryEscape("embedded http server"), &detail)
+	if detail.ApprovedProductKey != "" || detail.Resolution == "approved" {
+		t.Fatalf("after unmap = %+v", detail)
+	}
+
+	// Unmapping an unmapped entry returns 400.
+	w = e.do("POST", "/api/nmap-entries/unmap", `{"kind":"product_name","key":"embedded http server"}`, "", c)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("second unmap: got %d %s, want 400", w.Code, w.Body)
+	}
 }

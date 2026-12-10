@@ -228,6 +228,10 @@ func (s *Store) NmapSummary(ctx context.Context) (NmapSummary, error) {
 // its local product definition, clearing any ignore for (kind, key), running Merge inside
 // the same transaction under lockCatalogue, and rolling back if any claimed CPE or Nmap
 // alias collides with another living product (including already-contested claims).
+//
+// If the entry is already approved on a different product, MapNmapEntryToProduct atomically
+// removes the entry's own claim from the previous owner's local definition before attaching
+// it to req.ProductKey so changing an existing mapping succeeds in one transaction.
 func (s *Store) MapNmapEntryToProduct(ctx context.Context, req MapNmapEntryRequest, by string, now time.Time) (NmapEntry, error) {
 	if req.Kind != nmap.KindCPE && req.Kind != nmap.KindProductName {
 		return NmapEntry{}, fmt.Errorf("%w: invalid kind %q", ErrBadInput, req.Kind)
@@ -263,6 +267,19 @@ func (s *Store) MapNmapEntryToProduct(ctx context.Context, req MapNmapEntryReque
 	}
 	if target.RetiredAt.Valid {
 		return NmapEntry{}, fmt.Errorf("%w: product %q is retired", ErrBadInput, req.ProductKey)
+	}
+
+	// If remapping from a different approved owner, remove the claim from the previous
+	// owner's local definition in the same transaction before attaching it to req.ProductKey.
+	if entryRow.ApprovedProductKey != "" && entryRow.ApprovedProductKey != req.ProductKey {
+		_, removed, err := s.removeClaimFromLocalProductInTx(ctx, q, entryRow.ApprovedProductKey, req.Kind, req.Key, by, now)
+		if err != nil {
+			return NmapEntry{}, err
+		}
+		if !removed {
+			return NmapEntry{}, fmt.Errorf("%w: %s is owned by %q via an upstream source and cannot be reassigned from local definitions",
+				ErrClaimConflict, entryRow.DisplayName, entryRow.ApprovedProductKey)
+		}
 	}
 
 	// Load existing local product record if present; otherwise seed from the living product's name.
@@ -317,12 +334,23 @@ func (s *Store) MapNmapEntryToProduct(ctx context.Context, req MapNmapEntryReque
 	if err != nil {
 		return NmapEntry{}, fmt.Errorf("map nmap entry: existing product invalid: %w", err)
 	}
+	var upstreamPrimary cpe.ApplicationKey
+	hasUpstreamPrimary := false
+	if v, p := strings.TrimSpace(target.CpeVendor), strings.TrimSpace(target.CpeProduct); v != "" && p != "" {
+		if uk, err := cpe.NewApplicationKey(v, p); err == nil {
+			upstreamPrimary = uk
+			hasUpstreamPrimary = true
+		}
+	}
 	for _, k := range wantCPEs {
 		if slices.Contains(existingCPEs, k) {
 			continue
 		}
-		if (prod.CPEVendor == nil || strings.TrimSpace(*prod.CPEVendor) == "") &&
-			(prod.CPEProduct == nil || strings.TrimSpace(*prod.CPEProduct) == "") {
+		noLocalPrimary := (prod.CPEVendor == nil || strings.TrimSpace(*prod.CPEVendor) == "") &&
+			(prod.CPEProduct == nil || strings.TrimSpace(*prod.CPEProduct) == "")
+		// Do not shadow an existing upstream (e.g. Wappalyzer) primary CPE with a different
+		// CPE in local cpe_vendor/cpe_product; attach additional CPEs via cpe_aliases instead.
+		if noLocalPrimary && (!hasUpstreamPrimary || k == upstreamPrimary) {
 			v, p := k.Vendor(), k.Product()
 			prod.CPEVendor = &v
 			prod.CPEProduct = &p
@@ -386,10 +414,181 @@ func (s *Store) MapNmapEntryToProduct(ctx context.Context, req MapNmapEntryReque
 	if err != nil {
 		return NmapEntry{}, db.CleanError(err)
 	}
+	if updated.ApprovedProductKey != req.ProductKey {
+		return NmapEntry{}, fmt.Errorf("%w: %s could not be assigned to %q", ErrClaimConflict, entryRow.DisplayName, req.ProductKey)
+	}
 	if err := tx.Commit(); err != nil {
 		return NmapEntry{}, db.CleanError(err)
 	}
 	return nmapEntryFromKeyRow(updated), nil
+}
+
+// UnmapNmapEntry removes the approved mapping for (kind, key) from its current owning
+// product's local definition, stamps a fresh edit mark, re-merges inside the same
+// transaction, and rolls back if the entry remains owned by that product (for example via
+// an upstream Wappalyzer CPE).
+func (s *Store) UnmapNmapEntry(ctx context.Context, kind, key, by string, now time.Time) (NmapEntry, error) {
+	if kind != nmap.KindCPE && kind != nmap.KindProductName {
+		return NmapEntry{}, fmt.Errorf("%w: invalid kind %q", ErrBadInput, kind)
+	}
+	if strings.TrimSpace(key) == "" {
+		return NmapEntry{}, fmt.Errorf("%w: key is required", ErrBadInput)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return NmapEntry{}, db.CleanError(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockCatalogue); err != nil {
+		return NmapEntry{}, db.CleanError(err)
+	}
+	q := s.q.WithTx(tx)
+	now = now.UTC().Truncate(time.Millisecond)
+
+	entryRow, err := q.NmapEntryByKey(ctx, dbq.NmapEntryByKeyParams{Kind: kind, Key: key})
+	if errors.Is(err, sql.ErrNoRows) {
+		return NmapEntry{}, ErrNotFound
+	}
+	if err != nil {
+		return NmapEntry{}, db.CleanError(err)
+	}
+	if entryRow.ApprovedProductKey == "" {
+		return NmapEntry{}, fmt.Errorf("%w: entry is not currently mapped to a product", ErrBadInput)
+	}
+
+	importID, removed, err := s.removeClaimFromLocalProductInTx(ctx, q, entryRow.ApprovedProductKey, kind, key, by, now)
+	if err != nil {
+		return NmapEntry{}, err
+	}
+	if !removed {
+		return NmapEntry{}, fmt.Errorf("%w: %s is owned by %q via an upstream source and cannot be unmapped from local definitions",
+			ErrBadInput, entryRow.DisplayName, entryRow.ApprovedProductKey)
+	}
+	if _, err := s.mergeIn(ctx, q, importID, now); err != nil {
+		return NmapEntry{}, err
+	}
+	updated, err := q.NmapEntryByKey(ctx, dbq.NmapEntryByKeyParams{Kind: kind, Key: key})
+	if err != nil {
+		return NmapEntry{}, db.CleanError(err)
+	}
+	if updated.ApprovedProductKey == entryRow.ApprovedProductKey {
+		return NmapEntry{}, fmt.Errorf("%w: %s is still claimed by %q from an upstream source",
+			ErrBadInput, entryRow.DisplayName, entryRow.ApprovedProductKey)
+	}
+	if err := tx.Commit(); err != nil {
+		return NmapEntry{}, db.CleanError(err)
+	}
+	return nmapEntryFromKeyRow(updated), nil
+}
+
+// removeClaimFromLocalProductInTx removes the CPE or Nmap alias claim corresponding to
+// (kind, key) from productKey's local definition and writes the updated document with a
+// fresh edit mark. Returns changed=false when productKey has no local record claiming it.
+func (s *Store) removeClaimFromLocalProductInTx(ctx context.Context, q *dbq.Queries, productKey, kind, key, by string, now time.Time) (int64, bool, error) {
+	cur, err := localRecordOf(ctx, q, productKey)
+	if err != nil {
+		return 0, false, err
+	}
+	if cur.Document == "" {
+		return 0, false, nil
+	}
+	var rawObj map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(cur.Document), &rawObj); err != nil {
+		return 0, false, fmt.Errorf("unmap nmap entry: decode existing local document: %w", err)
+	}
+	prod, err := local.DecodeProduct(json.RawMessage(cur.Document))
+	if err != nil {
+		return 0, false, fmt.Errorf("unmap nmap entry: %w", err)
+	}
+	removed, err := removeClaimFromProduct(&prod, kind, key)
+	if err != nil {
+		return 0, false, fmt.Errorf("%w: %v", ErrBadInput, err)
+	}
+	if !removed {
+		return 0, false, nil
+	}
+	if err := local.CheckProduct(prod); err != nil {
+		return 0, false, fmt.Errorf("%w: %v", ErrBadInput, err)
+	}
+	doc, err := mergeProductFieldsIntoObject(rawObj, prod)
+	if err != nil {
+		return 0, false, fmt.Errorf("unmap nmap entry: %w", err)
+	}
+	_, importID, err := s.WriteLocalDefinition(ctx, q, cur.RecordKey, doc, by, now)
+	if err != nil {
+		return 0, false, err
+	}
+	return importID, true, nil
+}
+
+func removeClaimFromProduct(prod *local.Product, kind, key string) (bool, error) {
+	switch kind {
+	case nmap.KindCPE:
+		target, err := cpe.ParseProductClaim(key)
+		if err != nil {
+			return false, err
+		}
+		removed := false
+		if prod.CPEVendor != nil && prod.CPEProduct != nil {
+			v, p := strings.TrimSpace(*prod.CPEVendor), strings.TrimSpace(*prod.CPEProduct)
+			if v != "" && p != "" {
+				if k, err := cpe.NewApplicationKey(v, p); err == nil && k == target {
+					prod.CPEVendor = nil
+					prod.CPEProduct = nil
+					removed = true
+				}
+			}
+		}
+		if len(prod.CPEAliases) > 0 {
+			kept := make([]string, 0, len(prod.CPEAliases))
+			for _, raw := range prod.CPEAliases {
+				if k, err := cpe.ParseProductClaim(raw); err == nil && k == target {
+					removed = true
+					continue
+				}
+				kept = append(kept, raw)
+			}
+			prod.CPEAliases = kept
+		}
+		// Sort before promoting so primary cpe_vendor/cpe_product selection is deterministic
+		// regardless of JSON array ordering.
+		slices.Sort(prod.CPEAliases)
+		noLocalPrimary := (prod.CPEVendor == nil || strings.TrimSpace(*prod.CPEVendor) == "") &&
+			(prod.CPEProduct == nil || strings.TrimSpace(*prod.CPEProduct) == "")
+		if removed && noLocalPrimary && len(prod.CPEAliases) > 0 {
+			if k, err := cpe.ParseProductClaim(prod.CPEAliases[0]); err == nil {
+				v, p := k.Vendor(), k.Product()
+				prod.CPEVendor = &v
+				prod.CPEProduct = &p
+				prod.CPEAliases = prod.CPEAliases[1:]
+			}
+		}
+		return removed, nil
+
+	case nmap.KindProductName:
+		targetNorm := namerules.Normalize(key)
+		if targetNorm == "" {
+			return false, fmt.Errorf("invalid product name key %q", key)
+		}
+		if len(prod.NmapAliases) == 0 {
+			return false, nil
+		}
+		kept := make([]string, 0, len(prod.NmapAliases))
+		removed := false
+		for _, a := range prod.NmapAliases {
+			if namerules.Normalize(strings.TrimSpace(a)) == targetNorm {
+				removed = true
+				continue
+			}
+			kept = append(kept, a)
+		}
+		prod.NmapAliases = kept
+		slices.Sort(prod.NmapAliases)
+		return removed, nil
+
+	default:
+		return false, fmt.Errorf("invalid kind %q", kind)
+	}
 }
 
 // CreateProductFromNmapEntry creates a new curated local product definition from a raw
@@ -666,11 +865,15 @@ func mergeProductFieldsIntoObject(obj map[string]json.RawMessage, prod local.Pro
 		if err := setJSON("cpe_vendor", *prod.CPEVendor); err != nil {
 			return nil, err
 		}
+	} else {
+		delete(obj, "cpe_vendor")
 	}
 	if prod.CPEProduct != nil && strings.TrimSpace(*prod.CPEProduct) != "" {
 		if err := setJSON("cpe_product", *prod.CPEProduct); err != nil {
 			return nil, err
 		}
+	} else {
+		delete(obj, "cpe_product")
 	}
 	if len(prod.CPEAliases) > 0 {
 		if err := setJSON("cpe_aliases", prod.CPEAliases); err != nil {

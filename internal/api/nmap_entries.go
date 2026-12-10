@@ -78,6 +78,32 @@ func (s *Server) mapNmapEntry(w http.ResponseWriter, r *http.Request) {
 	s.respondAfterNmapMutation(w, r, http.StatusOK, map[string]any{"entry": entry})
 }
 
+// unmapNmapEntry answers POST /api/nmap-entries/unmap.
+func (s *Server) unmapNmapEntry(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Kind string `json:"kind"`
+		Key  string `json:"key"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&body); err != nil {
+		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	entry, err := s.st.UnmapNmapEntry(r.Context(), body.Kind, body.Key, Username(r.Context()), s.clock())
+	switch {
+	case errors.Is(err, store.ErrBadInput):
+		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	case errors.Is(err, store.ErrNotFound):
+		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such nmap entry")
+		return
+	case err != nil:
+		slog.Error("unmap nmap entry failed", "kind", body.Kind, "key", body.Key, "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not unmap the nmap entry")
+		return
+	}
+	s.respondAfterNmapMutation(w, r, http.StatusOK, map[string]any{"entry": entry})
+}
+
 // createProductFromNmapEntry answers POST /api/nmap-entries/create-product.
 func (s *Server) createProductFromNmapEntry(w http.ResponseWriter, r *http.Request) {
 	var body store.CreateProductFromNmapRequest

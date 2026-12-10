@@ -16,6 +16,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/definitions"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 	"github.com/pulsarpoint/pulsarcatalog/testdata"
 )
@@ -268,8 +269,19 @@ func TestTheMigrationRenamesTheSourceEverywhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeDB()
+	// Replay the dump's own local definitions (not today's live definitions/, which gains
+	// new products over time) alongside today's custom definitions so this migration test
+	// isolates the companycollect -> custom rename.
+	expLocal, err := st2.ExportLocal(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	localDir := t.TempDir()
+	if err := local.WriteFolder(localDir, expLocal); err != nil {
+		t.Fatal(err)
+	}
 	var errb bytes.Buffer
-	applyDefinitions(ctx, st2, definitions.FS(), &errb)
+	applyDefinitions(ctx, st2, os.DirFS(localDir), &errb)
 	applyCustom(ctx, st2, definitions.Custom(), &errb)
 	svc := openCatalog(cfg, st2)
 	mergeUnmergedLogged(ctx, svc, func(f string, a ...any) { fmt.Fprintf(&errb, f+"\n", a...) })

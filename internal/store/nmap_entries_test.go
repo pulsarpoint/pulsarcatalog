@@ -319,3 +319,198 @@ func TestFailedNmapReplacementImportLeavesQueueIntact(t *testing.T) {
 		t.Fatalf("after summary = %+v, want %+v", after, before)
 	}
 }
+
+func TestUnmapAndRemapNmapEntry(t *testing.T) {
+	st := setupNmapStore(t, false)
+
+	// Add a second living product prod-d via CreateProductFromNmapEntry.
+	v, p := "fresh", "daemon"
+	if _, _, err := st.CreateProductFromNmapEntry(t.Context(), store.CreateProductFromNmapRequest{
+		Kind: nmap.KindCPE,
+		Key:  "cpe:2.3:a:fresh:daemon:*:*:*:*:*:*:*:*",
+		Definition: local.Product{
+			Name:        "Prod D",
+			CPEVendor:   &v,
+			CPEProduct:  &p,
+			NmapAliases: []string{"FreshDaemon"},
+		},
+	}, "admin", at.Add(time.Minute)); err != nil {
+		t.Fatalf("create prod-d: %v", err)
+	}
+
+	fooCPE := "cpe:2.3:a:foo:daemon:*:*:*:*:*:*:*:*"
+	// 1. Map fooCPE + "Foo Daemon" onto prod-c.
+	mapped, err := st.MapNmapEntryToProduct(t.Context(), store.MapNmapEntryRequest{
+		Kind:       nmap.KindCPE,
+		Key:        fooCPE,
+		ProductKey: "prod-c",
+		AddAliases: []string{"Foo Daemon"},
+	}, "admin", at.Add(2*time.Minute))
+	if err != nil {
+		t.Fatalf("initial map: %v", err)
+	}
+	if mapped.ApprovedProductKey != "prod-c" {
+		t.Fatalf("initial mapped = %+v", mapped)
+	}
+
+	// 2. Remap product_name "foo daemon" directly from prod-c to prod-d in one transaction.
+	remappedName, err := st.MapNmapEntryToProduct(t.Context(), store.MapNmapEntryRequest{
+		Kind:       nmap.KindProductName,
+		Key:        "foo daemon",
+		ProductKey: "prod-d",
+	}, "admin", at.Add(3*time.Minute))
+	if err != nil {
+		t.Fatalf("remap product_name: %v", err)
+	}
+	if remappedName.ApprovedProductKey != "prod-d" || remappedName.Resolution != "approved" {
+		t.Fatalf("remappedName = %+v", remappedName)
+	}
+	prodC, err := st.Entry(t.Context(), "prod-c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(prodC.NmapAliases, "Foo Daemon") {
+		t.Fatalf("prod-c still has Foo Daemon after remap: %v", prodC.NmapAliases)
+	}
+	// Existing CPE on prod-c is preserved.
+	if !slices.Contains(prodC.CPEs, fooCPE) {
+		t.Fatalf("prod-c lost fooCPE after remapping only name: %v", prodC.CPEs)
+	}
+
+	// 3. Remap fooCPE directly from prod-c to prod-d.
+	remappedCPE, err := st.MapNmapEntryToProduct(t.Context(), store.MapNmapEntryRequest{
+		Kind:       nmap.KindCPE,
+		Key:        fooCPE,
+		ProductKey: "prod-d",
+	}, "admin", at.Add(4*time.Minute))
+	if err != nil {
+		t.Fatalf("remap cpe: %v", err)
+	}
+	if remappedCPE.ApprovedProductKey != "prod-d" || remappedCPE.Resolution != "approved" {
+		t.Fatalf("remappedCPE = %+v", remappedCPE)
+	}
+	prodC, err = st.Entry(t.Context(), "prod-c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(prodC.CPEs, fooCPE) {
+		t.Fatalf("prod-c still has fooCPE after remap: %v", prodC.CPEs)
+	}
+	// Existing banner_patterns on prod-c survived both edits, and stale CPE fields were removed.
+	exp, err := st.ExportLocal(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(exp.Definitions["prod-c"]), "banner_patterns") {
+		t.Fatalf("prod-c lost banner_patterns: %s", exp.Definitions["prod-c"])
+	}
+	if strings.Contains(string(exp.Definitions["prod-c"]), "cpe_vendor") || strings.Contains(string(exp.Definitions["prod-c"]), "cpe_product") {
+		t.Fatalf("prod-c retained stale cpe_vendor/cpe_product: %s", exp.Definitions["prod-c"])
+	}
+
+	// 4. Unmap primary CPE (fresh:daemon) from prod-d: foo:daemon alias should be promoted
+	// to primary cpe_vendor/cpe_product and fresh:daemon should become unapproved.
+	freshCPE := "cpe:2.3:a:fresh:daemon:*:*:*:*:*:*:*:*"
+	unmappedFresh, err := st.UnmapNmapEntry(t.Context(), nmap.KindCPE, freshCPE, "admin", at.Add(5*time.Minute))
+	if err != nil {
+		t.Fatalf("unmap primary cpe: %v", err)
+	}
+	if unmappedFresh.ApprovedProductKey != "" || unmappedFresh.Resolution == "approved" {
+		t.Fatalf("unmappedFresh = %+v", unmappedFresh)
+	}
+	prodD, err := st.Entry(t.Context(), "prod-d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prodD.CPEVendor != "foo" || prodD.CPEProduct != "daemon" {
+		t.Fatalf("prod-d primary CPE after promotion = %q:%q, want foo:daemon", prodD.CPEVendor, prodD.CPEProduct)
+	}
+
+	// 5. Unmap product_name "foo daemon" from prod-d.
+	unmappedName, err := st.UnmapNmapEntry(t.Context(), nmap.KindProductName, "foo daemon", "admin", at.Add(6*time.Minute))
+	if err != nil {
+		t.Fatalf("unmap product_name: %v", err)
+	}
+	if unmappedName.ApprovedProductKey != "" {
+		t.Fatalf("unmappedName = %+v", unmappedName)
+	}
+
+	// 6. Unmapping an already-unmapped entry fails with ErrBadInput.
+	if _, err := st.UnmapNmapEntry(t.Context(), nmap.KindProductName, "foo daemon", "admin", at.Add(7*time.Minute)); !errors.Is(err, store.ErrBadInput) {
+		t.Fatalf("unmapping unmapped entry got %v, want ErrBadInput", err)
+	}
+
+	// 7. Remap and unmap must leave UnmergedImports empty.
+	if unmerged, err := st.UnmergedImports(t.Context()); err != nil || len(unmerged) != 0 {
+		t.Fatalf("UnmergedImports = %v (err=%v), want empty", unmerged, err)
+	}
+}
+
+func TestUpstreamCPEPreservationAndUnmapRefusal(t *testing.T) {
+	st := setupNmapStore(t, false)
+	// Add a Wappalyzer technology owning cpe:2.3:a:foo:daemon:*:*:*:*:*:*:*:* and a second
+	// Nmap CPE entry for cpe:2.3:a:fresh:daemon:*:*:*:*:*:*:*:*.
+	wapBatch := source.Batch{
+		Source:  source.Wappalyzer,
+		Version: "w1",
+		Records: []source.Record{
+			rec("technology", "Upstream Foo", `{"cpe":"cpe:2.3:a:foo:daemon:*:*:*:*:*:*:*:*"}`),
+		},
+	}
+	if _, err := st.Import(t.Context(), wapBatch, nil, "test", at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Merge(t.Context(), 0, at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	fooCPE := "cpe:2.3:a:foo:daemon:*:*:*:*:*:*:*:*"
+	freshCPE := "cpe:2.3:a:fresh:daemon:*:*:*:*:*:*:*:*"
+
+	// Confirm foo:daemon is approved on upstream-foo via Wappalyzer.
+	ne, err := st.NmapEntryByKey(t.Context(), nmap.KindCPE, fooCPE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ne.ApprovedProductKey != "upstream-foo" || ne.Resolution != "approved" {
+		t.Fatalf("expected fooCPE owned by upstream-foo, got %+v", ne)
+	}
+
+	// 1. Unmapping an upstream-owned CPE must be refused with ErrBadInput.
+	if _, err := st.UnmapNmapEntry(t.Context(), nmap.KindCPE, fooCPE, "admin", at.Add(2*time.Minute)); !errors.Is(err, store.ErrBadInput) {
+		t.Fatalf("unmap upstream CPE got %v, want ErrBadInput", err)
+	}
+
+	// 2. Remapping an upstream-owned CPE onto prod-c must be refused with ErrClaimConflict.
+	if _, err := st.MapNmapEntryToProduct(t.Context(), store.MapNmapEntryRequest{
+		Kind:       nmap.KindCPE,
+		Key:        fooCPE,
+		ProductKey: "prod-c",
+	}, "admin", at.Add(3*time.Minute)); !errors.Is(err, store.ErrClaimConflict) {
+		t.Fatalf("remap upstream CPE got %v, want ErrClaimConflict", err)
+	}
+
+	// 3. Mapping an additional CPE (fresh:daemon) onto upstream-foo must NOT shadow
+	// Wappalyzer's primary foo:daemon CPE — both CPEs must remain on upstream-foo.
+	mappedFresh, err := st.MapNmapEntryToProduct(t.Context(), store.MapNmapEntryRequest{
+		Kind:       nmap.KindCPE,
+		Key:        freshCPE,
+		ProductKey: "upstream-foo",
+	}, "admin", at.Add(4*time.Minute))
+	if err != nil {
+		t.Fatalf("map freshCPE onto upstream-foo: %v", err)
+	}
+	if mappedFresh.ApprovedProductKey != "upstream-foo" {
+		t.Fatalf("mappedFresh = %+v", mappedFresh)
+	}
+	upstream, err := st.Entry(t.Context(), "upstream-foo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(upstream.CPEs, fooCPE) || !slices.Contains(upstream.CPEs, freshCPE) {
+		t.Fatalf("upstream-foo CPEs = %v, want both %q and %q", upstream.CPEs, fooCPE, freshCPE)
+	}
+	if upstream.CPEVendor != "foo" || upstream.CPEProduct != "daemon" {
+		t.Fatalf("upstream-foo primary CPE = %q:%q, want foo:daemon", upstream.CPEVendor, upstream.CPEProduct)
+	}
+}

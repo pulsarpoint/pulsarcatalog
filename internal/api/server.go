@@ -107,6 +107,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/nmap-entries", s.authed(s.nmapEntries))
 	mux.Handle("GET /api/nmap-entries/detail", s.authed(s.nmapEntry))
 	mux.Handle("POST /api/nmap-entries/map", s.authed(s.mapNmapEntry))
+	mux.Handle("POST /api/nmap-entries/unmap", s.authed(s.unmapNmapEntry))
 	mux.Handle("POST /api/nmap-entries/create-product", s.authed(s.createProductFromNmapEntry))
 	mux.Handle("POST /api/nmap-entries/ignore", s.authed(s.ignoreNmapEntry))
 	mux.Handle("POST /api/nmap-entries/unignore", s.authed(s.unignoreNmapEntry))
