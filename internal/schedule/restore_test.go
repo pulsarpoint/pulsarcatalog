@@ -20,6 +20,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
@@ -618,5 +619,53 @@ func TestARestoreBringsTheIconsBack(t *testing.T) {
 	var blobs int
 	if err := d.QueryRowContext(ctx, `SELECT count(*) FROM icon_blobs`).Scan(&blobs); err != nil || blobs != 2 {
 		t.Fatalf("%d blobs %v", blobs, err)
+	}
+}
+
+// A restore brings no security list back (the dump leaves their rows out) and forgets their
+// runs, so the next tick imports each list at once.
+func TestARestoreLeavesTheSecurityListsToTheNextTick(t *testing.T) {
+	rr := newRestoreRig(t)
+	ctx := t.Context()
+	rr.addUser("kept")
+	now := rr.clk.now()
+	for _, f := range security.Feeds {
+		run := store.ScheduleRun{Name: "security-" + string(f), LastStarted: now.Add(-time.Hour), LastFinished: now.Add(-time.Hour), LastError: "x"}
+		if err := rr.st.SetScheduleRun(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := rr.st.SaveSecFeed(ctx, store.SecFeed{Name: string(security.KEV), Version: "2026.12.10", ImportedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rr.st.SetScheduleRun(ctx, store.ScheduleRun{Name: "registry", LastStarted: now, LastFinished: now, LastResult: "no new run"}); err != nil {
+		t.Fatal(err)
+	}
+	name := rr.backup(rr.s)
+	rr.clk.add(time.Hour)
+	run, err := rr.s.StartRestore(ctx, name, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if rr.restarts != 1 {
+		t.Fatalf("no swap; log: %s", rr.log.String())
+	}
+	d, err := db.Open(ctx, rr.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	st := store.New(d)
+	if _, ok, err := st.SecFeed(ctx, string(security.KEV)); err != nil || ok {
+		t.Errorf("the restored database has the KEV state: %v %v", ok, err)
+	}
+	for _, f := range security.Feeds {
+		if r, ok, err := st.ScheduleRun(ctx, "security-"+string(f)); err != nil || ok {
+			t.Errorf("the restored database has the run of %s: %+v %v", f, r, err)
+		}
+	}
+	if _, ok, err := st.ScheduleRun(ctx, "registry"); err != nil || !ok {
+		t.Errorf("the registry's run is gone: %v %v", ok, err)
 	}
 }

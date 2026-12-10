@@ -1,6 +1,7 @@
-// Package schedule is the jobs serve runs on its own: the registry poll (every tick) and the
-// database backup (as often as its settings say), and the work the admin starts: the registry
-// check now, a backup now and a restore.
+// Package schedule is the jobs serve runs on its own: the registry poll (every tick), the
+// database backup (as often as its settings say) and the imports of the security lists (daily),
+// and the work the admin starts: the registry check now, a backup now, a restore and a security
+// list's import now.
 //
 // A run takes the schedule's session advisory lock without waiting (so with several servers
 // one runs it and the others skip it), records its start and its end in short transactions of
@@ -37,7 +38,9 @@ type Config struct {
 	DatabaseURL    string       // what pg_dump dumps; passed through its environment
 	PgDump         string       // the pg_dump command; "" is "pg_dump"
 	PgRestore      string       // the pg_restore command; "" is "pg_restore"
-	TempDir        string       // where a restore downloads its dump; "" is os.TempDir()
+	TempDir        string       // where a restore downloads its dump and the CVE list its archive; "" is os.TempDir()
+
+	Security *SecuritySources // where the security lists are read from; nil: the security jobs are off
 
 	// BackupBlocked says why the backup bucket may not be used now ("" when it may): serve's
 	// says so when it is a publish target's bucket (readers read it; the dumps hold password and

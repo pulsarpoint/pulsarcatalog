@@ -1,0 +1,552 @@
+package schedule
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync/atomic"
+	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/security"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/cvelist"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/eol"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/epss"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/kev"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/nvd"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
+)
+
+// SecuritySources is where the feeds are read from; serve uses DefaultSecuritySources, tests their httptest servers.
+type SecuritySources struct {
+	Client                                      *http.Client // built with NewSecurityClient so tests and DefaultSecuritySources exercise the same stall guard
+	GitHubAPI, NVDBase, KEVURL, EPSSURL, EOLURL string
+	NVDLastYear                                 func() int // the newest yearly file; default: the clock's year
+}
+
+// stallTimeout is how long a download may go without a byte before it fails. Starting value;
+// Task 14 records the measured longest pause between response headers/chunks across the five
+// feeds and adjusts this as 10× the measured pause, the rule of serve.go.
+var stallTimeout = 60 * time.Second
+
+// DefaultSecuritySources reads the feeds from their public addresses.
+func DefaultSecuritySources() *SecuritySources {
+	return &SecuritySources{Client: NewSecurityClient(nil, stallTimeout), GitHubAPI: cvelist.GitHubAPI,
+		NVDBase: nvd.Base, KEVURL: kev.URL, EPSSURL: epss.URL, EOLURL: eol.URL}
+}
+
+// NewSecurityClient returns an *http.Client wrapping base (http.DefaultTransport when nil) with a
+// no-bytes-read stall guard of stall (applied to response headers and between body reads).
+// There is no cap on a download's whole duration: a slow 695 MB transfer goes on as long as
+// bytes come, a stalled connection fails and its run ends (and releases its lock). An
+// *http.Transport is cloned, never changed (the publish and backup clients share the default
+// one); another RoundTripper is wrapped as it is.
+func NewSecurityClient(base http.RoundTripper, stall time.Duration) *http.Client {
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	if t, ok := base.(*http.Transport); ok {
+		t = t.Clone()
+		t.ResponseHeaderTimeout = stall
+		base = t
+	}
+	return &http.Client{Transport: &stallGuard{base: base, stall: stall}}
+}
+
+// stallGuard ends a request whose answer does not come, or whose body stops coming, for stall:
+// a timer runs while the request waits for its answer and while a Read of the body waits for
+// bytes (not while the caller works between reads), and cancels the request when it fires.
+type stallGuard struct {
+	base  http.RoundTripper
+	stall time.Duration
+}
+
+func (g *stallGuard) stalled() error {
+	return fmt.Errorf("no bytes came for %s: the download stalled", g.stall)
+}
+
+func (g *stallGuard) RoundTrip(req *http.Request) (*http.Response, error) {
+	ctx, cancel := context.WithCancel(req.Context())
+	fired := new(atomic.Bool)
+	timer := time.AfterFunc(g.stall, func() { fired.Store(true); cancel() })
+	resp, err := g.base.RoundTrip(req.WithContext(ctx))
+	timer.Stop()
+	if err != nil {
+		cancel()
+		if fired.Load() {
+			return nil, g.stalled()
+		}
+		return nil, err
+	}
+	resp.Body = &stallBody{ReadCloser: resp.Body, g: g, timer: timer, fired: fired, cancel: cancel}
+	return resp, nil
+}
+
+type stallBody struct {
+	io.ReadCloser
+	g      *stallGuard
+	timer  *time.Timer
+	fired  *atomic.Bool
+	cancel context.CancelFunc
+}
+
+func (b *stallBody) Read(p []byte) (int, error) {
+	b.timer.Reset(b.g.stall)
+	n, err := b.ReadCloser.Read(p)
+	b.timer.Stop()
+	if err != nil && b.fired.Load() {
+		return n, b.g.stalled()
+	}
+	return n, err
+}
+
+func (b *stallBody) Close() error {
+	b.timer.Stop()
+	err := b.ReadCloser.Close()
+	b.cancel()
+	return err
+}
+
+// The refusals of "Import now" of a security list.
+var (
+	ErrSecurityBusy = errors.New("this import is running already")
+	ErrSecurityOff  = errors.New("the security lists are not set up in this process")
+)
+
+// secBatch and secBatchRows are how many records a write of the NVD or the CVE list carries at
+// most, and how many child rows (CPE matches, "affected" statements). Starting values; Task 14
+// writes the measured time of a first full import here (secBatchRows caps huge single-CVE CPE
+// fan-out batches).
+var (
+	secBatch     = 1000
+	secBatchRows = 10000
+)
+
+// The due rule of a security list (securityDue).
+const (
+	// securityRetry is the wait after a run that failed or was cut off: a policy choice to stay
+	// inside GitHub's 60 req/hr unauthenticated window and avoid repeated 1.4 GB archive
+	// unpacks, not a measured limit.
+	securityRetry = 1 * time.Hour
+	// securityEvery is the lists' interval: each publishes once a day.
+	securityEvery = 24 * time.Hour
+)
+
+// securityName is a list's schedule (its lock and its record).
+func securityName(f security.Feed) string { return "security-" + string(f) }
+
+// SecurityConfigured says whether the security lists have their sources in this process.
+func (s *Schedules) SecurityConfigured() bool { return s.c.Security != nil }
+
+// Security is serve's tick (in its own goroutine): each feed runs when due under securityDue,
+// one after another, each with its own lock and schedule_runs row. Off without sources.
+func (s *Schedules) Security(ctx context.Context) {
+	if s.c.Security == nil {
+		return
+	}
+	for _, f := range security.Feeds {
+		if ctx.Err() != nil {
+			return
+		}
+		s.runSecurity(ctx, f)
+	}
+}
+
+// runSecurity is one run of a list when it is due: lock, due check, start, work, end, unlock.
+// It is not Schedules.run, which tries a failed run again at the very next tick.
+func (s *Schedules) runSecurity(ctx context.Context, feed security.Feed) {
+	st, name := s.c.Store, securityName(feed)
+	l, taken, err := st.TryLockSchedule(ctx, name)
+	if err != nil {
+		s.c.Logf("schedule %s: taking its lock: %v", name, err)
+		return
+	}
+	if !taken {
+		return // another server runs it
+	}
+	defer l.Release()
+	prev, _, err := st.ScheduleRun(ctx, name)
+	if err != nil {
+		s.c.Logf("schedule %s: reading its last run: %v", name, err)
+		return
+	}
+	_, imported, err := st.SecFeed(ctx, string(feed))
+	if err != nil {
+		s.c.Logf("schedule %s: reading the list's state: %v", name, err)
+		return
+	}
+	if !securityDue(prev, imported, s.c.Clock()) {
+		return
+	}
+	if err := st.ScheduleStarted(ctx, name, s.c.Clock()); err != nil {
+		s.c.Logf("schedule %s: recording its start: %v", name, err)
+		return
+	}
+	result, err := s.importSecurity(ctx, feed)
+	s.finished(ctx, name, result, err)
+}
+
+// securityDue says whether a list runs now, in this order: after a run that failed or was cut
+// off, securityRetry after its start; without a sec_feeds row (a fresh install, or after a
+// restore), at once; otherwise securityEvery after the last start. A list that never ran has a
+// zero start and is due.
+func securityDue(prev store.ScheduleRun, imported bool, now time.Time) bool {
+	switch {
+	case prev.LastError != "" || prev.LastFinished.Before(prev.LastStarted):
+		return now.Sub(prev.LastStarted) >= securityRetry
+	case !imported:
+		return true
+	}
+	return now.Sub(prev.LastStarted) >= securityEvery
+}
+
+// StartSecurity is "Import now" of one list: it takes the list's lock (ErrSecurityBusy when it
+// runs, here or on another server), records the start and returns the work, which the caller
+// runs in the background; the work records the end and releases the lock. by is logged.
+func (s *Schedules) StartSecurity(ctx context.Context, feed security.Feed, by string) (func(), error) {
+	if s.c.Security == nil {
+		return nil, ErrSecurityOff
+	}
+	name := securityName(feed)
+	l, taken, err := s.c.Store.TryLockSchedule(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if !taken {
+		return nil, ErrSecurityBusy
+	}
+	if err := s.c.Store.ScheduleStarted(ctx, name, s.c.Clock()); err != nil {
+		l.Release()
+		return nil, err
+	}
+	s.c.Logf("schedule %s: import started by %s", name, by)
+	return func() {
+		defer l.Release()
+		result, err := s.importSecurity(ctx, feed)
+		s.finished(ctx, name, result, err)
+	}, nil
+}
+
+// SecurityRun is a list's last run and the state of its last import.
+type SecurityRun struct {
+	Feed       security.Feed
+	Run        Run
+	Version    string // "" when never imported
+	ImportedAt time.Time
+	Counts     json.RawMessage
+}
+
+// SecurityRuns reads every list's last run and state, one per feed, in security.Feeds order.
+func (s *Schedules) SecurityRuns(ctx context.Context) ([]SecurityRun, error) {
+	out := make([]SecurityRun, 0, len(security.Feeds))
+	for _, f := range security.Feeds {
+		run, err := s.lastRun(ctx, securityName(f))
+		if err != nil {
+			return nil, err
+		}
+		state, _, err := s.c.Store.SecFeed(ctx, string(f))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, SecurityRun{Feed: f, Run: run, Version: state.Version, ImportedAt: state.ImportedAt, Counts: state.Counts})
+	}
+	return out, nil
+}
+
+// step records the step a list's run is at.
+func (s *Schedules) step(ctx context.Context, name, text string) {
+	if err := s.c.Store.ScheduleStep(ctx, name, text); err != nil {
+		s.c.Logf("schedule %s: recording its step: %v", name, err)
+	}
+}
+
+// importSecurity is a list's work; it says what it did.
+func (s *Schedules) importSecurity(ctx context.Context, feed security.Feed) (string, error) {
+	switch feed {
+	case security.CVEList:
+		return s.importCVEList(ctx)
+	case security.NVD:
+		return s.importNVD(ctx)
+	case security.KEV:
+		return s.importKEV(ctx)
+	case security.EPSS:
+		return s.importEPSS(ctx)
+	case security.EOL:
+		return s.importEOL(ctx)
+	}
+	return "", fmt.Errorf("unknown security list %q", feed)
+}
+
+// imported says whether version is the list's last imported version.
+func (s *Schedules) imported(ctx context.Context, feed security.Feed, version string) (bool, error) {
+	f, ok, err := s.c.Store.SecFeed(ctx, string(feed))
+	return ok && f.Version == version, err
+}
+
+func (s *Schedules) importKEV(ctx context.Context) (string, error) {
+	src := s.c.Security
+	version, entries, err := kev.Fetch(ctx, src.Client, src.KEVURL)
+	if err != nil {
+		return "", err
+	}
+	if same, err := s.imported(ctx, security.KEV, version); err != nil || same {
+		return noChange(version, err)
+	}
+	if err := s.c.Store.ReplaceKEV(ctx, version, entries, s.c.Clock()); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s (%s)", count(len(entries), "entry", "entries"), version), nil
+}
+
+func (s *Schedules) importEPSS(ctx context.Context) (string, error) {
+	src := s.c.Security
+	version, scores, err := epss.Fetch(ctx, src.Client, src.EPSSURL)
+	if err != nil {
+		return "", err
+	}
+	if same, err := s.imported(ctx, security.EPSS, version); err != nil || same {
+		return noChange(version, err)
+	}
+	if err := s.c.Store.ReplaceEPSS(ctx, version, scores, s.c.Clock()); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s (%s)", count(len(scores), "score", "scores"), version), nil
+}
+
+func (s *Schedules) importEOL(ctx context.Context) (string, error) {
+	src := s.c.Security
+	version, products, refused, err := eol.Fetch(ctx, src.Client, src.EOLURL)
+	if err != nil {
+		return "", err
+	}
+	if same, err := s.imported(ctx, security.EOL, version); err != nil || same {
+		if err != nil {
+			return "", err
+		}
+		return "no change", nil // the version is a hash: not shown
+	}
+	if err := s.c.Store.ReplaceEOL(ctx, version, products, refused, s.c.Clock()); err != nil {
+		return "", err
+	}
+	releases := 0
+	for _, p := range products {
+		releases += len(p.Releases)
+	}
+	return fmt.Sprintf("%s, %s, %s not read", count(len(products), "product", "products"),
+		count(releases, "release", "releases"), count(refused, "CPE identifier", "CPE identifiers")), nil
+}
+
+// noChange is the result of a run whose version is the last imported one.
+func noChange(version string, err error) (string, error) {
+	if err != nil {
+		return "", err
+	}
+	return "no change (" + version + ")", nil
+}
+
+// importNVD reads each yearly file whose .meta hash is not the one saved for it, in batches,
+// and saves the file's hash after its items are written: a run cut off keeps the years it
+// finished. The newest year's file may not be there yet (January 1).
+func (s *Schedules) importNVD(ctx context.Context) (string, error) {
+	src, st, name := s.c.Security, s.c.Store, securityName(security.NVD)
+	last := s.c.Clock().UTC().Year()
+	if src.NVDLastYear != nil {
+		last = src.NVDLastYear()
+	}
+	files := sha256.New() // the version: every (year, sha256) pair
+	years, read, changed, refused := 0, 0, 0, 0
+	for year := nvd.FirstYear; year <= last; year++ {
+		sum, err := nvd.Meta(ctx, src.Client, src.NVDBase, year)
+		if errors.Is(err, nvd.ErrNotFound) && year == last {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		years++
+		fmt.Fprintf(files, "%d %s\n", year, sum)
+		saved, err := st.NVDFileHash(ctx, year)
+		if err != nil {
+			return "", err
+		}
+		if saved == sum {
+			continue
+		}
+		s.step(ctx, name, fmt.Sprintf("year %d of %d", year, last))
+		n, r, err := s.readNVDYear(ctx, year)
+		changed += n
+		if err != nil {
+			return "", err
+		}
+		refused += r
+		if err := st.SaveNVDFile(ctx, year, sum, s.c.Clock()); err != nil {
+			return "", err
+		}
+		read++
+	}
+	version := hex.EncodeToString(files.Sum(nil))
+	if read == 0 {
+		if same, err := s.imported(ctx, security.NVD, version); err != nil || same {
+			if err != nil {
+				return "", err
+			}
+			return "no change", nil
+		}
+	}
+	withCPE, err := st.CountNVDCVEsWithCPE(ctx)
+	if err != nil {
+		return "", err
+	}
+	counts, err := json.Marshal(map[string]int64{"years_read": int64(read), "items_changed": int64(changed),
+		"cpe_refused": int64(refused), "with_cpe": withCPE})
+	if err != nil {
+		return "", err
+	}
+	if err := st.SaveSecFeed(ctx, store.SecFeed{Name: string(security.NVD), Version: version, ImportedAt: s.c.Clock(), Counts: counts}); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s of %s read, %s changed", number(read), count(years, "year", "years"), count(changed, "CVE", "CVEs")), nil
+}
+
+// readNVDYear downloads one yearly file and writes its items; changed counts the items written.
+func (s *Schedules) readNVDYear(ctx context.Context, year int) (changed, refused int, err error) {
+	src := s.c.Security
+	rc, err := nvd.Open(ctx, src.Client, src.NVDBase, year)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rc.Close()
+	var batch []security.NVDItem
+	rows := 0
+	flush := func() error {
+		n, err := s.c.Store.WriteNVD(ctx, batch)
+		changed += n
+		batch, rows = batch[:0], 0
+		return err
+	}
+	refused, err = nvd.Read(rc, func(it security.NVDItem) error {
+		batch = append(batch, it)
+		rows += len(it.Matches)
+		if len(batch) >= secBatch || rows >= secBatchRows {
+			return flush()
+		}
+		return nil
+	})
+	if err == nil && len(batch) > 0 {
+		err = flush()
+	}
+	return changed, refused, err
+}
+
+// importCVEList downloads the newest release's archive when its name is not the last imported
+// one, writes the records whose hash changed in batches, and removes the archive after the
+// import and when it is unreadable; after any other failure the archive (whole and readable)
+// is kept for the next run, which then downloads nothing.
+func (s *Schedules) importCVEList(ctx context.Context) (string, error) {
+	src, st, name := s.c.Security, s.c.Store, securityName(security.CVEList)
+	rel, err := cvelist.Latest(ctx, src.Client, src.GitHubAPI)
+	if err != nil {
+		return "", err
+	}
+	if same, err := s.imported(ctx, security.CVEList, rel.Name); err != nil || same {
+		return noChange(rel.Name, err)
+	}
+	s.step(ctx, name, "downloading archive")
+	dir := s.c.TempDir
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	path, err := cvelist.Download(ctx, src.Client, rel, dir)
+	if err != nil {
+		return "", err
+	}
+	known, err := st.CVEHashes(ctx)
+	if err != nil {
+		return "", err
+	}
+	s.step(ctx, name, "reading archive")
+	var batch []security.CVE
+	rows, changed := 0, 0
+	flush := func() error {
+		if err := st.WriteCVEs(ctx, batch); err != nil {
+			return err
+		}
+		changed += len(batch)
+		batch, rows = batch[:0], 0
+		s.step(ctx, name, "reading archive: "+count(changed, "record", "records")+" written")
+		return nil
+	}
+	stats, err := cvelist.ReadArchive(path, known, func(c security.CVE) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		batch = append(batch, c)
+		rows += len(c.Affected) + len(c.CPEs)
+		if len(batch) >= secBatch || rows >= secBatchRows {
+			return flush()
+		}
+		return nil
+	})
+	if err == nil && len(batch) > 0 {
+		err = flush()
+	}
+	if errors.Is(err, cvelist.ErrBadArchive) {
+		s.removeArchive(path)
+		return "", err
+	}
+	if err != nil {
+		return "", err
+	}
+	published, err := st.CountPublishedCVEs(ctx)
+	if err != nil {
+		return "", err
+	}
+	counts, err := json.Marshal(map[string]int64{"records": int64(stats.Records), "changed": int64(changed),
+		"unchanged": int64(stats.Unchanged), "refused": int64(stats.Refused), "cpe_refused": int64(stats.CPERefused),
+		"published": published})
+	if err != nil {
+		return "", err
+	}
+	if err := st.SaveSecFeed(ctx, store.SecFeed{Name: string(security.CVEList), Version: rel.Name, ImportedAt: s.c.Clock(), Counts: counts}); err != nil {
+		return "", err
+	}
+	s.removeArchive(path)
+	return fmt.Sprintf("%s, %s changed, %s not read (%s)", count(stats.Records, "record", "records"), number(changed),
+		number(stats.Refused), rel.Name), nil
+}
+
+// removeArchive removes the archive and its folder (when nothing else is in it).
+func (s *Schedules) removeArchive(path string) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		s.c.Logf("schedule %s: the archive could not be removed: %v", securityName(security.CVEList), err)
+	}
+	_ = os.Remove(filepath.Dir(path))
+}
+
+// number is n with thousands separators ("424,895").
+func number(n int) string {
+	t := strconv.Itoa(n)
+	start := 0
+	if n < 0 {
+		start = 1
+	}
+	for i := len(t) - 3; i > start; i -= 3 {
+		t = t[:i] + "," + t[i:]
+	}
+	return t
+}
+
+// count is n with thousands separators and the word in its number ("1 entry", "1,824 entries").
+func count(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return number(n) + " " + many
+}

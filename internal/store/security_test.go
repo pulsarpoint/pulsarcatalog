@@ -469,3 +469,34 @@ func TestWriteCVEsInBatches(t *testing.T) {
 		t.Fatalf("rows %d %v", n, err)
 	}
 }
+
+func TestCountNVDCVEsWithCPE(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	if n, err := st.CountNVDCVEsWithCPE(ctx); err != nil || n != 0 {
+		t.Fatalf("empty: %d %v", n, err)
+	}
+	if _, err := st.WriteNVD(ctx, nvdFixture(t)); err != nil { // two nvd rows, both of CVE-2024-6387
+		t.Fatal(err)
+	}
+	if _, err := d.ExecContext(ctx, `INSERT INTO sec_cpe_matches (cve_id, source, ord, part, vendor, product) VALUES ('CVE-2024-0001', 'cna', 0, 'a', 'x', 'y')`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := st.CountNVDCVEsWithCPE(ctx); err != nil || n != 1 {
+		t.Fatalf("with cpe %d %v", n, err)
+	}
+}
+
+func TestCountPublishedCVEs(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	if n, err := st.CountPublishedCVEs(ctx); err != nil || n != 0 {
+		t.Fatalf("empty: %d %v", n, err)
+	}
+	if err := st.WriteCVEs(ctx, cveFixtures(t)); err != nil { // CVE-2024-0002 is rejected
+		t.Fatal(err)
+	}
+	if n, err := st.CountPublishedCVEs(ctx); err != nil || n != 2 {
+		t.Fatalf("published %d %v", n, err)
+	}
+}

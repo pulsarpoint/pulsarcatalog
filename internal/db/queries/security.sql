@@ -84,6 +84,14 @@ SELECT sha256 FROM sec_nvd_files WHERE year = $1;
 INSERT INTO sec_nvd_files (year, sha256, imported_at) VALUES (@year, @sha256, @imported_at)
 ON CONFLICT (year) DO UPDATE SET sha256 = EXCLUDED.sha256, imported_at = EXCLUDED.imported_at;
 
+-- How many CVEs have at least one CPE match row from the NVD.
+-- name: CountNVDCVEsWithCPE :one
+SELECT count(DISTINCT cve_id) FROM sec_cpe_matches WHERE source = 'nvd';
+
+-- How many CVEs of the list are published (not rejected).
+-- name: CountPublishedCVEs :one
+SELECT count(*) FROM sec_cves WHERE state = 'published';
+
 -- Every CVE of the list with the hash of the record it was read from.
 -- name: CVEHashes :many
 SELECT id, record_hash FROM sec_cves;

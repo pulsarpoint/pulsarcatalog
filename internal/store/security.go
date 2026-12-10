@@ -334,6 +334,18 @@ func (s *Store) SaveNVDFile(ctx context.Context, year int, sha256 string, now ti
 		ImportedAt: now.UTC().Truncate(time.Millisecond)}))
 }
 
+// CountNVDCVEsWithCPE is how many CVEs have at least one CPE match row from the NVD.
+func (s *Store) CountNVDCVEsWithCPE(ctx context.Context) (int64, error) {
+	n, err := s.q.CountNVDCVEsWithCPE(ctx)
+	return n, db.CleanError(err)
+}
+
+// CountPublishedCVEs is how many CVEs of the list are published (not rejected).
+func (s *Store) CountPublishedCVEs(ctx context.Context) (int64, error) {
+	n, err := s.q.CountPublishedCVEs(ctx)
+	return n, db.CleanError(err)
+}
+
 // CVEHashes is every stored CVE id with the hash of the record it was read from.
 func (s *Store) CVEHashes(ctx context.Context) (map[string]string, error) {
 	rows, err := s.q.CVEHashes(ctx)

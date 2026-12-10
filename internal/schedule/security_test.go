@@ -1,0 +1,654 @@
+package schedule_test
+
+import (
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/cvelist"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/nvd"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
+)
+
+const (
+	archiveName = "2026-12-10_all_CVEs_at_midnight.zip.zip"
+	epssCSV     = "#model_version:v2026.06.15,score_date:2026-12-10T12:00:21Z\ncve,epss,percentile\n" +
+		"CVE-2024-6387,0.61234,0.98765\nCVE-2021-44228,0.97000,0.99990\n"
+	latestPath = "/github/repos/" + cvelist.Repo + "/releases/latest"
+)
+
+// lastYear is the newest NVD yearly file the tests serve: two years, nvd.FirstYear and the next.
+const lastYear = nvd.FirstYear + 1
+
+func nvdPath(year int, ext string) string { return fmt.Sprintf("/nvd/nvdcve-2.0-%d.%s", year, ext) }
+
+// feedServer serves the five feeds from the readers' fixtures and counts the requests per path.
+// status answers a path with that status instead; hook, when it returns true, has answered.
+type feedServer struct {
+	t   *testing.T
+	srv *httptest.Server
+
+	mu          sync.Mutex
+	hits        map[string]int
+	status      map[string]int
+	hook        func(w http.ResponseWriter, r *http.Request) bool
+	kev, eol    []byte
+	epss        []byte // gzipped
+	nvd         map[int][]byte
+	archiveName string
+	archive     []byte
+}
+
+func fixture(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "security", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func gzipped(t *testing.T, b []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(b); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// zipOf is a zip of the named files.
+func zipOf(t *testing.T, files map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// cveArchive is the CVE list's archive (a zip holding a zip) of the three record fixtures;
+// edit changes a record's bytes.
+func cveArchive(t *testing.T, edit func(id string, b []byte) []byte) []byte {
+	t.Helper()
+	inner := map[string][]byte{}
+	for _, id := range []string{"CVE-2024-6387", "CVE-2024-0002", "CVE-2025-1000"} {
+		b := fixture(t, "cve/"+id+".json")
+		if edit != nil {
+			b = edit(id, b)
+		}
+		year := strings.Split(id, "-")[1]
+		inner["cves/"+year+"/xxxx/"+id+".json"] = b
+	}
+	return zipOf(t, map[string][]byte{"cves.zip": zipOf(t, inner)})
+}
+
+func newFeedServer(t *testing.T) *feedServer {
+	t.Helper()
+	f := &feedServer{t: t, hits: map[string]int{}, status: map[string]int{},
+		kev: fixture(t, "kev.json"), eol: fixture(t, "eol.json"), epss: gzipped(t, []byte(epssCSV)),
+		nvd:         map[int][]byte{nvd.FirstYear: fixture(t, "nvd-2024.json"), lastYear: []byte(`{"vulnerabilities":[]}`)},
+		archiveName: archiveName, archive: cveArchive(t, nil)}
+	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *feedServer) serve(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Path
+	f.mu.Lock()
+	f.hits[p]++
+	status, hook := f.status[p], f.hook
+	kev, eol, epss, name, archive := f.kev, f.eol, f.epss, f.archiveName, f.archive
+	years := f.nvd
+	f.mu.Unlock()
+	if hook != nil && hook(w, r) {
+		return
+	}
+	if status != 0 {
+		http.Error(w, "test", status)
+		return
+	}
+	switch {
+	case p == "/kev":
+		_, _ = w.Write(kev)
+	case p == "/eol":
+		_, _ = w.Write(eol)
+	case p == "/epss":
+		_, _ = w.Write(epss)
+	case p == latestPath:
+		_ = json.NewEncoder(w).Encode(map[string]any{"assets": []map[string]any{
+			{"name": "other.zip", "browser_download_url": f.srv.URL + "/other", "size": 1},
+			{"name": name, "browser_download_url": f.srv.URL + "/archive/" + name, "size": len(archive)},
+		}})
+	case p == "/archive/"+name:
+		_, _ = w.Write(archive)
+	case strings.HasPrefix(p, "/nvd/nvdcve-2.0-"):
+		yearText, ext, _ := strings.Cut(strings.TrimPrefix(p, "/nvd/nvdcve-2.0-"), ".")
+		year, _ := strconv.Atoi(yearText)
+		body, ok := years[year]
+		switch {
+		case !ok:
+			http.NotFound(w, r)
+		case ext == "meta":
+			sum := sha256.Sum256(body)
+			fmt.Fprintf(w, "lastModifiedDate:2026-12-10T03:00:01-05:00\nsize:%d\nsha256:%s\n", len(body), strings.ToUpper(hex.EncodeToString(sum[:])))
+		case ext == "json.gz":
+			_, _ = w.Write(gzipped(f.t, body))
+		default:
+			http.NotFound(w, r)
+		}
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (f *feedServer) hit(path string) int { f.mu.Lock(); defer f.mu.Unlock(); return f.hits[path] }
+
+func (f *feedServer) total() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.hits {
+		n += c
+	}
+	return n
+}
+
+func (f *feedServer) set(fn func()) { f.mu.Lock(); defer f.mu.Unlock(); fn() }
+
+// sources points the jobs at the server, through the production client's stall guard.
+func (f *feedServer) sources(stall time.Duration) *schedule.SecuritySources {
+	u := f.srv.URL
+	return &schedule.SecuritySources{Client: schedule.NewSecurityClient(f.srv.Client().Transport, stall),
+		GitHubAPI: u + "/github", NVDBase: u + "/nvd", KEVURL: u + "/kev", EPSSURL: u + "/epss", EOLURL: u + "/eol",
+		NVDLastYear: func() int { return lastYear }}
+}
+
+type secRig struct {
+	*rig
+	f   *feedServer
+	cfg schedule.Config
+	s   *schedule.Schedules
+}
+
+func newSecRig(t *testing.T) *secRig {
+	t.Helper()
+	r := newRig(t)
+	f := newFeedServer(t)
+	cfg := r.config(r.st)
+	cfg.TempDir = t.TempDir()
+	cfg.Security = f.sources(10 * time.Second) // never reached here; the stall test has its own
+	return &secRig{rig: r, f: f, cfg: cfg, s: schedule.New(cfg)}
+}
+
+func (sr *secRig) runs() map[security.Feed]schedule.SecurityRun {
+	sr.t.Helper()
+	list, err := sr.s.SecurityRuns(sr.t.Context())
+	if err != nil {
+		sr.t.Fatal(err)
+	}
+	out := map[security.Feed]schedule.SecurityRun{}
+	for _, r := range list {
+		out[r.Feed] = r
+	}
+	return out
+}
+
+// importNow is "Import now" of one feed, run to its end.
+func (sr *secRig) importNow(feed security.Feed) schedule.SecurityRun {
+	sr.t.Helper()
+	run, err := sr.s.StartSecurity(sr.t.Context(), feed, "goran")
+	if err != nil {
+		sr.t.Fatal(err)
+	}
+	run()
+	return sr.runs()[feed]
+}
+
+func (sr *secRig) lockFree(name string) bool {
+	sr.t.Helper()
+	held, err := sr.st.ScheduleLockHeld(sr.t.Context(), name)
+	if err != nil {
+		sr.t.Fatal(err)
+	}
+	return !held
+}
+
+func TestEveryFeedImportsOnTheFirstTick(t *testing.T) {
+	sr := newSecRig(t)
+	sr.s.Security(t.Context())
+	for table, want := range map[string]int{"sec_kev": 2, "sec_epss": 2, "sec_eol_products": 2, "sec_nvd": 3, "sec_cves": 3} {
+		if n := sr.count(`SELECT count(*) FROM ` + table); n != want {
+			t.Errorf("%s has %d rows, want %d", table, n, want)
+		}
+	}
+	list, err := sr.s.SecurityRuns(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := map[security.Feed]string{
+		security.CVEList: "3 records, 3 changed, 0 not read (" + archiveName + ")",
+		security.NVD:     "2 of 2 years read, 3 CVEs changed",
+		security.KEV:     "2 entries (2026.12.10)",
+		security.EPSS:    "2 scores (2026-12-10T12:00:21Z)",
+		security.EOL:     "2 products, 3 releases, 1 CPE identifier not read",
+	}
+	if len(list) != len(security.Feeds) {
+		t.Fatalf("%d runs", len(list))
+	}
+	for i, r := range list {
+		if r.Feed != security.Feeds[i] {
+			t.Errorf("run %d is %s, want %s", i, r.Feed, security.Feeds[i])
+		}
+		if !r.Run.Ran || r.Run.Finished.IsZero() || r.Run.Running || r.Run.Error != "" || r.Version == "" || r.ImportedAt.IsZero() {
+			t.Errorf("%s: %+v", r.Feed, r)
+		}
+		if r.Run.Result != results[r.Feed] {
+			t.Errorf("%s: result %q, want %q", r.Feed, r.Run.Result, results[r.Feed])
+		}
+	}
+	runs := sr.runs()
+	if runs[security.CVEList].Version != archiveName || runs[security.KEV].Version != "2026.12.10" {
+		t.Errorf("versions %q %q", runs[security.CVEList].Version, runs[security.KEV].Version)
+	}
+	var nvdCounts struct {
+		YearsRead    int `json:"years_read"`
+		ItemsChanged int `json:"items_changed"`
+		WithCPE      int `json:"with_cpe"`
+	}
+	if err := json.Unmarshal(runs[security.NVD].Counts, &nvdCounts); err != nil || nvdCounts.YearsRead != 2 || nvdCounts.ItemsChanged != 3 || nvdCounts.WithCPE != 1 {
+		t.Errorf("nvd counts %s %v", runs[security.NVD].Counts, err)
+	}
+	var cveCounts struct {
+		Records   int `json:"records"`
+		Changed   int `json:"changed"`
+		Published int `json:"published"`
+	}
+	if err := json.Unmarshal(runs[security.CVEList].Counts, &cveCounts); err != nil || cveCounts.Records != 3 || cveCounts.Changed != 3 || cveCounts.Published != 2 {
+		t.Errorf("cvelist counts %s %v", runs[security.CVEList].Counts, err)
+	}
+	for _, f := range security.Feeds {
+		if !sr.lockFree("security-" + string(f)) {
+			t.Errorf("the lock of %s is held after the tick", f)
+		}
+	}
+}
+
+func TestAFeedIsNotAskedAgainBeforeADayHasPassed(t *testing.T) {
+	sr := newSecRig(t)
+	sr.s.Security(t.Context())
+	before := sr.f.total()
+	sr.clk.add(5 * time.Minute)
+	sr.s.Security(t.Context())
+	if n := sr.f.total(); n != before {
+		t.Fatalf("%d requests 5 minutes later", n-before)
+	}
+	sr.clk.add(24*time.Hour - 5*time.Minute)
+	sr.s.Security(t.Context())
+	for _, p := range []string{latestPath, nvdPath(nvd.FirstYear, "meta"), "/kev", "/epss", "/eol"} {
+		if sr.f.hit(p) != 2 {
+			t.Errorf("%s asked %d times, want 2", p, sr.f.hit(p))
+		}
+	}
+	for f, r := range sr.runs() {
+		if !strings.HasPrefix(r.Run.Result, "no change") || r.Run.Error != "" {
+			t.Errorf("%s on the second day: %+v", f, r.Run)
+		}
+	}
+}
+
+func TestAnUnchangedNVDYearIsNotDownloaded(t *testing.T) {
+	sr := newSecRig(t)
+	sr.s.Security(t.Context())
+	sr.clk.add(24 * time.Hour)
+	sr.s.Security(t.Context())
+	for _, y := range []int{nvd.FirstYear, lastYear} {
+		if sr.f.hit(nvdPath(y, "meta")) != 2 || sr.f.hit(nvdPath(y, "json.gz")) != 1 {
+			t.Errorf("%d: .meta asked %d times, .json.gz %d", y, sr.f.hit(nvdPath(y, "meta")), sr.f.hit(nvdPath(y, "json.gz")))
+		}
+	}
+	if r := sr.runs()[security.NVD].Run; r.Result != "no change" || r.Error != "" {
+		t.Errorf("second day %+v", r)
+	}
+}
+
+func TestAFailedFeedDoesNotStopTheOthers(t *testing.T) {
+	sr := newSecRig(t)
+	sr.f.set(func() { sr.f.status["/kev"] = http.StatusServiceUnavailable })
+	sr.s.Security(t.Context())
+	runs := sr.runs()
+	if r := runs[security.KEV]; !strings.Contains(r.Run.Error, "503") || r.Run.Finished.IsZero() {
+		t.Errorf("kev %+v", r.Run)
+	}
+	for _, f := range []security.Feed{security.CVEList, security.NVD, security.EPSS, security.EOL} {
+		if r := runs[f]; r.Run.Error != "" || r.Version == "" {
+			t.Errorf("%s did not import: %+v", f, r)
+		}
+	}
+	sr.f.set(func() { delete(sr.f.status, "/kev") })
+	sr.clk.add(5 * time.Minute)
+	sr.s.Security(t.Context())
+	if n := sr.f.hit("/kev"); n != 1 {
+		t.Fatalf("kev asked %d times 5 minutes after it failed", n)
+	}
+	sr.clk.add(55 * time.Minute)
+	sr.s.Security(t.Context())
+	if n := sr.f.hit("/kev"); n != 2 {
+		t.Fatalf("kev asked %d times an hour after it failed", n)
+	}
+	if r := sr.runs()[security.KEV]; r.Run.Error != "" || r.Version != "2026.12.10" || sr.count(`SELECT count(*) FROM sec_kev`) != 2 {
+		t.Errorf("kev after the retry %+v", r)
+	}
+}
+
+func TestAMissingSecFeedImportsImmediatelyAfterRestore(t *testing.T) {
+	sr := newSecRig(t)
+	now := sr.clk.now()
+	// a pg_restore by hand: the run's record came back, the list did not
+	if err := sr.st.SetScheduleRun(t.Context(), store.ScheduleRun{Name: "security-kev", LastStarted: now.Add(-10 * time.Minute),
+		LastFinished: now.Add(-9 * time.Minute), LastResult: "2 entries (2026.12.10)"}); err != nil {
+		t.Fatal(err)
+	}
+	sr.s.Security(t.Context())
+	if n := sr.f.hit("/kev"); n != 1 || sr.count(`SELECT count(*) FROM sec_kev`) != 2 {
+		t.Fatalf("kev asked %d times; rows %d", n, sr.count(`SELECT count(*) FROM sec_kev`))
+	}
+}
+
+func TestNVDCurrentYear404IsSkipped(t *testing.T) {
+	sr := newSecRig(t)
+	sr.f.set(func() { delete(sr.f.nvd, lastYear) }) // January 1: the new year's file is not there yet
+	if r := sr.importNow(security.NVD); r.Run.Error != "" || r.Run.Result != "1 of 1 year read, 3 CVEs changed" {
+		t.Fatalf("%+v", r.Run)
+	}
+	// an older year missing is a failure
+	sr.f.set(func() { sr.f.nvd[lastYear] = []byte(`{"vulnerabilities":[]}`); delete(sr.f.nvd, nvd.FirstYear) })
+	if r := sr.importNow(security.NVD); !strings.Contains(r.Run.Error, "not found") {
+		t.Fatalf("an older year missing: %+v", r.Run)
+	}
+}
+
+func TestACancelledRunKeepsWhatItCommitted(t *testing.T) {
+	sr := newSecRig(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	second := nvdPath(lastYear, "json.gz")
+	sr.f.set(func() {
+		sr.f.nvd[lastYear] = []byte(`{"vulnerabilities":[{"cve":{"id":"CVE-2003-0001","lastModified":"2025-01-01T00:00:00.000","vulnStatus":"Analyzed"}}]}`)
+		sr.f.hook = func(w http.ResponseWriter, r *http.Request) bool {
+			if r.URL.Path != second || sr.f.hit(second) > 1 {
+				return false
+			}
+			cancel()
+			<-r.Context().Done() // the client has given up
+			return true
+		}
+	})
+	sr.s.Security(ctx)
+	if n := sr.count(`SELECT count(*) FROM sec_nvd`); n != 3 {
+		t.Errorf("sec_nvd has %d rows; the first year's 3 were committed", n)
+	}
+	if n := sr.count(`SELECT count(*) FROM sec_nvd_files WHERE year = $1`, nvd.FirstYear); n != 1 {
+		t.Errorf("the first year's file row: %d", n)
+	}
+	if n := sr.count(`SELECT count(*) FROM sec_nvd_files WHERE year = $1`, lastYear); n != 0 {
+		t.Errorf("the second year's file row: %d", n)
+	}
+	if r := sr.runs()[security.NVD]; r.Run.Error == "" || r.Run.Finished.IsZero() {
+		t.Errorf("the cancelled run %+v", r.Run)
+	}
+	if !sr.lockFree("security-nvd") {
+		t.Error("the lock is held after the cancelled run")
+	}
+	sr.clk.add(time.Hour)
+	sr.s.Security(t.Context())
+	if a, b := sr.f.hit(nvdPath(nvd.FirstYear, "json.gz")), sr.f.hit(second); a != 1 || b != 2 {
+		t.Errorf("downloads: first year %d, second year %d; want 1 and 2", a, b)
+	}
+	if r := sr.runs()[security.NVD]; r.Run.Error != "" || r.Run.Result != "1 of 2 years read, 1 CVE changed" || sr.count(`SELECT count(*) FROM sec_nvd`) != 4 {
+		t.Errorf("the next run %+v", r.Run)
+	}
+}
+
+func TestImportNowRunsOneFeed(t *testing.T) {
+	sr := newSecRig(t)
+	ctx := t.Context()
+	run, err := sr.s.StartSecurity(ctx, security.KEV, "goran")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sr.s.StartSecurity(ctx, security.KEV, "goran"); !errors.Is(err, schedule.ErrSecurityBusy) {
+		t.Errorf("a second start: %v", err)
+	}
+	runEPSS, err := sr.s.StartSecurity(ctx, security.EPSS, "goran")
+	if err != nil {
+		t.Errorf("another feed: %v", err)
+	} else {
+		runEPSS()
+	}
+	if r := sr.runs()[security.KEV]; !r.Run.Ran || !r.Run.Running || !r.Run.Finished.IsZero() {
+		t.Errorf("kev before its work ran: %+v", r.Run)
+	}
+	run()
+	if r := sr.runs()[security.KEV]; !r.Run.Ran || r.Run.Running || r.Run.Finished.IsZero() || r.Run.Error != "" ||
+		r.Run.Result != "2 entries (2026.12.10)" || r.Version != "2026.12.10" {
+		t.Errorf("kev after its work ran: %+v", r)
+	}
+	if sr.count(`SELECT count(*) FROM sec_kev`) != 2 {
+		t.Error("kev not imported")
+	}
+	if !strings.Contains(sr.log.String(), "goran") {
+		t.Errorf("who started it is not logged: %s", sr.log.String())
+	}
+	if sr.f.hit(latestPath) != 0 || sr.f.hit("/eol") != 0 {
+		t.Error("Import now of one feed asked another")
+	}
+
+	off := sr.cfg
+	off.Security = nil
+	s := schedule.New(off)
+	if _, err := s.StartSecurity(ctx, security.KEV, "goran"); !errors.Is(err, schedule.ErrSecurityOff) {
+		t.Errorf("off: %v", err)
+	}
+	before := sr.f.total()
+	sr.clk.add(48 * time.Hour)
+	s.Security(ctx)
+	if sr.f.total() != before {
+		t.Error("Security asked a feed while off")
+	}
+}
+
+func TestTheArchiveIsRemovedAfterAnImportOrBadArchiveAndKeptAfterDownstreamFailure(t *testing.T) {
+	sr := newSecRig(t)
+	ctx := t.Context()
+	files := func() []string {
+		t.Helper()
+		var out []string
+		err := filepath.WalkDir(sr.cfg.TempDir, func(p string, d os.DirEntry, err error) error {
+			if err == nil && p != sr.cfg.TempDir {
+				out = append(out, strings.TrimPrefix(p, sr.cfg.TempDir+string(filepath.Separator)))
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if r := sr.importNow(security.CVEList); r.Run.Error != "" {
+		t.Fatalf("good run %+v", r.Run)
+	}
+	if left := files(); len(left) != 0 {
+		t.Errorf("after a good run the temporary directory holds %v", left)
+	}
+
+	// a corrupt archive (its inner file is not a zip) is removed: the next run downloads again
+	const bad = "2026-12-11_all_CVEs_at_midnight.zip.zip"
+	sr.f.set(func() {
+		sr.f.archiveName, sr.f.archive = bad, zipOf(t, map[string][]byte{"cves.zip": []byte("not a zip")})
+	})
+	for i := 1; i <= 2; i++ {
+		r := sr.importNow(security.CVEList)
+		if !strings.Contains(r.Run.Error, "unreadable archive") {
+			t.Fatalf("bad archive, run %d: %+v", i, r.Run)
+		}
+		if n := sr.f.hit("/archive/" + bad); n != i {
+			t.Fatalf("bad archive downloaded %d times after run %d", n, i)
+		}
+		for _, p := range files() {
+			if strings.HasSuffix(p, ".zip") {
+				t.Errorf("the corrupt archive is kept: %v", files())
+			}
+		}
+	}
+
+	// a failure in the database keeps the archive, which the next run uses without a download
+	const good = "2026-12-12_all_CVEs_at_midnight.zip.zip"
+	sr.f.set(func() {
+		sr.f.archiveName = good
+		sr.f.archive = cveArchive(t, func(id string, b []byte) []byte {
+			if id == "CVE-2025-1000" {
+				return append(b, '\n') // changed bytes: the record is written again
+			}
+			return b
+		})
+	})
+	if _, err := sr.d.ExecContext(ctx, `CREATE FUNCTION test_refuse_cve() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'refused by the test'; END $$;
+		CREATE TRIGGER test_refuse_cve BEFORE INSERT ON sec_cves FOR EACH ROW EXECUTE FUNCTION test_refuse_cve()`); err != nil {
+		t.Fatal(err)
+	}
+	if r := sr.importNow(security.CVEList); r.Run.Error == "" {
+		t.Fatalf("the refused write did not fail the run: %+v", r.Run)
+	}
+	if _, err := os.Stat(filepath.Join(sr.cfg.TempDir, "cvelist", good)); err != nil {
+		t.Fatalf("the archive is not kept after the database failed: %v (%v)", err, files())
+	}
+	if _, err := sr.d.ExecContext(ctx, `DROP TRIGGER test_refuse_cve ON sec_cves`); err != nil {
+		t.Fatal(err)
+	}
+	if r := sr.importNow(security.CVEList); r.Run.Error != "" || r.Run.Result != "3 records, 1 changed, 0 not read ("+good+")" {
+		t.Fatalf("after the trigger is dropped: %+v", r.Run)
+	}
+	if n := sr.f.hit("/archive/" + good); n != 1 {
+		t.Errorf("the kept archive was downloaded again: %d requests", n)
+	}
+	if left := files(); len(left) != 0 {
+		t.Errorf("after the import the temporary directory holds %v", left)
+	}
+}
+
+func TestAStalledDownloadFailsWithoutHoldingTheLock(t *testing.T) {
+	sr := newSecRig(t)
+	const stall = 30 * time.Millisecond
+	cfg := sr.cfg
+	cfg.Security = sr.f.sources(stall)
+	s := schedule.New(cfg)
+	sr.f.set(func() {
+		sr.f.hook = func(w http.ResponseWriter, r *http.Request) bool {
+			switch r.URL.Path {
+			case "/kev": // no answer at all
+			case "/epss": // the headers and then nothing
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte{0x1f})
+				w.(http.Flusher).Flush()
+			default:
+				return false
+			}
+			<-r.Context().Done()
+			return true
+		}
+	})
+	for _, f := range []security.Feed{security.KEV, security.EPSS} {
+		run, err := s.StartSecurity(t.Context(), f, "goran")
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() { run(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second): // only when the guard does not fire
+			t.Fatalf("%s: the stalled download holds the run", f)
+		}
+		// the headers' wait is guarded twice (ResponseHeaderTimeout and the guard's timer): either says so
+		r := sr.runs()[f]
+		stalled := strings.Contains(r.Run.Error, "the download stalled") ||
+			(f == security.KEV && strings.Contains(r.Run.Error, "timeout awaiting response headers"))
+		if !stalled || r.Run.Finished.IsZero() {
+			t.Errorf("%s: %+v", f, r.Run)
+		}
+		if !sr.lockFree("security-" + string(f)) {
+			t.Errorf("%s: the lock is held after the stall", f)
+		}
+	}
+}
+
+// The guard works on a copy: the default transport is shared with the publish and backup
+// clients, and a transport handed in is the caller's.
+func TestTheSecurityClientChangesNoTransportItIsGiven(t *testing.T) {
+	def, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		t.Skip("the default transport is not an *http.Transport here")
+	}
+	before := def.ResponseHeaderTimeout
+	own := &http.Transport{}
+	for _, base := range []http.RoundTripper{nil, own} {
+		c := schedule.NewSecurityClient(base, time.Second)
+		if c.Transport == http.DefaultTransport || c.Transport == own {
+			t.Errorf("the client uses the transport it was given as it is")
+		}
+	}
+	if def.ResponseHeaderTimeout != before || own.ResponseHeaderTimeout != 0 {
+		t.Errorf("a given transport was changed: %v %v", def.ResponseHeaderTimeout, own.ResponseHeaderTimeout)
+	}
+}
+
+// A batch is written when it reaches secBatch records or secBatchRows child rows, mid-file too.
+func TestSmallBatchesImportTheSame(t *testing.T) {
+	for _, c := range []struct{ records, rows int }{{1, 10000}, {1000, 1}} {
+		t.Run(fmt.Sprintf("%d records, %d rows", c.records, c.rows), func(t *testing.T) {
+			t.Cleanup(schedule.SetSecBatch(c.records, c.rows))
+			sr := newSecRig(t)
+			nvdRun, cveRun := sr.importNow(security.NVD), sr.importNow(security.CVEList)
+			if nvdRun.Run.Result != "2 of 2 years read, 3 CVEs changed" || cveRun.Run.Result != "3 records, 3 changed, 0 not read ("+archiveName+")" {
+				t.Errorf("nvd %+v; cvelist %+v", nvdRun.Run, cveRun.Run)
+			}
+			if a, b, m := sr.count(`SELECT count(*) FROM sec_nvd`), sr.count(`SELECT count(*) FROM sec_cves`), sr.count(`SELECT count(*) FROM sec_cpe_matches`); a != 3 || b != 3 || m != 5 {
+				t.Errorf("sec_nvd %d, sec_cves %d, sec_cpe_matches %d", a, b, m)
+			}
+		})
+	}
+}

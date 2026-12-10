@@ -85,9 +85,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	// every tick, after the merge of any import not merged, a make while pending and a push of
 	// the targets behind. A make touches no bucket; the pushes run in the background, each
 	// target on its own. The registry poll runs with it (an import makes a version). The backup has a
-	// goroutine of its own: a long pg_dump never holds back a make.
+	// goroutine of its own: a long pg_dump never holds back a make. So do the security lists' imports
+	// (each daily, one after another): a long import never holds back publishing.
 	var jobs sync.WaitGroup
-	jobs.Add(2)
+	jobs.Add(3)
 	go func() {
 		defer jobs.Done()
 		sched.Registry(ctx)
@@ -97,6 +98,11 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		defer jobs.Done()
 		sched.Backup(ctx)
 		periodic(ctx, periodicEvery, sched.Backup)
+	}()
+	go func() {
+		defer jobs.Done()
+		sched.Security(ctx)
+		periodic(ctx, periodicEvery, sched.Security)
 	}()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
@@ -163,7 +169,8 @@ func (r *restarter) exitCode(code int) int {
 // page).
 func openSchedules(ctx context.Context, cfg *config.Config, st *store.Store, svc *catalog.Service, logf func(string, ...any), restart func()) (*schedule.Schedules, func()) {
 	sc := schedule.Config{Store: st, Catalog: svc, Clock: time.Now, Logf: logf,
-		DatabaseURL: cfg.DatabaseURL, BackupPrefix: cfg.BackupPrefix, Restart: restart}
+		DatabaseURL: cfg.DatabaseURL, BackupPrefix: cfg.BackupPrefix, Restart: restart,
+		Security: schedule.DefaultSecuritySources()}
 	var closers []func()
 	if cfg.RegistryS3.Set() {
 		if b, err := registry.OpenBucket(cfg.RegistryS3); err != nil {

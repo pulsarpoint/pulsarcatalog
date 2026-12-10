@@ -63,13 +63,18 @@ func (s *Schedules) StartRegistry(ctx context.Context, by string) (func(), error
 // RegistryRun is the registry poll's last run as the Imports page shows it; Running while
 // its lock is held and the run has not ended.
 func (s *Schedules) RegistryRun(ctx context.Context) (Run, error) {
-	r, ok, err := s.c.Store.ScheduleRun(ctx, registryName)
+	return s.lastRun(ctx, registryName)
+}
+
+// lastRun is a schedule's last run; Running while its lock is held and the run has not ended.
+func (s *Schedules) lastRun(ctx context.Context, name string) (Run, error) {
+	r, ok, err := s.c.Store.ScheduleRun(ctx, name)
 	if err != nil {
 		return Run{}, err
 	}
 	v := view(r, ok)
 	if v.Ran && v.Finished.IsZero() {
-		held, err := s.c.Store.ScheduleLockHeld(ctx, registryName)
+		held, err := s.c.Store.ScheduleLockHeld(ctx, name)
 		if err != nil {
 			return Run{}, err
 		}

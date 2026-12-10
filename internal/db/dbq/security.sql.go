@@ -44,6 +44,30 @@ func (q *Queries) CVEHashes(ctx context.Context) ([]CVEHashesRow, error) {
 	return items, nil
 }
 
+const countNVDCVEsWithCPE = `-- name: CountNVDCVEsWithCPE :one
+SELECT count(DISTINCT cve_id) FROM sec_cpe_matches WHERE source = 'nvd'
+`
+
+// How many CVEs have at least one CPE match row from the NVD.
+func (q *Queries) CountNVDCVEsWithCPE(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countNVDCVEsWithCPE)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countPublishedCVEs = `-- name: CountPublishedCVEs :one
+SELECT count(*) FROM sec_cves WHERE state = 'published'
+`
+
+// How many CVEs of the list are published (not rejected).
+func (q *Queries) CountPublishedCVEs(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countPublishedCVEs)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteCVEAffected = `-- name: DeleteCVEAffected :exec
 DELETE FROM sec_cna_affected WHERE cve_id IN (SELECT jsonb_array_elements_text($1::jsonb))
 `

@@ -241,7 +241,9 @@ func (s *Schedules) dump(ctx context.Context, kind string) (string, error) {
 	if err != nil {
 		return "", bucketError("writing "+name, err)
 	}
-	cmd := exec.CommandContext(wctx, s.c.PgDump, "--format=custom")
+	// public lists the feeds bring back (sec_* is strictly reserved for re-importable public feed
+	// tables, never human-curated state); after a restore they are empty and the next tick imports them
+	cmd := exec.CommandContext(wctx, s.c.PgDump, "--format=custom", "--exclude-table-data=sec_*")
 	cmd.Env = env
 	cmd.Stdout = w
 	if err := cmd.Run(); err != nil {

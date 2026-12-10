@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/config"
 )
 
 func TestSiteHandlerRoutesAPIAndPages(t *testing.T) {
@@ -96,5 +98,14 @@ func TestARestartStopsServeWithItsOwnExitStatus(t *testing.T) {
 	}
 	if got := r.exitCode(0); got != exitRestart || exitRestart == 0 || exitRestart == 1 || exitRestart == 2 {
 		t.Errorf("exit status %d after a restart (exitRestart %d): it must differ from success, failure and usage", got, exitRestart)
+	}
+}
+
+// serve imports the security lists from their public addresses; no setting turns them off.
+func TestServeTurnsTheSecurityListsOn(t *testing.T) {
+	sched, closeSchedules := openSchedules(t.Context(), &config.Config{}, nil, nil, func(string, ...any) {}, func() {})
+	defer closeSchedules()
+	if !sched.SecurityConfigured() {
+		t.Error("the security lists are off in serve")
 	}
 }
