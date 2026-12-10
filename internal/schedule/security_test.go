@@ -878,8 +878,8 @@ func TestAStalledDownloadFailsWithoutHoldingTheLock(t *testing.T) {
 	sr.f.set(func() {
 		sr.f.hook = func(w http.ResponseWriter, r *http.Request) bool {
 			switch r.URL.Path {
-			case "/kev": // no answer at all
-			case "/epss": // the headers and then nothing
+			case "/kev", latestPath, nvdPath(nvd.FirstYear, "meta"): // no answer at all
+			case "/epss", "/eol": // the headers, a first byte, and then nothing
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write([]byte{0x1f})
 				w.(http.Flusher).Flush()
@@ -890,7 +890,7 @@ func TestAStalledDownloadFailsWithoutHoldingTheLock(t *testing.T) {
 			return true
 		}
 	})
-	for _, f := range []security.Feed{security.KEV, security.EPSS} {
+	for _, f := range security.Feeds {
 		run, err := s.StartSecurity(t.Context(), f, "goran")
 		if err != nil {
 			t.Fatal(err)
@@ -902,11 +902,9 @@ func TestAStalledDownloadFailsWithoutHoldingTheLock(t *testing.T) {
 		case <-time.After(10 * time.Second): // only when the guard does not fire
 			t.Fatalf("%s: the stalled download holds the run", f)
 		}
-		// the headers' wait is guarded twice (ResponseHeaderTimeout and the guard's timer): either says so
+		// one guard, one text: for the answer's headers and for the body alike
 		r := sr.runs()[f]
-		stalled := strings.Contains(r.Run.Error, "the download stalled") ||
-			(f == security.KEV && strings.Contains(r.Run.Error, "timeout awaiting response headers"))
-		if !stalled || r.Run.Finished.IsZero() {
+		if !strings.HasSuffix(r.Run.Error, "no bytes came for 30ms: the download stalled") || r.Run.Finished.IsZero() {
 			t.Errorf("%s: %+v", f, r.Run)
 		}
 		if !sr.lockFree("security-" + string(f)) {
@@ -915,8 +913,19 @@ func TestAStalledDownloadFailsWithoutHoldingTheLock(t *testing.T) {
 	}
 }
 
-// The guard works on a copy: the default transport is shared with the publish and backup
-// clients, and a transport handed in is the caller's.
+// The guard's timer alone times the wait for an answer's headers: the transport it sends through
+// has no ResponseHeaderTimeout of its own, so a stall has one error text.
+func TestTheGuardAloneTimesTheWaitForHeaders(t *testing.T) {
+	for _, base := range []http.RoundTripper{nil, &http.Transport{}} {
+		c := schedule.NewSecurityClient(base, time.Second)
+		if tr, ok := schedule.GuardBase(c).(*http.Transport); ok && tr.ResponseHeaderTimeout != 0 {
+			t.Errorf("the transport under the guard has its own wait for headers: %v", tr.ResponseHeaderTimeout)
+		}
+	}
+}
+
+// The guard changes no transport it is given: the default transport is shared with the publish
+// and backup clients, and a transport handed in is the caller's.
 func TestTheSecurityClientChangesNoTransportItIsGiven(t *testing.T) {
 	def, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {

@@ -52,17 +52,12 @@ func DefaultSecuritySources() *SecuritySources {
 // NewSecurityClient returns an *http.Client wrapping base (http.DefaultTransport when nil) with a
 // no-bytes-read stall guard of stall (applied to response headers and between body reads).
 // There is no cap on a download's whole duration: a slow 695 MB transfer goes on as long as
-// bytes come, a stalled connection fails and its run ends (and releases its lock). An
-// *http.Transport is cloned, never changed (the publish and backup clients share the default
-// one); another RoundTripper is wrapped as it is.
+// bytes come, a stalled connection fails and its run ends (and releases its lock). base is
+// wrapped as it is, never changed (the publish and backup clients share the default one): the
+// guard's own timer alone times the wait for an answer's headers, so a stall has one error text.
 func NewSecurityClient(base http.RoundTripper, stall time.Duration) *http.Client {
 	if base == nil {
 		base = http.DefaultTransport
-	}
-	if t, ok := base.(*http.Transport); ok {
-		t = t.Clone()
-		t.ResponseHeaderTimeout = stall
-		base = t
 	}
 	return &http.Client{Transport: &stallGuard{base: base, stall: stall}}
 }
