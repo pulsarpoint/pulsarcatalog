@@ -25,7 +25,7 @@ func TestProductCVEsViewFollowsNVDMatches(t *testing.T) {
 	}
 	defer f.Close()
 	var items []security.NVDItem
-	if _, err := nvd.Read(f, func(it security.NVDItem) error { items = append(items, it); return nil }); err != nil {
+	if _, _, err := nvd.Read(f, func(it security.NVDItem) error { items = append(items, it); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.WriteNVD(ctx, items); err != nil {

@@ -284,7 +284,7 @@ func nvdFixture(t *testing.T) []security.NVDItem {
 	}
 	defer f.Close()
 	var items []security.NVDItem
-	if _, err := nvd.Read(f, func(it security.NVDItem) error { items = append(items, it); return nil }); err != nil {
+	if _, _, err := nvd.Read(f, func(it security.NVDItem) error { items = append(items, it); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if len(items) != 3 {

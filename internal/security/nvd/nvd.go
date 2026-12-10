@@ -208,7 +208,8 @@ func score(v *vulnerability) security.CVSS {
 // is passed on with no matches. An item with U+0000 in a text it stores is not passed on: the
 // database would refuse its whole batch, on every run. skipped counts those items, so one of them
 // never stops its year, and the year is not read again for it (the item comes back when NVD
-// changes the file). A file that ends before the array does is an error.
+// changes the file). A row stored for that CVE by an earlier run stays as it was. A file that
+// ends before the array does is an error.
 func Read(r io.Reader, fn func(security.NVDItem) error) (refused, skipped int, err error) {
 	dec := json.NewDecoder(r)
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
