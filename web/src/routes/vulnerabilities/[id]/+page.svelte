@@ -113,9 +113,9 @@
 	</Card>
 	{#if c.affected.total > 0}
 		<div class="flex items-center justify-between text-sm">
-			<Button variant="outline" disabled={c.affected.page <= 1} href={cveHref(c.id, data.mpage, c.affected.page - 1)}>Previous</Button>
+			<Button variant="outline" disabled={c.affected.page <= 1} href={cveHref(c.id, c.matches.page, c.affected.page - 1)}>Previous</Button>
 			<span class="text-muted-foreground">{subPageLine(c.affected.page, c.affected.total, 'statement', 'statements')}</span>
-			<Button variant="outline" disabled={!c.affected.has_more} href={cveHref(c.id, data.mpage, c.affected.page + 1)}>Next</Button>
+			<Button variant="outline" disabled={!c.affected.has_more} href={cveHref(c.id, c.matches.page, c.affected.page + 1)}>Next</Button>
 		</div>
 	{/if}
 
@@ -137,7 +137,7 @@
 				<Table.Body>
 					{#each c.matches.items as m, i (i)}
 						<Table.Row>
-							<Table.Cell>{m.source}</Table.Cell>
+							<Table.Cell>{scoreSourceLabel(m.source)}</Table.Cell>
 							<Table.Cell>{partLabel(m.part)}</Table.Cell>
 							<Table.Cell>{m.vendor}</Table.Cell>
 							<Table.Cell><a class="text-primary hover:underline" href={cpeHref(m)}>{m.product}</a></Table.Cell>
@@ -156,9 +156,9 @@
 	</Card>
 	{#if c.matches.total > 0}
 		<div class="flex items-center justify-between text-sm">
-			<Button variant="outline" disabled={c.matches.page <= 1} href={cveHref(c.id, c.matches.page - 1, data.apage)}>Previous</Button>
+			<Button variant="outline" disabled={c.matches.page <= 1} href={cveHref(c.id, c.matches.page - 1, c.affected.page)}>Previous</Button>
 			<span class="text-muted-foreground">{subPageLine(c.matches.page, c.matches.total, 'row', 'rows')}</span>
-			<Button variant="outline" disabled={!c.matches.has_more} href={cveHref(c.id, c.matches.page + 1, data.apage)}>Next</Button>
+			<Button variant="outline" disabled={!c.matches.has_more} href={cveHref(c.id, c.matches.page + 1, c.affected.page)}>Next</Button>
 		</div>
 	{/if}
 </div>

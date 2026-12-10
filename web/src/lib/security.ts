@@ -4,8 +4,8 @@ import type { AffectedName, BackupRun, CpeMatch, EolRelease, ImportList, Securit
 /** The sentence beside the section's title. */
 export const SECURITY_SCHEDULE = 'The service imports each list once a day.';
 
-/** A card: one list, where it comes from, its last run in one line, and why "Import now" cannot be pressed ("" when it can). */
-export type FeedCard = { feed: SecurityFeedName; title: string; from: string; line: string; disabled: string };
+/** A card: one list, where it comes from, its last run in one line, whether that run failed, and why "Import now" cannot be pressed ("" when it can). */
+export type FeedCard = { feed: SecurityFeedName; title: string; from: string; line: string; failed: boolean; disabled: string };
 
 const names: Record<SecurityFeedName, { title: string; from: string }> = {
 	cvelist: { title: 'CVE list', from: 'cve.org, the archive of midnight UTC' },
@@ -19,7 +19,11 @@ function runLine(run: BackupRun | null, when: (t: string) => string): string {
 	if (!run) return 'Not imported yet.';
 	if (run.running) return `Importing since ${when(run.started_at)}${run.result ? ': ' + run.result : ''}.`;
 	if (!run.finished_at) return `The import of ${when(run.started_at)} was cut off by a stop of the service.`;
-	if (run.error) return `The import of ${when(run.started_at)} failed: ${run.error}.`;
+	if (run.error) {
+		// the result of a failed run holds its longest wait for data, the figure a stall is judged by
+		const wait = /longest wait for data ([\d,]+) ms/.exec(run.result);
+		return `The import of ${when(run.started_at)} failed: ${run.error}.` + (wait ? ` The longest wait for data was ${wait[1]} ms.` : '');
+	}
 	return `Last run ${when(run.started_at)}: ${run.result}.`;
 }
 
@@ -29,6 +33,7 @@ export function feedCards(list: ImportList, when: (t: string) => string): FeedCa
 		feed: f.feed,
 		...names[f.feed],
 		line: runLine(f.run, when),
+		failed: !!f.run && !f.run.running && !!f.run.finished_at && !!f.run.error,
 		disabled: f.run?.running ? 'This import is running.' : ''
 	}));
 }
@@ -37,12 +42,37 @@ export function feedCards(list: ImportList, when: (t: string) => string): FeedCa
 export type VulnFilters = { q: string; severity: string; kev: boolean; linked: boolean; product: string; cpe_part: string; cpe_vendor: string; cpe_product: string; sort: string };
 export const emptyVulnFilters: VulnFilters = { q: '', severity: '', kev: false, linked: false, product: '', cpe_part: '', cpe_vendor: '', cpe_product: '', sort: '' };
 
+/** The address's filters, with what the API would refuse dropped (cleanVulnFilters). */
 export function vulnFiltersFromURL(url: URL): VulnFilters {
 	const g = (k: string) => url.searchParams.get(k) ?? '';
-	return {
+	return cleanVulnFilters({
 		q: g('q'), severity: g('severity'), kev: g('kev') === '1', linked: g('linked') === '1', product: g('product'),
 		cpe_part: g('cpe_part'), cpe_vendor: g('cpe_vendor'), cpe_product: g('cpe_product'), sort: g('sort')
-	};
+	});
+}
+
+const SEVERITY_FILTERS = ['', 'critical', 'high', 'medium', 'low', 'none', 'unscored'];
+const SORTS = ['', 'epss'];
+const PARTS = ['a', 'o', 'h'];
+
+/**
+ * The filters without what the API refuses: an unknown severity or sort, a CPE vendor without a
+ * product or the reverse (with their part), and a part that is none or comes without both.
+ */
+export function cleanVulnFilters(f: VulnFilters): VulnFilters {
+	const out = { ...f };
+	if (!SEVERITY_FILTERS.includes(out.severity)) out.severity = '';
+	if (!SORTS.includes(out.sort)) out.sort = '';
+	if (!out.cpe_vendor || !out.cpe_product) out.cpe_vendor = out.cpe_product = '';
+	if (!out.cpe_vendor || !PARTS.includes(out.cpe_part)) out.cpe_part = '';
+	return out;
+}
+
+/** The chip of an active CPE filter: vendor and product, and the part when it is set; "" when none. */
+export function cpeChip(f: VulnFilters): string {
+	if (!f.cpe_vendor) return '';
+	const base = `${f.cpe_vendor} ${f.cpe_product}`;
+	return f.cpe_part ? `${base} (${partLabel(f.cpe_part)})` : base;
 }
 
 /** The query the vulnerabilities API takes: the same names as the address; empty and false values are left out. */

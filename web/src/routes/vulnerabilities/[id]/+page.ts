@@ -11,7 +11,7 @@ export const load: PageLoad = async ({ params, url }) => {
 	if (mpage > 1) p.set('mpage', String(mpage));
 	if (apage > 1) p.set('apage', String(apage));
 	try {
-		return { cve: await signedIn(() => api.vulnerability(params.id, p)), mpage, apage };
+		return { cve: await signedIn(() => api.vulnerability(params.id, p)) };
 	} catch (e) {
 		if (e instanceof ApiError && e.status === 404) error(404, 'No such CVE.');
 		throw e;

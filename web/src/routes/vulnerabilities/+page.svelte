@@ -9,7 +9,7 @@
 	import { Input } from '#lib/components/ui/input';
 	import { Label } from '#lib/components/ui/label';
 	import * as Table from '#lib/components/ui/table';
-	import { emptyNote, emptyVulnFilters, vulnsHref, type VulnFilters } from '#lib/security.js';
+	import { cpeChip, emptyNote, emptyVulnFilters, vulnsHref, type VulnFilters } from '#lib/security.js';
 
 	let { data } = $props();
 
@@ -42,7 +42,7 @@
 	}
 	// the sort is no filter
 	const filtered = $derived(vulnsHref({ ...f, sort: '' }, 1) !== '/vulnerabilities');
-	const cpeChip = $derived(f.cpe_vendor ? `${f.cpe_vendor} ${f.cpe_product}` : '');
+	const cpe = $derived(cpeChip(f));
 </script>
 
 <svelte:head><title>Vulnerabilities - PulsarCatalog</title></svelte:head>
@@ -95,7 +95,7 @@
 				<Label for="flag-linked">Of catalogue products</Label>
 			</div>
 		</div>
-		{#if f.product || cpeChip}
+		{#if f.product || cpe}
 			<div class="flex flex-wrap gap-2 text-sm">
 				{#if f.product}
 					<Badge variant="secondary">
@@ -103,9 +103,9 @@
 						<a class="ml-1 hover:underline" href={vulnsHref({ ...f, product: '' }, 1)} aria-label="Remove the product filter">Remove</a>
 					</Badge>
 				{/if}
-				{#if cpeChip}
+				{#if cpe}
 					<Badge variant="secondary">
-						CPE {cpeChip}
+						CPE {cpe}
 						<a class="ml-1 hover:underline" href={vulnsHref({ ...f, cpe_part: '', cpe_vendor: '', cpe_product: '' }, 1)} aria-label="Remove the CPE filter">Remove</a>
 					</Badge>
 				{/if}

@@ -135,7 +135,7 @@
 						<CardHeader><CardTitle>{f.title}</CardTitle></CardHeader>
 						<CardContent class="space-y-2 text-sm">
 							<p class="text-muted-foreground">{f.from}</p>
-							<p>{f.line}</p>
+							<p class={f.failed ? 'text-destructive' : ''}>{f.line}</p>
 							<div class="border-t pt-3">
 								<Button size="sm" variant="secondary" onclick={() => start(f.feed)} disabled={starting !== '' || f.disabled !== ''}>
 									{starting === f.feed ? 'Starting...' : 'Import now'}

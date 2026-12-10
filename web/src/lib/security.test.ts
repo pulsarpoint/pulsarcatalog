@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	SECURITY_SCHEDULE, affectedRange, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, pageParam, partLabel, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, affectedRange, cleanVulnFilters, cpeChip, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, pageParam, partLabel, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
 import type { AffectedName, BackupRun, CpeMatch, EolRelease, ImportList, SecurityFeed, SecurityFeedName } from './types';
 
@@ -44,6 +44,25 @@ describe('the security list cards', () => {
 		]);
 		expect(cards.map((c) => c.disabled)).toEqual(['', 'This import is running.', '', '', '']);
 	});
+	it('mark only a failed run as failed', () => {
+		const cards = feedCards(
+			list([
+				feed('kev', run({ finished_at: '2026-12-10T10:01:00Z', error: 'the download broke' })),
+				feed('epss', run({ error: 'the run before broke' })),
+				feed('eol', run({ finished_at: '2026-12-10T10:01:00Z', result: '412 products' })),
+				feed('nvd', null)
+			]),
+			at
+		);
+		expect(cards.map((c) => c.failed)).toEqual([true, false, false, false]);
+	});
+	it('say a failed run’s longest wait for data, which its result holds', () => {
+		const [c] = feedCards(
+			list([feed('nvd', run({ finished_at: '2026-12-10T10:01:00Z', error: 'nvd 2019: no bytes came for 7.12s: the download stalled', result: 'longest wait for data 7,120 ms' }))]),
+			at
+		);
+		expect(c.line).toBe('The import of 10:00 failed: nvd 2019: no bytes came for 7.12s: the download stalled. The longest wait for data was 7,120 ms.');
+	});
 	it('say a run with no end was cut off, never an error it carries from the run before', () => {
 		const [c] = feedCards(list([feed('kev', run({ error: 'the run before broke' }))]), at);
 		expect(c.line).toBe('The import of 10:00 was cut off by a stop of the service.');
@@ -78,6 +97,37 @@ describe('the vulnerabilities address', () => {
 		const p = vulnParams(f, 1);
 		expect(Object.fromEntries(p)).toEqual({ q: 'x', severity: 'high', kev: '1', linked: '1', product: 'nginx', cpe_part: 'a', cpe_vendor: 'f5', cpe_product: 'nginx', sort: 'epss' });
 		expect(vulnFiltersFromURL(new URL('http://x/?' + p))).toEqual(f);
+	});
+});
+
+describe('the vulnerabilities filters the API takes', () => {
+	const f = (o: Partial<typeof emptyVulnFilters>) => ({ ...emptyVulnFilters, ...o });
+	it('keep a whole CPE filter and the known values', () => {
+		const whole = f({ severity: 'unscored', sort: 'epss', cpe_part: 'o', cpe_vendor: 'redhat', cpe_product: 'x' });
+		expect(cleanVulnFilters(whole)).toEqual(whole);
+	});
+	it('drop a CPE vendor without a product and the reverse, with their part', () => {
+		expect(cleanVulnFilters(f({ cpe_vendor: 'foo' }))).toEqual(emptyVulnFilters);
+		expect(cleanVulnFilters(f({ cpe_part: 'a', cpe_product: 'foo' }))).toEqual(emptyVulnFilters);
+	});
+	it('drop a part without both, or one that is no part', () => {
+		expect(cleanVulnFilters(f({ cpe_part: 'a' }))).toEqual(emptyVulnFilters);
+		expect(cleanVulnFilters(f({ cpe_part: 'x', cpe_vendor: 'v', cpe_product: 'p' }))).toEqual(f({ cpe_vendor: 'v', cpe_product: 'p' }));
+	});
+	it('drop an unknown severity or sort', () => {
+		expect(cleanVulnFilters(f({ severity: 'extreme', sort: 'random', q: 'CVE-2024' }))).toEqual(f({ q: 'CVE-2024' }));
+	});
+	it('are cleaned as the address is read', () => {
+		expect(vulnFiltersFromURL(new URL('http://x/vulnerabilities?cpe_vendor=foo&kev=1'))).toEqual(f({ kev: true }));
+	});
+});
+
+describe('the chip of a CPE filter', () => {
+	it('shows the part when it is set', () => {
+		expect(cpeChip({ ...emptyVulnFilters, cpe_vendor: 'redhat', cpe_product: 'x' })).toBe('redhat x');
+		expect(cpeChip({ ...emptyVulnFilters, cpe_part: 'o', cpe_vendor: 'redhat', cpe_product: 'x' })).toBe('redhat x (Operating system)');
+		expect(cpeChip({ ...emptyVulnFilters, cpe_part: 'a', cpe_vendor: 'redhat', cpe_product: 'x' })).toBe('redhat x (Application)');
+		expect(cpeChip(emptyVulnFilters)).toBe('');
 	});
 });
 
