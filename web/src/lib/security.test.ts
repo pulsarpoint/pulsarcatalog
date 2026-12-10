@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	SECURITY_SCHEDULE, affectedRange, cveHref, emptyVulnFilters, eolFiltersFromURL, eolHref, eolParams, releaseState, epssPercent, feedCards, pageParam, partLabel, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, affectedRange, cveHref, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, pageParam, partLabel, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
 import type { AffectedName, BackupRun, CpeMatch, EolRelease, ImportList, SecurityFeed, SecurityFeedName } from './types';
 
@@ -188,5 +188,13 @@ describe('the End of life filters', () => {
 		expect(eolHref({ q: '', linked: '' }, 1)).toBe('/end-of-life');
 		expect(eolHref({ q: '', linked: 'no' }, 1)).toBe('/end-of-life?linked=no');
 		expect(eolFiltersFromURL(new URL('http://x/?linked=maybe')).linked).toBe('');
+	});
+});
+
+describe('the end-of-life link', () => {
+	it('is a link only to endoflife.date', () => {
+		expect(eolLink('https://endoflife.date/nginx')).toBe('https://endoflife.date/nginx');
+		for (const bad of ['https://endoflife.date.evil.example/nginx', 'https://evil.example/endoflife.date', 'https://user@evil.example/', 'javascript:alert(1)', 'endoflife.date/nginx', '', 'https://www.endoflife.date/x'])
+			expect(eolLink(bad)).toBe('');
 	});
 });

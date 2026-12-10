@@ -2,12 +2,12 @@
 	import EolReleases from '#lib/components/EolReleases.svelte';
 	import { Badge } from '#lib/components/ui/badge';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
-	import { safeLink } from '#lib/entries.js';
+	import { eolLink } from '#lib/security.js';
 
 	let { data } = $props();
 	const p = $derived(data.detail.product);
 	const releases = $derived(data.detail.releases);
-	const link = $derived(safeLink(p.link) ? p.link : '');
+	const link = $derived(eolLink(p.link));
 </script>
 
 <svelte:head><title>{p.label} end of life - PulsarCatalog</title></svelte:head>

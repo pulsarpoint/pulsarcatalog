@@ -78,6 +78,16 @@ export function scoreSourceLabel(s: string): string {
 	return SCORE_SOURCES[s] ?? '';
 }
 
+/** A product's link from the end-of-life list, when it is an http(s) address on endoflife.date; else "" (no link). */
+export function eolLink(url: string): string {
+	try {
+		const u = new URL(url);
+		return (u.protocol === 'https:' || u.protocol === 'http:') && u.hostname === 'endoflife.date' ? url : '';
+	} catch {
+		return '';
+	}
+}
+
 /** The line under one of a CVE page's tables: "Page 2 · 115 rows" ("1 row"). */
 export function subPageLine(page: number, total: number, one: string, many: string): string {
 	return `Page ${page} · ${total.toLocaleString('en-US')} ${total === 1 ? one : many}`;
