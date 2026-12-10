@@ -32,7 +32,9 @@ type answer struct {
 			Type string `json:"type"`
 			ID   string `json:"id"`
 		} `json:"identifiers"`
-		Links    struct{ HTML string } `json:"links"`
+		Links struct {
+			HTML string `json:"html"`
+		} `json:"links"`
 		Releases []struct {
 			Name         string  `json:"name"`
 			Label        string  `json:"label"`
@@ -51,34 +53,36 @@ type answer struct {
 }
 
 // Fetch reads every product; version is the sha256 (hex) of the answer; refused counts CPE
-// identifiers not read. An answer without products is an error.
-func Fetch(ctx context.Context, client *http.Client, url string) (version string, products []security.EOLProduct, refused int, err error) {
+// identifiers not read. An answer without products is an error. A product with U+0000 in a text
+// it stores (its own or a release's) is left out (the database would refuse the whole replace,
+// on every run); skipped counts those products.
+func Fetch(ctx context.Context, client *http.Client, url string) (version string, products []security.EOLProduct, refused, skipped int, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return "", nil, 0, err
+		return "", nil, 0, 0, err
 	}
 	req.Header.Set("User-Agent", "pulsarcatalog")
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", nil, 0, fmt.Errorf("eol: %w", err)
+		return "", nil, 0, 0, fmt.Errorf("eol: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", nil, 0, fmt.Errorf("eol: %s", resp.Status)
+		return "", nil, 0, 0, fmt.Errorf("eol: %s", resp.Status)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		return "", nil, 0, fmt.Errorf("eol: %w", err)
+		return "", nil, 0, 0, fmt.Errorf("eol: %w", err)
 	}
 	if int64(len(body)) > maxBytes {
-		return "", nil, 0, fmt.Errorf("eol: the answer is over the cap of %d bytes", maxBytes)
+		return "", nil, 0, 0, fmt.Errorf("eol: the answer is over the cap of %d bytes", maxBytes)
 	}
 	var a answer
 	if err := json.Unmarshal(body, &a); err != nil {
-		return "", nil, 0, fmt.Errorf("eol: not the products list: %w", err)
+		return "", nil, 0, 0, fmt.Errorf("eol: not the products list: %w", err)
 	}
 	if len(a.Result) == 0 {
-		return "", nil, 0, errors.New("eol: the answer has no products")
+		return "", nil, 0, 0, errors.New("eol: the answer has no products")
 	}
 	str := func(p *string) string {
 		if p == nil {
@@ -112,8 +116,12 @@ func Fetch(ctx context.Context, client *http.Client, url string) (version string
 			}
 			p.Releases = append(p.Releases, er)
 		}
+		if security.HasNUL(p) {
+			skipped++
+			continue
+		}
 		products = append(products, p)
 	}
 	sum := sha256.Sum256(body)
-	return hex.EncodeToString(sum[:]), products, refused, nil
+	return hex.EncodeToString(sum[:]), products, refused, skipped, nil
 }

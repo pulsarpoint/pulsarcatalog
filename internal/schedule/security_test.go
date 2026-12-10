@@ -506,6 +506,28 @@ func TestAnNVDYearNotMatchingItsMetaIsReadAgain(t *testing.T) {
 	}
 }
 
+// A KEV entry or an end-of-life product with U+0000 in a text is left out and counted, as an NVD
+// item is: the rest of the list is imported.
+func TestKEVAndEOLLeaveOutAnEntryWithUPlus0000(t *testing.T) {
+	sr := newSecRig(t)
+	sr.f.set(func() {
+		sr.f.kev = []byte(`{"catalogVersion":"2026.12.10","vulnerabilities":[{"cveID":"CVE-2024-6387","dateAdded":"2024-07-02"},` +
+			`{"cveID":"CVE-2021-44228","dateAdded":"2021-12-10","notes":"a\u0000b"}]}`)
+		sr.f.eol = []byte(`{"result":[{"name":"nginx","label":"nginx","releases":[{"name":"1.31"}]},` +
+			`{"name":"almalinux","label":"AlmaLinux\u0000OS"}]}`)
+	})
+	k := sr.importNow(security.KEV)
+	if k.Run.Error != "" || k.Run.Result != "1 entry, 1 not read (2026.12.10)"+wait("0") || counted(t, k, "items_skipped") != 1 ||
+		sr.count(`SELECT count(*) FROM sec_kev`) != 1 {
+		t.Errorf("kev %+v %s", k.Run, k.Counts)
+	}
+	e := sr.importNow(security.EOL)
+	if e.Run.Error != "" || e.Run.Result != "1 product, 1 release, 0 CPE identifiers not read, 1 product not read"+wait("0") ||
+		counted(t, e, "items_skipped") != 1 || sr.count(`SELECT count(*) FROM sec_eol_products`) != 1 {
+		t.Errorf("eol %+v %s", e.Run, e.Counts)
+	}
+}
+
 func TestACancelledRunKeepsWhatItCommitted(t *testing.T) {
 	sr := newSecRig(t)
 	ctx, cancel := context.WithCancel(t.Context())

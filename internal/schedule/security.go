@@ -390,17 +390,17 @@ func (s *Schedules) imported(ctx context.Context, feed security.Feed, version st
 
 func (s *Schedules) importKEV(ctx context.Context) (string, error) {
 	src := s.c.Security
-	version, entries, err := kev.Fetch(ctx, src.Client, src.KEVURL)
+	version, entries, skipped, err := kev.Fetch(ctx, src.Client, src.KEVURL)
 	if err != nil {
 		return "", err
 	}
 	if same, err := s.imported(ctx, security.KEV, version); err != nil || same {
 		return noChange(version, err)
 	}
-	if err := s.c.Store.ReplaceKEV(ctx, version, entries, s.c.Clock()); err != nil {
+	if err := s.c.Store.ReplaceKEV(ctx, version, entries, skipped, s.c.Clock()); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s (%s)", count(len(entries), "entry", "entries"), version), nil
+	return fmt.Sprintf("%s%s (%s)", count(len(entries), "entry", "entries"), notRead(skipped), version), nil
 }
 
 func (s *Schedules) importEPSS(ctx context.Context) (string, error) {
@@ -420,7 +420,7 @@ func (s *Schedules) importEPSS(ctx context.Context) (string, error) {
 
 func (s *Schedules) importEOL(ctx context.Context) (string, error) {
 	src := s.c.Security
-	version, products, refused, err := eol.Fetch(ctx, src.Client, src.EOLURL)
+	version, products, refused, skipped, err := eol.Fetch(ctx, src.Client, src.EOLURL)
 	if err != nil {
 		return "", err
 	}
@@ -430,15 +430,28 @@ func (s *Schedules) importEOL(ctx context.Context) (string, error) {
 		}
 		return "no change", nil // the version is a hash: not shown
 	}
-	if err := s.c.Store.ReplaceEOL(ctx, version, products, refused, s.c.Clock()); err != nil {
+	if err := s.c.Store.ReplaceEOL(ctx, version, products, refused, skipped, s.c.Clock()); err != nil {
 		return "", err
 	}
 	releases := 0
 	for _, p := range products {
 		releases += len(p.Releases)
 	}
-	return fmt.Sprintf("%s, %s, %s not read", count(len(products), "product", "products"),
-		count(releases, "release", "releases"), count(refused, "CPE identifier", "CPE identifiers")), nil
+	text := fmt.Sprintf("%s, %s, %s not read", count(len(products), "product", "products"),
+		count(releases, "release", "releases"), count(refused, "CPE identifier", "CPE identifiers"))
+	if skipped > 0 {
+		// the result already says what CPE identifiers were not read: the products are named
+		text += ", " + count(skipped, "product", "products") + " not read"
+	}
+	return text, nil
+}
+
+// notRead is ", N not read" for the entries a reader left out (U+0000 in a text), "" for none.
+func notRead(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return ", " + number(n) + " not read"
 }
 
 // noChange is the result of a run whose version is the last imported one.

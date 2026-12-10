@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -75,7 +76,9 @@ func Fetch(ctx context.Context, client *http.Client, url string) (version string
 		case text == "":
 		default:
 			f := strings.Split(text, ",")
-			if len(f) != 3 || !decimal(f[1]) || !decimal(f[2]) {
+			// U+0000 in the id: the database would refuse the whole replace (in a number it is
+			// no decimal)
+			if len(f) != 3 || strings.ContainsRune(f[0], 0) || !decimal(f[1]) || !decimal(f[2]) {
 				return "", nil, fmt.Errorf("epss: line %d is not a score", line)
 			}
 			scores = append(scores, security.EPSSScore{CVE: f[0], Score: f[1], Percentile: f[2]})
@@ -103,8 +106,17 @@ func scoreDate(line string) string {
 	return ""
 }
 
-// decimal reports whether s is a number from 0 to 1.
+// plainDecimal is the form of the file's numbers: digits, an optional fraction, and an optional
+// exponent, which the file writes for small values ("0.04753", "1e-05"). Every form Postgres
+// reads as a numeric; the other forms strconv.ParseFloat reads (hex, underscores, a sign, ".5",
+// Inf) are not taken.
+var plainDecimal = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
+
+// decimal reports whether s is a plain decimal from 0 to 1.
 func decimal(s string) bool {
+	if !plainDecimal.MatchString(s) {
+		return false
+	}
 	v, err := strconv.ParseFloat(s, 64)
 	return err == nil && v >= 0 && v <= 1
 }

@@ -78,7 +78,7 @@ func securityFixture(t *testing.T, st *Store) ProductRef {
 	}
 	if err := st.ReplaceKEV(ctx, "2026.12.10", []security.KEVEntry{{CVE: "CVE-2024-6387", VendorProject: "OpenBSD", Product: "OpenSSH",
 		Name: "OpenBSD OpenSSH Signal Handler Race Condition Vulnerability", DateAdded: "2024-07-02", DueDate: "2024-07-23",
-		ShortDescription: "A race condition in sshd.", RequiredAction: "Apply the update.", Notes: "https://www.openssh.com/txt/release-9.8"}}, at); err != nil {
+		ShortDescription: "A race condition in sshd.", RequiredAction: "Apply the update.", Notes: "https://www.openssh.com/txt/release-9.8"}}, 0, at); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.ReplaceEPSS(ctx, "2026-12-10", []security.EPSSScore{{CVE: "CVE-2024-6387", Score: "0.61234", Percentile: "0.98123"},
@@ -86,7 +86,7 @@ func securityFixture(t *testing.T, st *Store) ProductRef {
 		t.Fatal(err)
 	}
 	nginx, alma := fixtureEOL()
-	if err := st.ReplaceEOL(ctx, "h1", []security.EOLProduct{nginx, alma}, 0, at); err != nil {
+	if err := st.ReplaceEOL(ctx, "h1", []security.EOLProduct{nginx, alma}, 0, 0, at); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.db.ExecContext(ctx, `INSERT INTO product_cpes (cpe_vendor, cpe_product, product_key, source)

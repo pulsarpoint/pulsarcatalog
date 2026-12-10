@@ -100,7 +100,7 @@ func TestReplaceKEV(t *testing.T) {
 	b := security.KEVEntry{CVE: "CVE-2021-44228", DateAdded: "2021-12-10"}
 	t0 := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
 
-	if err := st.ReplaceKEV(ctx, "v1", []security.KEVEntry{a, b}, t0); err != nil {
+	if err := st.ReplaceKEV(ctx, "v1", []security.KEVEntry{a, b}, 1, t0); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(); n != 2 {
@@ -111,11 +111,12 @@ func TestReplaceKEV(t *testing.T) {
 		t.Fatalf("due_date NULL rows %d (%v)", nulls, err)
 	}
 	f, _, _ := st.SecFeed(ctx, "kev")
-	if f.Version != "v1" || string(f.Counts) != `{"entries": 2}` && string(f.Counts) != `{"entries":2}` {
+	var kevCounts map[string]int
+	if err := json.Unmarshal(f.Counts, &kevCounts); f.Version != "v1" || err != nil || !reflect.DeepEqual(kevCounts, map[string]int{"entries": 2, "items_skipped": 1}) {
 		t.Fatalf("feed %+v counts %s", f, f.Counts)
 	}
 
-	if err := st.ReplaceKEV(ctx, "v2", []security.KEVEntry{a}, t0.Add(time.Hour)); err != nil {
+	if err := st.ReplaceKEV(ctx, "v2", []security.KEVEntry{a}, 0, t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(); n != 1 || feedVersion() != "v2" {
@@ -123,7 +124,7 @@ func TestReplaceKEV(t *testing.T) {
 	}
 
 	bad := security.KEVEntry{CVE: "CVE-2000-0001", DateAdded: "not a date"}
-	if err := st.ReplaceKEV(ctx, "v3", []security.KEVEntry{b, bad}, t0.Add(2*time.Hour)); err == nil {
+	if err := st.ReplaceKEV(ctx, "v3", []security.KEVEntry{b, bad}, 0, t0.Add(2*time.Hour)); err == nil {
 		t.Fatal("a date that is not a date must fail the replace")
 	}
 	var cve string
@@ -220,7 +221,7 @@ func TestReplaceEOL(t *testing.T) {
 	}
 	t0 := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
 	nginx, alma := eolProducts()
-	if err := st.ReplaceEOL(ctx, "h1", []security.EOLProduct{nginx, alma}, 1, t0); err != nil {
+	if err := st.ReplaceEOL(ctx, "h1", []security.EOLProduct{nginx, alma}, 1, 2, t0); err != nil {
 		t.Fatal(err)
 	}
 	if p, c, r := n("sec_eol_products"), n("sec_eol_cpes"), n("sec_eol_releases"); p != 2 || c != 3 || r != 3 {
@@ -247,11 +248,11 @@ func TestReplaceEOL(t *testing.T) {
 		t.Fatalf("feed %+v ok=%v err=%v", f, ok, err)
 	}
 	var counts map[string]int
-	if err := json.Unmarshal(f.Counts, &counts); err != nil || !reflect.DeepEqual(counts, map[string]int{"products": 2, "releases": 3, "cpes": 3, "cpes_refused": 1}) {
+	if err := json.Unmarshal(f.Counts, &counts); err != nil || !reflect.DeepEqual(counts, map[string]int{"products": 2, "releases": 3, "cpes": 3, "cpes_refused": 1, "items_skipped": 2}) {
 		t.Fatalf("counts %s (%v)", f.Counts, err)
 	}
 
-	if err := st.ReplaceEOL(ctx, "h2", []security.EOLProduct{nginx}, 0, t0.Add(time.Hour)); err != nil {
+	if err := st.ReplaceEOL(ctx, "h2", []security.EOLProduct{nginx}, 0, 0, t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if p, c, r := n("sec_eol_products"), n("sec_eol_cpes"), n("sec_eol_releases"); p != 1 || c != 2 || r != 2 {
@@ -259,7 +260,7 @@ func TestReplaceEOL(t *testing.T) {
 	}
 
 	t.Cleanup(store.SetBatchRows(2))
-	if err := st.ReplaceEOL(ctx, "h3", []security.EOLProduct{nginx, alma}, 0, t0.Add(2*time.Hour)); err != nil {
+	if err := st.ReplaceEOL(ctx, "h3", []security.EOLProduct{nginx, alma}, 0, 0, t0.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if r := n("sec_eol_releases"); r != 3 {
@@ -267,7 +268,7 @@ func TestReplaceEOL(t *testing.T) {
 	}
 	bad := alma
 	bad.Releases = []security.EOLRelease{{Cycle: "x", EOLFrom: "not a date"}}
-	if err := st.ReplaceEOL(ctx, "h4", []security.EOLProduct{nginx, bad}, 0, t0.Add(3*time.Hour)); err == nil {
+	if err := st.ReplaceEOL(ctx, "h4", []security.EOLProduct{nginx, bad}, 0, 0, t0.Add(3*time.Hour)); err == nil {
 		t.Fatal("a date that is not a date must fail the replace")
 	}
 	f, _, _ = st.SecFeed(ctx, "eol")

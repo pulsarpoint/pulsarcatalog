@@ -50,8 +50,9 @@ func (s *Store) SetSecFeedLongestWait(ctx context.Context, name string, ms int64
 }
 
 // ReplaceKEV replaces the whole KEV table and saves the feed's state in one transaction; on an
-// error the table and the state stay as they were.
-func (s *Store) ReplaceKEV(ctx context.Context, version string, entries []security.KEVEntry, now time.Time) error {
+// error the table and the state stay as they were. skipped is the count of entries the reader
+// left out (items_skipped).
+func (s *Store) ReplaceKEV(ctx context.Context, version string, entries []security.KEVEntry, skipped int, now time.Time) error {
 	type row struct {
 		CVE           string `json:"cve_id"`
 		VendorProject string `json:"vendor_project"`
@@ -85,7 +86,7 @@ func (s *Store) ReplaceKEV(ctx context.Context, version string, entries []securi
 	if err := q.InsertKEV(ctx, data); err != nil {
 		return db.CleanError(err)
 	}
-	counts, err := json.Marshal(map[string]int{"entries": len(entries)})
+	counts, err := json.Marshal(map[string]int{"entries": len(entries), "items_skipped": skipped})
 	if err != nil {
 		return err
 	}
@@ -150,8 +151,9 @@ func (s *Store) ReplaceEPSS(ctx context.Context, version string, scores []securi
 
 // ReplaceEOL replaces the three end-of-life tables (releases in statements of batchRows rows)
 // and saves the feed's state in one transaction; on an error the tables and the state stay as
-// they were. refused is the count of CPE identifiers the reader could not use.
-func (s *Store) ReplaceEOL(ctx context.Context, version string, products []security.EOLProduct, refused int, now time.Time) error {
+// they were. refused is the count of CPE identifiers the reader could not use, skipped of the
+// products it left out (items_skipped).
+func (s *Store) ReplaceEOL(ctx context.Context, version string, products []security.EOLProduct, refused, skipped int, now time.Time) error {
 	type productRow struct {
 		Name     string `json:"name"`
 		Label    string `json:"label"`
@@ -210,7 +212,7 @@ func (s *Store) ReplaceEOL(ctx context.Context, version string, products []secur
 		return err
 	}
 	counts, err := json.Marshal(map[string]int{"products": len(prows), "releases": len(rrows),
-		"cpes": len(crows), "cpes_refused": refused})
+		"cpes": len(crows), "cpes_refused": refused, "items_skipped": skipped})
 	if err != nil {
 		return err
 	}

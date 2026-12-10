@@ -117,3 +117,32 @@ func TestTheRequestNamesOnlyTheService(t *testing.T) {
 		t.Fatalf("User-Agent %q", got.Get("User-Agent"))
 	}
 }
+
+// A line with U+0000 is a line that is not a score, wherever the character is: the database
+// would refuse the whole replace.
+func TestALineWithUPlus0000IsAnError(t *testing.T) {
+	for _, line := range []string{"CVE-2024-1\x00,0.5,0.5", "CVE-2024-1,0.5\x00,0.5", "CVE-2024-1,0.5,0.5\x00"} {
+		srv := serveGzip(t, header+"CVE-1999-0001,0.04753,0.92221\n"+line+"\n")
+		_, _, err := Fetch(t.Context(), srv.Client(), srv.URL)
+		if err == nil || !strings.Contains(err.Error(), "line 4 is not a score") {
+			t.Errorf("%q: err %v", line, err)
+		}
+	}
+}
+
+// A score is a plain decimal, with an exponent as the file writes small values ("1e-05"); the
+// other forms Go reads as numbers (hex, underscores, a sign, Inf) are not scores.
+func TestAScoreIsAPlainDecimal(t *testing.T) {
+	for _, v := range []string{"0.04753", "1", "0", "1.0", "1e-05", "4.2E-05", "9.9e-1"} {
+		srv := serveGzip(t, header+"CVE-2024-1,"+v+","+v+"\n")
+		if _, scores, err := Fetch(t.Context(), srv.Client(), srv.URL); err != nil || len(scores) != 1 || scores[0].Score != v {
+			t.Errorf("%q: %v %v", v, scores, err)
+		}
+	}
+	for _, v := range []string{"0x1p-2", "0x_1p-2", "+0.5", ".5", "5.", "0.5.1", "Inf", "NaN", "1e", "1e+", "0,5", " 0.5", "1e5"} {
+		srv := serveGzip(t, header+"CVE-2024-1,"+v+",0.5\n")
+		if _, _, err := Fetch(t.Context(), srv.Client(), srv.URL); err == nil || !strings.Contains(err.Error(), "line 3") {
+			t.Errorf("%q: err %v", v, err)
+		}
+	}
+}

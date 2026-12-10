@@ -26,12 +26,12 @@ func TestFetchReadsTheProducts(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := serve(t, body)
-	version, products, refused, err := Fetch(t.Context(), srv.Client(), srv.URL)
+	version, products, refused, skipped, err := Fetch(t.Context(), srv.Client(), srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(body)
-	if version != hex.EncodeToString(sum[:]) || len(products) != 2 || refused != 1 {
+	if version != hex.EncodeToString(sum[:]) || len(products) != 2 || refused != 1 || skipped != 0 {
 		t.Fatalf("version %q, %d products, refused %d", version, len(products), refused)
 	}
 	n := products[0]
@@ -59,7 +59,7 @@ func TestFetchReadsTheProducts(t *testing.T) {
 
 func TestAnAnswerWithoutProductsIsRefused(t *testing.T) {
 	srv := serve(t, []byte(`{"result":[]}`))
-	_, _, _, err := Fetch(t.Context(), srv.Client(), srv.URL)
+	_, _, _, _, err := Fetch(t.Context(), srv.Client(), srv.URL)
 	if err == nil || !strings.Contains(err.Error(), "no products") {
 		t.Fatalf("err %v", err)
 	}
@@ -67,7 +67,7 @@ func TestAnAnswerWithoutProductsIsRefused(t *testing.T) {
 
 func TestAnAnswerThatIsNotJSONIsAnError(t *testing.T) {
 	srv := serve(t, []byte(`<html>`))
-	if _, _, _, err := Fetch(t.Context(), srv.Client(), srv.URL); err == nil {
+	if _, _, _, _, err := Fetch(t.Context(), srv.Client(), srv.URL); err == nil {
 		t.Fatal("want an error")
 	}
 }
@@ -77,7 +77,7 @@ func TestAnAnswerOverTheCapIsRefused(t *testing.T) {
 	maxBytes = 10
 	t.Cleanup(func() { maxBytes = old })
 	srv := serve(t, []byte(`{"result":[{"name":"x"}]}`))
-	_, _, _, err := Fetch(t.Context(), srv.Client(), srv.URL)
+	_, _, _, _, err := Fetch(t.Context(), srv.Client(), srv.URL)
 	if err == nil || !strings.Contains(err.Error(), "10 bytes") {
 		t.Fatalf("err %v", err)
 	}
@@ -86,7 +86,7 @@ func TestAnAnswerOverTheCapIsRefused(t *testing.T) {
 func TestAStatusThatIsNotOKIsAnError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }))
 	t.Cleanup(srv.Close)
-	_, _, _, err := Fetch(t.Context(), srv.Client(), srv.URL)
+	_, _, _, _, err := Fetch(t.Context(), srv.Client(), srv.URL)
 	if err == nil || !strings.Contains(err.Error(), "503") {
 		t.Fatalf("err %v", err)
 	}
@@ -99,8 +99,26 @@ func TestTheRequestNamesOnlyTheService(t *testing.T) {
 		w.WriteHeader(404)
 	}))
 	t.Cleanup(srv.Close)
-	_, _, _, _ = Fetch(t.Context(), srv.Client(), srv.URL)
+	_, _, _, _, _ = Fetch(t.Context(), srv.Client(), srv.URL)
 	if got.Get("User-Agent") != "pulsarcatalog" {
 		t.Fatalf("User-Agent %q", got.Get("User-Agent"))
+	}
+}
+
+// A product with U+0000 in a text that is stored (its own or a release's) is left out and
+// counted: the database would refuse the whole replace, on every run.
+func TestAProductWithUPlus0000IsLeftOutAndCounted(t *testing.T) {
+	good := `{"name":"good","label":"Good","releases":[{"name":"1"}]}`
+	for name, bad := range map[string]string{
+		"label":   `{"name":"bad","label":"B\u0000"}`,
+		"link":    `{"name":"bad","links":{"html":"https://endoflife.date/\u0000"}}`,
+		"release": `{"name":"bad","releases":[{"name":"1","label":"1\u0000"}]}`,
+		"latest":  `{"name":"bad","releases":[{"name":"1","latest":{"name":"1.0\u0000"}}]}`,
+	} {
+		srv := serve(t, []byte(`{"result":[`+good+`,`+bad+`]}`))
+		_, products, _, skipped, err := Fetch(t.Context(), srv.Client(), srv.URL)
+		if err != nil || skipped != 1 || len(products) != 1 || products[0].Name != "good" {
+			t.Errorf("%s: %d products, %d skipped, %v", name, len(products), skipped, err)
+		}
 	}
 }

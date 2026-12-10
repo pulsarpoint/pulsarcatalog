@@ -177,7 +177,7 @@ func (e *env) withVulnerabilities() *http.Cookie {
 			{Source: "nvd", Part: "o", Vendor: "redhat", Product: "enterprise_linux", Version: "9.0"}}, Hash: "n"}}); err != nil {
 		e.t.Fatal(err)
 	}
-	if err := e.st.ReplaceKEV(ctx, "v", []security.KEVEntry{{CVE: "CVE-2024-6387", DateAdded: "2024-07-02"}}, e.clk.now()); err != nil {
+	if err := e.st.ReplaceKEV(ctx, "v", []security.KEVEntry{{CVE: "CVE-2024-6387", DateAdded: "2024-07-02"}}, 0, e.clk.now()); err != nil {
 		e.t.Fatal(err)
 	}
 	if err := e.st.ReplaceEPSS(ctx, "v", []security.EPSSScore{{CVE: "CVE-2024-6387", Score: "0.61234", Percentile: "0.98123"}}, e.clk.now()); err != nil {
@@ -318,7 +318,7 @@ func TestEndOfLifeAPI(t *testing.T) {
 	nginx := security.EOLProduct{Name: "nginx", Label: "nginx", Category: "server-app", Link: "https://endoflife.date/nginx",
 		CPEs:     []security.EOLCPE{{Part: "a", Vendor: "f5", Product: "nginx"}},
 		Releases: []security.EOLRelease{{Cycle: "1.31", Label: "1.31", ReleaseDate: "2026-05-13", IsMaintained: true, Latest: "1.31.11", LatestDate: "2026-12-09"}}}
-	if err := e.st.ReplaceEOL(t.Context(), "h", []security.EOLProduct{nginx}, 0, e.clk.now()); err != nil {
+	if err := e.st.ReplaceEOL(t.Context(), "h", []security.EOLProduct{nginx}, 0, 0, e.clk.now()); err != nil {
 		t.Fatal(err)
 	}
 	var l struct {

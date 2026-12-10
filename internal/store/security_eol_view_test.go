@@ -22,7 +22,7 @@ func TestProductEOLViewFollowsTheCatalogueCPE(t *testing.T) {
 	}
 	nginx := security.EOLProduct{Name: "nginx", CPEs: []security.EOLCPE{{Part: "a", Vendor: "f5", Product: "nginx"}}}
 	alma := security.EOLProduct{Name: "almalinux", CPEs: []security.EOLCPE{{Part: "o", Vendor: "almalinux", Product: "almalinux"}}}
-	if err := st.ReplaceEOL(ctx, "h", []security.EOLProduct{nginx, alma}, 0, time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)); err != nil {
+	if err := st.ReplaceEOL(ctx, "h", []security.EOLProduct{nginx, alma}, 0, 0, time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := st.db.QueryContext(ctx, `SELECT product_key, name FROM sec_product_eol ORDER BY name`)
