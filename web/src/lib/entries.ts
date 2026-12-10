@@ -15,15 +15,17 @@ export type EntryFilters = {
 	protocol: boolean;
 	retired: boolean;
 	sort: string;
+	icon: string; // '' (any), 'yes' or 'no'
 };
 
-const TEXTS = ['q', 'source', 'method', 'category', 'vendor', 'cpe_part', 'cpe_vendor', 'cpe_product'] as const;
+const TEXTS = ['q', 'source', 'method', 'category', 'vendor', 'cpe_part', 'cpe_vendor', 'cpe_product', 'icon'] as const;
 const FLAGS = ['has_service', 'no_vendor', 'no_detection', 'disagree', 'protocol', 'retired'] as const;
 
 export const emptyFilters: EntryFilters = {
 	q: '', source: '', method: '', category: '', vendor: '', cpe_part: '', cpe_vendor: '', cpe_product: '',
 	has_service: false, no_vendor: false, no_detection: false, disagree: false, protocol: false, retired: false,
-	sort: ''
+	sort: '',
+	icon: ''
 };
 
 export function hasCpeFilter(f: Pick<EntryFilters, 'cpe_part' | 'cpe_vendor' | 'cpe_product'>): boolean {

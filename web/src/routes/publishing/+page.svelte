@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { iconCountsLine } from '#lib/icons.js';
 	import { onMount } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { api, ApiError } from '#lib/api.js';
@@ -156,8 +157,8 @@
 		<CardContent class="text-sm">
 			{#if v.newest}
 				<p>
-					Version <span class="font-medium">{v.newest.version}</span>, made {when(v.newest.created_at)}, {formatBytes(v.newest.bytes)}{#if v.newest.icons},
-						with {v.newest.icons.toLocaleString('en-US')} icon files{/if}.
+					Version <span class="font-medium">{v.newest.version}</span>, made {when(v.newest.created_at)}, {formatBytes(v.newest.bytes)},
+					{iconCountsLine(v.newest.icons)}.
 				</p>
 				<p class="mt-1 font-mono text-xs break-all text-muted-foreground">sha256 {v.newest.sha256}</p>
 			{:else}

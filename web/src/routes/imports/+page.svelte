@@ -7,6 +7,7 @@
 	import { onMount } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { api, ApiError } from '#lib/api.js';
+	import { iconCountsLine } from '#lib/icons.js';
 	import { formatBytes, importCounts, importFailed, importStatusLabel } from '#lib/lists.js';
 	import { REGISTRY_POLL, anyRunning, importCards, mergeAction, mergeLine, newestMerge, registryCheckLine, type ImportAction } from '#lib/imports.js';
 
@@ -180,6 +181,7 @@
 							<Table.Head>Published</Table.Head>
 							<Table.Head>Size</Table.Head>
 							<Table.Head>Rules left out</Table.Head>
+							<Table.Head>Icons</Table.Head>
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
@@ -189,6 +191,7 @@
 								<Table.Cell>{when(v.created_at)}</Table.Cell>
 								<Table.Cell class="tabular">{formatBytes(v.bytes)}</Table.Cell>
 								<Table.Cell class="tabular">{v.left_out || '—'}</Table.Cell>
+								<Table.Cell class="whitespace-normal">{iconCountsLine(v.icons)}</Table.Cell>
 							</Table.Row>
 						{/each}
 					</Table.Body>

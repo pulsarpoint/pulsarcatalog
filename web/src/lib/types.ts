@@ -23,6 +23,8 @@ export type EntryRow = {
 	retired: boolean;
 	retired_at: string | null;
 	replaced_by?: VendorRef | null; // a retired entry's replacement
+	icon: string; // the file name of its icon, or ''
+	icon_sha256: string; // the stored icon file, '' when there is none
 };
 
 export type EntryFilterValues = { sources: string[]; methods: string[]; categories: Category[] };
@@ -95,6 +97,7 @@ export type EntryDetail = {
 	description: string;
 	website: string;
 	icon: string;
+	icon_sha256: string; // the stored icon file, '' when there is none
 	saas: boolean | null;
 	oss: boolean | null;
 	protocol: boolean;
@@ -139,6 +142,8 @@ export type VendorRow = {
 	sources: string[];
 	product_count: number;
 	retired: boolean;
+	icon: string; // the file name of its logo, or ''
+	icon_sha256: string; // the stored logo file, '' when there is none
 };
 export type VendorList = {
 	items: VendorRow[];
@@ -156,6 +161,7 @@ export type VendorDetail = {
 	website: string;
 	country: string;
 	icon: string;
+	icon_sha256: string; // the stored logo file, '' when there is none
 	cpe_vendors: string[];
 	provider_keys: string[];
 	aliases: string[];
@@ -213,7 +219,10 @@ export type ImportList = {
 };
 export type ImportDetail = ImportItem & { report: Record<string, unknown>; warnings: string[] };
 
-export type PublishedVersion = { version: number; created_at: string; bytes: number; left_out: number };
+/** A version's icons as the server counted them: names (products + vendors) and distinct files. */
+export type IconCounts = { names: number; products: number; vendors: number; files: number };
+/** icons is null for a version made before its icons were counted. */
+export type PublishedVersion = { version: number; created_at: string; bytes: number; left_out: number; icons: IconCounts | null };
 export type PublishedVersionList = { items: PublishedVersion[]; page: number; page_size: number; has_more: boolean; total: number };
 
 export type UnknownRow = {
@@ -318,10 +327,17 @@ export type PublishTarget = {
 	pushed_at: string | null;
 	last_error: string;
 	running: boolean; // a push of it runs now
-	icons_pushed: number; // of the newest version's icon files (NewestVersion.icons), how many it holds
+	icons_pushed: number; // of the newest version's icon objects (NewestVersion.icon_objects), how many it holds
 };
 /** The newest published version (null before the first); icons is how many icon files it has. */
-export type NewestVersion = { version: number; created_at: string; bytes: number; sha256: string; icons: number };
+export type NewestVersion = {
+	version: number;
+	created_at: string;
+	bytes: number;
+	sha256: string;
+	icons: IconCounts | null; // null when made before its icons were counted
+	icon_objects: number; // the icon objects a target must hold for it
+};
 /** GET /api/publish-targets: machine_key is whether this machine has its secret key (without it no target can be saved). */
 export type PublishTargetsView = {
 	machine_key: boolean;

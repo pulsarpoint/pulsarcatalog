@@ -24,7 +24,10 @@ const target = (t: Partial<PublishTarget> = {}): PublishTarget => ({
 const view = (v: Partial<PublishTargetsView> = {}): PublishTargetsView => ({
 	machine_key: true,
 	waiting_for: [],
-	newest: { version: 3, created_at: '2026-12-08T09:59:00Z', bytes: 878444, sha256: 'ab'.repeat(32), icons: 7151 },
+	newest: {
+		version: 3, created_at: '2026-12-08T09:59:00Z', bytes: 878444, sha256: 'ab'.repeat(32),
+		icons: { names: 7153, products: 7021, vendors: 132, files: 7151 }, icon_objects: 7151
+	},
 	items: [target()],
 	page: 1,
 	page_size: 50,
@@ -149,12 +152,12 @@ describe('a target state', () => {
 
 describe('the icons line', () => {
 	it('says how many of the newest version\'s icon files a target holds', () => {
-		expect(iconsLine(target(), view().newest)).toBe('Icons: 7,019 of 7,151 pushed.');
-		expect(iconsLine(target({ icons_pushed: 7151 }), view().newest)).toBe('Icons: all 7,151 pushed.');
-		expect(iconsLine(target({ icons_pushed: 0 }), view().newest)).toBe('Icons: 0 of 7,151 pushed.');
+		expect(iconsLine(target(), view().newest)).toBe('Icon files: 7,019 of 7,151 pushed.');
+		expect(iconsLine(target({ icons_pushed: 7151 }), view().newest)).toBe('Icon files: all 7,151 pushed.');
+		expect(iconsLine(target({ icons_pushed: 0 }), view().newest)).toBe('Icon files: 0 of 7,151 pushed.');
 	});
 	it('says nothing without a version or without icons', () => {
 		expect(iconsLine(target(), null)).toBe('');
-		expect(iconsLine(target(), { ...view().newest!, icons: 0 })).toBe('');
+		expect(iconsLine(target(), { ...view().newest!, icon_objects: 0 })).toBe('');
 	});
 });

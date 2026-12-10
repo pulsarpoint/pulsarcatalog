@@ -1,5 +1,7 @@
 <script lang="ts">
 	import RuleTable from '#lib/components/RuleTable.svelte';
+	import IconImage from '#lib/components/IconImage.svelte';
+	import { iconNameLine } from '#lib/icons.js';
 	import { Badge } from '#lib/components/ui/badge';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
@@ -75,7 +77,11 @@
 <div class="space-y-6">
 	<div>
 		<a href="/" class="text-sm text-muted-foreground hover:underline">Entries</a>
-		<h1 class="mt-1 text-2xl font-semibold">{e.name}</h1>
+		<div class="mt-1 flex items-center gap-3">
+			<IconImage sha256={e.icon_sha256} label="Icon of {e.name}" size="lg" />
+			<h1 class="text-2xl font-semibold">{e.name}</h1>
+		</div>
+		<p class="mt-1 text-sm text-muted-foreground">{iconNameLine('icon', e.icon, e.icon_sha256)}</p>
 		<div class="mt-2 flex flex-wrap items-center gap-2 text-sm">
 			<code class="font-mono text-muted-foreground">{e.key}</code>
 			{#if e.vendor}

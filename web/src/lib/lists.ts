@@ -1,9 +1,9 @@
 /** The address builders and texts of the Vendors, Detections and Imports pages. */
 
-export type VendorFilters = { q: string; source: string; retired: boolean; sort: string };
+export type VendorFilters = { q: string; source: string; retired: boolean; sort: string; icon: string };
 export type DetectionFilters = { q: string; method: string; source: string; evaluated: '' | '1' | '0' };
 
-export const emptyVendorFilters: VendorFilters = { q: '', source: '', retired: false, sort: '' };
+export const emptyVendorFilters: VendorFilters = { q: '', source: '', retired: false, sort: '', icon: '' };
 export const emptyDetectionFilters: DetectionFilters = { q: '', method: '', source: '', evaluated: '' };
 
 function finish(path: string, p: URLSearchParams, page: number): string {
@@ -19,6 +19,7 @@ export function vendorParams(f: VendorFilters, page: number): URLSearchParams {
 	if (f.source) p.set('source', f.source);
 	if (f.retired) p.set('retired', '1');
 	if (f.sort) p.set('sort', f.sort);
+	if (f.icon) p.set('icon', f.icon);
 	if (page > 1) p.set('page', String(page));
 	return p;
 }
@@ -30,7 +31,7 @@ export function vendorsHref(f: VendorFilters, page: number): string {
 
 export function vendorFiltersFromURL(url: URL): VendorFilters {
 	const g = (k: string) => url.searchParams.get(k) ?? '';
-	return { q: g('q'), source: g('source'), retired: g('retired') === '1', sort: g('sort') };
+	return { q: g('q'), source: g('source'), retired: g('retired') === '1', sort: g('sort'), icon: g('icon') };
 }
 
 /** The query the detections API takes. */

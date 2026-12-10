@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import FilterSelect from '#lib/components/FilterSelect.svelte';
+	import IconImage from '#lib/components/IconImage.svelte';
+	import { ICON_FILTERS } from '#lib/icons.js';
 	import { Badge } from '#lib/components/ui/badge';
 	import { Button } from '#lib/components/ui/button';
 	import { Card } from '#lib/components/ui/card';
@@ -20,7 +22,6 @@
 		q = data.filters.q;
 	});
 
-	// only these two sources give vendors
 	const sorts = [
 		{ value: '', label: 'Name' },
 		{ value: 'products', label: 'Number of products' }
@@ -58,6 +59,7 @@
 				options={sourceOptions(list.filters.sources)}
 				onchange={(v) => go({ source: v })}
 			/>
+			<FilterSelect label="Logo" value={f.icon} options={ICON_FILTERS} onchange={(v) => go({ icon: v })} />
 			<FilterSelect label="Sort by" value={f.sort} options={sorts} onchange={(v) => go({ sort: v })} />
 			<div class="flex items-center gap-2 pb-2">
 				<Checkbox id="flag-retired" checked={f.retired} onCheckedChange={(v) => go({ retired: v === true })} />
@@ -87,8 +89,11 @@
 					{#each list.items as v (v.key)}
 						<Table.Row>
 							<Table.Cell>
-								<a class="font-medium text-primary hover:underline" href={'/vendors/' + encodeURIComponent(v.key)}>{v.name}</a>
-								{#if v.retired}<Badge class="ml-2" variant="destructive">Retired</Badge>{/if}
+								<div class="flex items-center gap-2">
+									<IconImage sha256={v.icon_sha256} label="Logo of {v.name}" />
+									<a class="font-medium text-primary hover:underline" href={'/vendors/' + encodeURIComponent(v.key)}>{v.name}</a>
+									{#if v.retired}<Badge variant="destructive">Retired</Badge>{/if}
+								</div>
 							</Table.Cell>
 							<Table.Cell class="whitespace-normal break-all">
 								{#if v.website && safeLink(v.website)}
