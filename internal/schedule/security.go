@@ -33,15 +33,18 @@ type SecuritySources struct {
 	NVDLastYear                                 func() int // the newest yearly file; default: the clock's year
 }
 
-// stallTimeout is how long a download may go without a byte before it fails: 10 times the
-// longest pause measured, the rule of serve.go. Measured on 2026-12-10 on a laptop's network over
-// two full runs of the five lists (every request: 25 yearly .meta and .json.gz files of the NVD,
-// GitHub's release answer and the 695 MB archive, KEV, EPSS, endoflife.date): the longest wait
-// for response headers was 712 ms (GitHub's release answer; the NVD's at most 481 ms), the
-// longest wait between two reads of a body 348 ms (the archive). The figure is the laptop's:
-// every run now records its own longest wait (its result and its counts' longest_wait_ms), and
-// this value is to be reviewed against the production machine's figures.
-var stallTimeout = 7120 * time.Millisecond
+// stallTimeout is how long a request of a security list may wait for data before it fails. It is
+// a POLICY, not a measurement (as securityRetry is). The wait it covers is the stall guard's: from
+// the start of a request to its answer's headers (the name lookup, the dial, the TLS handshake and
+// the server's answer together), and each wait for bytes of a body. 30 s is the dial limit of
+// Go's default transport, so the guard never cuts a connection off before Go's own limits would.
+// The longest wait measured, on a laptop on 2026-12-10 over two full runs of the five lists, was
+// 712 ms (GitHub's release answer); every run records its own longest wait (longest_wait_ms in its
+// counts, shown on the Imports card), and this value is to be reviewed against the production
+// machine's figures. Too low, a slow connection is cut, a partial download is thrown away and the
+// list waits an hour (securityRetry); higher, a connection that really hangs holds only its own
+// list's lock for that long: publishing, backups and requests do not wait on it.
+var stallTimeout = 30 * time.Second
 
 // DefaultSecuritySources reads the feeds from their public addresses.
 func DefaultSecuritySources() *SecuritySources {
