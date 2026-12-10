@@ -21,7 +21,7 @@
 		</Table.Row>
 	</Table.Header>
 	<Table.Body>
-		{#each releases as r (r.cycle)}
+		{#each releases as r, i (i)}
 			{@const state = releaseState(r, today)}
 			<Table.Row>
 				<Table.Cell class="font-medium">{r.label || r.cycle}{#if r.is_lts}<Badge variant="outline" class="ml-2">LTS</Badge>{/if}</Table.Cell>
