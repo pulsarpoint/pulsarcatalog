@@ -29,11 +29,12 @@ type importView struct {
 	ImportedBy   string          `json:"imported_by"`
 	Counts       json.RawMessage `json:"counts"`
 	WarningCount int             `json:"warning_count"` // how many warnings the source's reader gave
+	Error        string          `json:"error"`         // why it failed; "" when it did not
 }
 
 func view(r store.ImportRow) importView {
 	v := importView{ID: r.ID, Version: r.Version, Status: r.Status, StartedAt: r.StartedAt.UTC(), ImportedBy: r.ImportedBy,
-		Counts: orEmptyObject(r.Counts), WarningCount: len(r.Warnings)}
+		Counts: orEmptyObject(r.Counts), WarningCount: len(r.Warnings), Error: r.Error}
 	if !r.FinishedAt.IsZero() {
 		t := r.FinishedAt.UTC()
 		v.FinishedAt = &t
@@ -54,8 +55,8 @@ type historyItem struct {
 	Source string `json:"source"`
 }
 
-// imports answers GET /api/imports: the newest import of each source (the sources and the
-// merge, null when none), one page of the history, newest first, and the registry poll:
+// imports answers GET /api/imports: the newest import of each imported source (Wappalyzer,
+// the registry, Nmap) and of the merge (null when none), one page of the history, newest first, and the registry poll:
 // whether its bucket is set up (never its address) and its last check (null when never).
 func (s *Server) imports(w http.ResponseWriter, r *http.Request) {
 	page := pageParam(r)
@@ -81,7 +82,8 @@ func (s *Server) imports(w http.ResponseWriter, r *http.Request) {
 		Source string      `json:"source"`
 		Import *importView `json:"import"`
 	}
-	names := append(append([]string{}, source.NameOrder...), source.Nmap, "merge")
+	// the sources that are imported; the internal definitions (local, custom) are no import
+	names := []string{source.Wappalyzer, source.Registry, source.Nmap, "merge"}
 	sources := make([]perSource, len(names))
 	for i, n := range names {
 		sources[i].Source = n
@@ -177,9 +179,8 @@ func (s *Server) importByID(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, struct {
 		historyItem
 		Report   json.RawMessage `json:"report"`
-		Error    string          `json:"error"`
 		Warnings []string        `json:"warnings"`
-	}{historyItem{view(row), row.Source}, orEmptyObject(row.Report), row.Error, warnings})
+	}{historyItem{view(row), row.Source}, orEmptyObject(row.Report), warnings})
 }
 
 // downloadWappalyzer reads the fork at ref (the newest commit when empty).

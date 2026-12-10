@@ -146,6 +146,7 @@ export type VendorList = {
 	page_size: number;
 	has_more: boolean;
 	total: number;
+	filters: { sources: string[] }; // the source filters, as the server takes them
 };
 export type VendorProduct = { key: string; name: string; detection_count: number; service_count: number; retired: boolean };
 export type VendorDetail = {
@@ -197,6 +198,7 @@ export type ImportView = {
 	imported_by: string;
 	counts: Record<string, number>;
 	warning_count: number;
+	error: string; // why it failed; "" when it did not
 };
 export type ImportItem = ImportView & { source: string };
 export type ImportList = {
@@ -209,7 +211,7 @@ export type ImportList = {
 	/** The registry poll: whether its bucket is set up (never its address) and its last check (null when never). */
 	registry: { configured: boolean; check: BackupRun | null };
 };
-export type ImportDetail = ImportItem & { report: Record<string, unknown>; error: string; warnings: string[] };
+export type ImportDetail = ImportItem & { report: Record<string, unknown>; warnings: string[] };
 
 export type PublishedVersion = { version: number; created_at: string; bytes: number; left_out: number };
 export type PublishedVersionList = { items: PublishedVersion[]; page: number; page_size: number; has_more: boolean; total: number };

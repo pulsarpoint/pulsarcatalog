@@ -8,12 +8,15 @@
 	import { invalidateAll } from '$app/navigation';
 	import { api, ApiError } from '#lib/api.js';
 	import { formatBytes, importCounts, importFailed, importStatusLabel } from '#lib/lists.js';
-	import { REGISTRY_POLL, anyRunning, registryCheckLine, sourceAction, type ImportAction } from '#lib/imports.js';
+	import { REGISTRY_POLL, anyRunning, importCards, mergeAction, mergeLine, newestMerge, registryCheckLine, type ImportAction } from '#lib/imports.js';
 
 	let { data } = $props();
 	const list = $derived(data.list);
 	const versions = $derived(data.versions);
 	const looking = $derived(anyRunning(list));
+	const cards = $derived(importCards(list));
+	const merge = $derived(mergeAction(list));
+	const lastMerge = $derived(newestMerge(list));
 
 	// the action being started, and the refusal of the last start (by action)
 	let starting = $state<ImportAction | ''>('');
@@ -65,44 +68,51 @@
 <svelte:head><title>Imports - PulsarCatalog</title></svelte:head>
 
 <div class="space-y-6">
-	<div>
-		<h1 class="text-xl font-semibold">Imports</h1>
-		<p class="mt-1 text-sm text-muted-foreground">
-			Each source is imported from its card. The Wappalyzer rules shown are those of the imported commit{#if wappalyzer}:
-				<code class="font-mono">{wappalyzer.version}</code>{:else}; none is imported yet{/if}.
-		</p>
+	<div class="flex flex-wrap items-start justify-between gap-4">
+		<div>
+			<h1 class="text-xl font-semibold">Imports</h1>
+			<p class="mt-1 text-sm text-muted-foreground">
+				Each source is imported from its card. The Wappalyzer rules shown are those of the imported commit{#if wappalyzer}:
+					<code class="font-mono">{wappalyzer.version}</code>{:else}; none is imported yet{/if}.
+			</p>
+		</div>
+		<div class="max-w-sm space-y-1 text-sm">
+			<Button size="sm" variant="secondary" onclick={() => start(merge.action)} disabled={starting !== '' || merge.disabled !== ''}>
+				{starting === merge.action ? 'Starting...' : merge.label}
+			</Button>
+			<p class={lastMerge && importFailed(lastMerge.status) ? 'text-destructive' : 'text-muted-foreground'}>
+				{mergeLine(lastMerge, when)}
+				{#if lastMerge}<a class="text-primary hover:underline" href={'/imports/' + lastMerge.id}>Merge {lastMerge.id}</a>{/if}
+			</p>
+			{#if startErrors[merge.action]}<p class="text-destructive" role="alert">{startErrors[merge.action]}</p>{/if}
+		</div>
 	</div>
 
 	<div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-		{#each list.sources as s (s.source)}
-			{@const action = sourceAction(s.source, list)}
+		{#each cards as c (c.source)}
 			<Card>
-				<CardHeader><CardTitle>{sourceName(s.source)}</CardTitle></CardHeader>
+				<CardHeader><CardTitle>{c.title}</CardTitle></CardHeader>
 				<CardContent class="space-y-2 text-sm">
-					{#if s.import}
+					{#if c.import}
 						<div class="flex flex-wrap items-center gap-2">
-							<Badge variant={importFailed(s.import.status) ? 'destructive' : 'secondary'}>{importStatusLabel(s.import.status)}</Badge>
-							<a class="text-primary hover:underline" href={'/imports/' + s.import.id}>Import {s.import.id}</a>
+							<Badge variant={importFailed(c.import.status) ? 'destructive' : 'secondary'}>{importStatusLabel(c.import.status)}</Badge>
+							<a class="text-primary hover:underline" href={'/imports/' + c.import.id}>Import {c.import.id}</a>
 						</div>
-						{#if s.import.version}<div class="break-all">Version <code class="font-mono text-xs">{s.import.version}</code></div>{/if}
-						<div>Started {when(s.import.started_at)} by {s.import.imported_by}</div>
-						{#each importCounts(s.import.counts) as line (line)}<div class="text-muted-foreground">{line}</div>{/each}
+						{#if c.import.version}<div class="break-all">Version <code class="font-mono text-xs">{c.import.version}</code></div>{/if}
+						<div>Started {when(c.import.started_at)} by {c.import.imported_by}</div>
+						{#each importCounts(c.import.counts) as line (line)}<div class="text-muted-foreground">{line}</div>{/each}
 					{:else}
-						<p class="text-muted-foreground">{s.source === 'merge' ? 'Never run on its own.' : 'Never imported.'}</p>
+						<p class="text-muted-foreground">Never imported.</p>
 					{/if}
-					{#if s.source === 'registry'}
+					{#if c.source === 'registry'}
 						<p class="text-muted-foreground">{registryCheckLine(list.registry.check, when)} {REGISTRY_POLL}</p>
 					{/if}
 					<div class="border-t pt-3">
-						{#if action.kind === 'button'}
-							<Button size="sm" variant="secondary" onclick={() => start(action.action)} disabled={starting !== '' || action.disabled !== ''}>
-								{starting === action.action ? 'Starting...' : action.label}
-							</Button>
-							{#if action.disabled}<p class="mt-2 text-muted-foreground">{action.disabled}</p>{/if}
-							{#if startErrors[action.action]}<p class="mt-2 text-destructive" role="alert">{startErrors[action.action]}</p>{/if}
-						{:else}
-							<p class="text-muted-foreground">{action.text}</p>
-						{/if}
+						<Button size="sm" variant="secondary" onclick={() => start(c.action.action)} disabled={starting !== '' || c.action.disabled !== ''}>
+							{starting === c.action.action ? 'Starting...' : c.action.label}
+						</Button>
+						{#if c.action.disabled}<p class="mt-2 text-muted-foreground">{c.action.disabled}</p>{/if}
+						{#if startErrors[c.action.action]}<p class="mt-2 text-destructive" role="alert">{startErrors[c.action.action]}</p>{/if}
 					</div>
 				</CardContent>
 			</Card>

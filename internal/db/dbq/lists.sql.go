@@ -17,7 +17,7 @@ const countDetections = `-- name: CountDetections :one
 SELECT count(*) AS total, count(*) FILTER (WHERE NOT d.evaluated) AS not_evaluated FROM detections d JOIN products p ON p.key = d.product_key AND p.retired_at IS NULL
 WHERE ($1::text = '' OR strpos(lower(d.subject), lower($1::text)) > 0 OR strpos(lower(d.pattern), lower($1::text)) > 0)
   AND ($2::text = '' OR d.method = $2::text)
-  AND ($3::text = '' OR d.source = $3::text)
+  AND ($3::text = '' OR d.source = $3::text OR ($3::text = 'internal' AND d.source IN ('local', 'custom')))
   AND ($4::text = '' OR d.evaluated = ($4::text = '1'))
 `
 
@@ -61,7 +61,8 @@ WHERE ($1::boolean = (p.retired_at IS NOT NULL))
   AND (
       $3::text = ''
       OR ($3::text = 'nmap' AND EXISTS (SELECT 1 FROM nmap_entries ne WHERE ne.approved_product_key = p.key))
-      OR ($3::text <> 'nmap' AND $3::text = ANY (p.sources))
+      OR ($3::text = 'internal' AND p.sources && ARRAY['local', 'custom']::text[])
+      OR ($3::text NOT IN ('nmap', 'internal') AND $3::text = ANY (p.sources))
   )
   AND (
       ($4::text = '' AND $5::text = '' AND $6::text = '')
@@ -128,7 +129,7 @@ func (q *Queries) CountEntries(ctx context.Context, arg CountEntriesParams) (int
 }
 
 const countImports = `-- name: CountImports :one
-SELECT count(*) FROM imports
+SELECT count(*) FROM imports WHERE source NOT IN ('local', 'custom')
 `
 
 func (q *Queries) CountImports(ctx context.Context) (int64, error) {
@@ -159,7 +160,8 @@ WHERE ($1::boolean = (v.retired_at IS NOT NULL))
   AND ($2::text = '' OR strpos(lower(v.name), lower($2::text)) > 0 OR strpos(lower(v.key), lower($2::text)) > 0
        OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS a WHERE strpos(lower(a), lower($2::text)) > 0)
        OR strpos(lower(v.country), lower($2::text)) > 0)
-  AND ($3::text = '' OR $3::text = ANY (v.sources))
+  AND ($3::text = '' OR $3::text = ANY (v.sources)
+       OR ($3::text = 'internal' AND v.sources && ARRAY['local', 'custom']::text[]))
 `
 
 type CountVendorsParams struct {
@@ -871,7 +873,7 @@ SELECT d.fingerprint, p.key AS product_key, p.name AS product_name, d.service_ke
 FROM detections d JOIN products p ON p.key = d.product_key AND p.retired_at IS NULL
 WHERE ($1::text = '' OR strpos(lower(d.subject), lower($1::text)) > 0 OR strpos(lower(d.pattern), lower($1::text)) > 0)
   AND ($2::text = '' OR d.method = $2::text)
-  AND ($3::text = '' OR d.source = $3::text)
+  AND ($3::text = '' OR d.source = $3::text OR ($3::text = 'internal' AND d.source IN ('local', 'custom')))
   AND ($4::text = '' OR d.evaluated = ($4::text = '1'))
 ORDER BY d.method COLLATE "C", d.subject COLLATE "C", d.pattern COLLATE "C", p.key COLLATE "C", d.fingerprint COLLATE "C"
 LIMIT $6::int OFFSET $5::int
@@ -971,7 +973,8 @@ WHERE ($1::boolean = (p.retired_at IS NOT NULL))
   AND (
       $3::text = ''
       OR ($3::text = 'nmap' AND EXISTS (SELECT 1 FROM nmap_entries ne WHERE ne.approved_product_key = p.key))
-      OR ($3::text <> 'nmap' AND $3::text = ANY (p.sources))
+      OR ($3::text = 'internal' AND p.sources && ARRAY['local', 'custom']::text[])
+      OR ($3::text NOT IN ('nmap', 'internal') AND $3::text = ANY (p.sources))
   )
   AND (
       ($4::text = '' AND $5::text = '' AND $6::text = '')
@@ -1116,7 +1119,8 @@ WHERE ($1::boolean = (v.retired_at IS NOT NULL))
   AND ($2::text = '' OR strpos(lower(v.name), lower($2::text)) > 0 OR strpos(lower(v.key), lower($2::text)) > 0
        OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS a WHERE strpos(lower(a), lower($2::text)) > 0)
        OR strpos(lower(v.country), lower($2::text)) > 0)
-  AND ($3::text = '' OR $3::text = ANY (v.sources))
+  AND ($3::text = '' OR $3::text = ANY (v.sources)
+       OR ($3::text = 'internal' AND v.sources && ARRAY['local', 'custom']::text[]))
 ORDER BY
     CASE WHEN $4::text = 'products'
         THEN (SELECT count(*) FROM products p WHERE p.vendor_key = v.key AND p.retired_at IS NULL) END DESC,
@@ -1185,11 +1189,12 @@ func (q *Queries) ListVendors(ctx context.Context, arg ListVendorsParams) ([]Lis
 
 const newestImports = `-- name: NewestImports :many
 
-SELECT DISTINCT ON (source) id, source, version, started_at, finished_at, imported_by, status, counts, report, error, warnings FROM imports ORDER BY source, id DESC
+SELECT DISTINCT ON (source) id, source, version, started_at, finished_at, imported_by, status, counts, report, error, warnings FROM imports WHERE source NOT IN ('local', 'custom') ORDER BY source, id DESC
 `
 
 // The imports page: the newest import of each source and the total of the history. The history
 // itself is ListImports (imports.sql). The imports list has no filter, so no pair to keep in step.
+// Neither counts the internal definitions (local, custom): see ListImports.
 func (q *Queries) NewestImports(ctx context.Context) ([]Import, error) {
 	rows, err := q.db.QueryContext(ctx, newestImports)
 	if err != nil {

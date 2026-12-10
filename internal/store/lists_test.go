@@ -131,7 +131,8 @@ func TestEntriesFilters(t *testing.T) {
 		{"search alias", EntryFilter{Search: "nickNAME"}, []string{"aliased"}},
 		{"search vendor name", EntryFilter{Search: "mailhost inc"}, []string{"mailhost"}},
 		{"source registry", EntryFilter{Source: "registry"}, []string{"mailhost"}},
-		{"source pulsarprotect", EntryFilter{Source: "local"}, []string{"aliased"}},
+		{"source internal definitions (local and custom)", EntryFilter{Source: "internal"}, []string{"aliased", "quarrel"}},
+		{"source wappalyzer", EntryFilter{Source: "wappalyzer"}, []string{"aliased", "bare", "dnsonly", "mailhost", "proto", "quarrel", "solo"}},
 		{"method dns_record", EntryFilter{Method: "dns_record"}, []string{"mailhost"}},
 		{"method html", EntryFilter{Method: "html"}, []string{"aliased"}},
 		{"method only evaluated", EntryFilter{Method: "dns"}, []string{}},
@@ -181,7 +182,7 @@ func TestEntriesSorts(t *testing.T) {
 
 func TestEntriesBadFilters(t *testing.T) {
 	st := catalogue(t)
-	for _, f := range []EntryFilter{{Source: "nope"}, {Sort: "nope"}, {Method: "a b"}, {Method: "x'--"}, {Method: "a-b"}} {
+	for _, f := range []EntryFilter{{Source: "nope"}, {Source: "local"}, {Source: "custom"}, {Sort: "nope"}, {Method: "a b"}, {Method: "x'--"}, {Method: "a-b"}} {
 		if _, _, err := st.Entries(t.Context(), f, 1); !errors.Is(err, ErrBadFilter) {
 			t.Errorf("%+v: %v", f, err)
 		}
@@ -240,7 +241,8 @@ func TestEntryFilters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(f.Sources, []string{"local", "custom", "wappalyzer", "registry", "nmap"}) ||
+	// one option for the internal definitions (both keys), and Nmap's
+	if !slices.Equal(f.Sources, []string{"wappalyzer", "registry", "internal", "nmap"}) ||
 		!slices.Equal(f.Methods, []string{"dns_record", "headers", "html"}) ||
 		len(f.Categories) != 2 || f.Categories[0] != (Category{2, "Mail"}) || f.Categories[1] != (Category{1, "Web servers"}) {
 		t.Errorf("%+v", f)

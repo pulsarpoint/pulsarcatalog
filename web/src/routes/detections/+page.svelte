@@ -6,7 +6,7 @@
 	import { Card } from '#lib/components/ui/card';
 	import { Input } from '#lib/components/ui/input';
 	import * as Table from '#lib/components/ui/table';
-	import { methodLabel, sourceLabel } from '#lib/entries.js';
+	import { methodLabel, sourceLabel, sourceOptions } from '#lib/entries.js';
 	import { detectionsHref, detectionsTotal, emptyDetectionFilters, type DetectionFilters } from '#lib/lists.js';
 
 	let { data } = $props();
@@ -59,7 +59,7 @@
 			<FilterSelect
 				label="Source"
 				value={f.source}
-				options={[{ value: '', label: 'Any source' }, ...list.filters.sources.map((s) => ({ value: s, label: sourceLabel(s) }))]}
+				options={sourceOptions(list.filters.sources)}
 				onchange={(v) => go({ source: v })}
 			/>
 			<FilterSelect

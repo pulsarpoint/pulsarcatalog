@@ -23,7 +23,8 @@ WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
   AND (
       @source::text = ''
       OR (@source::text = 'nmap' AND EXISTS (SELECT 1 FROM nmap_entries ne WHERE ne.approved_product_key = p.key))
-      OR (@source::text <> 'nmap' AND @source::text = ANY (p.sources))
+      OR (@source::text = 'internal' AND p.sources && ARRAY['local', 'custom']::text[])
+      OR (@source::text NOT IN ('nmap', 'internal') AND @source::text = ANY (p.sources))
   )
   AND (
       (@cpe_part::text = '' AND @cpe_vendor::text = '' AND @cpe_product::text = '')
@@ -69,7 +70,8 @@ WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
   AND (
       @source::text = ''
       OR (@source::text = 'nmap' AND EXISTS (SELECT 1 FROM nmap_entries ne WHERE ne.approved_product_key = p.key))
-      OR (@source::text <> 'nmap' AND @source::text = ANY (p.sources))
+      OR (@source::text = 'internal' AND p.sources && ARRAY['local', 'custom']::text[])
+      OR (@source::text NOT IN ('nmap', 'internal') AND @source::text = ANY (p.sources))
   )
   AND (
       (@cpe_part::text = '' AND @cpe_vendor::text = '' AND @cpe_product::text = '')
@@ -205,7 +207,8 @@ WHERE (@retired::boolean = (v.retired_at IS NOT NULL))
   AND (@search::text = '' OR strpos(lower(v.name), lower(@search::text)) > 0 OR strpos(lower(v.key), lower(@search::text)) > 0
        OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS a WHERE strpos(lower(a), lower(@search::text)) > 0)
        OR strpos(lower(v.country), lower(@search::text)) > 0)
-  AND (@source::text = '' OR @source::text = ANY (v.sources))
+  AND (@source::text = '' OR @source::text = ANY (v.sources)
+       OR (@source::text = 'internal' AND v.sources && ARRAY['local', 'custom']::text[]))
 ORDER BY
     CASE WHEN @sort::text = 'products'
         THEN (SELECT count(*) FROM products p WHERE p.vendor_key = v.key AND p.retired_at IS NULL) END DESC,
@@ -220,7 +223,8 @@ WHERE (@retired::boolean = (v.retired_at IS NOT NULL))
   AND (@search::text = '' OR strpos(lower(v.name), lower(@search::text)) > 0 OR strpos(lower(v.key), lower(@search::text)) > 0
        OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS a WHERE strpos(lower(a), lower(@search::text)) > 0)
        OR strpos(lower(v.country), lower(@search::text)) > 0)
-  AND (@source::text = '' OR @source::text = ANY (v.sources));
+  AND (@source::text = '' OR @source::text = ANY (v.sources)
+       OR (@source::text = 'internal' AND v.sources && ARRAY['local', 'custom']::text[]));
 
 -- name: VendorByKey :one
 SELECT key, name, description, website, country, icon, to_jsonb(cpe_vendors) AS cpe_vendors,
@@ -246,7 +250,7 @@ SELECT d.fingerprint, p.key AS product_key, p.name AS product_name, d.service_ke
 FROM detections d JOIN products p ON p.key = d.product_key AND p.retired_at IS NULL
 WHERE (@search::text = '' OR strpos(lower(d.subject), lower(@search::text)) > 0 OR strpos(lower(d.pattern), lower(@search::text)) > 0)
   AND (@method::text = '' OR d.method = @method::text)
-  AND (@source::text = '' OR d.source = @source::text)
+  AND (@source::text = '' OR d.source = @source::text OR (@source::text = 'internal' AND d.source IN ('local', 'custom')))
   AND (@evaluated::text = '' OR d.evaluated = (@evaluated::text = '1'))
 ORDER BY d.method COLLATE "C", d.subject COLLATE "C", d.pattern COLLATE "C", p.key COLLATE "C", d.fingerprint COLLATE "C"
 LIMIT @page_limit::int OFFSET @page_offset::int;
@@ -258,7 +262,7 @@ LIMIT @page_limit::int OFFSET @page_offset::int;
 SELECT count(*) AS total, count(*) FILTER (WHERE NOT d.evaluated) AS not_evaluated FROM detections d JOIN products p ON p.key = d.product_key AND p.retired_at IS NULL
 WHERE (@search::text = '' OR strpos(lower(d.subject), lower(@search::text)) > 0 OR strpos(lower(d.pattern), lower(@search::text)) > 0)
   AND (@method::text = '' OR d.method = @method::text)
-  AND (@source::text = '' OR d.source = @source::text)
+  AND (@source::text = '' OR d.source = @source::text OR (@source::text = 'internal' AND d.source IN ('local', 'custom')))
   AND (@evaluated::text = '' OR d.evaluated = (@evaluated::text = '1'));
 
 -- name: DetectionMethods :many
@@ -268,8 +272,9 @@ GROUP BY d.method ORDER BY d.method COLLATE "C";
 -- The imports page: the newest import of each source and the total of the history. The history
 -- itself is ListImports (imports.sql). The imports list has no filter, so no pair to keep in step.
 
+-- Neither counts the internal definitions (local, custom): see ListImports.
 -- name: NewestImports :many
-SELECT DISTINCT ON (source) * FROM imports ORDER BY source, id DESC;
+SELECT DISTINCT ON (source) * FROM imports WHERE source NOT IN ('local', 'custom') ORDER BY source, id DESC;
 
 -- name: CountImports :one
-SELECT count(*) FROM imports;
+SELECT count(*) FROM imports WHERE source NOT IN ('local', 'custom');

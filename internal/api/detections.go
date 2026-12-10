@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
-	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -47,6 +46,6 @@ func (s *Server) detections(w http.ResponseWriter, r *http.Request) {
 	}
 	body := listFrame(rows, page, more, n.Total)
 	body["not_evaluated"] = n.NotEvaluated
-	body["filters"] = map[string]any{"methods": methods, "sources": slices.Clone(source.NameOrder)}
+	body["filters"] = map[string]any{"methods": methods, "sources": slices.Clone(store.DetectionSources)}
 	httpx.WriteJSON(w, http.StatusOK, body)
 }

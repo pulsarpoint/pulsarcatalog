@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
@@ -43,7 +44,9 @@ func (s *Server) vendors(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the vendors")
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, listFrame(rows, page, more, total))
+	body := listFrame(rows, page, more, total)
+	body["filters"] = map[string]any{"sources": slices.Clone(store.VendorSources)}
+	httpx.WriteJSON(w, http.StatusOK, body)
 }
 
 // vendor answers GET /api/vendors/{key}.

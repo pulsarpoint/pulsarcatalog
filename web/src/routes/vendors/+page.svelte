@@ -8,7 +8,7 @@
 	import { Input } from '#lib/components/ui/input';
 	import { Label } from '#lib/components/ui/label';
 	import * as Table from '#lib/components/ui/table';
-	import { safeLink, sourceLabel } from '#lib/entries.js';
+	import { safeLink, sourceLabels, sourceOptions } from '#lib/entries.js';
 	import { emptyVendorFilters, vendorsHref, type VendorFilters } from '#lib/lists.js';
 
 	let { data } = $props();
@@ -21,7 +21,6 @@
 	});
 
 	// only these two sources give vendors
-	const sources = ['registry', 'custom'];
 	const sorts = [
 		{ value: '', label: 'Name' },
 		{ value: 'products', label: 'Number of products' }
@@ -56,7 +55,7 @@
 			<FilterSelect
 				label="Source"
 				value={f.source}
-				options={[{ value: '', label: 'Any source' }, ...sources.map((s) => ({ value: s, label: sourceLabel(s) }))]}
+				options={sourceOptions(list.filters.sources)}
 				onchange={(v) => go({ source: v })}
 			/>
 			<FilterSelect label="Sort by" value={f.sort} options={sorts} onchange={(v) => go({ sort: v })} />
@@ -99,7 +98,7 @@
 							<Table.Cell>{v.country || '—'}</Table.Cell>
 							<Table.Cell>
 								<div class="flex flex-wrap gap-1">
-									{#each v.sources as s (s)}<Badge variant="secondary">{sourceLabel(s)}</Badge>{/each}
+									{#each sourceLabels(v.sources) as s (s)}<Badge variant="secondary">{s}</Badge>{/each}
 								</div>
 							</Table.Cell>
 							<Table.Cell class="text-right tabular">{v.product_count}</Table.Cell>

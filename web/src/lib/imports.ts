@@ -1,52 +1,65 @@
-/** The texts and the actions of the Imports page: every source shows its state and what a person can do with it here. */
-import type { BackupRun, ImportList } from './types';
+/** The cards and the actions of the Imports page: the sources imported from outside, and the merge apart from them. */
+import type { BackupRun, ImportList, ImportView } from './types';
 
 /** Why "Import now" of the registry cannot be pressed on a machine without the registry bucket. */
 export const REGISTRY_NOT_SET =
 	'The registry bucket is not set up on this machine (it comes with the deploy’s settings), so the registry cannot be imported.';
-
-/** The local definitions have no action: they come with the service. */
-export const LOCAL_NOTE =
-	'PulsarCatalog’s own definitions, built into the service. They are applied when the service starts, so a change to them comes with a deploy.';
-
-/** The files of the source custom have no action: they are PulsarCatalog’s own. */
-export const CUSTOM_NOTE =
-	'PulsarCatalog’s own technology, vendor and logo files, built into the service. They are applied when the service starts, so a change to them comes with a deploy.';
 
 /** The poll of the registry, said beside its button. */
 export const REGISTRY_POLL = 'The service also checks the registry every 5 minutes.';
 
 export type ImportAction = 'wappalyzer' | 'nmap' | 'registry' | 'merge';
 
-/** A source's action: a button (disabled says why it cannot be pressed, "" when it can) or a note. */
-export type SourceAction = { kind: 'button'; action: ImportAction; label: string; disabled: string } | { kind: 'note'; text: string };
+/** A button: disabled says why it cannot be pressed, "" when it can. */
+export type Action = { action: ImportAction; label: string; disabled: string };
 
-function running(list: ImportList, source: string): boolean {
-	return list.sources.find((s) => s.source === source)?.import?.status === 'running';
+/** A card: one source imported from outside, its newest import and its button. */
+export type ImportCard = { source: 'wappalyzer' | 'registry' | 'nmap'; title: string; import: ImportView | null; action: Action };
+
+function newest(list: ImportList, source: string): ImportView | null {
+	return list.sources.find((s) => s.source === source)?.import ?? null;
 }
 
-/** What the source's card offers. */
-export function sourceAction(source: string, list: ImportList): SourceAction {
-	switch (source) {
-		case 'wappalyzer':
-			return { kind: 'button', action: 'wappalyzer', label: 'Import the newest commit', disabled: running(list, source) ? 'A Wappalyzer import is running.' : '' };
-		case 'nmap':
-			return { kind: 'button', action: 'nmap', label: 'Import the newest commit', disabled: running(list, source) ? 'An Nmap import is running.' : '' };
-		case 'merge':
-			return { kind: 'button', action: 'merge', label: 'Merge now', disabled: running(list, source) ? 'A merge is running.' : '' };
-		case 'registry': {
-			let disabled = '';
-			if (!list.registry.configured) disabled = REGISTRY_NOT_SET;
-			else if (list.registry.check?.running) disabled = 'The registry check is running.';
-			return { kind: 'button', action: 'registry', label: 'Import now', disabled };
+function running(list: ImportList, source: string): boolean {
+	return newest(list, source)?.status === 'running';
+}
+
+/** The page's cards: Wappalyzer, the provider registry and Nmap, in that order. The internal definitions are no import, and the merge is no source. */
+export function importCards(list: ImportList): ImportCard[] {
+	let registry = '';
+	if (!list.registry.configured) registry = REGISTRY_NOT_SET;
+	else if (list.registry.check?.running) registry = 'The registry check is running.';
+	return [
+		{
+			source: 'wappalyzer', title: 'Wappalyzer', import: newest(list, 'wappalyzer'),
+			action: { action: 'wappalyzer', label: 'Import the newest commit', disabled: running(list, 'wappalyzer') ? 'A Wappalyzer import is running.' : '' }
+		},
+		{ source: 'registry', title: 'Provider registry', import: newest(list, 'registry'), action: { action: 'registry', label: 'Import now', disabled: registry } },
+		{
+			source: 'nmap', title: 'Nmap', import: newest(list, 'nmap'),
+			action: { action: 'nmap', label: 'Import the newest commit', disabled: running(list, 'nmap') ? 'An Nmap import is running.' : '' }
 		}
-		case 'local':
-			return { kind: 'note', text: LOCAL_NOTE };
-		case 'custom':
-			return { kind: 'note', text: CUSTOM_NOTE };
-		default:
-			return { kind: 'note', text: '' };
+	];
+}
+
+/** "Merge now", in the page's header. */
+export function mergeAction(list: ImportList): Action {
+	return { action: 'merge', label: 'Merge now', disabled: running(list, 'merge') ? 'A merge is running.' : '' };
+}
+
+/** The newest merge in one line: running, when and by whom, and its failure. */
+export function mergeLine(m: ImportView | null, when: (t: string) => string): string {
+	if (!m) return 'No merge has been run from here yet.';
+	if (m.status === 'running') return `Merging since ${when(m.started_at)}, started by ${m.imported_by}.`;
+	if (m.status === 'merge_failed' || m.status === 'failed') {
+		return `The merge of ${when(m.started_at)} by ${m.imported_by} failed${m.error ? ': ' + m.error : ''}.`;
 	}
+	return `Last merge ${when(m.started_at)} by ${m.imported_by}.`;
+}
+
+/** The newest merge of the answer. */
+export function newestMerge(list: ImportList): ImportView | null {
+	return newest(list, 'merge');
 }
 
 /** The registry check's last run in one line; when formats a time. */

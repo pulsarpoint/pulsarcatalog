@@ -79,8 +79,23 @@ type Filters struct {
 	Categories []Category `json:"categories"`
 }
 
+// FilterInternal is the one source filter of the internal definitions: what comes from either
+// of the two sources built into the service, local or custom. The two keys are no filter of
+// their own.
+const FilterInternal = "internal"
+
+// The source filters each list offers, in the order the pages show them. A list offers only
+// the sources its rows can come from: a vendor comes from the registry or the internal
+// definitions, a rule from Wappalyzer, the registry or the internal definitions; Nmap's data
+// is in the entries only (an entry an approved Nmap mapping names).
+var (
+	EntrySources     = []string{source.Wappalyzer, source.Registry, FilterInternal, source.Nmap}
+	VendorSources    = []string{source.Registry, FilterInternal}
+	DetectionSources = []string{source.Wappalyzer, source.Registry, FilterInternal}
+)
+
 func (f EntryFilter) params() (dbq.ListEntriesParams, error) {
-	if f.Source != "" && f.Source != source.Nmap && !slices.Contains(source.NameOrder, f.Source) {
+	if f.Source != "" && !slices.Contains(EntrySources, f.Source) {
 		return dbq.ListEntriesParams{}, ErrBadFilter
 	}
 	switch f.CPEPart {
@@ -234,7 +249,7 @@ func (s *Store) EntryFilters(ctx context.Context) (Filters, error) {
 	if err != nil {
 		return Filters{}, db.CleanError(err)
 	}
-	f := Filters{Sources: append(slices.Clone(source.NameOrder), source.Nmap), Methods: methods, Categories: make([]Category, len(cats))}
+	f := Filters{Sources: slices.Clone(EntrySources), Methods: methods, Categories: make([]Category, len(cats))}
 	for i, c := range cats {
 		f.Categories[i] = Category{ID: int(c.ID), Name: c.Name}
 	}

@@ -99,16 +99,30 @@ export function methodLabel(method: string): string {
 	return METHODS[method] ?? method;
 }
 
+/** The internal definitions are one thing to a person: the two sources built into the service (local, custom) and their one filter (internal). */
+export const INTERNAL_DEFINITIONS = 'Internal definitions';
+
 const SOURCES: Record<string, string> = {
 	wappalyzer: 'Wappalyzer',
 	registry: 'Provider registry',
-	custom: 'Own catalogue files',
-	local: 'Own definitions',
+	internal: INTERNAL_DEFINITIONS,
+	local: INTERNAL_DEFINITIONS,
+	custom: INTERNAL_DEFINITIONS,
 	nmap: 'Nmap'
 };
 
 export function sourceLabel(source: string): string {
 	return SOURCES[source] ?? source;
+}
+
+/** The labels of a row's sources, each once (a row from both built-in sources shows Internal definitions once). */
+export function sourceLabels(sources: string[]): string[] {
+	return [...new Set(sources.map(sourceLabel))];
+}
+
+/** The source filter's options: Any source, then the filters the server lists, in its order. */
+export function sourceOptions(sources: string[]): { value: string; label: string }[] {
+	return [{ value: '', label: 'Any source' }, ...sources.map((s) => ({ value: s, label: sourceLabel(s) }))];
 }
 
 export function ynLabel(v: boolean | null): string {

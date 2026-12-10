@@ -8,7 +8,7 @@
 	import { Button } from '#lib/components/ui/button';
 	import { Input } from '#lib/components/ui/input';
 	import {
-		fieldLabel, fieldValueText, methodLabel, relationTarget, replacementChoices, replacementSearch, safeLink, sourceLabel
+		fieldLabel, fieldValueText, methodLabel, relationTarget, replacementChoices, replacementSearch, safeLink, sourceLabel, sourceLabels
 	} from '#lib/entries.js';
 	import { resolutionLabel, resolutionVariant } from '#lib/nmapMappings.js';
 	import type { EntryRow, FieldValue } from '#lib/types.js';
@@ -87,7 +87,7 @@
 			{#if e.name_from === 'service'}<Badge variant="outline">Named by its service</Badge>{/if}
 			{#if e.retired}<Badge variant="destructive">Retired</Badge>{/if}
 			{#if e.disagreement_count > 0}<Badge variant="secondary">Sources disagree</Badge>{/if}
-			{#each e.sources as s (s)}<Badge variant="secondary">{sourceLabel(s)}</Badge>{/each}
+			{#each sourceLabels(e.sources) as s (s)}<Badge variant="secondary">{s}</Badge>{/each}
 			{#if e.nmap_entries?.some((n) => n.approved_product_key === e.key)}<Badge variant="secondary">Nmap</Badge>{/if}
 		</div>
 	</div>

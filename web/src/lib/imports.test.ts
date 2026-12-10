@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { sourceLabel } from './entries';
-import { CUSTOM_NOTE, LOCAL_NOTE, REGISTRY_NOT_SET, anyRunning, registryCheckLine, sourceAction } from './imports';
+import { REGISTRY_NOT_SET, anyRunning, importCards, mergeAction, mergeLine, registryCheckLine } from './imports';
 import type { BackupRun, ImportList, ImportView } from './types';
 
-const imp = (status: string): ImportView => ({
-	id: 7, version: 'v', status, started_at: '2026-12-10T10:00:00Z', finished_at: null, imported_by: 'owner', counts: {}, warning_count: 0
+const imp = (status: string, over: Partial<ImportView> = {}): ImportView => ({
+	id: 7, version: 'v', status, started_at: '2026-12-10T10:00:00Z', finished_at: null, imported_by: 'owner', counts: {}, warning_count: 0, error: '', ...over
 });
 const check = (r: Partial<BackupRun>): BackupRun => ({ started_at: '2026-12-10T10:00:00Z', finished_at: null, running: false, result: '', error: '', ...r });
 
+// the sources as GET /api/imports gives them: never the internal definitions
 function list(over: { sources?: Record<string, ImportView | null>; configured?: boolean; check?: BackupRun | null } = {}): ImportList {
-	const names = ['wappalyzer', 'registry', 'custom', 'local', 'nmap', 'merge'];
+	const names = ['wappalyzer', 'registry', 'nmap', 'merge'];
 	return {
 		items: [], page: 1, page_size: 50, has_more: false, total: 0,
 		sources: names.map((source) => ({ source, import: over.sources?.[source] ?? null })),
@@ -19,41 +20,57 @@ function list(over: { sources?: Record<string, ImportView | null>; configured?: 
 
 const at = (t: string) => t.slice(11, 16);
 
-describe('each source of the Imports page', () => {
-	it('has a button for the imports a person starts', () => {
-		expect(sourceAction('wappalyzer', list())).toEqual({ kind: 'button', action: 'wappalyzer', label: 'Import the newest commit', disabled: '' });
-		expect(sourceAction('nmap', list())).toEqual({ kind: 'button', action: 'nmap', label: 'Import the newest commit', disabled: '' });
-		expect(sourceAction('registry', list())).toEqual({ kind: 'button', action: 'registry', label: 'Import now', disabled: '' });
-		expect(sourceAction('merge', list())).toEqual({ kind: 'button', action: 'merge', label: 'Merge now', disabled: '' });
+describe('the cards of the Imports page', () => {
+	it('are Wappalyzer, the provider registry and Nmap, in that order, each with its button', () => {
+		const cards = importCards(list());
+		expect(cards.map((c) => c.source)).toEqual(['wappalyzer', 'registry', 'nmap']);
+		expect(cards.map((c) => c.title)).toEqual(['Wappalyzer', 'Provider registry', 'Nmap']);
+		expect(cards.map((c) => c.action)).toEqual([
+			{ action: 'wappalyzer', label: 'Import the newest commit', disabled: '' },
+			{ action: 'registry', label: 'Import now', disabled: '' },
+			{ action: 'nmap', label: 'Import the newest commit', disabled: '' }
+		]);
 	});
-	it('says in plain words why a button cannot be pressed', () => {
-		expect(sourceAction('wappalyzer', list({ sources: { wappalyzer: imp('running') } }))).toMatchObject({ disabled: 'A Wappalyzer import is running.' });
-		expect(sourceAction('nmap', list({ sources: { nmap: imp('running') } }))).toMatchObject({ disabled: 'An Nmap import is running.' });
-		expect(sourceAction('merge', list({ sources: { merge: imp('running') } }))).toMatchObject({ disabled: 'A merge is running.' });
-		expect(sourceAction('registry', list({ configured: false }))).toMatchObject({ disabled: REGISTRY_NOT_SET });
-		expect(sourceAction('registry', list({ check: check({ running: true }) }))).toMatchObject({ disabled: 'The registry check is running.' });
-		expect(sourceAction('wappalyzer', list({ sources: { wappalyzer: imp('failed') } }))).toMatchObject({ disabled: '' });
+	it('have no card for the internal definitions or the merge, even when the answer had them', () => {
+		const l = list();
+		l.sources.push({ source: 'local', import: imp('merged') }, { source: 'custom', import: imp('merged') });
+		expect(importCards(l).map((c) => c.source)).toEqual(['wappalyzer', 'registry', 'nmap']);
 	});
-	it('has no action for what is built into the service', () => {
-		expect(sourceAction('local', list())).toEqual({ kind: 'note', text: LOCAL_NOTE });
-		expect(sourceAction('custom', list())).toEqual({ kind: 'note', text: CUSTOM_NOTE });
-		expect(LOCAL_NOTE).toMatch(/applied when the service starts/);
-		expect(CUSTOM_NOTE).toMatch(/PulsarCatalog’s own/);
-		expect(CUSTOM_NOTE).toMatch(/built into the service/);
+	it('say in plain words why a button cannot be pressed', () => {
+		expect(importCards(list({ sources: { wappalyzer: imp('running') } }))[0].action.disabled).toBe('A Wappalyzer import is running.');
+		expect(importCards(list({ sources: { nmap: imp('running') } }))[2].action.disabled).toBe('An Nmap import is running.');
+		expect(importCards(list({ configured: false }))[1].action.disabled).toBe(REGISTRY_NOT_SET);
+		expect(importCards(list({ check: check({ running: true }) }))[1].action.disabled).toBe('The registry check is running.');
+		expect(importCards(list({ sources: { wappalyzer: imp('failed') } }))[0].action.disabled).toBe('');
 	});
-	it('never names companycollect to a person: the files are PulsarCatalog’s own', () => {
-		expect(sourceLabel('custom')).toBe('Own catalogue files');
-		expect(CUSTOM_NOTE).not.toMatch(/companycollect/i);
+	it('carry each source’s newest import', () => {
+		const w = imp('merged');
+		expect(importCards(list({ sources: { wappalyzer: w } }))[0].import).toBe(w);
 	});
-	it('shows no command line anywhere', () => {
-		const texts = ['wappalyzer', 'registry', 'custom', 'local', 'nmap', 'merge'].flatMap((s) => {
-			const a = sourceAction(s, list({ configured: false }));
-			return a.kind === 'note' ? [a.text] : [a.label, a.disabled];
-		});
-		texts.push(REGISTRY_NOT_SET);
+});
+
+describe('Merge now', () => {
+	it('is apart from the cards, with its state', () => {
+		expect(mergeAction(list())).toEqual({ action: 'merge', label: 'Merge now', disabled: '' });
+		expect(mergeAction(list({ sources: { merge: imp('running') } }))).toMatchObject({ disabled: 'A merge is running.' });
+		expect(mergeLine(null, at)).toBe('No merge has been run from here yet.');
+		expect(mergeLine(imp('running'), at)).toBe('Merging since 10:00, started by owner.');
+		expect(mergeLine(imp('merged', { finished_at: '2026-12-10T10:01:00Z' }), at)).toBe('Last merge 10:00 by owner.');
+		expect(mergeLine(imp('merge_failed', { finished_at: '2026-12-10T10:01:00Z', error: 'the merge broke' }), at)).toBe(
+			'The merge of 10:00 by owner failed: the merge broke.'
+		);
+	});
+});
+
+describe('the words of the Imports page', () => {
+	it('never name the old key or a command line', () => {
+		const l = list({ configured: false });
+		const texts = [...importCards(l).flatMap((c) => [c.title, c.action.label, c.action.disabled]), mergeAction(l).label, REGISTRY_NOT_SET];
 		for (const t of texts) {
-			expect(t).not.toMatch(/pulsarcatalog |make |ssh |docker |-dir|-file|PC_COMPANYCOLLECT_DIR/);
+			expect(t).not.toMatch(/companycollect/i);
+			expect(t).not.toMatch(/pulsarcatalog |make |ssh |docker |-dir|-file|PC_[A-Z_]+/);
 		}
+		expect(sourceLabel('custom')).not.toMatch(/companycollect/i);
 	});
 });
 

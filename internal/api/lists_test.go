@@ -130,7 +130,7 @@ func TestDetectionsEndpoint(t *testing.T) {
 		} `json:"filters"`
 	}
 	get(t, e, c, "/api/detections?q=SERVER", &l)
-	if l.Page != 1 || l.Total != 1 || len(l.Items) != 1 || len(l.Filters.Sources) != 4 || len(l.Filters.Methods) == 0 {
+	if l.Page != 1 || l.Total != 1 || len(l.Items) != 1 || strings.Join(l.Filters.Sources, ",") != "wappalyzer,registry,internal" || len(l.Filters.Methods) == 0 {
 		t.Fatalf("%+v", l)
 	}
 	it := l.Items[0]
@@ -185,15 +185,15 @@ func TestImportsEndpoints(t *testing.T) {
 		Total    int              `json:"total"`
 	}
 	get(t, e, c, "/api/imports", &l)
-	if len(l.Sources) != 6 || l.Page != 1 || l.PageSize != 50 || l.HasMore || l.Total != 3 || len(l.Items) != 3 {
+	if len(l.Sources) != 4 || l.Page != 1 || l.PageSize != 50 || l.HasMore || l.Total != 3 || len(l.Items) != 3 {
 		t.Fatalf("%+v", l)
 	}
-	want := []string{"local", "custom", "wappalyzer", "registry", "nmap", "merge"}
+	want := []string{"wappalyzer", "registry", "nmap", "merge"} // the internal definitions are no import
 	for i, s := range l.Sources {
 		if s.Source != want[i] {
 			t.Errorf("source %d is %s", i, s.Source)
 		}
-		if (s.Import == nil) != (s.Source == "local" || s.Source == "custom" || s.Source == "nmap") {
+		if (s.Import == nil) != (s.Source == "nmap") {
 			t.Errorf("%s: import %v", s.Source, s.Import)
 		}
 	}
@@ -281,5 +281,25 @@ func TestNoAnswerOfTheListsHasABucketOrAKey(t *testing.T) {
 				t.Errorf("%s has %q", p, f)
 			}
 		}
+	}
+}
+
+// The vendors list offers the sources a vendor comes from: the registry and the internal
+// definitions (one option for local and custom); a raw key is no filter.
+func TestVendorsOfferTheirSources(t *testing.T) {
+	e := newEnv(t)
+	c := e.richSignedIn()
+	var l struct {
+		Filters struct {
+			Sources []string `json:"sources"`
+		} `json:"filters"`
+	}
+	get(t, e, c, "/api/vendors", &l)
+	if strings.Join(l.Filters.Sources, ",") != "registry,internal" {
+		t.Errorf("sources %v", l.Filters.Sources)
+	}
+	get(t, e, c, "/api/vendors?source=internal", &l)
+	for _, raw := range []string{"local", "custom"} {
+		errCode(t, e.do("GET", "/api/vendors?source="+raw, "", "", c), http.StatusBadRequest, "bad_request")
 	}
 }
