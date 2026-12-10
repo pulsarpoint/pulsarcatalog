@@ -496,20 +496,34 @@ func (s *Schedules) importNVD(ctx context.Context) (string, error) {
 		read++
 	}
 	version := hex.EncodeToString(files.Sum(nil))
+	figures := map[string]int64{"years_read": int64(read), "items_changed": int64(changed),
+		"cpe_refused": int64(refused), "items_skipped": int64(skipped)}
 	if read == 0 {
-		if same, err := s.imported(ctx, security.NVD, version); err != nil || same {
-			if err != nil {
-				return "", err
-			}
+		stored, ok, err := st.SecFeed(ctx, string(security.NVD))
+		if err != nil {
+			return "", err
+		}
+		if ok && stored.Version == version {
 			return "no change", nil
+		}
+		// a new version with no year read (the newest year's file not there yet, a run cut off
+		// before this row): the figures stay those of the last run that read something
+		if ok && len(stored.Counts) > 0 {
+			var old map[string]int64
+			if err := json.Unmarshal(stored.Counts, &old); err != nil {
+				return "", fmt.Errorf("the NVD's stored counts: %w", err)
+			}
+			for k := range figures {
+				figures[k] = old[k]
+			}
 		}
 	}
 	withCPE, err := st.CountNVDCVEsWithCPE(ctx)
 	if err != nil {
 		return "", err
 	}
-	counts, err := json.Marshal(map[string]int64{"years_read": int64(read), "items_changed": int64(changed),
-		"cpe_refused": int64(refused), "items_skipped": int64(skipped), "with_cpe": withCPE})
+	figures["with_cpe"] = withCPE
+	counts, err := json.Marshal(figures)
 	if err != nil {
 		return "", err
 	}

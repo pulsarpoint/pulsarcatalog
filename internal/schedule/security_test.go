@@ -449,6 +449,31 @@ func TestAnNVDItemWithUPlus0000IsSkippedAndTheYearsGoOn(t *testing.T) {
 	}
 }
 
+// A run that reads no year but finds a new version (here the newest year's file is gone, as on
+// January 1) keeps the figures of the last run that read something; only the version, with_cpe
+// and the import time change.
+func TestAnNVDRunThatReadsNoYearKeepsTheLastFigures(t *testing.T) {
+	sr := newSecRig(t)
+	first := sr.importNow(security.NVD)
+	if first.Run.Error != "" {
+		t.Fatalf("%+v", first.Run)
+	}
+	sr.f.set(func() { delete(sr.f.nvd, lastYear) })
+	sr.clk.add(24 * time.Hour)
+	r := sr.importNow(security.NVD)
+	if r.Run.Error != "" || r.Version == first.Version || !r.ImportedAt.After(first.ImportedAt) {
+		t.Fatalf("%+v", r)
+	}
+	if counted(t, first, "years_read") != 2 || counted(t, first, "items_changed") != 3 || counted(t, first, "cpe_refused") != 1 {
+		t.Fatalf("the first run's counts %s", first.Counts)
+	}
+	for _, key := range []string{"years_read", "items_changed", "cpe_refused", "items_skipped", "with_cpe"} {
+		if got, want := counted(t, r, key), counted(t, first, key); got != want {
+			t.Errorf("counts.%s = %d, want %d (%s)", key, got, want, r.Counts)
+		}
+	}
+}
+
 // A year's file that is not the one its .meta describes (a stale .json.gz beside a new .meta)
 // fails the run naming it; its hash is not saved, so the next run reads it again.
 func TestAnNVDYearNotMatchingItsMetaIsReadAgain(t *testing.T) {
