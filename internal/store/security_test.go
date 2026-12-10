@@ -97,3 +97,66 @@ func TestReplaceKEV(t *testing.T) {
 		t.Fatalf("table not as it was: %q %v version %s", cve, err, feedVersion())
 	}
 }
+
+func TestReplaceEPSS(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	count := func() int {
+		t.Helper()
+		var n int
+		if err := d.QueryRowContext(ctx, `SELECT count(*) FROM sec_epss`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	t0 := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
+	a := security.EPSSScore{CVE: "CVE-2024-6387", Score: "0.61234", Percentile: "0.98765"}
+	b := security.EPSSScore{CVE: "CVE-1999-0001", Score: "0.04753", Percentile: "0.92221"}
+	c := security.EPSSScore{CVE: "CVE-2021-44228", Score: "0.97", Percentile: "1"}
+
+	if err := st.ReplaceEPSS(ctx, "d1", []security.EPSSScore{a, b, c}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 3 {
+		t.Fatalf("rows %d", n)
+	}
+	var score string
+	if err := d.QueryRowContext(ctx, `SELECT score::text FROM sec_epss WHERE cve_id = 'CVE-2024-6387'`).Scan(&score); err != nil || score != "0.61234" {
+		t.Fatalf("score %q (%v)", score, err)
+	}
+	f, ok, err := st.SecFeed(ctx, "epss")
+	if err != nil || !ok || f.Version != "d1" {
+		t.Fatalf("feed %+v ok=%v err=%v", f, ok, err)
+	}
+	var counts map[string]int
+	if err := json.Unmarshal(f.Counts, &counts); err != nil || counts["scores"] != 3 {
+		t.Fatalf("counts %s (%v)", f.Counts, err)
+	}
+
+	if err := st.ReplaceEPSS(ctx, "d2", []security.EPSSScore{a, b}, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var gone int
+	if err := d.QueryRowContext(ctx, `SELECT count(*) FROM sec_epss WHERE cve_id = 'CVE-2021-44228'`).Scan(&gone); err != nil || count() != 2 || gone != 0 {
+		t.Fatalf("after d2: rows %d, third %d (%v)", count(), gone, err)
+	}
+
+	t.Cleanup(store.SetBatchRows(2))
+	five := []security.EPSSScore{a, b, c,
+		{CVE: "CVE-2020-0001", Score: "0.1", Percentile: "0.2"}, {CVE: "CVE-2020-0002", Score: "0", Percentile: "0"}}
+	if err := st.ReplaceEPSS(ctx, "d3", five, t0.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 5 {
+		t.Fatalf("batched rows %d", n)
+	}
+
+	bad := []security.EPSSScore{a, {CVE: "CVE-2020-0003", Score: "abc", Percentile: "0.5"}}
+	if err := st.ReplaceEPSS(ctx, "d4", bad, t0.Add(3*time.Hour)); err == nil {
+		t.Fatal("a score that is not a number must fail the replace")
+	}
+	f, _, _ = st.SecFeed(ctx, "epss")
+	if n := count(); n != 5 || f.Version != "d3" {
+		t.Fatalf("not as it was: rows %d version %s", n, f.Version)
+	}
+}

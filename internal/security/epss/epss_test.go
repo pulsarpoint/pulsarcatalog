@@ -1,0 +1,101 @@
+package epss
+
+import (
+	"bytes"
+	"compress/gzip"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+const header = "#model_version:v2026.06.15,score_date:2026-12-10T12:00:21Z\ncve,epss,percentile\n"
+
+func serveGzip(t *testing.T, body string) *httptest.Server {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write([]byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(buf.Bytes())
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestFetchReadsTheScores(t *testing.T) {
+	srv := serveGzip(t, header+"CVE-1999-0001,0.04753,0.92221\nCVE-2024-6387,0.61234,0.98765\n")
+	version, scores, err := Fetch(t.Context(), srv.Client(), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version != "2026-12-10T12:00:21Z" || len(scores) != 2 {
+		t.Fatalf("version %q, %d scores", version, len(scores))
+	}
+	if s := scores[1]; s.CVE != "CVE-2024-6387" || s.Score != "0.61234" || s.Percentile != "0.98765" {
+		t.Fatalf("second score %+v", s)
+	}
+}
+
+func TestAFileWithoutScoresIsRefused(t *testing.T) {
+	srv := serveGzip(t, header)
+	_, _, err := Fetch(t.Context(), srv.Client(), srv.URL)
+	if err == nil || !strings.Contains(err.Error(), "no scores") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestAFileWithoutTheDateLineIsRefused(t *testing.T) {
+	srv := serveGzip(t, "cve,epss,percentile\nCVE-1999-0001,0.04753,0.92221\n")
+	if _, _, err := Fetch(t.Context(), srv.Client(), srv.URL); err == nil {
+		t.Fatal("a file without the score_date line must be refused")
+	}
+}
+
+func TestALineThatIsNotAScoreIsAnError(t *testing.T) {
+	for _, line := range []string{"CVE-2024-1,abc,0.5", "CVE-2024-1,1.5,0.5", "CVE-2024-1,0.5", "CVE-2024-1,0.5,-0.1"} {
+		srv := serveGzip(t, header+line+"\n")
+		_, _, err := Fetch(t.Context(), srv.Client(), srv.URL)
+		if err == nil || !strings.Contains(err.Error(), "line 3") {
+			t.Fatalf("%q: err %v", line, err)
+		}
+	}
+}
+
+func TestAnAnswerOverTheCapIsRefused(t *testing.T) {
+	old := maxBytes
+	maxBytes = 10
+	t.Cleanup(func() { maxBytes = old })
+	srv := serveGzip(t, header+"CVE-1999-0001,0.04753,0.92221\n")
+	_, _, err := Fetch(t.Context(), srv.Client(), srv.URL)
+	if err == nil || !strings.Contains(err.Error(), "10 bytes") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestAStatusThatIsNotOKIsAnError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }))
+	t.Cleanup(srv.Close)
+	_, _, err := Fetch(t.Context(), srv.Client(), srv.URL)
+	if err == nil || !strings.Contains(err.Error(), "503") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestTheRequestNamesOnlyTheService(t *testing.T) {
+	var got http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		w.WriteHeader(404)
+	}))
+	t.Cleanup(srv.Close)
+	_, _, _ = Fetch(t.Context(), srv.Client(), srv.URL)
+	if got.Get("User-Agent") != "pulsarcatalog" {
+		t.Fatalf("User-Agent %q", got.Get("User-Agent"))
+	}
+}

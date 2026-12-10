@@ -11,12 +11,33 @@ import (
 	"time"
 )
 
+const deleteEPSS = `-- name: DeleteEPSS :exec
+DELETE FROM sec_epss
+`
+
+func (q *Queries) DeleteEPSS(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteEPSS)
+	return err
+}
+
 const deleteKEV = `-- name: DeleteKEV :exec
 DELETE FROM sec_kev
 `
 
 func (q *Queries) DeleteKEV(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, deleteKEV)
+	return err
+}
+
+const insertEPSS = `-- name: InsertEPSS :exec
+INSERT INTO sec_epss (cve_id, score, percentile)
+SELECT u.cve_id, u.score::numeric, u.percentile::numeric
+FROM jsonb_to_recordset($1::jsonb) AS u (cve_id text, score text, percentile text)
+`
+
+// The rows come as a JSON array; a score outside 0 to 1 fails the statement.
+func (q *Queries) InsertEPSS(ctx context.Context, rows json.RawMessage) error {
+	_, err := q.db.ExecContext(ctx, insertEPSS, rows)
 	return err
 }
 

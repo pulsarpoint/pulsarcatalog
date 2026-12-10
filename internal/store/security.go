@@ -89,3 +89,50 @@ func (s *Store) ReplaceKEV(ctx context.Context, version string, entries []securi
 	}
 	return db.CleanError(tx.Commit())
 }
+
+// batchRows is how many rows a replace statement carries; a starting value. Task 14 writes the
+// measured time of a full replace here (and checks whether staging into a TEMP TABLE to apply
+// only changed/deleted rows is needed to reduce daily WAL and index bloat).
+var batchRows = 5000
+
+// ReplaceEPSS replaces the whole EPSS table (in statements of batchRows rows) and saves the
+// feed's state in one transaction; on an error the table and the state stay as they were.
+func (s *Store) ReplaceEPSS(ctx context.Context, version string, scores []security.EPSSScore, now time.Time) error {
+	type row struct {
+		CVE        string `json:"cve_id"`
+		Score      string `json:"score"`
+		Percentile string `json:"percentile"`
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return db.CleanError(err)
+	}
+	defer tx.Rollback()
+	q := s.q.WithTx(tx)
+	if err := q.DeleteEPSS(ctx); err != nil {
+		return db.CleanError(err)
+	}
+	for start := 0; start < len(scores); start += batchRows {
+		batch := scores[start:min(start+batchRows, len(scores))]
+		rows := make([]row, len(batch))
+		for i, e := range batch {
+			rows[i] = row{e.CVE, e.Score, e.Percentile}
+		}
+		data, err := json.Marshal(rows)
+		if err != nil {
+			return err
+		}
+		if err := q.InsertEPSS(ctx, data); err != nil {
+			return db.CleanError(err)
+		}
+	}
+	counts, err := json.Marshal(map[string]int{"scores": len(scores)})
+	if err != nil {
+		return err
+	}
+	if err := q.SaveSecFeed(ctx, dbq.SaveSecFeedParams{Name: string(security.EPSS), Version: version,
+		ImportedAt: now.UTC().Truncate(time.Millisecond), Counts: counts}); err != nil {
+		return db.CleanError(err)
+	}
+	return db.CleanError(tx.Commit())
+}
