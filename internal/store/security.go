@@ -238,6 +238,7 @@ func insertBatches[T any](rows []T, insert func(data []byte) error) error {
 // WriteNVD writes the items whose Hash differs from the stored item_hash (or that are new): the
 // sec_nvd row, and the item's rows of sec_cpe_matches with source 'nvd' replaced (rows of other
 // sources stay). One transaction, in statements of batchRows rows. changed is how many it wrote.
+// An id twice in one call is written once, as its last copy.
 func (s *Store) WriteNVD(ctx context.Context, items []security.NVDItem) (changed int, err error) {
 	type nvdRow struct {
 		CVE      string  `json:"cve_id"`
@@ -262,6 +263,10 @@ func (s *Store) WriteNVD(ctx context.Context, items []security.NVDItem) (changed
 		EndIn   string `json:"end_including"`
 		EndEx   string `json:"end_excluding"`
 		Rest    string `json:"rest"`
+	}
+	last := make(map[string]int, len(items))
+	for i, it := range items {
+		last[it.ID] = i
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -290,11 +295,13 @@ func (s *Store) WriteNVD(ctx context.Context, items []security.NVDItem) (changed
 		var nrows []nvdRow
 		var mrows []matchRow
 		var changedIDs []string
-		for _, it := range chunk {
+		for i, it := range chunk {
+			if last[it.ID] != start+i {
+				continue // a later copy is written
+			}
 			if h, ok := hashes[it.ID]; ok && h == it.Hash {
 				continue
 			}
-			hashes[it.ID] = it.Hash // an id twice in one call is written once
 			modified := ""
 			if !it.Modified.IsZero() {
 				modified = it.Modified.UTC().Format(time.RFC3339Nano)

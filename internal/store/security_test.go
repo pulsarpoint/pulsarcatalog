@@ -3,6 +3,7 @@ package store_test
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
 	"testing"
@@ -363,6 +364,29 @@ func TestWriteNVDInBatches(t *testing.T) {
 	var n int
 	if err := d.QueryRowContext(ctx, `SELECT count(*) FROM sec_cpe_matches WHERE source = 'nvd'`).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("rows %d %v", n, err)
+	}
+}
+
+// One id twice in one call is written once, as its last copy, in one statement or across two.
+func TestWriteNVDTakesTheLastCopyOfAnID(t *testing.T) {
+	for _, rows := range []int{1000, 1} {
+		t.Run(fmt.Sprintf("%d rows a statement", rows), func(t *testing.T) {
+			st, d := newStoreDB(t)
+			ctx := t.Context()
+			t.Cleanup(store.SetBatchRows(rows))
+			first := nvdFixture(t)[0] // two match rows
+			last := first
+			last.Hash, last.Matches, last.CVSS.Score = "last", first.Matches[:1], 5.5
+			if changed, err := st.WriteNVD(ctx, []security.NVDItem{first, last}); err != nil || changed != 1 {
+				t.Fatalf("changed %d, %v", changed, err)
+			}
+			var hash, score string
+			var matches int
+			if err := d.QueryRowContext(ctx, `SELECT item_hash, cvss_score::text, (SELECT count(*) FROM sec_cpe_matches WHERE source = 'nvd')
+				FROM sec_nvd WHERE cve_id = $1`, first.ID).Scan(&hash, &score, &matches); err != nil || hash != "last" || score != "5.5" || matches != 1 {
+				t.Fatalf("stored %q %q, %d match rows (%v)", hash, score, matches, err)
+			}
+		})
 	}
 }
 
