@@ -265,6 +265,26 @@ func TestVulnerabilityAPI(t *testing.T) {
 		!strings.Contains(string(d.KEVEntry), `"date_added":"2024-07-02"`) {
 		t.Errorf("nvd %s record %s kev %s", d.NVD, d.Record, d.KEVEntry)
 	}
+	if !strings.Contains(string(d.Record), `"source":"cna"`) {
+		t.Errorf("the publisher's score: record %s", d.Record)
+	}
+	// a record whose own score is an ADP's says so, whatever NVD has
+	if err := e.st.WriteCVEs(t.Context(), []security.CVE{{ID: "CVE-2025-3000", State: "published", Hash: "c",
+		CVSS: security.CVSS{Version: "3.1", Score: 7.5, Severity: "high"}, CVSSSource: "adp"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.WriteNVD(t.Context(), []security.NVDItem{{ID: "CVE-2025-3000", Status: "Analyzed",
+		CVSS: security.CVSS{Version: "3.1", Score: 9.8, Severity: "critical"}, Hash: "n3"}}); err != nil {
+		t.Fatal(err)
+	}
+	var adp struct {
+		ScoreSource string          `json:"score_source"`
+		Record      json.RawMessage `json:"record"`
+	}
+	get(t, e, c, "/api/vulnerabilities/CVE-2025-3000", &adp)
+	if adp.ScoreSource != "nvd" || !strings.Contains(string(adp.Record), `"source":"adp"`) || !strings.Contains(string(adp.Record), `"score":7.5`) {
+		t.Errorf("an ADP's score: %s record %s", adp.ScoreSource, adp.Record)
+	}
 	errCode(t, e.do("GET", "/api/vulnerabilities/CVE-1999-9999", "", "", c), 404, "not_found")
 	errCode(t, e.do("GET", "/api/vulnerabilities/CVE-2024-6387", "", "", nil), 401, "unauthorized")
 }

@@ -385,6 +385,8 @@ export type CveRow = {
 export type CveSummary = { published: number; with_cpe: number; in_kev: number; linked: number };
 export type CveList = { items: CveRow[]; page: number; page_size: number; has_more: boolean; total: number; summary: CveSummary };
 export type CvssView = { version: string; score: number; severity: string; vector: string };
+/** The record's own score: source "cna" is the publisher's, "adp" an ADP's. */
+export type RecordScoreView = CvssView & { source: 'cna' | 'adp' };
 export type KevView = {
 	vendor_project: string;
 	product: string;
@@ -428,7 +430,7 @@ export type CveDetail = CveRow & {
 	assigner: string;
 	updated_at: string | null;
 	cwes: string[] | null;
-	record: CvssView | null;
+	record: RecordScoreView | null;
 	nvd: CvssView | null;
 	nvd_status: string;
 	nvd_modified_at: string | null;

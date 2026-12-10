@@ -78,7 +78,7 @@ SELECT c.id, c.published_at, c.title, c.summary,
     (kv.cve_id IS NOT NULL)::bool AS kev,
     e.score AS epss,
     c.state, c.assigner, c.updated_at, to_jsonb(c.cwes)::jsonb AS cwes,
-    c.cvss_version, c.cvss_score AS record_score, c.cvss_severity, c.cvss_vector,
+    c.cvss_version, c.cvss_score AS record_score, c.cvss_severity, c.cvss_vector, c.cvss_source AS record_source,
     COALESCE(n.status, '')::text AS nvd_status, n.modified_at AS nvd_modified_at,
     COALESCE(n.cvss_version, '')::text AS nvd_version, n.cvss_score AS nvd_score,
     COALESCE(n.cvss_severity, '')::text AS nvd_severity, COALESCE(n.cvss_vector, '')::text AS nvd_vector,
@@ -113,6 +113,7 @@ type CVEByIDRow struct {
 	RecordScore         sql.NullString
 	CvssSeverity        string
 	CvssVector          string
+	RecordSource        string
 	NvdStatus           string
 	NvdModifiedAt       sql.NullTime
 	NvdVersion          string
@@ -154,6 +155,7 @@ func (q *Queries) CVEByID(ctx context.Context, id string) (CVEByIDRow, error) {
 		&i.RecordScore,
 		&i.CvssSeverity,
 		&i.CvssVector,
+		&i.RecordSource,
 		&i.NvdStatus,
 		&i.NvdModifiedAt,
 		&i.NvdVersion,

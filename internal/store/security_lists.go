@@ -60,6 +60,13 @@ type CVSSView struct {
 	Vector   string  `json:"vector"`
 }
 
+// RecordScoreView is the record's own score and whose it is: Source is "cna" (the publisher's)
+// or "adp" (an ADP's, when the publisher gives none).
+type RecordScoreView struct {
+	CVSSView
+	Source string `json:"source"`
+}
+
 // KEVView is a CVE's entry in the CISA KEV list; dates are YYYY-MM-DD.
 type KEVView struct {
 	VendorProject    string  `json:"vendor_project"`
@@ -77,16 +84,16 @@ type KEVView struct {
 // KEV entry and the EPSS percentile.
 type CVEDetail struct {
 	CVERow
-	State          string     `json:"state"`
-	Assigner       string     `json:"assigner"`
-	UpdatedAt      *time.Time `json:"updated_at"`
-	CWEs           []string   `json:"cwes"`
-	Record         *CVSSView  `json:"record"` // the record's score; nil when it has none
-	NVD            *CVSSView  `json:"nvd"`    // NVD's score; nil when none
-	NVDStatus      string     `json:"nvd_status"`
-	NVDModifiedAt  *time.Time `json:"nvd_modified_at"`
-	KEVEntry       *KEVView   `json:"kev_entry"` // nil when not in KEV
-	EPSSPercentile *float64   `json:"epss_percentile"`
+	State          string           `json:"state"`
+	Assigner       string           `json:"assigner"`
+	UpdatedAt      *time.Time       `json:"updated_at"`
+	CWEs           []string         `json:"cwes"`
+	Record         *RecordScoreView `json:"record"` // the record's score; nil when it has none
+	NVD            *CVSSView        `json:"nvd"`    // NVD's score; nil when none
+	NVDStatus      string           `json:"nvd_status"`
+	NVDModifiedAt  *time.Time       `json:"nvd_modified_at"`
+	KEVEntry       *KEVView         `json:"kev_entry"` // nil when not in KEV
+	EPSSPercentile *float64         `json:"epss_percentile"`
 }
 
 // CPEMatchRow is one CPE match row of a CVE; Owner is the catalogue product that owns its
@@ -404,8 +411,12 @@ func (s *Store) CVE(ctx context.Context, id string) (CVEDetail, error) {
 	if d.CWEs == nil {
 		d.CWEs = []string{}
 	}
-	if d.Record, err = cvss(r.CvssVersion, r.RecordScore, r.CvssSeverity, r.CvssVector); err != nil {
+	record, err := cvss(r.CvssVersion, r.RecordScore, r.CvssSeverity, r.CvssVector)
+	if err != nil {
 		return CVEDetail{}, err
+	}
+	if record != nil {
+		d.Record = &RecordScoreView{CVSSView: *record, Source: r.RecordSource}
 	}
 	if d.NVD, err = cvss(r.NvdVersion, r.NvdScore, r.NvdSeverity, r.NvdVector); err != nil {
 		return CVEDetail{}, err

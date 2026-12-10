@@ -3,7 +3,7 @@
 	import { Button } from '#lib/components/ui/button';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
-	import { affectedRange, cveHref, epssPercent, partLabel, severityLabel, versionRange, vulnsHref, emptyVulnFilters } from '#lib/security.js';
+	import { affectedRange, cveHref, epssPercent, partLabel, scoreSourceLabel, severityLabel, versionRange, vulnsHref, emptyVulnFilters } from '#lib/security.js';
 	import type { CvssView } from '#lib/types.js';
 
 	let { data } = $props();
@@ -13,7 +13,7 @@
 	const day = (t: string | null) => (t ? t.slice(0, 10) : '—');
 
 	const scores = $derived([
-		{ who: c.score_source === 'adp' ? 'ADP' : 'Publisher', v: c.record },
+		{ who: c.record ? scoreSourceLabel(c.record.source) : 'Publisher', v: c.record },
 		{ who: 'NVD', v: c.nvd }
 	]);
 	const cpeHref = (m: { part: string; vendor: string; product: string }) =>

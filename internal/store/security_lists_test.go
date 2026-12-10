@@ -469,7 +469,7 @@ func TestCVEDetail(t *testing.T) {
 		d.UpdatedAt == nil || !d.UpdatedAt.Equal(time.Date(2024, 7, 9, 12, 30, 0, 0, time.UTC)) || d.UpdatedAt.Location() != time.UTC {
 		t.Errorf("%+v", d)
 	}
-	if d.Record == nil || *d.Record != (CVSSView{Version: "3.1", Score: 8.1, Severity: "high", Vector: "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"}) {
+	if d.Record == nil || *d.Record != (RecordScoreView{CVSSView: CVSSView{Version: "3.1", Score: 8.1, Severity: "high", Vector: "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"}, Source: "cna"}) {
 		t.Errorf("record %+v", d.Record)
 	}
 	if d.NVD == nil || *d.NVD != (CVSSView{Version: "3.1", Score: 9.1, Severity: "critical", Vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}) {
@@ -509,7 +509,7 @@ func TestCVEDetail(t *testing.T) {
 	}
 
 	b, err := st.CVE(ctx, "CVE-2025-1000")
-	if err != nil || b.NVD != nil || b.KEVEntry != nil || b.Record == nil || b.Record.Score != 9.8 || b.NVDModifiedAt != nil ||
+	if err != nil || b.NVD != nil || b.KEVEntry != nil || b.Record == nil || b.Record.Score != 9.8 || b.Record.Source != "adp" || b.NVDModifiedAt != nil ||
 		b.CWEs == nil || len(b.CWEs) != 0 {
 		t.Errorf("1000: %+v (%v)", b, err)
 	}
