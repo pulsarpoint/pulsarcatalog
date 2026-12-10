@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/custom"
 	"github.com/pulsarpoint/pulsarcatalog/testdata"
 )
 
@@ -108,19 +108,41 @@ func TestThePublishedFixtures(t *testing.T) {
 	}
 }
 
-// The fixtures were built from testdata/companycollect read as a checkout folder; the files
-// built into the service are read through the same reader from an fs.FS, so the version the
-// fixtures name is the version the reader gives for those files today, and the fixtures need
-// no rebuild for where the files come from.
-func TestTheFixturesNameTheCompanyCollectVersionTheReaderGives(t *testing.T) {
-	want, err := companycollect.Fingerprint(os.DirFS(testdata.Path("companycollect")))
+// The fixtures name the source custom (testdata/custom, at the version the reader gives for
+// it) and nothing in them names the source by its old key: not the sources, not a rule, not a
+// product's or vendor's sources.
+func TestTheFixturesNameTheSourceCustom(t *testing.T) {
+	want, err := custom.Fingerprint(os.DirFS(testdata.Path("custom")))
 	if err != nil {
 		t.Fatal(err)
 	}
+	old := "company" + "collect"
 	for _, name := range []string{"small", "baseline"} {
 		s := readFixture(t, name)
-		if got := s.Sources["companycollect"]; got != want {
-			t.Errorf("%s: companycollect %q, the reader gives %q", name, got, want)
+		if got := s.Sources["custom"]; got != want {
+			t.Errorf("%s: custom %q, the reader gives %q", name, got, want)
+		}
+		if _, ok := s.Sources[old]; ok {
+			t.Errorf("%s: the sources name the old key", name)
+		}
+		customRules := 0
+		for _, r := range s.Rules {
+			if r.Source == old {
+				t.Fatalf("%s: a rule names the old key", name)
+			}
+			if r.Source == "custom" {
+				customRules++
+			}
+		}
+		if customRules == 0 {
+			t.Errorf("%s: no rule of the source custom", name)
+		}
+		raw, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(string(raw)), old) {
+			t.Errorf("%s: the snapshot names the old key", name)
 		}
 	}
 }

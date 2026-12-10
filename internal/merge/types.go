@@ -206,7 +206,7 @@ type Report struct {
 	RegistryOnlyTechnologies    []string       `json:"registry_only_technologies"`
 	ProtocolMarksWithoutProduct []string       `json:"protocol_marks_without_product"`
 	UnknownVendorKeys           []KeyNote      `json:"unknown_vendor_keys"`   // Key = the vendor key a rule names, Name = the product
-	VendorsJoinedTwice          []KeyNote      `json:"vendors_joined_twice"`  // Key = the vendor, Name = a companycollect vendor key whose values are not used
+	VendorsJoinedTwice          []KeyNote      `json:"vendors_joined_twice"`  // Key = the vendor, Name = a custom vendor key whose values are not used
 	UnknownCategories           []KeyNote      `json:"unknown_categories"`    // Key = the category id, Name = the product
 	RulesWithoutProduct         []string       `json:"rules_without_product"` // `<source> <kind> "<record key>"` of a rule no product declares, or a signal without labels
 	RulesNotUnderstood          []string       `json:"rules_not_understood"`  // "<technology>: <kind>" of a Wappalyzer rule kind that was in a shape the parser does not know

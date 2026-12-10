@@ -1,4 +1,4 @@
-package companycollect
+package custom
 
 import (
 	"encoding/json"
@@ -25,7 +25,7 @@ func copyTree(t *testing.T) string {
 	t.Helper()
 	dst := t.TempDir()
 	for _, f := range files {
-		b, err := os.ReadFile(filepath.Join(testdata.Path("companycollect"), f))
+		b, err := os.ReadFile(filepath.Join(testdata.Path("custom"), f))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -37,12 +37,12 @@ func copyTree(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	logos, err := os.ReadDir(filepath.Join(testdata.Path("companycollect"), LogosDir))
+	logos, err := os.ReadDir(filepath.Join(testdata.Path("custom"), LogosDir))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range logos {
-		b, err := os.ReadFile(filepath.Join(testdata.Path("companycollect"), LogosDir, e.Name()))
+		b, err := os.ReadFile(filepath.Join(testdata.Path("custom"), LogosDir, e.Name()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -63,11 +63,11 @@ func writeLogo(t *testing.T, dir, name, content string) {
 }
 
 func TestReadFixture(t *testing.T) {
-	b, warnings, err := Read(os.DirFS(testdata.Path("companycollect")))
+	b, warnings, err := Read(os.DirFS(testdata.Path("custom")))
 	if err != nil || len(warnings) != 0 {
 		t.Fatal(err, warnings)
 	}
-	if b.Source != source.CompanyCollect {
+	if b.Source != source.Custom {
 		t.Fatalf("source %q", b.Source)
 	}
 	for kind, n := range map[string]int{"technology": 3, "category": 2, "vendor": 2, "technology_vendor": 3, "technology_alias": 0, "dns_signal": 4} {
@@ -134,11 +134,11 @@ func TestReadFixture(t *testing.T) {
 }
 
 func TestSignalKeys(t *testing.T) {
-	b1, _, err := Read(os.DirFS(testdata.Path("companycollect")))
+	b1, _, err := Read(os.DirFS(testdata.Path("custom")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	b2, _, err := Read(os.DirFS(testdata.Path("companycollect")))
+	b2, _, err := Read(os.DirFS(testdata.Path("custom")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestVersion(t *testing.T) {
 	if a.Version == "" || a.Version != b.Version {
 		t.Fatalf("versions %q %q", a.Version, b.Version)
 	}
-	p := filepath.Join(dir, CustomDir, "categories.json")
+	p := filepath.Join(dir, CategoriesFile)
 	raw, _ := os.ReadFile(p)
 	if err := os.WriteFile(p, []byte(strings.Replace(string(raw), "Collaboration", "Collaboratiom", 1)), 0o644); err != nil {
 		t.Fatal(err)
@@ -210,11 +210,11 @@ func TestVersion(t *testing.T) {
 
 func TestMissingFiles(t *testing.T) {
 	dir := copyTree(t)
-	if err := os.Remove(filepath.Join(dir, CustomDir, "vendors.json")); err != nil {
+	if err := os.Remove(filepath.Join(dir, VendorsFile)); err != nil {
 		t.Fatal(err)
 	}
 	_, _, err := Read(os.DirFS(dir))
-	if err == nil || !strings.Contains(err.Error(), CustomDir+"/vendors.json") {
+	if err == nil || !strings.Contains(err.Error(), VendorsFile) {
 		t.Fatalf("error %v", err)
 	}
 	if strings.Contains(err.Error(), dir) {
@@ -228,12 +228,12 @@ func TestMissingFiles(t *testing.T) {
 
 func TestBadShape(t *testing.T) {
 	dir := copyTree(t)
-	p := filepath.Join(dir, CustomDir, "vendors.json")
+	p := filepath.Join(dir, VendorsFile)
 	if err := os.WriteFile(p, []byte(`[1,2]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	_, _, err := Read(os.DirFS(dir))
-	if err == nil || !strings.Contains(err.Error(), CustomDir+"/vendors.json") {
+	if err == nil || !strings.Contains(err.Error(), VendorsFile) {
 		t.Fatalf("error %v", err)
 	}
 	dir = copyTree(t)
@@ -313,7 +313,7 @@ func TestReadKeepsTheNamedLogos(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ms, err := os.ReadFile(filepath.Join(testdata.Path("companycollect"), LogosDir, "microsoft.svg"))
+	ms, err := os.ReadFile(filepath.Join(testdata.Path("custom"), LogosDir, "microsoft.svg"))
 	if err != nil {
 		t.Fatal(err)
 	}

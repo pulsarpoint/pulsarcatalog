@@ -2,7 +2,7 @@
 	import { Badge } from '#lib/components/ui/badge';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
-	import { fieldLabel, fieldValueText, safeLink, sourceLabel } from '#lib/entries.js';
+	import { fieldLabel, fieldValueText, safeLink, sourceLabel, sourceLabels } from '#lib/entries.js';
 	import type { FieldValue } from '#lib/types.js';
 
 	let { data } = $props();
@@ -28,7 +28,7 @@
 		<div class="mt-2 flex flex-wrap items-center gap-2 text-sm">
 			<code class="font-mono text-muted-foreground">{v.key}</code>
 			{#if v.retired}<Badge variant="destructive">Retired</Badge>{/if}
-			{#each v.sources as s (s)}<Badge variant="secondary">{sourceLabel(s)}</Badge>{/each}
+			{#each sourceLabels(v.sources) as s (s)}<Badge variant="secondary">{s}</Badge>{/each}
 		</div>
 	</div>
 

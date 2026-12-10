@@ -31,7 +31,7 @@ type ImportResult struct {
 	RangeProviders, Ranges             int
 	RangesSkipped, DatesUnreadable     int
 	RangesMasked                       int
-	Icons                              int // the icons the batch brought (Wappalyzer and companycollect only)
+	Icons                              int // the icons the batch brought (Wappalyzer and custom only)
 	IconFilesNew                       int // of them, the contents not stored before
 }
 
@@ -57,7 +57,7 @@ var ErrImportRunning = errors.New("an import of this source is running")
 var ErrNotRunning = errors.New("the import is not running")
 
 var knownSources = map[string]bool{
-	source.Wappalyzer: true, source.Registry: true, source.CompanyCollect: true, source.Local: true, source.Nmap: true,
+	source.Wappalyzer: true, source.Registry: true, source.Custom: true, source.Local: true, source.Nmap: true,
 }
 
 type prepared struct {

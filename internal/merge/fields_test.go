@@ -20,10 +20,10 @@ func TestFieldsComeFromTheFirstSourceThatSetsThem(t *testing.T) {
 		!slices.Equal(p.Pricing, []string{"free", "poa"}) || p.Icon != "tool.svg" || p.CPEVendor != "acme" || p.CPEProduct != "tool" {
 		t.Fatalf("%+v", p)
 	}
-	if got := fieldValues(p, "description"); !slices.Equal(got, []string{"local=from pp*", "companycollect=from cc", "wappalyzer=from wap"}) {
+	if got := fieldValues(p, "description"); !slices.Equal(got, []string{"local=from pp*", "custom=from cc", "wappalyzer=from wap"}) {
 		t.Errorf("description: %v", got)
 	}
-	if got := fieldValues(p, "website"); !slices.Equal(got, []string{"companycollect=https://cc.example*", "wappalyzer=https://wap.example"}) {
+	if got := fieldValues(p, "website"); !slices.Equal(got, []string{"custom=https://cc.example*", "wappalyzer=https://wap.example"}) {
 		t.Errorf("website: %v", got)
 	}
 	if got := fieldValues(p, "pricing"); !slices.Equal(got, []string{"wappalyzer=free,poa*"}) {
@@ -98,18 +98,18 @@ func TestCategoriesOfBothSourcesAndTheirGroups(t *testing.T) {
 		wapDoc("Press", `{"cats":[2,1,40]}`))
 	r := merge1(t, in, merge.Known{})
 	want := []merge.Category{
-		{ID: 1, Name: "CMS", Priority: 1, Source: "companycollect"},
-		{ID: 2, Name: "Weblogs", Priority: 1, Source: "companycollect"},
-		{ID: 7, Name: "Mail", Priority: 1, Source: "companycollect"},
+		{ID: 1, Name: "CMS", Priority: 1, Source: "custom"},
+		{ID: 2, Name: "Weblogs", Priority: 1, Source: "custom"},
+		{ID: 7, Name: "Mail", Priority: 1, Source: "custom"},
 	}
 	if !slices.EqualFunc(r.Categories, want, func(a, b merge.Category) bool {
 		return a.ID == b.ID && a.Name == b.Name && a.Priority == b.Priority && a.Source == b.Source && len(a.Groups) == 0
 	}) {
 		t.Fatalf("%+v", r.Categories)
 	}
-	var clashes []string // wappalyzer's priority is 2 and companycollect's 1: every id both have clashes on it
+	var clashes []string // wappalyzer's priority is 2 and custom's 1: every id both have clashes on it
 	for _, d := range r.Report.FieldDisagreements {
-		if d.Values[0].Source != "companycollect" || !d.Values[0].Wins || d.Values[1].Source != "wappalyzer" {
+		if d.Values[0].Source != "custom" || !d.Values[0].Wins || d.Values[1].Source != "wappalyzer" {
 			t.Errorf("%+v", d)
 		}
 		clashes = append(clashes, d.Key+"/"+d.Field)
@@ -122,12 +122,12 @@ func TestCategoriesOfBothSourcesAndTheirGroups(t *testing.T) {
 		t.Errorf("%+v %+v", p.Categories, r.Report.UnknownCategories)
 	}
 	// a different priority is a clash too, reported under its own field
-	pr := merge1(t, recs(wapCategory(1, "CMS"), raw("companycollect", "category", "1", map[string]any{"name": "CMS", "priority": 9})), merge.Known{})
+	pr := merge1(t, recs(wapCategory(1, "CMS"), raw("custom", "category", "1", map[string]any{"name": "CMS", "priority": 9})), merge.Known{})
 	if len(pr.Report.FieldDisagreements) != 1 || pr.Report.FieldDisagreements[0].Field != "priority" || pr.Report.FieldDisagreements[0].Values[0].Value != "9" ||
 		pr.Categories[0].Priority != 9 {
 		t.Errorf("%+v", pr.Report.FieldDisagreements)
 	}
-	// without companycollect's, Wappalyzer's categories carry the names of their groups
+	// without custom's, Wappalyzer's categories carry the names of their groups
 	only1 := merge1(t, recs(wapCategory(1, "CMS", 3, 9), wapGroup(3, "Content")), merge.Known{})
 	if len(only1.Categories) != 1 || !slices.Equal(only1.Categories[0].Groups, []string{"Content", "9"}) || only1.Categories[0].Source != "wappalyzer" || only1.Categories[0].Priority != 2 {
 		t.Errorf("%+v", only1.Categories)

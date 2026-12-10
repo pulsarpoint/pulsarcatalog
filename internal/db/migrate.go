@@ -148,3 +148,30 @@ func LatestVersion() int64 {
 	}
 	return latest
 }
+
+// MigrateTo migrates the database at dsn up to version and no further: the tests of a
+// migration fill a database as the version before it left one, then Migrate it. It takes the
+// same lock as Migrate; nothing at version already is success.
+func MigrateTo(ctx context.Context, dsn string, version uint) error {
+	if !isURL(dsn) {
+		return fmt.Errorf("migrate: %w", errUnreadableAddress)
+	}
+	l, err := lockMigrations(ctx, dsn)
+	if err != nil {
+		return fmt.Errorf("migrate: %w", CleanError(err))
+	}
+	defer l.release(ctx)
+	src, err := iofs.New(migrationsFS, "migrations")
+	if err != nil {
+		return fmt.Errorf("migrations: %w", err)
+	}
+	m, err := migrate.NewWithSourceInstance("iofs", src, pgx5URL(dsn))
+	if err != nil {
+		return errors.New("migrate: the database could not be opened")
+	}
+	defer m.Close()
+	if err := m.Migrate(version); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		return fmt.Errorf("migrate: %w", CleanError(err))
+	}
+	return nil
+}

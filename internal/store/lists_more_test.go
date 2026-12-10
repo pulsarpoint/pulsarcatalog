@@ -35,7 +35,6 @@ func TestVendorsFilters(t *testing.T) {
 		{"search key", VendorFilter{Search: "ailho"}, []string{"mailhost"}},
 		{"search literal", VendorFilter{Search: "%"}, []string{}},
 		{"source registry", VendorFilter{Source: "registry"}, []string{"mailhost"}},
-		{"source wappalyzer", VendorFilter{Source: "wappalyzer"}, []string{}},
 		{"retired", VendorFilter{Retired: true}, []string{"oldhost"}},
 		{"retired and search", VendorFilter{Retired: true, Search: "mailhost"}, []string{}},
 		{"sort products", VendorFilter{Sort: "products"}, []string{"mailhost"}},
@@ -48,7 +47,7 @@ func TestVendorsFilters(t *testing.T) {
 			t.Errorf("%s: count %d (%v), want %d", c.name, n, err, len(c.want))
 		}
 	}
-	for _, f := range []VendorFilter{{Source: "nope"}, {Sort: "nope"}} {
+	for _, f := range []VendorFilter{{Source: "nope"}, {Source: "local"}, {Source: "custom"}, {Source: "nmap"}, {Sort: "nope"}} {
 		if _, _, err := st.Vendors(t.Context(), f, 1); !errors.Is(err, ErrBadFilter) {
 			t.Errorf("%+v: %v", f, err)
 		}
@@ -228,7 +227,7 @@ func TestDetectionsRowAndFilters(t *testing.T) {
 	if err != nil || !slices.Equal(m, []string{"dns", "dns_record", "headers", "html"}) {
 		t.Errorf("methods %v %v", m, err)
 	}
-	for _, f := range []DetectionFilter{{Source: "nope"}, {Method: "a b"}, {Method: "x'--"}, {Method: "a-b"}} {
+	for _, f := range []DetectionFilter{{Source: "nope"}, {Source: "local"}, {Source: "custom"}, {Source: "nmap"}, {Method: "a b"}, {Method: "x'--"}, {Method: "a-b"}} {
 		if _, _, err := st.Detections(t.Context(), f, 1); !errors.Is(err, ErrBadFilter) {
 			t.Errorf("%+v: %v", f, err)
 		}
@@ -278,10 +277,11 @@ func TestImportsNewestAndCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m) != 5 {
+	// the internal definitions (local, custom) are no import: they are left out
+	if len(m) != 3 {
 		t.Fatalf("%d sources: %v", len(m), m)
 	}
-	for _, src := range append(slices.Clone(source.NameOrder), "merge") {
+	for _, src := range []string{source.Wappalyzer, source.Registry, "merge"} {
 		r, ok := m[src]
 		if !ok || r.Source != src {
 			t.Errorf("%s: %+v", src, r)
@@ -307,7 +307,47 @@ func TestImportsNewestAndCount(t *testing.T) {
 			break
 		}
 	}
-	if int(n) != seen || n != int64(count(t, st, `SELECT count(*) FROM imports`)) {
+	if int(n) != seen || n != int64(count(t, st, `SELECT count(*) FROM imports WHERE source NOT IN ('local', 'custom')`)) ||
+		count(t, st, `SELECT count(*) FROM imports WHERE source IN ('local', 'custom')`) == 0 {
 		t.Errorf("count %d, walked %d", n, seen)
+	}
+}
+
+// The one option for the internal definitions selects what comes from either key (local or
+// custom) and nothing else, in the vendors, the entries and the rules, with the counts.
+func TestTheInternalDefinitionsFilter(t *testing.T) {
+	st := newStore(t)
+	importAll(t, st,
+		mk(source.Registry, "provider", "mailhost", registry.Provider{Document: registry.Document{Slug: "mailhost", DisplayName: "MailHost"},
+			Ranges: map[string]registry.RangeSummary{}}),
+		mk(source.Custom, "vendor", "acme", map[string]any{"vendor": "acme", "name": "Acme"}),
+		mk(source.Custom, "technology", "Acme Mail", map[string]any{"vendor": "acme", "dns": map[string][]string{"TXT": {"acme-verify="}}}),
+		mk(source.Wappalyzer, "technology", "Solo", map[string]any{"headers": map[string]string{"Server": "solo"}}),
+		mk(source.Local, "product", "own", map[string]any{"name": "Own", "aliases": []string{"Owned"}}),
+	)
+	if _, err := st.Merge(t.Context(), 0, at); err != nil {
+		t.Fatal(err)
+	}
+	if got := vendorKeys(t, st, VendorFilter{Source: "internal"}); !slices.Equal(got, []string{"acme"}) {
+		t.Errorf("vendors %v", got)
+	}
+	if n, err := st.CountVendors(t.Context(), VendorFilter{Source: "internal"}); err != nil || n != 1 {
+		t.Errorf("vendors count %d %v", n, err)
+	}
+	if got := vendorKeys(t, st, VendorFilter{Source: "registry"}); !slices.Equal(got, []string{"mailhost"}) {
+		t.Errorf("registry vendors %v", got)
+	}
+	if got := keysOf(t, st, EntryFilter{Source: "internal"}); !slices.Equal(got, []string{"acme-mail", "own"}) {
+		t.Errorf("entries %v", got)
+	}
+	if n, err := st.CountEntries(t.Context(), EntryFilter{Source: "internal"}); err != nil || n != 2 {
+		t.Errorf("entries count %d %v", n, err)
+	}
+	rows, _, err := st.Detections(t.Context(), DetectionFilter{Source: "internal"}, 1)
+	if err != nil || len(rows) != 1 || rows[0].Source != source.Custom || rows[0].Product.Key != "acme-mail" {
+		t.Errorf("rules %+v %v", rows, err)
+	}
+	if n, err := st.CountDetections(t.Context(), DetectionFilter{Source: "internal"}); err != nil || n.Total != 1 {
+		t.Errorf("rules count %+v %v", n, err)
 	}
 }

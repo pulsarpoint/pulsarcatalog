@@ -357,7 +357,7 @@ func Build(ctx context.Context, q *dbq.Queries, sources map[string]string) (Snap
 
 // icons is the snapshot's icon list: for every kind and name a product (kind product) or a
 // vendor (kind vendor) of the snapshot names, the ref of the source that comes first in the
-// order the fields have (source.FieldOrder: companycollect before Wappalyzer), when a source
+// order the fields have (source.FieldOrder: custom before Wappalyzer), when a source
 // brought one. Sorted by kind, then name; never nil.
 func icons(ctx context.Context, q *dbq.Queries, products []Product, vendors []Vendor) ([]Icon, error) {
 	named := map[[2]string]bool{}

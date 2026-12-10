@@ -27,20 +27,20 @@ func wap(names ...string) []rec {
 	return out
 }
 
-// cc gives one companycollect technology record per name.
+// cc gives one custom technology record per name.
 func cc(names ...string) []rec {
 	var out []rec
 	for _, n := range names {
-		out = append(out, rec{source.CompanyCollect, source.Record{Kind: "technology", Key: n, Document: json.RawMessage(`{}`)}})
+		out = append(out, rec{source.Custom, source.Record{Kind: "technology", Key: n, Document: json.RawMessage(`{}`)}})
 	}
 	return out
 }
 
-// ccSignal gives a companycollect DNS signal record for a technology.
+// ccSignal gives a custom DNS signal record for a technology.
 func ccSignal(technology string) []rec {
 	doc, _ := json.Marshal(map[string]any{"technology": technology, "record_types": []string{"TXT"}, "labels": []string{},
 		"targets": []string{}, "target_hosts": []string{}, "service_type": "", "confidence": 0.9})
-	return []rec{{source.CompanyCollect, source.Record{Kind: "dns_signal", Key: technology + "#0123456789ab", Document: doc}}}
+	return []rec{{source.Custom, source.Record{Kind: "dns_signal", Key: technology + "#0123456789ab", Document: doc}}}
 }
 
 // reg gives a registry provider record with one service; technology "" = the service names no product.
@@ -225,25 +225,25 @@ func raw(src, kind, key string, v any) []rec {
 	return []rec{{src, source.Record{Kind: kind, Key: key, Document: doc}}}
 }
 
-// ccTech gives a companycollect technology record with the document fields given.
+// ccTech gives a custom technology record with the document fields given.
 func ccTech(name string, doc map[string]any) []rec {
-	return raw(source.CompanyCollect, "technology", name, doc)
+	return raw(source.Custom, "technology", name, doc)
 }
 
-// ccVendor gives a companycollect vendor record.
+// ccVendor gives a custom vendor record.
 func ccVendor(key string, doc map[string]any) []rec {
 	doc["vendor"] = key
-	return raw(source.CompanyCollect, "vendor", key, doc)
+	return raw(source.Custom, "vendor", key, doc)
 }
 
-// ccLine gives a companycollect technology_vendor line.
+// ccLine gives a custom technology_vendor line.
 func ccLine(technology, vendor string) []rec {
-	return raw(source.CompanyCollect, "technology_vendor", technology, map[string]string{"vendor": vendor})
+	return raw(source.Custom, "technology_vendor", technology, map[string]string{"vendor": vendor})
 }
 
-// ccCategory gives a companycollect category record.
+// ccCategory gives a custom category record.
 func ccCategory(id int, name string) []rec {
-	return raw(source.CompanyCollect, "category", strconv.Itoa(id), map[string]any{"name": name, "priority": 1})
+	return raw(source.Custom, "category", strconv.Itoa(id), map[string]any{"name": name, "priority": 1})
 }
 
 // wapDoc gives a Wappalyzer technology record with the document given as JSON.
@@ -385,14 +385,14 @@ func removed[T any](rule T) T {
 	return rule
 }
 
-// ccDoc gives a companycollect technology record with the document given as JSON.
+// ccDoc gives a custom technology record with the document given as JSON.
 func ccDoc(name, doc string) []rec {
-	return []rec{{source.CompanyCollect, source.Record{Kind: "technology", Key: name, Document: json.RawMessage(doc)}}}
+	return []rec{{source.Custom, source.Record{Kind: "technology", Key: name, Document: json.RawMessage(doc)}}}
 }
 
-// ccSignalDoc gives a companycollect dns_signal record with the document given as JSON.
+// ccSignalDoc gives a custom dns_signal record with the document given as JSON.
 func ccSignalDoc(key, doc string) []rec {
-	return []rec{{source.CompanyCollect, source.Record{Kind: "dns_signal", Key: key, Document: json.RawMessage(doc)}}}
+	return []rec{{source.Custom, source.Record{Kind: "dns_signal", Key: key, Document: json.RawMessage(doc)}}}
 }
 
 // ppPatterns gives a local product record (key: the lowercase name and -html) with the HTML patterns given.

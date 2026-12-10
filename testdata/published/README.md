@@ -8,8 +8,9 @@ those of its snapshot file, and every listed icon's object is here with the list
 `bytes` (`internal/publish/fixtures_test.go` checks both, and that `small` holds a retired
 product with a `replaced_by`).
 
-Built by `make fixtures` at commit `de385e8` (icons, merged with main `e6ae326`: the commit before
-the one that adds these files). Do not edit them by hand; build them again:
+Built again by `make fixtures` on 2026-12-10 when the source `companycollect` was renamed `custom`
+(branch `imports-in-admin`, on main `5875527`): the source's key in `sources`, in each rule's
+`source` and in the version (`testdata/custom` is a flat folder now) changed, nothing else. Do not edit them by hand; build them again:
 
     make fixtures BASELINE=/path/to/pulsarprotectmail/internal/provrecon/baseline/provider-recon-baseline.json.gz
 
@@ -22,8 +23,8 @@ give the same bytes.
 
 | fixture | built from | products | retired | rules | page technologies | icons |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `small` | `testdata/fork-mini` as the Wappalyzer fork (with its icon files `src/images/icons/`), first at commit `000...0` with one more technology (`Acme Legacy`), then at commit `aaa...a` without it; `testdata/registry/snapshot.json.gz`; `testdata/companycollect` (with its logo `custom/icons/vendors/microsoft.svg`); `definitions/`; then `acme-legacy` (retired by the second fork import) replaced by `acme` | 320 | 1 | 510 | 8 | 4 |
-| `baseline` | `BASELINE` (PulsarProtect's registry baseline) as the registry; `testdata/companycollect`; `definitions/` (no Wappalyzer) | 312 | 0 | 510 | 1 | 1 |
+| `small` | `testdata/fork-mini` as the Wappalyzer fork (with its icon files `src/images/icons/`), first at commit `000...0` with one more technology (`Acme Legacy`), then at commit `aaa...a` without it; `testdata/registry/snapshot.json.gz`; `testdata/custom` (with its logo `logos/microsoft.svg`); `definitions/`; then `acme-legacy` (retired by the second fork import) replaced by `acme` | 320 | 1 | 510 | 8 | 4 |
+| `baseline` | `BASELINE` (PulsarProtect's registry baseline) as the registry; `testdata/custom`; `definitions/` (no Wappalyzer) | 312 | 0 | 510 | 1 | 1 |
 
 Counts are read from the decoded snapshot: products is `len(products)` (retired is how many of
 them have `retired: true`; `small`'s one has `replaced_by: "acme"`), rules is `len(rules)` (the
@@ -33,8 +34,8 @@ Go-evaluated rules only; the page methods' rules are in `page_rules`), page tech
 
 | fixture | version | file bytes | file sha256 |
 | --- | ---: | ---: | --- |
-| `small.json.gz` | 1 | 41,792 | `decc3d4af14c120f4b1677e8197d694162e0348f925209b87ca2d6eaa58425d0` |
-| `baseline.json.gz` | 1 | 40,874 | `ddf41c243f47d2eeb3d6469443d05e6b37988d2c565fc871c2b43c99b0e1dd80` |
+| `small.json.gz` | 1 | 41,780 | `c966ce887f1c7132a325a0487198ced9115a2ef9ce04c1e9f6048bbaec28f706` |
+| `baseline.json.gz` | 1 | 40,867 | `be6c218a5ebf0f1a9f68c4958d7caf409b5778f6b7e4665c728d2ddad549298e` |
 
 ## The icons (the contract)
 
@@ -58,7 +59,7 @@ same order: `format`, `version`, `created_at`, `content_sha256`, `sources`, `ven
 `categories`, `products`, `services`, `network_services`, `rules`, `page_rules`, then `icons`.
 Compared with the same fixtures built from main (`e6ae326`) without the icons, these differ only
 by the `icons` list, by the inputs the icons need (fork-mini's `Beta` and `Cobalt` name an icon;
-companycollect's version covers its logo) and so by `content_sha256`.
+the custom source's version covers its logo) and so by `content_sha256`.
 
 Each file is the object `v1/icons/<sha256>.svg` (for `image/svg+xml`) or
 `v1/icons/<sha256>.png` (for `image/png`) beside `v1/versions/`, under the target's prefix when

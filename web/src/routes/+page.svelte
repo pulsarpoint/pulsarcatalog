@@ -15,7 +15,8 @@
 		entriesHref,
 		hasCpeFilter,
 		methodLabel,
-		sourceLabel,
+		sourceLabels,
+		sourceOptions,
 		ynLabel,
 		type EntryFilters
 	} from '#lib/entries.js';
@@ -79,7 +80,7 @@
 			<FilterSelect
 				label="Source"
 				value={f.source}
-				options={[{ value: '', label: 'Any source' }, ...list.filters.sources.map((s) => ({ value: s, label: sourceLabel(s) }))]}
+				options={sourceOptions(list.filters.sources)}
 				onchange={(v) => go({ source: v })}
 			/>
 			<FilterSelect
@@ -175,7 +176,7 @@
 							<Table.Cell>{ynLabel(e.oss)}</Table.Cell>
 							<Table.Cell>
 								<div class="flex flex-wrap gap-1">
-									{#each e.sources as s (s)}<Badge variant="secondary">{sourceLabel(s)}</Badge>{/each}
+									{#each sourceLabels(e.sources) as s (s)}<Badge variant="secondary">{s}</Badge>{/each}
 								</div>
 							</Table.Cell>
 							<Table.Cell>

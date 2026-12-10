@@ -269,3 +269,17 @@ func TestBackupSettingsStartWithTheDefaults(t *testing.T) {
 		t.Errorf("restores: %v", err)
 	}
 }
+
+// 0022 goes down and up again on an empty database (the down turns the source's name back).
+func TestTheCustomSourceMigrationGoesDownAndUp(t *testing.T) {
+	dsn := dbtest.NewEmpty(t)
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MigrateTo(t.Context(), dsn, 21); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+}

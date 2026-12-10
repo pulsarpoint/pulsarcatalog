@@ -10,7 +10,6 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
-	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
 
 // VendorFilter is the vendors list's search, filters and sort. An empty text and a false flag
@@ -33,7 +32,7 @@ type VendorRow struct {
 }
 
 func (f VendorFilter) params() (dbq.ListVendorsParams, error) {
-	if f.Source != "" && !slices.Contains(source.NameOrder, f.Source) {
+	if f.Source != "" && !slices.Contains(VendorSources, f.Source) {
 		return dbq.ListVendorsParams{}, ErrBadFilter
 	}
 	switch f.Sort {
@@ -169,7 +168,7 @@ type DetectionRow struct {
 }
 
 func (f DetectionFilter) params() (dbq.ListDetectionsParams, error) {
-	if f.Source != "" && !slices.Contains(source.NameOrder, f.Source) {
+	if f.Source != "" && !slices.Contains(DetectionSources, f.Source) {
 		return dbq.ListDetectionsParams{}, ErrBadFilter
 	}
 	if f.Method != "" && !methodRE.MatchString(f.Method) {

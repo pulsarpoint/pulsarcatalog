@@ -28,11 +28,13 @@ WHERE s.source = @source::text AND s.kind = r.kind AND s.key = r.key;
 SELECT source, kind, key, document FROM source_records
 ORDER BY source, kind COLLATE "C", key COLLATE "C";
 
+-- The Imports page's history: the internal definitions (local, custom) are applied at start
+-- from what is built into the service, which is no import, so their rows are not shown.
 -- name: ListImports :many
-SELECT * FROM imports ORDER BY id DESC LIMIT $1 OFFSET $2;
+SELECT * FROM imports WHERE source NOT IN ('local', 'custom') ORDER BY id DESC LIMIT $1 OFFSET $2;
 
 -- name: ImportByID :one
-SELECT * FROM imports WHERE id = $1;
+SELECT * FROM imports WHERE id = $1 AND source NOT IN ('local', 'custom');
 
 -- The Wappalyzer button's row: running until its download is imported or has failed. The
 -- unique index imports_one_running refuses a second one of the source.

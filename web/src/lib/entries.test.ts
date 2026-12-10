@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cpeFilterPreview, emptyFilters, entriesHref, hasCpeFilter, replacementChoices, replacementSearch, fieldLabel, fieldValueText, filtersFromURL, methodLabel, relationTarget, sourceLabel, ynLabel } from './entries';
+import { cpeFilterPreview, emptyFilters, entriesHref, hasCpeFilter, replacementChoices, replacementSearch, fieldLabel, fieldValueText, filtersFromURL, methodLabel, relationTarget, sourceLabel, sourceLabels, sourceOptions, ynLabel } from './entries';
 
 describe('entries helpers', () => {
 	it('builds the address of a filtered list and reads it back', () => {
@@ -26,7 +26,28 @@ describe('entries helpers', () => {
 		expect(methodLabel('something_new')).toBe('something_new');
 		expect(sourceLabel('wappalyzer')).toBe('Wappalyzer');
 		expect(sourceLabel('registry')).toBe('Provider registry');
+		expect(sourceLabel('nmap')).toBe('Nmap');
 		expect(ynLabel(null)).toBe('—');
+	});
+	it('shows the two built-in sources as one: Internal definitions', () => {
+		for (const s of ['local', 'custom', 'internal']) expect(sourceLabel(s)).toBe('Internal definitions');
+		expect(sourceLabels(['custom', 'local', 'wappalyzer'])).toEqual(['Internal definitions', 'Wappalyzer']);
+		expect(sourceLabels(['registry', 'custom'])).toEqual(['Provider registry', 'Internal definitions']);
+		for (const s of ['wappalyzer', 'registry', 'custom', 'local', 'internal', 'nmap', 'merge']) {
+			expect(sourceLabel(s)).not.toMatch(/companycollect|Own definitions|Own catalogue files|own data/i);
+		}
+	});
+	it('offers the source filter as the server lists it, the internal definitions once', () => {
+		const opts = sourceOptions(['wappalyzer', 'registry', 'internal', 'nmap']);
+		expect(opts).toEqual([
+			{ value: '', label: 'Any source' },
+			{ value: 'wappalyzer', label: 'Wappalyzer' },
+			{ value: 'registry', label: 'Provider registry' },
+			{ value: 'internal', label: 'Internal definitions' },
+			{ value: 'nmap', label: 'Nmap' }
+		]);
+		expect(opts.filter((o) => o.label === 'Internal definitions')).toHaveLength(1);
+		expect(opts.some((o) => o.value === 'local' || o.value === 'custom')).toBe(false);
 	});
 });
 

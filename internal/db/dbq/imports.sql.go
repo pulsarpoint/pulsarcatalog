@@ -140,7 +140,7 @@ func (q *Queries) FinishImport(ctx context.Context, arg FinishImportParams) erro
 }
 
 const importByID = `-- name: ImportByID :one
-SELECT id, source, version, started_at, finished_at, imported_by, status, counts, report, error, warnings FROM imports WHERE id = $1
+SELECT id, source, version, started_at, finished_at, imported_by, status, counts, report, error, warnings FROM imports WHERE id = $1 AND source NOT IN ('local', 'custom')
 `
 
 func (q *Queries) ImportByID(ctx context.Context, id int64) (Import, error) {
@@ -234,7 +234,7 @@ func (q *Queries) LastImport(ctx context.Context, source string) (LastImportRow,
 }
 
 const listImports = `-- name: ListImports :many
-SELECT id, source, version, started_at, finished_at, imported_by, status, counts, report, error, warnings FROM imports ORDER BY id DESC LIMIT $1 OFFSET $2
+SELECT id, source, version, started_at, finished_at, imported_by, status, counts, report, error, warnings FROM imports WHERE source NOT IN ('local', 'custom') ORDER BY id DESC LIMIT $1 OFFSET $2
 `
 
 type ListImportsParams struct {
@@ -242,6 +242,8 @@ type ListImportsParams struct {
 	Offset int32
 }
 
+// The Imports page's history: the internal definitions (local, custom) are applied at start
+// from what is built into the service, which is no import, so their rows are not shown.
 func (q *Queries) ListImports(ctx context.Context, arg ListImportsParams) ([]Import, error) {
 	rows, err := q.db.QueryContext(ctx, listImports, arg.Limit, arg.Offset)
 	if err != nil {

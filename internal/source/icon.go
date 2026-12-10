@@ -8,8 +8,7 @@ import (
 	"unicode/utf8"
 )
 
-// The kinds of icon: a product's (a Wappalyzer technology's icon) and a vendor's (a
-// companycollect vendor's logo).
+// The kinds of icon: a product's (a Wappalyzer technology's icon) and a vendor's (// vendor logo of the source custom).
 const (
 	IconProduct = "product"
 	IconVendor  = "vendor"
@@ -34,8 +33,7 @@ var pngMagic = []byte("\x89PNG\r\n\x1a\n")
 // IconType gives an icon's type by its name (.svg or .png, any case) and checks that the
 // file's start is that type: a PNG starts with the PNG signature; an SVG, after an optional
 // byte order mark and white space, with an XML declaration (<?xml), the svg element (<svg
-// followed by white space, > or /), a document type of svg (<!DOCTYPE svg, any case) or a
-// comment (<!--). problem says in a few fixed words why it is not an icon ("" when it is),
+// followed by white space, > or /), a document type of svg (<!DOCTYPE svg, any case) or // comment (<!--). problem says in a few fixed words why it is not an icon ("" when it is),
 // never with a byte of the file.
 func IconType(name string, data []byte) (contentType, problem string) {
 	switch strings.ToLower(path.Ext(name)) {

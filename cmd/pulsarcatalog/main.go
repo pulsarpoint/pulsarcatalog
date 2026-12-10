@@ -14,7 +14,7 @@ const usage = `usage: pulsarcatalog <command> [arguments]
 
 commands:
   serve          run the HTTP server (API and admin)
-  import         import one source (wappalyzer, registry, companycollect)
+  import         import one source (wappalyzer, registry, custom, nmap)
   merge          merge the stored source records into the catalogue
   export-local   print the definitions edited here as JSON
   write-local    write an export (stdin) into a checkout (-dir)

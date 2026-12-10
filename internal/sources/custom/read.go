@@ -1,8 +1,7 @@
-// Package companycollect reads the technology, vendor, mapping, category and DNS-signal files
-// taken over from companycollect (built into the service: definitions.CompanyCollect) into raw
-// records. The files keep the paths they had in companycollect's checkout, so the version of
-// the same bytes is the same as it was when they were imported from there.
-package companycollect
+// Package custom reads PulsarCatalog's own technology, vendor, vendor-link, alias, category
+// and DNS-signal files and the vendors' logos (built into the service: definitions.Custom) into
+// the raw records of the source custom.
+package custom
 
 import (
 	"bytes"
@@ -21,12 +20,16 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
 
-// The places that hold the files, relative to the folder's root: the five files of
-// CustomDir, SignalsFile, and the vendors' logos in LogosDir (named by vendors.json's icon).
+// The places that hold the files, relative to the folder's root: the five JSON files, the
+// DNS signals, and the vendors' logos in LogosDir (named by vendors.json's icon).
 const (
-	CustomDir   = "corpscout/services/dagster_v3/src/dagster_v3/defs/technology_catalog/custom"
-	SignalsFile = "corpscout/services/provider_recon/detect/signals/dns_signals.yaml"
-	LogosDir    = CustomDir + "/icons/vendors"
+	TechnologiesFile      = "technologies.json"
+	CategoriesFile        = "categories.json"
+	VendorsFile           = "vendors.json"
+	TechnologyVendorsFile = "technology_vendors.json"
+	TechnologyAliasesFile = "technology_aliases.json"
+	SignalsFile           = "dns_signals.yaml"
+	LogosDir              = "logos"
 )
 
 // The kinds of record this source produces.
@@ -40,14 +43,7 @@ const (
 )
 
 // files are the six files read, in the fixed order the version is computed over.
-var files = []string{
-	CustomDir + "/technologies.json",
-	CustomDir + "/categories.json",
-	CustomDir + "/vendors.json",
-	CustomDir + "/technology_vendors.json",
-	CustomDir + "/technology_aliases.json",
-	SignalsFile,
-}
+var files = []string{TechnologiesFile, CategoriesFile, VendorsFile, TechnologyVendorsFile, TechnologyAliasesFile, SignalsFile}
 
 // Technology is a technology's document; DNS is the legacy dns block.
 type Technology struct {
@@ -86,7 +82,7 @@ type Signal struct {
 func DecodeTechnology(doc json.RawMessage) (Technology, error) {
 	var t Technology
 	if err := json.Unmarshal(doc, &t); err != nil {
-		return Technology{}, fmt.Errorf("companycollect: technology document: %w", err)
+		return Technology{}, fmt.Errorf("custom: technology document: %w", err)
 	}
 	return t, nil
 }
@@ -95,7 +91,7 @@ func DecodeTechnology(doc json.RawMessage) (Technology, error) {
 func DecodeVendor(doc json.RawMessage) (Vendor, error) {
 	var v Vendor
 	if err := json.Unmarshal(doc, &v); err != nil {
-		return Vendor{}, fmt.Errorf("companycollect: vendor document: %w", err)
+		return Vendor{}, fmt.Errorf("custom: vendor document: %w", err)
 	}
 	return v, nil
 }
@@ -104,7 +100,7 @@ func DecodeVendor(doc json.RawMessage) (Vendor, error) {
 func DecodeSignal(doc json.RawMessage) (Signal, error) {
 	var s Signal
 	if err := json.Unmarshal(doc, &s); err != nil {
-		return Signal{}, fmt.Errorf("companycollect: signal document: %w", err)
+		return Signal{}, fmt.Errorf("custom: signal document: %w", err)
 	}
 	return s, nil
 }
@@ -115,7 +111,7 @@ func DecodeTechnologyVendor(doc json.RawMessage) (vendorKey string, err error) {
 		Vendor string `json:"vendor"`
 	}
 	if err := json.Unmarshal(doc, &d); err != nil {
-		return "", fmt.Errorf("companycollect: technology vendor document: %w", err)
+		return "", fmt.Errorf("custom: technology vendor document: %w", err)
 	}
 	return d.Vendor, nil
 }
@@ -127,7 +123,7 @@ func DecodeCategory(doc json.RawMessage) (name string, priority int, err error) 
 		Priority int    `json:"priority"`
 	}
 	if err := json.Unmarshal(doc, &d); err != nil {
-		return "", 0, fmt.Errorf("companycollect: category document: %w", err)
+		return "", 0, fmt.Errorf("custom: category document: %w", err)
 	}
 	return d.Name, d.Priority, nil
 }
@@ -146,7 +142,7 @@ func readFiles(fsys fs.FS) (data, logos map[string][]byte, fingerprint string, e
 	for _, rel := range files {
 		b, err := fs.ReadFile(fsys, rel)
 		if err != nil {
-			return nil, nil, "", fmt.Errorf("companycollect: %s: %s", rel, reason(err))
+			return nil, nil, "", fmt.Errorf("custom: %s: %s", rel, reason(err))
 		}
 		data[rel] = b
 		add(rel, b)
@@ -154,7 +150,7 @@ func readFiles(fsys fs.FS) (data, logos map[string][]byte, fingerprint string, e
 	logos = map[string][]byte{}
 	entries, err := fs.ReadDir(fsys, LogosDir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, "", fmt.Errorf("companycollect: %s: %s", LogosDir, reason(err))
+		return nil, nil, "", fmt.Errorf("custom: %s: %s", LogosDir, reason(err))
 	}
 	for _, e := range entries { // sorted by name
 		if !e.Type().IsRegular() {
@@ -163,7 +159,7 @@ func readFiles(fsys fs.FS) (data, logos map[string][]byte, fingerprint string, e
 		rel := LogosDir + "/" + e.Name()
 		b, err := fs.ReadFile(fsys, rel)
 		if err != nil {
-			return nil, nil, "", fmt.Errorf("companycollect: %s: %s", rel, reason(err))
+			return nil, nil, "", fmt.Errorf("custom: %s: %s", rel, reason(err))
 		}
 		logos[e.Name()] = b
 		add(rel, b)
@@ -186,9 +182,9 @@ func Read(fsys fs.FS) (source.Batch, []string, error) {
 	if err != nil {
 		return source.Batch{}, nil, err
 	}
-	batch := source.Batch{Source: source.CompanyCollect, Version: fingerprint}
+	batch := source.Batch{Source: source.Custom, Version: fingerprint}
 	fail := func(rel string, err error) (source.Batch, []string, error) {
-		return source.Batch{}, nil, fmt.Errorf("companycollect: %s: %w", rel, err)
+		return source.Batch{}, nil, fmt.Errorf("custom: %s: %w", rel, err)
 	}
 	logos := map[string]bool{}
 

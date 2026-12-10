@@ -21,7 +21,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/custom"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
@@ -50,7 +50,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		logf("%s", noSecretKey)
 	}
 	applyDefinitions(ctx, st, definitions.FS(), stderr)
-	applyCompanyCollect(ctx, st, definitions.CompanyCollect(), stderr)
+	applyCustom(ctx, st, definitions.Custom(), stderr)
 	// no import runs yet: a row left running is one a stop or a crash cut off
 	if n, err := st.FailRunningImports(ctx, "interrupted by a stop of the service", time.Now()); err != nil {
 		logf("running imports not cleared: %v", err)
@@ -228,40 +228,40 @@ func applyDefinitions(ctx context.Context, st *store.Store, fsys fs.FS, stderr i
 	}
 }
 
-// applyCompanyCollect imports the companycollect files built into the service (fsys) unless
-// they are the version of the last companycollect import (their fingerprint): a start after a
+// applyCustom imports the technologies and vendors built into the service (fsys, the source
+// custom) unless they are the version of the last custom import (their fingerprint): a start after a
 // deploy that changed none of them imports nothing. Like applyDefinitions it does not merge:
 // runServe's merge of the imports not merged merges it, and publishes after it. A failure is
 // logged and the service starts with what it has.
-func applyCompanyCollect(ctx context.Context, st *store.Store, fsys fs.FS, stderr io.Writer) {
+func applyCustom(ctx context.Context, st *store.Store, fsys fs.FS, stderr io.Writer) {
 	logf := func(format string, args ...any) { fmt.Fprintf(stderr, "pulsarcatalog: "+format+"\n", args...) }
-	fp, err := companycollect.Fingerprint(fsys)
+	fp, err := custom.Fingerprint(fsys)
 	if err != nil {
-		logf("companycollect's files built into the service not imported, starting with what the database has: %v", err)
+		logf("the technologies and vendors built into the service not imported, starting with what the database has: %v", err)
 		return
 	}
-	last, ok, err := st.LastImport(ctx, source.CompanyCollect)
+	last, ok, err := st.LastImport(ctx, source.Custom)
 	if err != nil {
-		logf("companycollect's files built into the service not imported, starting with what the database has: %v", err)
+		logf("the technologies and vendors built into the service not imported, starting with what the database has: %v", err)
 		return
 	}
 	if ok && last.Version == fp {
 		return
 	}
-	b, warnings, err := companycollect.Read(fsys)
+	b, warnings, err := custom.Read(fsys)
 	if err != nil {
-		logf("companycollect's files built into the service not imported, starting with what the database has: %v", err)
+		logf("the technologies and vendors built into the service not imported, starting with what the database has: %v", err)
 		return
 	}
 	for _, w := range warnings {
-		logf("companycollect's files: warning: %s", w)
+		logf("the technologies and vendors built into the service: warning: %s", w)
 	}
 	res, err := st.Import(ctx, b, warnings, importedByStart, time.Now())
 	if err != nil {
-		logf("companycollect's files built into the service not imported, starting with what the database has: %v", err)
+		logf("the technologies and vendors built into the service not imported, starting with what the database has: %v", err)
 		return
 	}
-	logf("companycollect's files built into the service imported: +%d ~%d -%d =%d", res.Added, res.Changed, res.Removed, res.Unchanged)
+	logf("the technologies and vendors built into the service imported: +%d ~%d -%d =%d", res.Added, res.Changed, res.Removed, res.Unchanged)
 }
 
 // importedByStart is who the start's imports are recorded as (the local definitions' apply

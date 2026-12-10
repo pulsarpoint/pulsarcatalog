@@ -8,14 +8,14 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/names"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/custom"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 )
 
 // vendorSet is the vendors of one merge and what a product's vendor rules need of them.
 type vendorSet struct {
 	list         []Vendor
-	resolve      map[string]string   // a provider slug or a companycollect vendor key → the key of its vendor
+	resolve      map[string]string   // a provider slug or a custom vendor key → the key of its vendor
 	byCPE        map[string][]string // a CPE vendor id → the vendors listing it, sorted
 	slugOfRecord map[string]string   // a registry provider record's key → the provider's slug
 }
@@ -24,12 +24,12 @@ type vendorSet struct {
 type vendorParts struct {
 	key      string
 	provider *registry.Document
-	ccs      []companycollect.Vendor // the one with the vendor's key first, then in key order
+	ccs      []custom.Vendor // the one with the vendor's key first, then in key order
 	ccKeys   []string
 }
 
 // buildVendors applies "Vendors": every registry provider is a vendor under its slug; a
-// companycollect vendor joins the provider with the same key, else the provider whose
+// custom vendor joins the provider with the same key, else the provider whose
 // display name or alias has its normalised name, else it is a vendor of its own.
 func buildVendors(records map[string][]source.Record, dec *decoded, rep *Report) (*vendorSet, error) {
 	type provider struct {
@@ -73,16 +73,16 @@ func buildVendors(records map[string][]source.Record, dec *decoded, rep *Report)
 
 	type ccVendor struct {
 		key string
-		v   companycollect.Vendor
+		v   custom.Vendor
 	}
 	var ccs []ccVendor
-	for _, r := range records[source.CompanyCollect] {
-		if r.Kind != companycollect.KindVendor {
+	for _, r := range records[source.Custom] {
+		if r.Kind != custom.KindVendor {
 			continue
 		}
-		v, err := companycollect.DecodeVendor(r.Document)
+		v, err := custom.DecodeVendor(r.Document)
 		if err != nil {
-			return nil, fmt.Errorf("merge: %s %s %q: %w", source.CompanyCollect, r.Kind, r.Key, err)
+			return nil, fmt.Errorf("merge: %s %s %q: %w", source.Custom, r.Kind, r.Key, err)
 		}
 		ccs = append(ccs, ccVendor{key: cmp.Or(v.Vendor, r.Key), v: v})
 	}
@@ -119,13 +119,13 @@ func buildVendors(records map[string][]source.Record, dec *decoded, rep *Report)
 	for _, j := range joins { // a joined vendor is reported under the name it ends up with
 		name := vs.list[slices.IndexFunc(vs.list, func(v Vendor) bool { return v.Key == j.slug })].Name
 		rep.VendorsJoinedByName = append(rep.VendorsJoinedByName, Join{Name: name, Names: []DeclaredName{
-			{Name: j.provider, Source: source.Registry}, {Name: j.vendor, Source: source.CompanyCollect},
+			{Name: j.provider, Source: source.Registry}, {Name: j.vendor, Source: source.Custom},
 		}})
 	}
 	return vs, nil
 }
 
-// exactKeyFirst moves the companycollect vendor whose key is the vendor's key to the front,
+// exactKeyFirst moves the custom vendor whose key is the vendor's key to the front,
 // so it gives the fields; the others stay in key order.
 func (p *vendorParts) exactKeyFirst() {
 	i := slices.Index(p.ccKeys, p.key)
@@ -138,25 +138,25 @@ func (p *vendorParts) exactKeyFirst() {
 	p.ccs[0], p.ccKeys[0] = cc, k
 }
 
-// vendor chooses the fields of a vendor: companycollect's first, then the registry's.
+// vendor chooses the fields of a vendor: custom's first, then the registry's.
 func (p *vendorParts) vendor() Vendor {
 	v := Vendor{Key: p.key}
 	type value struct{ source, text string }
 	for _, f := range []struct {
 		field string
 		dst   *string
-		cc    func(companycollect.Vendor) string
+		cc    func(custom.Vendor) string
 		reg   func(registry.Document) string
 	}{
-		{"name", &v.Name, func(c companycollect.Vendor) string { return c.Name }, func(d registry.Document) string { return d.DisplayName }},
-		{"description", &v.Description, func(c companycollect.Vendor) string { return c.Description }, nil},
-		{"website", &v.Website, func(c companycollect.Vendor) string { return c.Website }, func(d registry.Document) string { return d.Website }},
-		{"country", &v.Country, func(c companycollect.Vendor) string { return c.Country }, func(d registry.Document) string { return d.Country }},
-		{"icon", &v.Icon, func(c companycollect.Vendor) string { return c.Icon }, nil},
+		{"name", &v.Name, func(c custom.Vendor) string { return c.Name }, func(d registry.Document) string { return d.DisplayName }},
+		{"description", &v.Description, func(c custom.Vendor) string { return c.Description }, nil},
+		{"website", &v.Website, func(c custom.Vendor) string { return c.Website }, func(d registry.Document) string { return d.Website }},
+		{"country", &v.Country, func(c custom.Vendor) string { return c.Country }, func(d registry.Document) string { return d.Country }},
+		{"icon", &v.Icon, func(c custom.Vendor) string { return c.Icon }, nil},
 	} {
 		var vals []value
-		if len(p.ccs) > 0 { // the first companycollect vendor (exactKeyFirst) gives the values
-			vals = append(vals, value{source.CompanyCollect, f.cc(p.ccs[0])})
+		if len(p.ccs) > 0 { // the first custom vendor (exactKeyFirst) gives the values
+			vals = append(vals, value{source.Custom, f.cc(p.ccs[0])})
 		}
 		if p.provider != nil && f.reg != nil {
 			vals = append(vals, value{source.Registry, f.reg(*p.provider)})
@@ -178,7 +178,7 @@ func (p *vendorParts) vendor() Vendor {
 		v.Aliases = append(v.Aliases, c.Aliases...)
 	}
 	if len(p.ccs) > 0 {
-		v.Sources = append(v.Sources, source.CompanyCollect)
+		v.Sources = append(v.Sources, source.Custom)
 	}
 	if p.provider != nil {
 		v.Sources = append(v.Sources, source.Registry)
@@ -205,7 +205,7 @@ type vote struct{ rule, vendor string }
 
 // vendorOfProduct applies the rules of "A product's vendor" in their order. providers are
 // the slugs of the providers whose services name the product; line and inline are the
-// vendor keys the technology_vendor line and companycollect's technology write ("" =
+// vendor keys the technology_vendor line and custom's technology write ("" =
 // none); cpeVendor is the winning CPE vendor ("" = none), cpeSource the source it is from.
 func (vs *vendorSet) vendorOfProduct(key, name string, providers []string, line, inline, cpeVendor string, rep *Report) string {
 	var votes []vote

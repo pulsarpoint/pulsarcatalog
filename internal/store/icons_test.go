@@ -33,7 +33,7 @@ func TestTheSameContentUnderTwoNamesIsOneBlob(t *testing.T) {
 	if err != nil || res.Icons != 3 || res.IconFilesNew != 2 {
 		t.Fatalf("%+v %v", res, err)
 	}
-	res, err = st.Import(t.Context(), iconBatch(source.CompanyCollect, svg("vendor", "a.svg", "same")), nil, "cli", at)
+	res, err = st.Import(t.Context(), iconBatch(source.Custom, svg("vendor", "a.svg", "same")), nil, "cli", at)
 	if err != nil || res.Icons != 1 || res.IconFilesNew != 0 {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -119,7 +119,7 @@ func TestALargeIconIsStoredWhole(t *testing.T) {
 }
 
 // Icons and address ranges live side by side, each source touching only its own: a Wappalyzer
-// or companycollect import keeps the registry's ranges, and a registry import keeps every icon
+// or custom import keeps the registry's ranges, and a registry import keeps every icon
 // and ref (it neither replaces nor prunes them).
 func TestIconsAndRangesEachStayWithTheirOwnSource(t *testing.T) {
 	st, d := newStoreDB(t)
@@ -133,7 +133,7 @@ func TestIconsAndRangesEachStayWithTheirOwnSource(t *testing.T) {
 	if _, err := st.Import(t.Context(), iconBatch(source.Wappalyzer, svg("product", "A.svg", "a")), nil, "cli", at); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Import(t.Context(), iconBatch(source.CompanyCollect, svg("vendor", "b.svg", "b")), nil, "cli", at); err != nil {
+	if _, err := st.Import(t.Context(), iconBatch(source.Custom, svg("vendor", "b.svg", "b")), nil, "cli", at); err != nil {
 		t.Fatal(err)
 	}
 	if n := countRows(t, d, `SELECT count(*) FROM provider_ranges`); n != ranges {

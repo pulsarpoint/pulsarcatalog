@@ -16,7 +16,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/merge"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/custom"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
@@ -94,7 +94,7 @@ func fixtures(t *testing.T) []source.Batch {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, _, err := companycollect.Read(os.DirFS(testdata.Path("companycollect")))
+	c, _, err := custom.Read(os.DirFS(testdata.Path("custom")))
 	if err != nil {
 		t.Fatal(err)
 	}

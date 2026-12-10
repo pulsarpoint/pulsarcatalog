@@ -18,7 +18,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/merge"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/custom"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/nmap"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
@@ -33,11 +33,11 @@ const importedBy = "cli"
 const reportItems = 5
 
 var importUsage = map[string]string{
-	"":                    "usage: pulsarcatalog import (wappalyzer | registry | companycollect | nmap) [flags]",
-	source.Wappalyzer:     "usage: pulsarcatalog import wappalyzer [-ref COMMIT]",
-	source.Registry:       "usage: pulsarcatalog import registry (-bucket | -file FILE)",
-	source.CompanyCollect: "usage: pulsarcatalog import companycollect -dir DIR",
-	source.Nmap:           "usage: pulsarcatalog import nmap [-ref COMMIT | -file FILE]",
+	"":                "usage: pulsarcatalog import (wappalyzer | registry | custom | nmap) [flags]",
+	source.Wappalyzer: "usage: pulsarcatalog import wappalyzer [-ref COMMIT]",
+	source.Registry:   "usage: pulsarcatalog import registry (-bucket | -file FILE)",
+	source.Custom:     "usage: pulsarcatalog import custom -dir DIR",
+	source.Nmap:       "usage: pulsarcatalog import nmap [-ref COMMIT | -file FILE]",
 }
 
 const mergeUsage = "usage: pulsarcatalog merge"
@@ -216,11 +216,11 @@ func importReader(args []string) (reader, error) {
 			b, err := registry.ReadBucket(ctx, bk)
 			return b, nil, err
 		}
-	case source.CompanyCollect:
+	case source.Custom:
 		dir := fs.String("dir", "", "")
 		valid = func() bool { return *dir != "" }
 		r = func(context.Context, *config.Config) (source.Batch, []string, error) {
-			return companycollect.Read(os.DirFS(*dir))
+			return custom.Read(os.DirFS(*dir))
 		}
 	case source.Nmap:
 		ref := fs.String("ref", "", "")

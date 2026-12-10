@@ -124,3 +124,47 @@ func TestTheMergeButtonRunsTheMerge(t *testing.T) {
 	errCode(t, e.do("POST", "/api/imports/merge", "", "", c), http.StatusConflict, "conflict")
 	errCode(t, e.do("POST", "/api/imports/merge", "", "", nil), http.StatusUnauthorized, "unauthorized")
 }
+
+// The internal definitions (local, custom) are no import: the Imports answer has no source and
+// no history row of them, its total does not count them, and a row of theirs is not found.
+func TestTheInternalDefinitionsAreNoImport(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn() // one wappalyzer import and one merge
+	var ids []int64
+	for _, src := range []string{"local", "custom"} {
+		var id int64
+		if err := e.d.QueryRowContext(t.Context(), `INSERT INTO imports (source, version, started_at, finished_at, imported_by, status)
+			VALUES ($1, 'v', now(), now(), 'start', 'merged') RETURNING id`, src).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	var l struct {
+		Sources []struct {
+			Source string `json:"source"`
+		} `json:"sources"`
+		Items []struct {
+			Source string `json:"source"`
+		} `json:"items"`
+		Total int `json:"total"`
+	}
+	get(t, e, c, "/api/imports", &l)
+	var names []string
+	for _, s := range l.Sources {
+		names = append(names, s.Source)
+	}
+	if strings.Join(names, ",") != "wappalyzer,registry,nmap,merge" {
+		t.Errorf("sources %v", names)
+	}
+	for _, i := range l.Items {
+		if i.Source == "local" || i.Source == "custom" {
+			t.Errorf("the history lists %s", i.Source)
+		}
+	}
+	if l.Total != 2 || len(l.Items) != 2 {
+		t.Errorf("total %d, %d rows; want the wappalyzer import and the merge", l.Total, len(l.Items))
+	}
+	for _, id := range ids {
+		errCode(t, e.do("GET", "/api/imports/"+jsonNum(float64(id)), "", "", c), http.StatusNotFound, "not_found")
+	}
+}
