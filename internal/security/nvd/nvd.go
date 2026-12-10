@@ -26,10 +26,14 @@ const FirstYear = 2002
 // ErrNotFound is returned when a yearly file returns 404 (e.g. the current year on Jan 1).
 var ErrNotFound = errors.New("nvd year not found")
 
-// maxUnpacked caps the unpacked bytes of one year: four times the 296,947,923 bytes the 2025
-// file unpacks to, per its .meta of 2026-12-10 (the largest year then was 2026). A variable so a
-// test can lower it.
-var maxUnpacked int64 = 4 * 296_947_923
+// maxUnpacked caps the unpacked bytes of one year: four times the 651,808,388 bytes the 2026
+// file unpacks to, the largest year, per its .meta of 2026-12-10 (the full import of Task 14;
+// 2025's is 296,947,923). A variable so a test can lower it.
+var maxUnpacked int64 = 4 * 651_808_388
+
+// maxMeta caps a yearly .meta file: four times the 168 bytes of the largest one (2024 to 2026)
+// measured on 2026-12-10 (the full import of Task 14). A variable so a test can lower it.
+var maxMeta int64 = 4 * 168
 
 func get(ctx context.Context, client *http.Client, base string, year int, name string) (*http.Response, error) {
 	url := fmt.Sprintf("%s/nvdcve-2.0-%d.%s", base, year, name)
@@ -60,9 +64,12 @@ func Meta(ctx context.Context, client *http.Client, base string, year int) (stri
 		return "", err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxMeta+1))
 	if err != nil {
 		return "", fmt.Errorf("nvd %d: %w", year, err)
+	}
+	if int64(len(body)) > maxMeta {
+		return "", fmt.Errorf("nvd %d: the .meta is over the cap of %d bytes", year, maxMeta)
 	}
 	for _, line := range strings.Split(string(body), "\n") {
 		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "sha256:"); ok && v != "" {

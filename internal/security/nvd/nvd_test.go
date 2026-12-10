@@ -143,6 +143,17 @@ func gzipped(t *testing.T, text string) []byte {
 	return buf.Bytes()
 }
 
+func TestMetaOverItsCapFailsNamingTheCap(t *testing.T) {
+	old := maxMeta
+	maxMeta = 40 // the fixture's .meta is 104 bytes; its sha256 line is past the cap
+	t.Cleanup(func() { maxMeta = old })
+	srv := serve(t, gzipped(t, fixture(t)))
+	_, err := Meta(t.Context(), srv.Client(), srv.URL, 2024)
+	if err == nil || !strings.Contains(err.Error(), "cap of 40 bytes") {
+		t.Fatalf("meta over the cap: %v", err)
+	}
+}
+
 func TestMetaAndOpen(t *testing.T) {
 	srv := serve(t, gzipped(t, fixture(t)))
 	sum, err := Meta(t.Context(), srv.Client(), srv.URL, 2024)
