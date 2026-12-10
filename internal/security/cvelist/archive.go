@@ -22,29 +22,6 @@ var ErrBadArchive = errors.New("cvelist: unreadable archive")
 // Stats counts what ReadArchive met.
 type Stats struct{ Records, Unchanged, Refused, CPERefused int }
 
-// capReader fails, rather than ends, when more than max bytes are read.
-type capReader struct {
-	r    io.Reader
-	left int64
-	max  int64
-}
-
-func (c *capReader) Read(p []byte) (int, error) {
-	if c.left <= 0 {
-		var one [1]byte
-		if n, _ := c.r.Read(one[:]); n > 0 {
-			return 0, fmt.Errorf("the unpacked file is over the cap of %d bytes", c.max)
-		}
-		return 0, io.EOF
-	}
-	if int64(len(p)) > c.left {
-		p = p[:c.left]
-	}
-	n, err := c.r.Read(p)
-	c.left -= int64(n)
-	return n, err
-}
-
 // ReadArchive unpacks the inner zip beside the archive (removed when it returns) and for every
 // entry named CVE-*.json computes the sha256 of its bytes; a record whose id is in known with the
 // same hash is counted as unchanged and not parsed; the others are parsed and passed to fn. A
@@ -173,6 +150,6 @@ func unpack(ctx context.Context, f *zip.File, dest string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, out.Close()) }()
-	_, err = io.Copy(out, ctxReader{ctx: ctx, r: &capReader{r: rc, left: maxArchiveBytes, max: maxArchiveBytes}})
+	_, err = io.Copy(out, ctxReader{ctx: ctx, r: security.NewCapReader(rc, maxArchiveBytes, fmt.Errorf("the unpacked file is over the cap of %d bytes", maxArchiveBytes))})
 	return err
 }

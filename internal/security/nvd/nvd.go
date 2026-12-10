@@ -93,29 +93,6 @@ func (u *unpacked) Close() error {
 	return err
 }
 
-// capReader fails, rather than ends, when more than max bytes are read.
-type capReader struct {
-	r    io.Reader
-	left int64
-	max  int64
-}
-
-func (c *capReader) Read(p []byte) (int, error) {
-	if c.left <= 0 {
-		var one [1]byte
-		if n, _ := c.r.Read(one[:]); n > 0 {
-			return 0, fmt.Errorf("nvd: the unpacked file is over the cap of %d bytes", c.max)
-		}
-		return 0, io.EOF
-	}
-	if int64(len(p)) > c.left {
-		p = p[:c.left]
-	}
-	n, err := c.r.Read(p)
-	c.left -= int64(n)
-	return n, err
-}
-
 // sumReader hashes the stream as it is read; at its end it fails when the hash is not want.
 type sumReader struct {
 	r    io.Reader
@@ -148,7 +125,7 @@ func Open(ctx context.Context, client *http.Client, base string, year int, sum s
 		resp.Body.Close()
 		return nil, fmt.Errorf("nvd %d: not a gzip file: %w", year, err)
 	}
-	capped := &capReader{r: zr, left: maxUnpacked, max: maxUnpacked}
+	capped := security.NewCapReader(zr, maxUnpacked, fmt.Errorf("nvd: the unpacked file is over the cap of %d bytes", maxUnpacked))
 	return &unpacked{Reader: &sumReader{r: capped, h: sha256.New(), want: sum, year: year}, closers: []io.Closer{zr, resp.Body}}, nil
 }
 
