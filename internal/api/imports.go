@@ -57,7 +57,8 @@ type historyItem struct {
 
 // imports answers GET /api/imports: the newest import of each imported source (Wappalyzer,
 // the registry, Nmap) and of the merge (null when none), one page of the history, newest first, and the registry poll:
-// whether its bucket is set up (never its address) and its last check (null when never).
+// whether its bucket is set up (never its address) and its last check (null when never), and
+// the security lists (five, or none when their jobs are off).
 func (s *Server) imports(w http.ResponseWriter, r *http.Request) {
 	page := pageParam(r)
 	rows, more, err := s.st.Imports(r.Context(), page)
@@ -98,7 +99,14 @@ func (s *Server) imports(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the imports")
 		return
 	}
+	sec, err := s.securityViews(r)
+	if err != nil {
+		slog.Error("imports list: the security lists failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the imports")
+		return
+	}
 	body := listFrame(items, page, more, total)
+	body["security"] = sec
 	body["sources"] = sources
 	body["registry"] = map[string]any{"configured": s.sched.RegistryConfigured(), "check": viewRun(check)}
 	httpx.WriteJSON(w, http.StatusOK, body)

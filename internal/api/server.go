@@ -3,7 +3,7 @@
 // Every error answers {"error": text, "code": code} with one of the codes: unauthorized
 // (401), forbidden (403, another Origin), bad_request (400), not_found (404), rate_limited
 // (429), conflict (409, an import of the source or a merge is running, the registry bucket is
-// not set up or its check is running, a backup or a restore is running,
+// not set up or its check is running, a security list's import is running or the lists are off, a backup or a restore is running,
 // the backup is not set up, a publish target's name or place is taken, a key's name is taken, the machine has no
 // secret key, or the target is off), internal (500) and unavailable (503, the sign-in limit's store failed).
 package api
@@ -103,6 +103,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/imports/wappalyzer", s.authed(s.startWappalyzer))
 	mux.Handle("POST /api/imports/nmap", s.authed(s.startNmap))
 	mux.Handle("POST /api/imports/registry", s.authed(s.startRegistry))
+	mux.Handle("POST /api/imports/security/{feed}", s.authed(s.startSecurity))
 	mux.Handle("POST /api/imports/merge", s.authed(s.startMerge))
 	mux.Handle("GET /api/nmap-entries", s.authed(s.nmapEntries))
 	mux.Handle("GET /api/nmap-entries/detail", s.authed(s.nmapEntry))
