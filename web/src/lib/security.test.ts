@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	SECURITY_SCHEDULE, affectedRange, cveHref, emptyVulnFilters, eolFiltersFromURL, eolHref, eolParams, releaseState, epssPercent, feedCards, pageParam, partLabel, scoreSourceLabel, severityLabel, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, affectedRange, cveHref, emptyVulnFilters, eolFiltersFromURL, eolHref, eolParams, releaseState, epssPercent, feedCards, pageParam, partLabel, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
 import type { AffectedName, BackupRun, CpeMatch, EolRelease, ImportList, SecurityFeed, SecurityFeedName } from './types';
 
@@ -87,6 +87,11 @@ describe('the words of a CVE', () => {
 	it('show EPSS as a percentage', () => {
 		expect(epssPercent(0.61234)).toBe('61.2%');
 		expect(epssPercent(null)).toBe('—');
+	});
+	it('say the page and the count under a table, never "page of rows"', () => {
+		expect(subPageLine(1, 115, 'row', 'rows')).toBe('Page 1 · 115 rows');
+		expect(subPageLine(3, 1234, 'statement', 'statements')).toBe('Page 3 · 1,234 statements');
+		expect(subPageLine(1, 1, 'statement', 'statements')).toBe('Page 1 · 1 statement');
 	});
 });
 

@@ -78,6 +78,11 @@ export function scoreSourceLabel(s: string): string {
 	return SCORE_SOURCES[s] ?? '';
 }
 
+/** The line under one of a CVE page's tables: "Page 2 · 115 rows" ("1 row"). */
+export function subPageLine(page: number, total: number, one: string, many: string): string {
+	return `Page ${page} · ${total.toLocaleString('en-US')} ${total === 1 ? one : many}`;
+}
+
 export function epssPercent(v: number | null): string {
 	return v === null ? '—' : (v * 100).toFixed(1) + '%';
 }

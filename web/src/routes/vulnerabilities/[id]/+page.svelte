@@ -3,7 +3,7 @@
 	import { Button } from '#lib/components/ui/button';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
-	import { affectedRange, cveHref, epssPercent, partLabel, scoreSourceLabel, severityLabel, versionRange, vulnsHref, emptyVulnFilters } from '#lib/security.js';
+	import { affectedRange, cveHref, epssPercent, partLabel, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnsHref, emptyVulnFilters } from '#lib/security.js';
 	import type { CvssView } from '#lib/types.js';
 
 	let { data } = $props();
@@ -111,11 +111,13 @@
 			</Table.Root>
 		</CardContent>
 	</Card>
-	<div class="flex items-center justify-between text-sm">
-		<Button variant="outline" disabled={c.affected.page <= 1} href={cveHref(c.id, data.mpage, c.affected.page - 1)}>Previous</Button>
-		<span class="text-muted-foreground">Page {c.affected.page} of {c.affected.total} statements</span>
-		<Button variant="outline" disabled={!c.affected.has_more} href={cveHref(c.id, data.mpage, c.affected.page + 1)}>Next</Button>
-	</div>
+	{#if c.affected.total > 0}
+		<div class="flex items-center justify-between text-sm">
+			<Button variant="outline" disabled={c.affected.page <= 1} href={cveHref(c.id, data.mpage, c.affected.page - 1)}>Previous</Button>
+			<span class="text-muted-foreground">{subPageLine(c.affected.page, c.affected.total, 'statement', 'statements')}</span>
+			<Button variant="outline" disabled={!c.affected.has_more} href={cveHref(c.id, data.mpage, c.affected.page + 1)}>Next</Button>
+		</div>
+	{/if}
 
 	<Card>
 		<CardHeader><CardTitle>Affected, by CPE</CardTitle></CardHeader>
@@ -152,9 +154,11 @@
 			</Table.Root>
 		</CardContent>
 	</Card>
-	<div class="flex items-center justify-between text-sm">
-		<Button variant="outline" disabled={c.matches.page <= 1} href={cveHref(c.id, c.matches.page - 1, data.apage)}>Previous</Button>
-		<span class="text-muted-foreground">Page {c.matches.page} of {c.matches.total} rows</span>
-		<Button variant="outline" disabled={!c.matches.has_more} href={cveHref(c.id, c.matches.page + 1, data.apage)}>Next</Button>
-	</div>
+	{#if c.matches.total > 0}
+		<div class="flex items-center justify-between text-sm">
+			<Button variant="outline" disabled={c.matches.page <= 1} href={cveHref(c.id, c.matches.page - 1, data.apage)}>Previous</Button>
+			<span class="text-muted-foreground">{subPageLine(c.matches.page, c.matches.total, 'row', 'rows')}</span>
+			<Button variant="outline" disabled={!c.matches.has_more} href={cveHref(c.id, c.matches.page + 1, data.apage)}>Next</Button>
+		</div>
+	{/if}
 </div>
