@@ -2,11 +2,13 @@ package store_test
 
 import (
 	"encoding/json"
+	"os"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/security"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/nvd"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -240,5 +242,120 @@ func TestReplaceEOL(t *testing.T) {
 	f, _, _ = st.SecFeed(ctx, "eol")
 	if f.Version != "h3" || n("sec_eol_products") != 2 {
 		t.Fatalf("not as it was: version %s, products %d", f.Version, n("sec_eol_products"))
+	}
+}
+
+func nvdFixture(t *testing.T) []security.NVDItem {
+	t.Helper()
+	f, err := os.Open("../security/testdata/nvd-2024.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var items []security.NVDItem
+	if _, err := nvd.Read(f, func(it security.NVDItem) error { items = append(items, it); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 3 {
+		t.Fatalf("fixture has %d items", len(items))
+	}
+	return items
+}
+
+func TestWriteNVD(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	count := func(q string) int {
+		t.Helper()
+		var n int
+		if err := d.QueryRowContext(ctx, q).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	items := nvdFixture(t)
+	if _, err := d.ExecContext(ctx, `INSERT INTO sec_cpe_matches (cve_id, source, ord, part, vendor, product) VALUES ('CVE-2024-6387', 'cna', 0, 'a', 'openbsd', 'openssh')`); err != nil {
+		t.Fatal(err)
+	}
+
+	changed, err := st.WriteNVD(ctx, items)
+	if err != nil || changed != 3 {
+		t.Fatalf("changed %d, %v", changed, err)
+	}
+	if n := count(`SELECT count(*) FROM sec_nvd`); n != 3 {
+		t.Fatalf("sec_nvd rows %d", n)
+	}
+	if n := count(`SELECT count(*) FROM sec_cpe_matches WHERE source = 'nvd' AND ord IN (0, 1) AND cve_id = 'CVE-2024-6387'`); n != 2 {
+		t.Fatalf("nvd match rows %d", n)
+	}
+	if n := count(`SELECT count(*) FROM sec_cpe_matches WHERE source = 'nvd'`); n != 2 {
+		t.Fatalf("all nvd match rows %d", n)
+	}
+	var upd, start, end string
+	var score string
+	var mod time.Time
+	if err := d.QueryRowContext(ctx, `SELECT "update" FROM sec_cpe_matches WHERE source = 'nvd' AND ord = 1`).Scan(&upd); err != nil || upd != "p1" {
+		t.Fatalf("update %q %v", upd, err)
+	}
+	if err := d.QueryRowContext(ctx, `SELECT start_including, end_excluding FROM sec_cpe_matches WHERE source = 'nvd' AND ord = 0`).Scan(&start, &end); err != nil || start != "8.5" || end != "9.8" {
+		t.Fatalf("bounds %q %q %v", start, end, err)
+	}
+	if err := d.QueryRowContext(ctx, `SELECT cvss_score::text, modified_at FROM sec_nvd WHERE cve_id = 'CVE-2024-6387'`).Scan(&score, &mod); err != nil || score != "8.1" || !mod.Equal(items[0].Modified) {
+		t.Fatalf("nvd row %q %v %v", score, mod, err)
+	}
+
+	if changed, err = st.WriteNVD(ctx, items); err != nil || changed != 0 {
+		t.Fatalf("same items: changed %d, %v", changed, err)
+	}
+
+	edited := items[0]
+	edited.Matches = edited.Matches[:1]
+	edited.Hash = "new"
+	if changed, err = st.WriteNVD(ctx, []security.NVDItem{edited, items[1]}); err != nil || changed != 1 {
+		t.Fatalf("edited: changed %d, %v", changed, err)
+	}
+	if n := count(`SELECT count(*) FROM sec_cpe_matches WHERE source = 'nvd'`); n != 1 {
+		t.Fatalf("nvd match rows after edit %d", n)
+	}
+	if n := count(`SELECT count(*) FROM sec_cpe_matches WHERE source = 'cna' AND cve_id = 'CVE-2024-6387'`); n != 1 {
+		t.Fatalf("cna row lost: %d", n)
+	}
+}
+
+func TestWriteNVDInBatches(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	t.Cleanup(store.SetBatchRows(2))
+	items := nvdFixture(t)
+	if changed, err := st.WriteNVD(ctx, items); err != nil || changed != 3 {
+		t.Fatalf("changed %d, %v", changed, err)
+	}
+	var n int
+	if err := d.QueryRowContext(ctx, `SELECT count(*) FROM sec_cpe_matches WHERE source = 'nvd'`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("rows %d %v", n, err)
+	}
+}
+
+func TestNVDFileHash(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	if h, err := st.NVDFileHash(ctx, 2024); err != nil || h != "" {
+		t.Fatalf("first: %q %v", h, err)
+	}
+	t0 := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
+	if err := st.SaveNVDFile(ctx, 2024, "ABC", t0); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := st.NVDFileHash(ctx, 2024); err != nil || h != "ABC" {
+		t.Fatalf("after save: %q %v", h, err)
+	}
+	if err := st.SaveNVDFile(ctx, 2024, "DEF", t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := st.NVDFileHash(ctx, 2024); err != nil || h != "DEF" {
+		t.Fatalf("after second save: %q %v", h, err)
+	}
+	if h, _ := st.NVDFileHash(ctx, 2023); h != "" {
+		t.Fatalf("other year %q", h)
 	}
 }

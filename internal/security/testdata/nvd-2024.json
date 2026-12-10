@@ -1,0 +1,15 @@
+{"resultsPerPage":3,"startIndex":0,"totalResults":3,"format":"NVD_CVE","version":"2.0","timestamp":"2026-12-10T08:00:00.000","vulnerabilities":[
+ {"cve":{"id":"CVE-2024-6387","published":"2024-07-01T13:15:06.467","lastModified":"2025-09-30T13:52:23.540","vulnStatus":"Analyzed",
+  "descriptions":[{"lang":"en","value":"A race condition in sshd."}],
+  "metrics":{"cvssMetricV31":[{"source":"secalert@redhat.com","type":"Secondary","cvssData":{"version":"3.1","vectorString":"CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H","baseScore":7.0,"baseSeverity":"HIGH"}},
+                              {"source":"nvd@nist.gov","type":"Primary","cvssData":{"version":"3.1","vectorString":"CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H","baseScore":8.1,"baseSeverity":"HIGH"}}],
+             "cvssMetricV2":[{"source":"nvd@nist.gov","type":"Primary","cvssData":{"version":"2.0","vectorString":"AV:N/AC:M/Au:N/C:C/I:C/A:C","baseScore":9.3},"baseSeverity":"HIGH"}]},
+  "configurations":[{"nodes":[{"operator":"OR","negate":false,"cpeMatch":[
+    {"vulnerable":true,"criteria":"cpe:2.3:a:openbsd:openssh:*:*:*:*:*:*:*:*","versionStartIncluding":"8.5","versionEndExcluding":"9.8","matchCriteriaId":"A"},
+    {"vulnerable":true,"criteria":"cpe:2.3:a:openbsd:openssh:4.4:p1:*:*:*:*:*:*","matchCriteriaId":"B"},
+    {"vulnerable":false,"criteria":"cpe:2.3:o:redhat:enterprise_linux:9.0:*:*:*:*:*:*:*","matchCriteriaId":"C"},
+    {"vulnerable":true,"criteria":"cpe:2.3:a:*:broken:*:*:*:*:*:*:*:*","matchCriteriaId":"D"}]},
+    {"operator":"OR","negate":true,"cpeMatch":[
+    {"vulnerable":true,"criteria":"cpe:2.3:a:openbsd:ignored_negated:1.0:*:*:*:*:*:*:*","matchCriteriaId":"E"}]}]}]}},
+ {"cve":{"id":"CVE-2024-0001","published":"2024-01-02T00:00:00.000","lastModified":"2024-01-03T00:00:00.000","vulnStatus":"Awaiting Analysis","descriptions":[{"lang":"en","value":"No data yet."}],"metrics":{}}},
+ {"cve":{"id":"CVE-2024-0002","published":"2024-01-02T00:00:00.000","lastModified":"2024-02-01T00:00:00.000","vulnStatus":"Rejected","descriptions":[{"lang":"en","value":"Rejected reason: not a vulnerability."}],"metrics":{}}}]}

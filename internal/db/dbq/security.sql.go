@@ -39,6 +39,16 @@ func (q *Queries) DeleteKEV(ctx context.Context) error {
 	return err
 }
 
+const deleteNVDMatches = `-- name: DeleteNVDMatches :exec
+DELETE FROM sec_cpe_matches WHERE source = 'nvd' AND cve_id IN (SELECT jsonb_array_elements_text($1::jsonb))
+`
+
+// Only the rows of source 'nvd' go; the CNA and ADP rows of the same CVEs stay.
+func (q *Queries) DeleteNVDMatches(ctx context.Context, ids json.RawMessage) error {
+	_, err := q.db.ExecContext(ctx, deleteNVDMatches, ids)
+	return err
+}
+
 const insertEOLCPEs = `-- name: InsertEOLCPEs :exec
 INSERT INTO sec_eol_cpes (name, part, vendor, product)
 SELECT u.name, u.part, u.vendor, u.product
@@ -102,6 +112,81 @@ func (q *Queries) InsertKEV(ctx context.Context, rows json.RawMessage) error {
 	return err
 }
 
+const insertNVDMatches = `-- name: InsertNVDMatches :exec
+INSERT INTO sec_cpe_matches (cve_id, source, ord, part, vendor, product, version, "update", start_including,
+    start_excluding, end_including, end_excluding, rest)
+SELECT u.cve_id, 'nvd', u.ord, u.part, u.vendor, u.product, u.version, u."update", u.start_including,
+       u.start_excluding, u.end_including, u.end_excluding, u.rest
+FROM jsonb_to_recordset($1::jsonb) AS u (cve_id text, ord int, part text, vendor text, product text, version text,
+     "update" text, start_including text, start_excluding text, end_including text, end_excluding text, rest text)
+`
+
+// "update" is quoted: UPDATE is a reserved word.
+func (q *Queries) InsertNVDMatches(ctx context.Context, rows json.RawMessage) error {
+	_, err := q.db.ExecContext(ctx, insertNVDMatches, rows)
+	return err
+}
+
+const nVDFileHash = `-- name: NVDFileHash :one
+SELECT sha256 FROM sec_nvd_files WHERE year = $1
+`
+
+func (q *Queries) NVDFileHash(ctx context.Context, year int32) (string, error) {
+	row := q.db.QueryRowContext(ctx, nVDFileHash, year)
+	var sha256 string
+	err := row.Scan(&sha256)
+	return sha256, err
+}
+
+const nVDHashes = `-- name: NVDHashes :many
+SELECT cve_id, item_hash FROM sec_nvd WHERE cve_id IN (SELECT jsonb_array_elements_text($1::jsonb))
+`
+
+type NVDHashesRow struct {
+	CveID    string
+	ItemHash string
+}
+
+// The stored hash of each CVE of a JSON array of ids.
+func (q *Queries) NVDHashes(ctx context.Context, ids json.RawMessage) ([]NVDHashesRow, error) {
+	rows, err := q.db.QueryContext(ctx, nVDHashes, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NVDHashesRow{}
+	for rows.Next() {
+		var i NVDHashesRow
+		if err := rows.Scan(&i.CveID, &i.ItemHash); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const saveNVDFile = `-- name: SaveNVDFile :exec
+INSERT INTO sec_nvd_files (year, sha256, imported_at) VALUES ($1, $2, $3)
+ON CONFLICT (year) DO UPDATE SET sha256 = EXCLUDED.sha256, imported_at = EXCLUDED.imported_at
+`
+
+type SaveNVDFileParams struct {
+	Year       int32
+	Sha256     string
+	ImportedAt time.Time
+}
+
+func (q *Queries) SaveNVDFile(ctx context.Context, arg SaveNVDFileParams) error {
+	_, err := q.db.ExecContext(ctx, saveNVDFile, arg.Year, arg.Sha256, arg.ImportedAt)
+	return err
+}
+
 const saveSecFeed = `-- name: SaveSecFeed :exec
 INSERT INTO sec_feeds (name, version, imported_at, counts) VALUES ($1, $2, $3, $4)
 ON CONFLICT (name) DO UPDATE SET version = EXCLUDED.version, imported_at = EXCLUDED.imported_at,
@@ -139,4 +224,21 @@ func (q *Queries) SecFeed(ctx context.Context, name string) (SecFeed, error) {
 		&i.Counts,
 	)
 	return i, err
+}
+
+const upsertNVD = `-- name: UpsertNVD :exec
+INSERT INTO sec_nvd (cve_id, status, modified_at, cvss_version, cvss_score, cvss_severity, cvss_vector, item_hash)
+SELECT u.cve_id, u.status, NULLIF(u.modified_at, '')::timestamptz, u.cvss_version,
+       CASE WHEN u.cvss_version = '' THEN NULL ELSE u.cvss_score::numeric END, u.cvss_severity, u.cvss_vector, u.item_hash
+FROM jsonb_to_recordset($1::jsonb) AS u (cve_id text, status text, modified_at text, cvss_version text,
+     cvss_score text, cvss_severity text, cvss_vector text, item_hash text)
+ON CONFLICT (cve_id) DO UPDATE SET status = EXCLUDED.status, modified_at = EXCLUDED.modified_at,
+    cvss_version = EXCLUDED.cvss_version, cvss_score = EXCLUDED.cvss_score, cvss_severity = EXCLUDED.cvss_severity,
+    cvss_vector = EXCLUDED.cvss_vector, item_hash = EXCLUDED.item_hash
+`
+
+// The rows come as a JSON array; a time that is not a time fails the statement. An empty score is NULL.
+func (q *Queries) UpsertNVD(ctx context.Context, rows json.RawMessage) error {
+	_, err := q.db.ExecContext(ctx, upsertNVD, rows)
+	return err
 }

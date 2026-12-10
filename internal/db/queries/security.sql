@@ -48,3 +48,38 @@ SELECT u.name, u.ord, u.cycle, u.label, NULLIF(u.release_date, '')::date, NULLIF
        NULLIF(u.eoas_from, '')::date, u.is_eol, u.is_maintained, u.is_lts, u.latest, NULLIF(u.latest_date, '')::date
 FROM jsonb_to_recordset(@rows::jsonb) AS u (name text, ord int, cycle text, label text, release_date text, eol_from text,
      eoas_from text, is_eol boolean, is_maintained boolean, is_lts boolean, latest text, latest_date text);
+
+-- The stored hash of each CVE of a JSON array of ids.
+-- name: NVDHashes :many
+SELECT cve_id, item_hash FROM sec_nvd WHERE cve_id IN (SELECT jsonb_array_elements_text(@ids::jsonb));
+
+-- The rows come as a JSON array; a time that is not a time fails the statement. An empty score is NULL.
+-- name: UpsertNVD :exec
+INSERT INTO sec_nvd (cve_id, status, modified_at, cvss_version, cvss_score, cvss_severity, cvss_vector, item_hash)
+SELECT u.cve_id, u.status, NULLIF(u.modified_at, '')::timestamptz, u.cvss_version,
+       CASE WHEN u.cvss_version = '' THEN NULL ELSE u.cvss_score::numeric END, u.cvss_severity, u.cvss_vector, u.item_hash
+FROM jsonb_to_recordset(@rows::jsonb) AS u (cve_id text, status text, modified_at text, cvss_version text,
+     cvss_score text, cvss_severity text, cvss_vector text, item_hash text)
+ON CONFLICT (cve_id) DO UPDATE SET status = EXCLUDED.status, modified_at = EXCLUDED.modified_at,
+    cvss_version = EXCLUDED.cvss_version, cvss_score = EXCLUDED.cvss_score, cvss_severity = EXCLUDED.cvss_severity,
+    cvss_vector = EXCLUDED.cvss_vector, item_hash = EXCLUDED.item_hash;
+
+-- Only the rows of source 'nvd' go; the CNA and ADP rows of the same CVEs stay.
+-- name: DeleteNVDMatches :exec
+DELETE FROM sec_cpe_matches WHERE source = 'nvd' AND cve_id IN (SELECT jsonb_array_elements_text(@ids::jsonb));
+
+-- "update" is quoted: UPDATE is a reserved word.
+-- name: InsertNVDMatches :exec
+INSERT INTO sec_cpe_matches (cve_id, source, ord, part, vendor, product, version, "update", start_including,
+    start_excluding, end_including, end_excluding, rest)
+SELECT u.cve_id, 'nvd', u.ord, u.part, u.vendor, u.product, u.version, u."update", u.start_including,
+       u.start_excluding, u.end_including, u.end_excluding, u.rest
+FROM jsonb_to_recordset(@rows::jsonb) AS u (cve_id text, ord int, part text, vendor text, product text, version text,
+     "update" text, start_including text, start_excluding text, end_including text, end_excluding text, rest text);
+
+-- name: NVDFileHash :one
+SELECT sha256 FROM sec_nvd_files WHERE year = $1;
+
+-- name: SaveNVDFile :exec
+INSERT INTO sec_nvd_files (year, sha256, imported_at) VALUES (@year, @sha256, @imported_at)
+ON CONFLICT (year) DO UPDATE SET sha256 = EXCLUDED.sha256, imported_at = EXCLUDED.imported_at;

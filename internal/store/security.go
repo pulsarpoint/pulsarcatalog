@@ -223,3 +223,113 @@ func insertBatches[T any](rows []T, insert func(data []byte) error) error {
 	}
 	return nil
 }
+
+// WriteNVD writes the items whose Hash differs from the stored item_hash (or that are new): the
+// sec_nvd row, and the item's rows of sec_cpe_matches with source 'nvd' replaced (rows of other
+// sources stay). One transaction, in statements of batchRows rows. changed is how many it wrote.
+func (s *Store) WriteNVD(ctx context.Context, items []security.NVDItem) (changed int, err error) {
+	type nvdRow struct {
+		CVE      string  `json:"cve_id"`
+		Status   string  `json:"status"`
+		Modified string  `json:"modified_at"`
+		Version  string  `json:"cvss_version"`
+		Score    float64 `json:"cvss_score"`
+		Severity string  `json:"cvss_severity"`
+		Vector   string  `json:"cvss_vector"`
+		Hash     string  `json:"item_hash"`
+	}
+	type matchRow struct {
+		CVE     string `json:"cve_id"`
+		Ord     int    `json:"ord"`
+		Part    string `json:"part"`
+		Vendor  string `json:"vendor"`
+		Product string `json:"product"`
+		Version string `json:"version"`
+		Update  string `json:"update"`
+		StartIn string `json:"start_including"`
+		StartEx string `json:"start_excluding"`
+		EndIn   string `json:"end_including"`
+		EndEx   string `json:"end_excluding"`
+		Rest    string `json:"rest"`
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, db.CleanError(err)
+	}
+	defer tx.Rollback()
+	q := s.q.WithTx(tx)
+	for start := 0; start < len(items); start += batchRows {
+		chunk := items[start:min(start+batchRows, len(items))]
+		ids := make([]string, len(chunk))
+		for i, it := range chunk {
+			ids[i] = it.ID
+		}
+		idData, err := json.Marshal(ids)
+		if err != nil {
+			return 0, err
+		}
+		stored, err := q.NVDHashes(ctx, idData)
+		if err != nil {
+			return 0, db.CleanError(err)
+		}
+		hashes := make(map[string]string, len(stored))
+		for _, r := range stored {
+			hashes[r.CveID] = r.ItemHash
+		}
+		var nrows []nvdRow
+		var mrows []matchRow
+		var changedIDs []string
+		for _, it := range chunk {
+			if h, ok := hashes[it.ID]; ok && h == it.Hash {
+				continue
+			}
+			hashes[it.ID] = it.Hash // an id twice in one call is written once
+			modified := ""
+			if !it.Modified.IsZero() {
+				modified = it.Modified.UTC().Format(time.RFC3339Nano)
+			}
+			nrows = append(nrows, nvdRow{it.ID, it.Status, modified, it.CVSS.Version, it.CVSS.Score, it.CVSS.Severity, it.CVSS.Vector, it.Hash})
+			changedIDs = append(changedIDs, it.ID)
+			for i, m := range it.Matches {
+				mrows = append(mrows, matchRow{it.ID, i, m.Part, m.Vendor, m.Product, m.Version, m.Update,
+					m.StartIncluding, m.StartExcluding, m.EndIncluding, m.EndExcluding, m.Rest})
+			}
+		}
+		if len(nrows) == 0 {
+			continue
+		}
+		changedData, err := json.Marshal(changedIDs)
+		if err != nil {
+			return 0, err
+		}
+		if err := q.DeleteNVDMatches(ctx, changedData); err != nil {
+			return 0, db.CleanError(err)
+		}
+		if err := insertBatches(nrows, func(data []byte) error { return q.UpsertNVD(ctx, data) }); err != nil {
+			return 0, err
+		}
+		if err := insertBatches(mrows, func(data []byte) error { return q.InsertNVDMatches(ctx, data) }); err != nil {
+			return 0, err
+		}
+		changed += len(nrows)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, db.CleanError(err)
+	}
+	return changed, nil
+}
+
+// NVDFileHash is the sha256 saved for a yearly file; "" when the year was never imported.
+func (s *Store) NVDFileHash(ctx context.Context, year int) (string, error) {
+	h, err := s.q.NVDFileHash(ctx, int32(year))
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return h, db.CleanError(err)
+}
+
+// SaveNVDFile saves the sha256 of a yearly file that was imported, replacing an earlier one.
+func (s *Store) SaveNVDFile(ctx context.Context, year int, sha256 string, now time.Time) error {
+	return db.CleanError(s.q.SaveNVDFile(ctx, dbq.SaveNVDFileParams{Year: int32(year), Sha256: sha256,
+		ImportedAt: now.UTC().Truncate(time.Millisecond)}))
+}
