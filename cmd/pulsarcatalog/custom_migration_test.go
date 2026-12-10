@@ -27,7 +27,7 @@ const oldKey = "company" + "collect"
 // record of them stays as it was.
 var publishedHistory = map[string]bool{"published_versions.report": true}
 
-// loadOldState fills a database at migration 0021 with testdata/migrations/0021-companycollect.sql.gz:
+// loadOldState fills a database at migration 0021 with testdata/migrations/0021-before-custom.sql.gz:
 // the data-only dump of a database the binary of commit 5875527 (the last with the old key)
 // filled with a Wappalyzer import (fork-mini), a registry import (testdata/registry), an import
 // of the old source with one more technology (retired by the next), a start (definitions/ and
@@ -38,7 +38,7 @@ func loadOldState(t *testing.T, dsn string) {
 	if err := db.MigrateTo(t.Context(), dsn, 21); err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.Open(testdata.Path("migrations", "0021-companycollect.sql.gz"))
+	f, err := os.Open(testdata.Path("migrations", "0021-before-custom.sql.gz"))
 	if err != nil {
 		t.Fatal(err)
 	}
