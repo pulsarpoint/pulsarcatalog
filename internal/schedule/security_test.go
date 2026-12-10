@@ -599,6 +599,26 @@ func TestEachRunRecordsItsLongestWaitForData(t *testing.T) {
 	}
 }
 
+// The wait figure is saved after the import has committed: a failure to save it is logged and
+// leaves the import a success (it would otherwise run again an hour later).
+func TestAFailedSaveOfTheWaitLeavesTheImportASuccess(t *testing.T) {
+	sr := newSecRig(t)
+	if _, err := sr.d.ExecContext(t.Context(), `CREATE FUNCTION test_refuse_wait() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'wait refused by the test'; END $$;
+		CREATE TRIGGER test_refuse_wait BEFORE UPDATE ON sec_feeds FOR EACH ROW
+		WHEN (NEW.counts ? 'longest_wait_ms') EXECUTE FUNCTION test_refuse_wait()`); err != nil {
+		t.Fatal(err)
+	}
+	r := sr.importNow(security.KEV)
+	if r.Run.Error != "" || r.Run.Result != "2 entries (2026.12.10)"+wait("0") || r.Version != "2026.12.10" ||
+		sr.count(`SELECT count(*) FROM sec_kev`) != 2 {
+		t.Fatalf("%+v", r)
+	}
+	if !strings.Contains(sr.log.String(), "wait refused by the test") {
+		t.Errorf("the failed save is not logged: %s", sr.log.String())
+	}
+}
+
 // Two lists run at the same time on the one client: each run's figure is its own. The KEV's
 // answer is held until the EPSS run has ended; each Schedules has its own clock, which its
 // list's server moves.

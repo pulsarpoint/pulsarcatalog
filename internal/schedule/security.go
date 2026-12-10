@@ -348,7 +348,9 @@ func (s *Schedules) step(ctx context.Context, name, text string) {
 
 // importSecurity is a list's work; it says what it did. The run's longest wait for data ends
 // its result ("; longest wait for data 712 ms") when it made a request, and after a run that
-// succeeded joins the counts of the list's last import as longest_wait_ms.
+// succeeded joins the counts of the list's last import as longest_wait_ms. That save comes after
+// the import has committed: a stop in that instant does not end it, and its failure is logged,
+// never the run's error.
 func (s *Schedules) importSecurity(ctx context.Context, feed security.Feed) (string, error) {
 	ctx, meter := withWaitMeter(ctx, s.c.Clock)
 	result, err := s.importFeed(ctx, feed)
@@ -357,7 +359,9 @@ func (s *Schedules) importSecurity(ctx context.Context, feed security.Feed) (str
 		return result, err
 	}
 	if err == nil {
-		err = s.c.Store.SetSecFeedLongestWait(ctx, string(feed), longest.Milliseconds())
+		if werr := s.c.Store.SetSecFeedLongestWait(context.WithoutCancel(ctx), string(feed), longest.Milliseconds()); werr != nil {
+			s.c.Logf("schedule %s: saving its longest wait for data: %v", securityName(feed), werr)
+		}
 	}
 	text := "longest wait for data " + number(int(longest.Milliseconds())) + " ms"
 	if result != "" {
