@@ -159,6 +159,19 @@ changed). The database grows by about 1.5 GB (`sec_cpe_matches` 616 MB, `sec_cve
 `sec_cna_affected` 233 MB, `sec_epss` 122 MB, `sec_nvd` 104 MB); each daily EPSS replace writes
 about 145 MB of WAL.
 
+What a first run needs on the machine, in total: about 1.5 GB of temporary disk for the CVE list's
+archive and its inner zip, and about 1.5 GB of database growth (all `sec_` tables together
+1,464,721,408 bytes after the first import), plus the write-ahead log of the first import and the
+service's memory during an import, both not measured. Check the machine's free disk and memory
+before the first deploy that carries the lists.
+
+A stop of the service during a list's import (a deploy, a restart, a restore's restart) cuts that
+run off: the list keeps what it had written and runs again an hour after the cut-off run started,
+or at once with "Import now" on the Imports page.
+
+Every database a restore keeps (`pc_before_<stamp>`, see below) is now about 1.5 GB larger: it
+holds the lists' rows, which the restored database does not.
+
 Backups leave these rows out (`pg_dump --exclude-table-data=sec_*`: the `sec_` prefix is reserved
 for public feed data that can be imported again), so a dump stays at the size it was (41 MB
 instead of 188 MB). A restored database has the tables but no rows; the next tick imports the
