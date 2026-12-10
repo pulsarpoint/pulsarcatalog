@@ -468,3 +468,188 @@ func (s *Store) CVEAffected(ctx context.Context, id string, pageNo int64) (rows 
 	total, err = s.q.CountCVEAffected(ctx, id)
 	return rows, more, total, db.CleanError(err)
 }
+
+// EOLReleaseRow is one release cycle of an endoflife.date product, in the file's order; dates
+// are YYYY-MM-DD and nil when the file has none.
+type EOLReleaseRow struct {
+	Cycle        string  `json:"cycle"`
+	Label        string  `json:"label"`
+	ReleaseDate  *string `json:"release_date"`
+	EOLFrom      *string `json:"eol_from"`
+	EOASFrom     *string `json:"eoas_from"`
+	IsEOL        bool    `json:"is_eol"`
+	IsMaintained bool    `json:"is_maintained"`
+	IsLTS        bool    `json:"is_lts"`
+	Latest       string  `json:"latest"`
+	LatestDate   *string `json:"latest_date"`
+}
+
+// EOLProductRow is one endoflife.date product: Releases is how many cycles it has, CPEs are
+// "a:f5:nginx" texts, and Products are the living catalogue products that own one of its
+// application CPEs.
+type EOLProductRow struct {
+	Name     string       `json:"name"`
+	Label    string       `json:"label"`
+	Category string       `json:"category"`
+	Link     string       `json:"link"`
+	Releases int          `json:"releases"`
+	CPEs     []string     `json:"cpes"`
+	Products []ProductRef `json:"products"`
+}
+
+// EOLFilter is the end-of-life list's search and filter. Query is part of the name or the label,
+// in any case ("%" and "_" are plain characters); Linked is "", "yes" or "no" (whether a
+// catalogue product owns one of the product's application CPEs).
+type EOLFilter struct {
+	Query  string
+	Linked string
+}
+
+func (f EOLFilter) check() error {
+	switch f.Linked {
+	case "", "yes", "no":
+		return nil
+	}
+	return ErrBadFilter
+}
+
+// eolRow reads a statement's end-of-life product row.
+func eolRow(name, label, category, link string, releases int64, cpes, products json.RawMessage) (EOLProductRow, error) {
+	r := EOLProductRow{Name: name, Label: label, Category: category, Link: link, Releases: int(releases),
+		CPEs: []string{}, Products: []ProductRef{}}
+	if err := json.Unmarshal(cpes, &r.CPEs); err != nil {
+		return EOLProductRow{}, err
+	}
+	if err := json.Unmarshal(products, &r.Products); err != nil {
+		return EOLProductRow{}, err
+	}
+	return r, nil
+}
+
+// EOLProducts lists one page of the end-of-life products that match the filter, by name; the
+// bool says whether more pages follow. ErrBadFilter for a Linked outside the list.
+func (s *Store) EOLProducts(ctx context.Context, f EOLFilter, pageNo int64) ([]EOLProductRow, bool, error) {
+	if err := f.check(); err != nil {
+		return nil, false, err
+	}
+	got, err := s.q.ListEOLProducts(ctx, dbq.ListEOLProductsParams{Q: f.Query, Linked: f.Linked,
+		PageLimit: PageSize + 1, PageOffset: int32((Page(pageNo) - 1) * PageSize)})
+	if err != nil {
+		return nil, false, db.CleanError(err)
+	}
+	got, more := page(got)
+	out := make([]EOLProductRow, len(got))
+	for i, g := range got {
+		if out[i], err = eolRow(g.Name, g.Label, g.Category, g.Link, g.Releases, g.Cpes, g.Products); err != nil {
+			return nil, false, err
+		}
+	}
+	return out, more, nil
+}
+
+// CountEOLProducts is the number of end-of-life products that match the filter.
+func (s *Store) CountEOLProducts(ctx context.Context, f EOLFilter) (int64, error) {
+	if err := f.check(); err != nil {
+		return 0, err
+	}
+	n, err := s.q.CountEOLProducts(ctx, dbq.CountEOLProductsParams{Q: f.Query, Linked: f.Linked})
+	return n, db.CleanError(err)
+}
+
+// EOLProduct reads one end-of-life product and its release cycles in the file's order;
+// ErrNotFound when there is no such product.
+func (s *Store) EOLProduct(ctx context.Context, name string) (EOLProductRow, []EOLReleaseRow, error) {
+	g, err := s.q.EOLProductByName(ctx, name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return EOLProductRow{}, nil, ErrNotFound
+	}
+	if err != nil {
+		return EOLProductRow{}, nil, db.CleanError(err)
+	}
+	p, err := eolRow(g.Name, g.Label, g.Category, g.Link, g.Releases, g.Cpes, g.Products)
+	if err != nil {
+		return EOLProductRow{}, nil, err
+	}
+	rels, err := s.eolReleases(ctx, name)
+	return p, rels, err
+}
+
+// eolReleases reads a product's release cycles; an empty list, never nil.
+func (s *Store) eolReleases(ctx context.Context, name string) ([]EOLReleaseRow, error) {
+	got, err := s.q.EOLReleases(ctx, name)
+	if err != nil {
+		return nil, db.CleanError(err)
+	}
+	day := func(d string) *string {
+		if d == "" {
+			return nil
+		}
+		return &d
+	}
+	out := make([]EOLReleaseRow, len(got))
+	for i, r := range got {
+		out[i] = EOLReleaseRow{Cycle: r.Cycle, Label: r.Label, ReleaseDate: day(r.ReleaseDate), EOLFrom: day(r.EolFrom),
+			EOASFrom: day(r.EoasFrom), IsEOL: r.IsEol, IsMaintained: r.IsMaintained, IsLTS: r.IsLts, Latest: r.Latest,
+			LatestDate: day(r.LatestDate)}
+	}
+	return out, nil
+}
+
+// EntryEOL is an end-of-life product of a catalogue product, with its release cycles.
+type EntryEOL struct {
+	Name     string          `json:"name"`
+	Label    string          `json:"label"`
+	Link     string          `json:"link"`
+	Releases []EOLReleaseRow `json:"releases"`
+}
+
+// EntrySecurity is what a catalogue product's page shows about security: how many published
+// CVEs name the product, how many of those are in the KEV list, the newest of them and the
+// end-of-life products that name one of its application CPEs.
+type EntrySecurity struct {
+	CVEs   int64      `json:"cves"`
+	KEV    int64      `json:"kev"`
+	Newest []CVERow   `json:"newest"`
+	EOL    []EntryEOL `json:"eol"`
+}
+
+// newestCVEs is how many CVEs the product's page shows; a preview; the section links to the
+// full list filtered by the product.
+const newestCVEs = 10
+
+// EntrySecurity reads a product's security section; ErrNotFound for a key that is no product
+// (a retired one is found). A product with no security rows answers zeros and empty lists.
+func (s *Store) EntrySecurity(ctx context.Context, productKey string) (EntrySecurity, error) {
+	ok, err := s.q.ProductExists(ctx, productKey)
+	if err != nil {
+		return EntrySecurity{}, db.CleanError(err)
+	}
+	if !ok {
+		return EntrySecurity{}, ErrNotFound
+	}
+	out := EntrySecurity{Newest: []CVERow{}, EOL: []EntryEOL{}}
+	f := CVEFilter{Product: productKey}
+	if out.CVEs, err = s.CountCVEs(ctx, f); err != nil {
+		return EntrySecurity{}, err
+	}
+	if out.KEV, err = s.CountCVEs(ctx, CVEFilter{Product: productKey, KEV: true}); err != nil {
+		return EntrySecurity{}, err
+	}
+	rows, _, err := s.CVEs(ctx, f, 1)
+	if err != nil {
+		return EntrySecurity{}, err
+	}
+	out.Newest = rows[:min(len(rows), newestCVEs)]
+	prods, err := s.q.EntryEOLProducts(ctx, productKey)
+	if err != nil {
+		return EntrySecurity{}, db.CleanError(err)
+	}
+	for _, p := range prods {
+		rels, err := s.eolReleases(ctx, p.Name)
+		if err != nil {
+			return EntrySecurity{}, err
+		}
+		out.EOL = append(out.EOL, EntryEOL{Name: p.Name, Label: p.Label, Link: p.Link, Releases: rels})
+	}
+	return out, nil
+}

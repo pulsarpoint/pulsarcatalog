@@ -452,3 +452,60 @@ LIMIT @page_limit::int OFFSET @page_offset::int;
 
 -- name: CountCVEAffected :one
 SELECT count(*) FROM sec_cna_affected a WHERE a.cve_id = @cve_id::text;
+
+-- The end-of-life list: one row per endoflife.date product, by name. A name or label matches a
+-- text at any place and in any case ("%" and "_" are plain characters); linked is '', 'yes' (the
+-- product names an application CPE of a catalogue product) or 'no'. The list is a few hundred
+-- rows, so these are plain statements.
+
+-- name: ListEOLProducts :many
+SELECT p.name, p.label, p.category, p.link,
+    (SELECT count(*) FROM sec_eol_releases r WHERE r.name = p.name)::bigint AS releases,
+    COALESCE((SELECT jsonb_agg(c.part || ':' || c.vendor || ':' || c.product ORDER BY c.part, c.vendor, c.product)
+        FROM sec_eol_cpes c WHERE c.name = p.name), '[]'::jsonb)::jsonb AS cpes,
+    COALESCE((SELECT jsonb_agg(jsonb_build_object('key', x.key, 'name', x.pname) ORDER BY x.pname, x.key)
+        FROM (SELECT DISTINCT pe.product_key AS key, pr.name AS pname FROM sec_product_eol pe
+              JOIN products pr ON pr.key = pe.product_key AND pr.retired_at IS NULL WHERE pe.name = p.name) x), '[]'::jsonb)::jsonb AS products
+FROM sec_eol_products p
+WHERE (@q::text = '' OR position(lower(@q::text) in lower(p.name)) > 0 OR position(lower(@q::text) in lower(p.label)) > 0)
+  AND (@linked::text = '' OR (@linked::text = 'yes') = EXISTS (SELECT 1 FROM sec_product_eol pe WHERE pe.name = p.name))
+ORDER BY p.name COLLATE "C"
+LIMIT @page_limit::int OFFSET @page_offset::int;
+
+-- name: CountEOLProducts :one
+SELECT count(*)
+FROM sec_eol_products p
+WHERE (@q::text = '' OR position(lower(@q::text) in lower(p.name)) > 0 OR position(lower(@q::text) in lower(p.label)) > 0)
+  AND (@linked::text = '' OR (@linked::text = 'yes') = EXISTS (SELECT 1 FROM sec_product_eol pe WHERE pe.name = p.name));
+
+-- name: EOLProductByName :one
+SELECT p.name, p.label, p.category, p.link,
+    (SELECT count(*) FROM sec_eol_releases r WHERE r.name = p.name)::bigint AS releases,
+    COALESCE((SELECT jsonb_agg(c.part || ':' || c.vendor || ':' || c.product ORDER BY c.part, c.vendor, c.product)
+        FROM sec_eol_cpes c WHERE c.name = p.name), '[]'::jsonb)::jsonb AS cpes,
+    COALESCE((SELECT jsonb_agg(jsonb_build_object('key', x.key, 'name', x.pname) ORDER BY x.pname, x.key)
+        FROM (SELECT DISTINCT pe.product_key AS key, pr.name AS pname FROM sec_product_eol pe
+              JOIN products pr ON pr.key = pe.product_key AND pr.retired_at IS NULL WHERE pe.name = p.name) x), '[]'::jsonb)::jsonb AS products
+FROM sec_eol_products p
+WHERE p.name = @name::text;
+
+-- A product's release cycles in the file's order; the dates are YYYY-MM-DD, '' when the file has none.
+
+-- name: EOLReleases :many
+SELECT cycle, label, COALESCE(release_date::text, '')::text AS release_date, COALESCE(eol_from::text, '')::text AS eol_from,
+    COALESCE(eoas_from::text, '')::text AS eoas_from, is_eol, is_maintained, is_lts, latest,
+    COALESCE(latest_date::text, '')::text AS latest_date
+FROM sec_eol_releases
+WHERE name = @name::text
+ORDER BY ord;
+
+-- The end-of-life products that name an application CPE of a catalogue product.
+
+-- name: EntryEOLProducts :many
+SELECT p.name, p.label, p.link
+FROM sec_product_eol pe JOIN sec_eol_products p ON p.name = pe.name
+WHERE pe.product_key = @product_key::text
+ORDER BY p.name COLLATE "C";
+
+-- name: ProductExists :one
+SELECT EXISTS (SELECT 1 FROM products WHERE key = @product_key::text);

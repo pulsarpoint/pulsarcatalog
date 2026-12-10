@@ -151,3 +151,58 @@ func (s *Server) vulnerability(w http.ResponseWriter, r *http.Request) {
 		Affected subList `json:"affected"`
 	}{d, subList{matches, mpage, mmore, mtotal}, subList{affected, apage, amore, atotal}})
 }
+
+// entrySecurity answers GET /api/entries/{key}/security: the security section of a catalogue
+// product's page. 404 for a key that is no product.
+func (s *Server) entrySecurity(w http.ResponseWriter, r *http.Request) {
+	d, err := s.st.EntrySecurity(r.Context(), r.PathValue("key"))
+	if errors.Is(err, store.ErrNotFound) {
+		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such entry")
+		return
+	}
+	if err != nil {
+		slog.Error("entry security failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the entry's security")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, d)
+}
+
+// endOfLife answers GET /api/end-of-life?q=&linked=&page=: one page of the end-of-life products
+// that match, and the number that match.
+func (s *Server) endOfLife(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	f := store.EOLFilter{Query: q.Get("q"), Linked: q.Get("linked")}
+	page := pageParam(r)
+	rows, more, err := s.st.EOLProducts(r.Context(), f, page)
+	var total int64
+	if err == nil {
+		total, err = s.st.CountEOLProducts(r.Context(), f)
+	}
+	if errors.Is(err, store.ErrBadFilter) {
+		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "a filter is not valid")
+		return
+	}
+	if err != nil {
+		slog.Error("end-of-life list failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the end-of-life products")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, listFrame(rows, page, more, total))
+}
+
+// endOfLifeProduct answers GET /api/end-of-life/{name}: the product and its release cycles in the
+// file's order. 404 for a name that is no product.
+func (s *Server) endOfLifeProduct(w http.ResponseWriter, r *http.Request) {
+	p, rels, err := s.st.EOLProduct(r.Context(), r.PathValue("name"))
+	if errors.Is(err, store.ErrNotFound) {
+		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such end-of-life product")
+		return
+	}
+	if err != nil {
+		slog.Error("end-of-life product failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the end-of-life product")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"product": p, "releases": rels})
+}

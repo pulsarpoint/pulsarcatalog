@@ -34,6 +34,9 @@ func secDay(t *testing.T, s string) time.Time {
 //	               a CNA match a acme:widget; EPSS 0.00100
 //	CVE-2025-2000  published 2025-06-01; no score, no matches, no EPSS
 //	CVE-2024-0002  rejected
+//
+// It also writes the two end-of-life products of fixtureEOL (nginx, almalinux) and gives a
+// second catalogue product (nginxProduct) the application CPE f5:nginx.
 func securityFixture(t *testing.T, st *Store) ProductRef {
 	t.Helper()
 	ctx := t.Context()
@@ -80,6 +83,39 @@ func securityFixture(t *testing.T, st *Store) ProductRef {
 	}
 	if err := st.ReplaceEPSS(ctx, "2026-12-10", []security.EPSSScore{{CVE: "CVE-2024-6387", Score: "0.61234", Percentile: "0.98123"},
 		{CVE: "CVE-2025-1000", Score: "0.00100", Percentile: "0.21000"}}, at); err != nil {
+		t.Fatal(err)
+	}
+	nginx, alma := fixtureEOL()
+	if err := st.ReplaceEOL(ctx, "h1", []security.EOLProduct{nginx, alma}, 0, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx, `INSERT INTO product_cpes (cpe_vendor, cpe_product, product_key, source)
+		SELECT 'f5', 'nginx', key, 'test' FROM products WHERE retired_at IS NULL AND key <> $1 ORDER BY key LIMIT 1`, p.Key); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// fixtureEOL is the two end-of-life products of securityFixture: nginx (CPEs a:f5:nginx and
+// a:f5:nginx_plus; releases 1.31 maintained, 1.28 end of life) and almalinux (CPE o:almalinux:almalinux, release 9).
+func fixtureEOL() (nginx, alma security.EOLProduct) {
+	nginx = security.EOLProduct{Name: "nginx", Label: "nginx", Category: "server-app", Link: "https://endoflife.date/nginx",
+		CPEs: []security.EOLCPE{{Part: "a", Vendor: "f5", Product: "nginx"}, {Part: "a", Vendor: "f5", Product: "nginx_plus"}},
+		Releases: []security.EOLRelease{
+			{Cycle: "1.31", Label: "1.31", ReleaseDate: "2026-05-13", IsMaintained: true, Latest: "1.31.11", LatestDate: "2026-12-09"},
+			{Cycle: "1.28", Label: "1.28", ReleaseDate: "2025-04-23", EOLFrom: "2026-04-21", IsEOL: true, Latest: "1.28.3", LatestDate: "2026-03-10"}}}
+	alma = security.EOLProduct{Name: "almalinux", Label: "AlmaLinux OS", Category: "os", Link: "https://endoflife.date/almalinux",
+		CPEs:     []security.EOLCPE{{Part: "o", Vendor: "almalinux", Product: "almalinux"}},
+		Releases: []security.EOLRelease{{Cycle: "9", Label: "9", ReleaseDate: "2022-05-26", EOLFrom: "2032-05-31", IsMaintained: true}}}
+	return nginx, alma
+}
+
+// nginxProduct is the catalogue product that securityFixture gave the CPE f5:nginx.
+func nginxProduct(t *testing.T, st *Store) ProductRef {
+	t.Helper()
+	var p ProductRef
+	if err := st.db.QueryRowContext(t.Context(), `SELECT p.key, p.name FROM products p JOIN product_cpes c ON c.product_key = p.key
+		WHERE c.cpe_vendor = 'f5' AND c.cpe_product = 'nginx'`).Scan(&p.Key, &p.Name); err != nil {
 		t.Fatal(err)
 	}
 	return p
@@ -488,5 +524,149 @@ func TestVulnerabilitiesOnAnEmptyDatabase(t *testing.T) {
 	}
 	if s, err := st.CVESummary(ctx); err != nil || s != (CVESummary{}) {
 		t.Errorf("summary %+v (%v)", s, err)
+	}
+}
+
+func TestEntrySecurity(t *testing.T) {
+	st := catalogue(t)
+	ssh := securityFixture(t, st)
+	nginx := nginxProduct(t, st)
+	got, err := st.EntrySecurity(t.Context(), ssh.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CVEs != 1 || got.KEV != 1 || len(got.Newest) != 1 || got.Newest[0].ID != "CVE-2024-6387" || !got.Newest[0].KEV ||
+		got.EOL == nil || len(got.EOL) != 0 {
+		t.Fatalf("openssh: %+v", got)
+	}
+	got, err = st.EntrySecurity(t.Context(), nginx.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CVEs != 0 || got.KEV != 0 || got.Newest == nil || len(got.Newest) != 0 || len(got.EOL) != 1 {
+		t.Fatalf("nginx: %+v", got)
+	}
+	e := got.EOL[0]
+	if e.Name != "nginx" || e.Label != "nginx" || e.Link != "https://endoflife.date/nginx" || len(e.Releases) != 2 ||
+		e.Releases[0].Cycle != "1.31" || e.Releases[1].Cycle != "1.28" {
+		t.Fatalf("eol %+v", e)
+	}
+	r := e.Releases[1]
+	if r.ReleaseDate == nil || *r.ReleaseDate != "2025-04-23" || r.EOLFrom == nil || *r.EOLFrom != "2026-04-21" || r.EOASFrom != nil ||
+		!r.IsEOL || r.IsMaintained || r.Latest != "1.28.3" || r.LatestDate == nil || *r.LatestDate != "2026-03-10" {
+		t.Fatalf("release %+v", r)
+	}
+	if _, err := st.EntrySecurity(t.Context(), "no-such"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown key: %v", err)
+	}
+}
+
+func TestEntrySecurityCountsEveryCVEAndShowsTheNewest(t *testing.T) {
+	st := catalogue(t)
+	p := securityFixture(t, st)
+	var cves []security.CVE
+	var matches []security.NVDItem
+	for i := range newestCVEs + 1 {
+		id := fmt.Sprintf("CVE-2023-%04d", 1000+i)
+		cves = append(cves, security.CVE{ID: id, State: "published", Published: secDay(t, "2023-01-01").AddDate(0, 0, i), Hash: "x" + id})
+		matches = append(matches, security.NVDItem{ID: id, Status: "Analyzed", Hash: "n" + id,
+			Matches: []security.CPEMatch{{Source: "nvd", Part: "a", Vendor: "openbsd", Product: "openssh"}}})
+	}
+	if err := st.WriteCVEs(t.Context(), cves); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.WriteNVD(t.Context(), matches); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.EntrySecurity(t.Context(), p.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CVEs != newestCVEs+2 || got.KEV != 1 || len(got.Newest) != newestCVEs {
+		t.Fatalf("CVEs %d, KEV %d, newest %d", got.CVEs, got.KEV, len(got.Newest))
+	}
+	// 2024-07-01 (CVE-2024-6387) is newer than every 2023 CVE
+	if got.Newest[0].ID != "CVE-2024-6387" || got.Newest[1].ID != "CVE-2023-1010" || got.Newest[newestCVEs-1].ID != "CVE-2023-1002" {
+		t.Fatalf("order %s %s ... %s", got.Newest[0].ID, got.Newest[1].ID, got.Newest[newestCVEs-1].ID)
+	}
+}
+
+func TestEntrySecurityOnAnEmptyDatabase(t *testing.T) {
+	st := catalogue(t)
+	var key string
+	if err := st.db.QueryRowContext(t.Context(), `SELECT key FROM products ORDER BY key LIMIT 1`).Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.EntrySecurity(t.Context(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CVEs != 0 || got.KEV != 0 || got.Newest == nil || len(got.Newest) != 0 || got.EOL == nil || len(got.EOL) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func eolNames(rows []EOLProductRow) []string {
+	out := []string{}
+	for _, r := range rows {
+		out = append(out, r.Name)
+	}
+	return out
+}
+
+func TestEOLProducts(t *testing.T) {
+	st := catalogue(t)
+	securityFixture(t, st)
+	nginx := nginxProduct(t, st)
+	rows, more, err := st.EOLProducts(t.Context(), EOLFilter{}, 1)
+	if err != nil || more || !reflect.DeepEqual(eolNames(rows), []string{"almalinux", "nginx"}) {
+		t.Fatalf("%v %v %v", eolNames(rows), more, err)
+	}
+	a, n := rows[0], rows[1]
+	if n.Label != "nginx" || n.Category != "server-app" || n.Link != "https://endoflife.date/nginx" || n.Releases != 2 ||
+		!reflect.DeepEqual(n.CPEs, []string{"a:f5:nginx", "a:f5:nginx_plus"}) || !reflect.DeepEqual(n.Products, []ProductRef{nginx}) {
+		t.Errorf("nginx %+v", n)
+	}
+	if a.Releases != 1 || a.Products == nil || len(a.Products) != 0 || !reflect.DeepEqual(a.CPEs, []string{"o:almalinux:almalinux"}) {
+		t.Errorf("almalinux %+v", a)
+	}
+	for _, tc := range []struct {
+		f    EOLFilter
+		want []string
+	}{
+		{EOLFilter{Linked: "yes"}, []string{"nginx"}},
+		{EOLFilter{Linked: "no"}, []string{"almalinux"}},
+		{EOLFilter{Query: "ALMA"}, []string{"almalinux"}},
+		{EOLFilter{Query: "almalinux os"}, []string{"almalinux"}},
+		{EOLFilter{Query: "NGI", Linked: "no"}, []string{}},
+		{EOLFilter{Query: "%"}, []string{}},
+		{EOLFilter{Query: "n_inx"}, []string{}},
+	} {
+		got, _, err := st.EOLProducts(t.Context(), tc.f, 1)
+		if err != nil || !reflect.DeepEqual(eolNames(got), tc.want) {
+			t.Errorf("%+v: %v (%v), want %v", tc.f, eolNames(got), err, tc.want)
+		}
+		if c, err := st.CountEOLProducts(t.Context(), tc.f); err != nil || c != int64(len(tc.want)) {
+			t.Errorf("%+v: count %d (%v)", tc.f, c, err)
+		}
+	}
+	if _, _, err := st.EOLProducts(t.Context(), EOLFilter{Linked: "maybe"}, 1); !errors.Is(err, ErrBadFilter) {
+		t.Errorf("list: %v", err)
+	}
+	if _, err := st.CountEOLProducts(t.Context(), EOLFilter{Linked: "maybe"}); !errors.Is(err, ErrBadFilter) {
+		t.Errorf("count: %v", err)
+	}
+}
+
+func TestEOLProduct(t *testing.T) {
+	st := catalogue(t)
+	securityFixture(t, st)
+	p, rels, err := st.EOLProduct(t.Context(), "nginx")
+	if err != nil || p.Name != "nginx" || p.Releases != 2 || len(rels) != 2 || rels[0].Cycle != "1.31" || !rels[0].IsMaintained ||
+		rels[0].EOLFrom != nil || len(p.Products) != 1 {
+		t.Fatalf("%+v %+v %v", p, rels, err)
+	}
+	if _, _, err := st.EOLProduct(t.Context(), "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("%v", err)
 	}
 }

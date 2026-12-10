@@ -555,6 +555,25 @@ func (q *Queries) CountCVEsWithEPSS(ctx context.Context, arg CountCVEsWithEPSSPa
 	return count, err
 }
 
+const countEOLProducts = `-- name: CountEOLProducts :one
+SELECT count(*)
+FROM sec_eol_products p
+WHERE ($1::text = '' OR position(lower($1::text) in lower(p.name)) > 0 OR position(lower($1::text) in lower(p.label)) > 0)
+  AND ($2::text = '' OR ($2::text = 'yes') = EXISTS (SELECT 1 FROM sec_product_eol pe WHERE pe.name = p.name))
+`
+
+type CountEOLProductsParams struct {
+	Q      string
+	Linked string
+}
+
+func (q *Queries) CountEOLProducts(ctx context.Context, arg CountEOLProductsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countEOLProducts, arg.Q, arg.Linked)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countNVDCVEsWithCPE = `-- name: CountNVDCVEsWithCPE :one
 SELECT count(DISTINCT cve_id) FROM sec_cpe_matches WHERE source = 'nvd'
 `
@@ -634,6 +653,139 @@ DELETE FROM sec_cpe_matches WHERE source = 'nvd' AND cve_id IN (SELECT jsonb_arr
 func (q *Queries) DeleteNVDMatches(ctx context.Context, ids json.RawMessage) error {
 	_, err := q.db.ExecContext(ctx, deleteNVDMatches, ids)
 	return err
+}
+
+const eOLProductByName = `-- name: EOLProductByName :one
+SELECT p.name, p.label, p.category, p.link,
+    (SELECT count(*) FROM sec_eol_releases r WHERE r.name = p.name)::bigint AS releases,
+    COALESCE((SELECT jsonb_agg(c.part || ':' || c.vendor || ':' || c.product ORDER BY c.part, c.vendor, c.product)
+        FROM sec_eol_cpes c WHERE c.name = p.name), '[]'::jsonb)::jsonb AS cpes,
+    COALESCE((SELECT jsonb_agg(jsonb_build_object('key', x.key, 'name', x.pname) ORDER BY x.pname, x.key)
+        FROM (SELECT DISTINCT pe.product_key AS key, pr.name AS pname FROM sec_product_eol pe
+              JOIN products pr ON pr.key = pe.product_key AND pr.retired_at IS NULL WHERE pe.name = p.name) x), '[]'::jsonb)::jsonb AS products
+FROM sec_eol_products p
+WHERE p.name = $1::text
+`
+
+type EOLProductByNameRow struct {
+	Name     string
+	Label    string
+	Category string
+	Link     string
+	Releases int64
+	Cpes     json.RawMessage
+	Products json.RawMessage
+}
+
+func (q *Queries) EOLProductByName(ctx context.Context, name string) (EOLProductByNameRow, error) {
+	row := q.db.QueryRowContext(ctx, eOLProductByName, name)
+	var i EOLProductByNameRow
+	err := row.Scan(
+		&i.Name,
+		&i.Label,
+		&i.Category,
+		&i.Link,
+		&i.Releases,
+		&i.Cpes,
+		&i.Products,
+	)
+	return i, err
+}
+
+const eOLReleases = `-- name: EOLReleases :many
+
+SELECT cycle, label, COALESCE(release_date::text, '')::text AS release_date, COALESCE(eol_from::text, '')::text AS eol_from,
+    COALESCE(eoas_from::text, '')::text AS eoas_from, is_eol, is_maintained, is_lts, latest,
+    COALESCE(latest_date::text, '')::text AS latest_date
+FROM sec_eol_releases
+WHERE name = $1::text
+ORDER BY ord
+`
+
+type EOLReleasesRow struct {
+	Cycle        string
+	Label        string
+	ReleaseDate  string
+	EolFrom      string
+	EoasFrom     string
+	IsEol        bool
+	IsMaintained bool
+	IsLts        bool
+	Latest       string
+	LatestDate   string
+}
+
+// A product's release cycles in the file's order; the dates are YYYY-MM-DD, ” when the file has none.
+func (q *Queries) EOLReleases(ctx context.Context, name string) ([]EOLReleasesRow, error) {
+	rows, err := q.db.QueryContext(ctx, eOLReleases, name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EOLReleasesRow{}
+	for rows.Next() {
+		var i EOLReleasesRow
+		if err := rows.Scan(
+			&i.Cycle,
+			&i.Label,
+			&i.ReleaseDate,
+			&i.EolFrom,
+			&i.EoasFrom,
+			&i.IsEol,
+			&i.IsMaintained,
+			&i.IsLts,
+			&i.Latest,
+			&i.LatestDate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const entryEOLProducts = `-- name: EntryEOLProducts :many
+
+SELECT p.name, p.label, p.link
+FROM sec_product_eol pe JOIN sec_eol_products p ON p.name = pe.name
+WHERE pe.product_key = $1::text
+ORDER BY p.name COLLATE "C"
+`
+
+type EntryEOLProductsRow struct {
+	Name  string
+	Label string
+	Link  string
+}
+
+// The end-of-life products that name an application CPE of a catalogue product.
+func (q *Queries) EntryEOLProducts(ctx context.Context, productKey string) ([]EntryEOLProductsRow, error) {
+	rows, err := q.db.QueryContext(ctx, entryEOLProducts, productKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EntryEOLProductsRow{}
+	for rows.Next() {
+		var i EntryEOLProductsRow
+		if err := rows.Scan(&i.Name, &i.Label, &i.Link); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const insertCVEAffected = `-- name: InsertCVEAffected :exec
@@ -1355,6 +1507,79 @@ func (q *Queries) ListCVEsWithoutEPSS(ctx context.Context, arg ListCVEsWithoutEP
 	return items, nil
 }
 
+const listEOLProducts = `-- name: ListEOLProducts :many
+
+SELECT p.name, p.label, p.category, p.link,
+    (SELECT count(*) FROM sec_eol_releases r WHERE r.name = p.name)::bigint AS releases,
+    COALESCE((SELECT jsonb_agg(c.part || ':' || c.vendor || ':' || c.product ORDER BY c.part, c.vendor, c.product)
+        FROM sec_eol_cpes c WHERE c.name = p.name), '[]'::jsonb)::jsonb AS cpes,
+    COALESCE((SELECT jsonb_agg(jsonb_build_object('key', x.key, 'name', x.pname) ORDER BY x.pname, x.key)
+        FROM (SELECT DISTINCT pe.product_key AS key, pr.name AS pname FROM sec_product_eol pe
+              JOIN products pr ON pr.key = pe.product_key AND pr.retired_at IS NULL WHERE pe.name = p.name) x), '[]'::jsonb)::jsonb AS products
+FROM sec_eol_products p
+WHERE ($1::text = '' OR position(lower($1::text) in lower(p.name)) > 0 OR position(lower($1::text) in lower(p.label)) > 0)
+  AND ($2::text = '' OR ($2::text = 'yes') = EXISTS (SELECT 1 FROM sec_product_eol pe WHERE pe.name = p.name))
+ORDER BY p.name COLLATE "C"
+LIMIT $4::int OFFSET $3::int
+`
+
+type ListEOLProductsParams struct {
+	Q          string
+	Linked     string
+	PageOffset int32
+	PageLimit  int32
+}
+
+type ListEOLProductsRow struct {
+	Name     string
+	Label    string
+	Category string
+	Link     string
+	Releases int64
+	Cpes     json.RawMessage
+	Products json.RawMessage
+}
+
+// The end-of-life list: one row per endoflife.date product, by name. A name or label matches a
+// text at any place and in any case ("%" and "_" are plain characters); linked is ”, 'yes' (the
+// product names an application CPE of a catalogue product) or 'no'. The list is a few hundred
+// rows, so these are plain statements.
+func (q *Queries) ListEOLProducts(ctx context.Context, arg ListEOLProductsParams) ([]ListEOLProductsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEOLProducts,
+		arg.Q,
+		arg.Linked,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEOLProductsRow{}
+	for rows.Next() {
+		var i ListEOLProductsRow
+		if err := rows.Scan(
+			&i.Name,
+			&i.Label,
+			&i.Category,
+			&i.Link,
+			&i.Releases,
+			&i.Cpes,
+			&i.Products,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nVDFileHash = `-- name: NVDFileHash :one
 SELECT sha256 FROM sec_nvd_files WHERE year = $1
 `
@@ -1397,6 +1622,17 @@ func (q *Queries) NVDHashes(ctx context.Context, ids json.RawMessage) ([]NVDHash
 		return nil, err
 	}
 	return items, nil
+}
+
+const productExists = `-- name: ProductExists :one
+SELECT EXISTS (SELECT 1 FROM products WHERE key = $1::text)
+`
+
+func (q *Queries) ProductExists(ctx context.Context, productKey string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, productExists, productKey)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const saveNVDFile = `-- name: SaveNVDFile :exec

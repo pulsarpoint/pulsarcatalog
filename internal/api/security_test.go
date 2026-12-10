@@ -268,3 +268,68 @@ func TestVulnerabilityAPI(t *testing.T) {
 	errCode(t, e.do("GET", "/api/vulnerabilities/CVE-1999-9999", "", "", c), 404, "not_found")
 	errCode(t, e.do("GET", "/api/vulnerabilities/CVE-2024-6387", "", "", nil), 401, "unauthorized")
 }
+
+func TestEntrySecurityAPI(t *testing.T) {
+	e := newEnv(t)
+	c := e.withVulnerabilities()
+	var key string
+	if err := e.d.QueryRowContext(t.Context(), `SELECT product_key FROM product_cpes WHERE cpe_vendor = 'openbsd'`).Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		CVEs   int64                        `json:"cves"`
+		KEV    int64                        `json:"kev"`
+		Newest []map[string]json.RawMessage `json:"newest"`
+	}
+	get(t, e, c, "/api/entries/"+key+"/security", &got)
+	if got.CVEs != 1 || got.KEV != 1 || len(got.Newest) != 1 || string(got.Newest[0]["id"]) != `"CVE-2024-6387"` {
+		t.Fatalf("%+v", got)
+	}
+	if body := e.do("GET", "/api/entries/"+key+"/security", "", "", c).Body.String(); !strings.Contains(body, `"eol":[]`) {
+		t.Errorf("no empty eol list: %s", body)
+	}
+	errCode(t, e.do("GET", "/api/entries/no-such/security", "", "", c), 404, "not_found")
+	errCode(t, e.do("GET", "/api/entries/"+key+"/security", "", "", nil), 401, "unauthorized")
+}
+
+func TestEndOfLifeAPI(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	nginx := security.EOLProduct{Name: "nginx", Label: "nginx", Category: "server-app", Link: "https://endoflife.date/nginx",
+		CPEs:     []security.EOLCPE{{Part: "a", Vendor: "f5", Product: "nginx"}},
+		Releases: []security.EOLRelease{{Cycle: "1.31", Label: "1.31", ReleaseDate: "2026-05-13", IsMaintained: true, Latest: "1.31.11", LatestDate: "2026-12-09"}}}
+	if err := e.st.ReplaceEOL(t.Context(), "h", []security.EOLProduct{nginx}, 0, e.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	var l struct {
+		Items []map[string]json.RawMessage `json:"items"`
+		Total int                          `json:"total"`
+	}
+	get(t, e, c, "/api/end-of-life?q=NGI&linked=no", &l)
+	if l.Total != 1 || len(l.Items) != 1 {
+		t.Fatalf("%+v", l)
+	}
+	it := l.Items[0]
+	if string(it["name"]) != `"nginx"` || string(it["releases"]) != "1" || string(it["cpes"]) != `["a:f5:nginx"]` || string(it["products"]) != "[]" ||
+		string(it["category"]) != `"server-app"` || string(it["label"]) != `"nginx"` || string(it["link"]) != `"https://endoflife.date/nginx"` {
+		t.Errorf("%v", it)
+	}
+	errCode(t, e.do("GET", "/api/end-of-life?linked=maybe", "", "", c), 400, "bad_request")
+	var d struct {
+		Product  map[string]json.RawMessage   `json:"product"`
+		Releases []map[string]json.RawMessage `json:"releases"`
+	}
+	get(t, e, c, "/api/end-of-life/nginx", &d)
+	if string(d.Product["name"]) != `"nginx"` || len(d.Releases) != 1 {
+		t.Fatalf("%+v", d)
+	}
+	r := d.Releases[0]
+	for k, want := range map[string]string{"cycle": `"1.31"`, "release_date": `"2026-05-13"`, "eol_from": "null", "eoas_from": "null", "is_eol": "false",
+		"is_maintained": "true", "is_lts": "false", "latest": `"1.31.11"`, "latest_date": `"2026-12-09"`, "label": `"1.31"`} {
+		if string(r[k]) != want {
+			t.Errorf("%s = %s, want %s", k, r[k], want)
+		}
+	}
+	errCode(t, e.do("GET", "/api/end-of-life/nope", "", "", c), 404, "not_found")
+	errCode(t, e.do("GET", "/api/end-of-life", "", "", nil), 401, "unauthorized")
+}
