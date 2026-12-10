@@ -382,6 +382,134 @@ type ScheduleRun struct {
 	LastError    string
 }
 
+type SecCfe struct {
+	ID           string
+	State        string
+	PublishedAt  sql.NullTime
+	UpdatedAt    sql.NullTime
+	Assigner     string
+	Title        string
+	Summary      string
+	Cwes         []string
+	CvssVersion  string
+	CvssScore    sql.NullString
+	CvssSeverity string
+	CvssVector   string
+	CvssSource   string
+	RecordHash   string
+}
+
+type SecCnaAffected struct {
+	CveID           string
+	Ord             int32
+	Vendor          string
+	Product         string
+	DefaultStatus   string
+	Version         string
+	LessThan        string
+	LessThanOrEqual string
+	VersionType     string
+	Status          string
+}
+
+type SecCpeMatch struct {
+	CveID          string
+	Source         string
+	Ord            int32
+	Part           string
+	Vendor         string
+	Product        string
+	Version        string
+	Update         string
+	StartIncluding string
+	StartExcluding string
+	EndIncluding   string
+	EndExcluding   string
+	Rest           string
+}
+
+type SecEolCpe struct {
+	Name    string
+	Part    string
+	Vendor  string
+	Product string
+}
+
+type SecEolProduct struct {
+	Name     string
+	Label    string
+	Category string
+	Link     string
+}
+
+type SecEolRelease struct {
+	Name         string
+	Ord          int32
+	Cycle        string
+	Label        string
+	ReleaseDate  sql.NullTime
+	EolFrom      sql.NullTime
+	EoasFrom     sql.NullTime
+	IsEol        bool
+	IsMaintained bool
+	IsLts        bool
+	Latest       string
+	LatestDate   sql.NullTime
+}
+
+type SecEpss struct {
+	CveID      string
+	Score      string
+	Percentile string
+}
+
+type SecFeed struct {
+	Name       string
+	Version    string
+	ImportedAt time.Time
+	Counts     json.RawMessage
+}
+
+type SecKev struct {
+	CveID            string
+	VendorProject    string
+	Product          string
+	Name             string
+	DateAdded        time.Time
+	DueDate          sql.NullTime
+	Ransomware       bool
+	ShortDescription string
+	RequiredAction   string
+	Notes            string
+}
+
+type SecNvd struct {
+	CveID        string
+	Status       string
+	ModifiedAt   sql.NullTime
+	CvssVersion  string
+	CvssScore    sql.NullString
+	CvssSeverity string
+	CvssVector   string
+	ItemHash     string
+}
+
+type SecNvdFile struct {
+	Year       int32
+	Sha256     string
+	ImportedAt time.Time
+}
+
+type SecProductCfe struct {
+	ProductKey string
+	CveID      string
+}
+
+type SecProductEol struct {
+	ProductKey string
+	Name       string
+}
+
 type Session struct {
 	TokenHash string
 	UserID    int64

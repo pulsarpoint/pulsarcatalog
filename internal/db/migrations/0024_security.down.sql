@@ -1,0 +1,13 @@
+DROP VIEW sec_product_eol;
+DROP VIEW sec_product_cves;
+DROP TABLE sec_eol_releases;
+DROP TABLE sec_eol_cpes;
+DROP TABLE sec_eol_products;
+DROP TABLE sec_epss;
+DROP TABLE sec_kev;
+DROP TABLE sec_cpe_matches;
+DROP TABLE sec_nvd;
+DROP TABLE sec_cna_affected;
+DROP TABLE sec_cves;
+DROP TABLE sec_nvd_files;
+DROP TABLE sec_feeds;
