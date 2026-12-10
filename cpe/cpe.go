@@ -437,3 +437,35 @@ func unescapeFS(s string) string {
 	}
 	return b.String()
 }
+
+// ParsePrefix parses a full CPE (2.3 or URI) or a 3-component CPE 2.3 prefix
+// ("cpe:2.3:<part>:<vendor>:<product>") and returns the concrete lowercase literal part
+// (a, o or h), vendor and product. Escapes decode as in Parse. Anything else, such as a
+// wildcard or logical ANY or NA vendor or product, is an error.
+func ParsePrefix(s string) (part, vendor, product string, err error) {
+	var n Name
+	if rest, ok := strings.CutPrefix(s, "cpe:2.3:"); ok {
+		fields, ferr := splitFSFields(rest)
+		if ferr != nil {
+			return "", "", "", ferr
+		}
+		if len(fields) == 3 {
+			s += strings.Repeat(":*", 8)
+		}
+	}
+	n, err = Parse(s)
+	if err != nil {
+		return "", "", "", err
+	}
+	p, ok := n.part.Literal()
+	if !ok || p == "" {
+		return "", "", "", &Error{Kind: ErrInvalidValue, Field: "part", Msg: "part must be a, o or h"}
+	}
+	if vendor, ok = n.vendor.Literal(); !ok || vendor == "" {
+		return "", "", "", &Error{Kind: ErrInvalidValue, Field: "vendor", Msg: "vendor must be a concrete literal"}
+	}
+	if product, ok = n.product.Literal(); !ok || product == "" {
+		return "", "", "", &Error{Kind: ErrInvalidValue, Field: "product", Msg: "product must be a concrete literal"}
+	}
+	return p, vendor, product, nil
+}

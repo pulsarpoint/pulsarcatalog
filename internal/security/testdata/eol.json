@@ -1,0 +1,9 @@
+{"schema_version":"1.2.1","generated_at":"2026-12-10T15:17:33+00:00","total":2,"result":[
+ {"name":"nginx","label":"nginx","category":"server-app","aliases":[],"tags":["web-server"],
+  "identifiers":[{"type":"purl","id":"pkg:generic/nginx"},{"type":"cpe","id":"cpe:2.3:a:f5:nginx"},{"type":"cpe","id":"cpe:/a:f5:nginx"},{"type":"cpe","id":"cpe:/a:F5:NGINX_Plus"}],
+  "links":{"html":"https://endoflife.date/nginx"},
+  "releases":[
+   {"name":"1.31","label":"1.31","releaseDate":"2026-05-13","isLts":false,"isEol":false,"eolFrom":null,"isEoas":false,"eoasFrom":null,"isMaintained":true,"latest":{"name":"1.31.11","date":"2026-12-09","link":"https://nginx.org/en/CHANGES"}},
+   {"name":"1.28","label":"1.28","releaseDate":"2025-04-23","isLts":false,"isEol":true,"eolFrom":"2026-04-21","isMaintained":false,"latest":{"name":"1.28.3","date":"2026-03-10","link":null}}]},
+ {"name":"almalinux","label":"AlmaLinux OS","category":"os","identifiers":[{"type":"cpe","id":"cpe:2.3:o:almalinux:almalinux"},{"type":"cpe","id":"cpe:broken"}],
+  "links":{"html":"https://endoflife.date/almalinux"},"releases":[{"name":"9","label":"9","releaseDate":"2022-05-26","isLts":false,"isEol":false,"eolFrom":"2032-05-31","isMaintained":true,"latest":null}]}]}

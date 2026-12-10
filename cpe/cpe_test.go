@@ -338,3 +338,28 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+func TestParsePrefix(t *testing.T) {
+	ok := []struct{ in, part, vendor, product string }{
+		{"cpe:2.3:a:f5:nginx", "a", "f5", "nginx"},
+		{"cpe:2.3:o:AlmaLinux:AlmaLinux", "o", "almalinux", "almalinux"},
+		{"cpe:2.3:a:openbsd:openssh:9.6:*:*:*:*:*:*:*", "a", "openbsd", "openssh"},
+		{"cpe:/a:F5:NGINX_Plus", "a", "f5", "nginx_plus"},
+		{"cpe:/a:f5:nginx", "a", "f5", "nginx"},
+		{`cpe:2.3:a:foo:c\+\+`, "a", "foo", "c++"},
+		{"cpe:/a:foo:c%2b%2b", "a", "foo", "c++"},
+		{"cpe:2.3:h:cisco:router", "h", "cisco", "router"},
+	}
+	for _, c := range ok {
+		part, vendor, product, err := cpe.ParsePrefix(c.in)
+		if err != nil || part != c.part || vendor != c.vendor || product != c.product {
+			t.Errorf("%q: got (%q, %q, %q, %v)", c.in, part, vendor, product, err)
+		}
+	}
+	for _, in := range []string{"", "cpe:broken", "cpe:2.3:a:f5", "cpe:2.3:a:f5:*", "cpe:2.3:a:*:nginx", "cpe:2.3:a:f5:ngi*",
+		"cpe:2.3:*:f5:nginx", "cpe:2.3:x:f5:nginx", "cpe:2.3:a:f5:-", "cpe:/a:f5", "cpe:/a::nginx", "cpe:2.3:a:f5:nginx:1"} {
+		if part, vendor, product, err := cpe.ParsePrefix(in); err == nil {
+			t.Errorf("%q must be refused, got (%q, %q, %q)", in, part, vendor, product)
+		}
+	}
+}

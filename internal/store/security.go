@@ -136,3 +136,90 @@ func (s *Store) ReplaceEPSS(ctx context.Context, version string, scores []securi
 	}
 	return db.CleanError(tx.Commit())
 }
+
+// ReplaceEOL replaces the three end-of-life tables (releases in statements of batchRows rows)
+// and saves the feed's state in one transaction; on an error the tables and the state stay as
+// they were. refused is the count of CPE identifiers the reader could not use.
+func (s *Store) ReplaceEOL(ctx context.Context, version string, products []security.EOLProduct, refused int, now time.Time) error {
+	type productRow struct {
+		Name     string `json:"name"`
+		Label    string `json:"label"`
+		Category string `json:"category"`
+		Link     string `json:"link"`
+	}
+	type cpeRow struct {
+		Name    string `json:"name"`
+		Part    string `json:"part"`
+		Vendor  string `json:"vendor"`
+		Product string `json:"product"`
+	}
+	type releaseRow struct {
+		Name        string `json:"name"`
+		Ord         int    `json:"ord"`
+		Cycle       string `json:"cycle"`
+		Label       string `json:"label"`
+		ReleaseDate string `json:"release_date"`
+		EOLFrom     string `json:"eol_from"`
+		EOASFrom    string `json:"eoas_from"`
+		IsEOL       bool   `json:"is_eol"`
+		IsMaintain  bool   `json:"is_maintained"`
+		IsLTS       bool   `json:"is_lts"`
+		Latest      string `json:"latest"`
+		LatestDate  string `json:"latest_date"`
+	}
+	var prows []productRow
+	var crows []cpeRow
+	var rrows []releaseRow
+	for _, p := range products {
+		prows = append(prows, productRow{p.Name, p.Label, p.Category, p.Link})
+		for _, c := range p.CPEs {
+			crows = append(crows, cpeRow{p.Name, c.Part, c.Vendor, c.Product})
+		}
+		for i, r := range p.Releases {
+			rrows = append(rrows, releaseRow{p.Name, i, r.Cycle, r.Label, r.ReleaseDate, r.EOLFrom, r.EOASFrom,
+				r.IsEOL, r.IsMaintained, r.IsLTS, r.Latest, r.LatestDate})
+		}
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return db.CleanError(err)
+	}
+	defer tx.Rollback()
+	q := s.q.WithTx(tx)
+	if err := q.DeleteEOL(ctx); err != nil {
+		return db.CleanError(err)
+	}
+	if err := insertBatches(prows, func(data []byte) error { return q.InsertEOLProducts(ctx, data) }); err != nil {
+		return err
+	}
+	if err := insertBatches(crows, func(data []byte) error { return q.InsertEOLCPEs(ctx, data) }); err != nil {
+		return err
+	}
+	if err := insertBatches(rrows, func(data []byte) error { return q.InsertEOLReleases(ctx, data) }); err != nil {
+		return err
+	}
+	counts, err := json.Marshal(map[string]int{"products": len(prows), "releases": len(rrows),
+		"cpes": len(crows), "cpes_refused": refused})
+	if err != nil {
+		return err
+	}
+	if err := q.SaveSecFeed(ctx, dbq.SaveSecFeedParams{Name: string(security.EOL), Version: version,
+		ImportedAt: now.UTC().Truncate(time.Millisecond), Counts: counts}); err != nil {
+		return db.CleanError(err)
+	}
+	return db.CleanError(tx.Commit())
+}
+
+// insertBatches marshals rows in slices of batchRows and hands each to insert.
+func insertBatches[T any](rows []T, insert func(data []byte) error) error {
+	for start := 0; start < len(rows); start += batchRows {
+		data, err := json.Marshal(rows[start:min(start+batchRows, len(rows))])
+		if err != nil {
+			return err
+		}
+		if err := insert(data); err != nil {
+			return db.CleanError(err)
+		}
+	}
+	return nil
+}

@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
@@ -158,5 +159,86 @@ func TestReplaceEPSS(t *testing.T) {
 	f, _, _ = st.SecFeed(ctx, "epss")
 	if n := count(); n != 5 || f.Version != "d3" {
 		t.Fatalf("not as it was: rows %d version %s", n, f.Version)
+	}
+}
+
+func eolProducts() (nginx, alma security.EOLProduct) {
+	nginx = security.EOLProduct{Name: "nginx", Label: "nginx", Category: "server-app", Link: "https://endoflife.date/nginx",
+		CPEs: []security.EOLCPE{{Part: "a", Vendor: "f5", Product: "nginx"}, {Part: "a", Vendor: "f5", Product: "nginx_plus"}},
+		Releases: []security.EOLRelease{
+			{Cycle: "1.31", Label: "1.31", ReleaseDate: "2026-05-13", IsMaintained: true, Latest: "1.31.11", LatestDate: "2026-12-09"},
+			{Cycle: "1.28", Label: "1.28", ReleaseDate: "2025-04-23", EOLFrom: "2026-04-21", IsEOL: true, Latest: "1.28.3", LatestDate: "2026-03-10"}}}
+	alma = security.EOLProduct{Name: "almalinux", Label: "AlmaLinux OS", Category: "os", Link: "https://endoflife.date/almalinux",
+		CPEs:     []security.EOLCPE{{Part: "o", Vendor: "almalinux", Product: "almalinux"}},
+		Releases: []security.EOLRelease{{Cycle: "9", Label: "9", ReleaseDate: "2022-05-26", EOLFrom: "2032-05-31", IsMaintained: true}}}
+	return nginx, alma
+}
+
+func TestReplaceEOL(t *testing.T) {
+	st, d := newStoreAndDB(t)
+	ctx := t.Context()
+	n := func(table string) int {
+		t.Helper()
+		var c int
+		if err := d.QueryRowContext(ctx, `SELECT count(*) FROM `+table).Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	t0 := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
+	nginx, alma := eolProducts()
+	if err := st.ReplaceEOL(ctx, "h1", []security.EOLProduct{nginx, alma}, 1, t0); err != nil {
+		t.Fatal(err)
+	}
+	if p, c, r := n("sec_eol_products"), n("sec_eol_cpes"), n("sec_eol_releases"); p != 2 || c != 3 || r != 3 {
+		t.Fatalf("products %d, cpes %d, releases %d", p, c, r)
+	}
+	var ords, cycles string
+	if err := d.QueryRowContext(ctx, `SELECT string_agg(ord::text, ',' ORDER BY ord), string_agg(cycle, ',' ORDER BY ord) FROM sec_eol_releases WHERE name = 'nginx'`).Scan(&ords, &cycles); err != nil || ords != "0,1" || cycles != "1.31,1.28" {
+		t.Fatalf("ords %q cycles %q (%v)", ords, cycles, err)
+	}
+	var eolNull, eoasNull, relNull, latestNull, eolSet bool
+	if err := d.QueryRowContext(ctx, `SELECT
+		(SELECT eol_from IS NULL FROM sec_eol_releases WHERE name='nginx' AND ord=0),
+		(SELECT eoas_from IS NULL FROM sec_eol_releases WHERE name='nginx' AND ord=0),
+		(SELECT release_date IS NULL FROM sec_eol_releases WHERE name='nginx' AND ord=0),
+		(SELECT latest_date IS NULL FROM sec_eol_releases WHERE name='almalinux'),
+		(SELECT eol_from = DATE '2026-04-21' FROM sec_eol_releases WHERE name='nginx' AND ord=1)`).Scan(&eolNull, &eoasNull, &relNull, &latestNull, &eolSet); err != nil {
+		t.Fatal(err)
+	}
+	if !eolNull || !eoasNull || relNull || !latestNull || !eolSet {
+		t.Fatalf("dates: eolNull %v eoasNull %v relNull %v latestNull %v eolSet %v", eolNull, eoasNull, relNull, latestNull, eolSet)
+	}
+	f, ok, err := st.SecFeed(ctx, "eol")
+	if err != nil || !ok || f.Version != "h1" {
+		t.Fatalf("feed %+v ok=%v err=%v", f, ok, err)
+	}
+	var counts map[string]int
+	if err := json.Unmarshal(f.Counts, &counts); err != nil || !reflect.DeepEqual(counts, map[string]int{"products": 2, "releases": 3, "cpes": 3, "cpes_refused": 1}) {
+		t.Fatalf("counts %s (%v)", f.Counts, err)
+	}
+
+	if err := st.ReplaceEOL(ctx, "h2", []security.EOLProduct{nginx}, 0, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if p, c, r := n("sec_eol_products"), n("sec_eol_cpes"), n("sec_eol_releases"); p != 1 || c != 2 || r != 2 {
+		t.Fatalf("after h2: products %d, cpes %d, releases %d", p, c, r)
+	}
+
+	t.Cleanup(store.SetBatchRows(2))
+	if err := st.ReplaceEOL(ctx, "h3", []security.EOLProduct{nginx, alma}, 0, t0.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if r := n("sec_eol_releases"); r != 3 {
+		t.Fatalf("batched releases %d", r)
+	}
+	bad := alma
+	bad.Releases = []security.EOLRelease{{Cycle: "x", EOLFrom: "not a date"}}
+	if err := st.ReplaceEOL(ctx, "h4", []security.EOLProduct{nginx, bad}, 0, t0.Add(3*time.Hour)); err == nil {
+		t.Fatal("a date that is not a date must fail the replace")
+	}
+	f, _, _ = st.SecFeed(ctx, "eol")
+	if f.Version != "h3" || n("sec_eol_products") != 2 {
+		t.Fatalf("not as it was: version %s, products %d", f.Version, n("sec_eol_products"))
 	}
 }
