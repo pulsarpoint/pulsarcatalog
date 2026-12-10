@@ -316,6 +316,29 @@ func TestLatestFindsTheMidnightAsset(t *testing.T) {
 	}
 }
 
+// An answer over the cap fails with an error that names the cap; one at the cap is read.
+func TestAReleaseAnswerOverTheCapIsRefused(t *testing.T) {
+	answer := func(size int) string {
+		head := `{"assets":[{"name":"` + relName + `","browser_download_url":"https://github.com/CVEProject/cvelistV5/releases/download/x/` + relName + `","size":1}],"body":"`
+		return head + strings.Repeat("x", size-len(head)-2) + `"}`
+	}
+	for _, c := range []struct {
+		size int
+		ok   bool
+	}{{maxAPIAnswer, true}, {maxAPIAnswer + 1, false}} {
+		body := answer(c.size)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
+		_, err := Latest(t.Context(), srv.Client(), srv.URL)
+		srv.Close()
+		if c.ok && err != nil {
+			t.Errorf("%d bytes: %v", c.size, err)
+		}
+		if !c.ok && (err == nil || !strings.Contains(err.Error(), fmt.Sprintf("cap of %d bytes", maxAPIAnswer))) {
+			t.Errorf("%d bytes: %v", c.size, err)
+		}
+	}
+}
+
 func downloadServer(t *testing.T, body []byte, hits *atomic.Int32) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)

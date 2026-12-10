@@ -18,8 +18,10 @@ const GitHubAPI = "https://api.github.com"
 // Repo is the repository of the CVE list.
 const Repo = "CVEProject/cvelistV5"
 
-// maxAPIAnswer caps what is read from the release answer.
-const maxAPIAnswer = 1 << 20
+// maxAPIAnswer caps the release answer: four times the 55,113 bytes of
+// GET /repos/CVEProject/cvelistV5/releases/latest measured on 2026-12-10 (release
+// "CVE 2026-12-10_2200Z", 3 assets; most of the answer is the release notes' text).
+const maxAPIAnswer = 4 * 55_113
 
 // maxArchiveBytes caps the archive and its unpacked inner zip: four times the 694,939,266 bytes
 // of the archive on 2026-12-10 (the same in the full import of Task 14, whose inner zip unpacked
@@ -61,7 +63,14 @@ func Latest(ctx context.Context, client *http.Client, apiBase string) (Release, 
 			Size int64  `json:"size"`
 		} `json:"assets"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAPIAnswer)).Decode(&answer); err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIAnswer+1))
+	if err != nil {
+		return Release{}, fmt.Errorf("cvelist: github: %w", err)
+	}
+	if len(body) > maxAPIAnswer {
+		return Release{}, fmt.Errorf("cvelist: github: the release answer is over the cap of %d bytes", maxAPIAnswer)
+	}
+	if err := json.Unmarshal(body, &answer); err != nil {
 		return Release{}, fmt.Errorf("cvelist: github: %w", err)
 	}
 	for _, a := range answer.Assets {
