@@ -500,7 +500,7 @@ SELECT p.name, p.label, p.category, p.link,
         FROM sec_eol_cpes c WHERE c.name = p.name), '[]'::jsonb)::jsonb AS cpes,
     COALESCE((SELECT jsonb_agg(jsonb_build_object('key', x.key, 'name', x.pname) ORDER BY x.pname, x.key)
         FROM (SELECT DISTINCT pe.product_key AS key, pr.name AS pname FROM sec_product_eol pe
-              JOIN products pr ON pr.key = pe.product_key AND pr.retired_at IS NULL WHERE pe.name = p.name) x), '[]'::jsonb)::jsonb AS products
+              JOIN products pr ON pr.key = pe.product_key WHERE pe.name = p.name) x), '[]'::jsonb)::jsonb AS products
 FROM sec_eol_products p
 WHERE (@q::text = '' OR position(lower(@q::text) in lower(p.name)) > 0 OR position(lower(@q::text) in lower(p.label)) > 0)
   AND (@linked::text = '' OR (@linked::text = 'yes') = EXISTS (SELECT 1 FROM sec_product_eol pe WHERE pe.name = p.name))
@@ -520,7 +520,7 @@ SELECT p.name, p.label, p.category, p.link,
         FROM sec_eol_cpes c WHERE c.name = p.name), '[]'::jsonb)::jsonb AS cpes,
     COALESCE((SELECT jsonb_agg(jsonb_build_object('key', x.key, 'name', x.pname) ORDER BY x.pname, x.key)
         FROM (SELECT DISTINCT pe.product_key AS key, pr.name AS pname FROM sec_product_eol pe
-              JOIN products pr ON pr.key = pe.product_key AND pr.retired_at IS NULL WHERE pe.name = p.name) x), '[]'::jsonb)::jsonb AS products
+              JOIN products pr ON pr.key = pe.product_key WHERE pe.name = p.name) x), '[]'::jsonb)::jsonb AS products
 FROM sec_eol_products p
 WHERE p.name = @name::text;
 

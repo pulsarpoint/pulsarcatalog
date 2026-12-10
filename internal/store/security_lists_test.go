@@ -679,6 +679,27 @@ func TestEOLProducts(t *testing.T) {
 	}
 }
 
+// One rule: a product holding the CPE in product_cpes is linked, retired or not. The chip, the
+// linked filter and the count agree.
+func TestARetiredProductWithTheCPEIsLinkedEverywhere(t *testing.T) {
+	st := catalogue(t)
+	securityFixture(t, st)
+	nginx := nginxProduct(t, st)
+	if _, err := st.db.ExecContext(t.Context(), `UPDATE products SET retired_at = now() WHERE key = $1`, nginx.Key); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := st.EOLProducts(t.Context(), EOLFilter{Linked: "yes"}, 1)
+	if err != nil || !reflect.DeepEqual(eolNames(rows), []string{"nginx"}) || !reflect.DeepEqual(rows[0].Products, []ProductRef{nginx}) {
+		t.Fatalf("linked: %+v %v", rows, err)
+	}
+	if c, err := st.CountEOLProducts(t.Context(), EOLFilter{Linked: "yes"}); err != nil || c != 1 {
+		t.Errorf("count %d (%v)", c, err)
+	}
+	if p, _, err := st.EOLProduct(t.Context(), "nginx"); err != nil || !reflect.DeepEqual(p.Products, []ProductRef{nginx}) {
+		t.Errorf("the product's page %+v %v", p, err)
+	}
+}
+
 func TestEOLProduct(t *testing.T) {
 	st := catalogue(t)
 	securityFixture(t, st)
