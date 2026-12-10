@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"strings"
@@ -115,9 +116,29 @@ func (c *capReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// sumReader hashes the stream as it is read; at its end it fails when the hash is not want.
+type sumReader struct {
+	r    io.Reader
+	h    hash.Hash
+	want string
+	year int
+}
+
+func (s *sumReader) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	s.h.Write(p[:n])
+	if err == io.EOF && !strings.EqualFold(hex.EncodeToString(s.h.Sum(nil)), s.want) {
+		return n, fmt.Errorf("nvd %d: the file's sha256 is not the one its .meta gives (%s): it changed between the two", s.year, s.want)
+	}
+	return n, err
+}
+
 // Open downloads nvdcve-2.0-<year>.json.gz and returns the unpacked JSON as a stream. The cap is
-// on the unpacked bytes; reading past it is an error naming the cap.
-func Open(ctx context.Context, client *http.Client, base string, year int) (io.ReadCloser, error) {
+// on the unpacked bytes; reading past it is an error naming the cap. sum is the year's .meta
+// sha256, which is the hash of the unpacked JSON (measured on the 2003 file, 2026-12-11): the
+// stream is hashed as it is read, and its end is an error when the hash is not sum (Read reads
+// the stream to its end).
+func Open(ctx context.Context, client *http.Client, base string, year int, sum string) (io.ReadCloser, error) {
 	resp, err := get(ctx, client, base, year, "json.gz")
 	if err != nil {
 		return nil, err
@@ -127,7 +148,8 @@ func Open(ctx context.Context, client *http.Client, base string, year int) (io.R
 		resp.Body.Close()
 		return nil, fmt.Errorf("nvd %d: not a gzip file: %w", year, err)
 	}
-	return &unpacked{Reader: &capReader{r: zr, left: maxUnpacked, max: maxUnpacked}, closers: []io.Closer{zr, resp.Body}}, nil
+	capped := &capReader{r: zr, left: maxUnpacked, max: maxUnpacked}
+	return &unpacked{Reader: &sumReader{r: capped, h: sha256.New(), want: sum, year: year}, closers: []io.Closer{zr, resp.Body}}, nil
 }
 
 type cpeMatch struct {
@@ -209,7 +231,7 @@ func score(v *vulnerability) security.CVSS {
 // database would refuse its whole batch, on every run. skipped counts those items, so one of them
 // never stops its year, and the year is not read again for it (the item comes back when NVD
 // changes the file). A row stored for that CVE by an earlier run stays as it was. A file that
-// ends before the array does is an error.
+// ends before the array does is an error. r is read to its end, and an error there is Read's.
 func Read(r io.Reader, fn func(security.NVDItem) error) (refused, skipped int, err error) {
 	dec := json.NewDecoder(r)
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
@@ -260,6 +282,11 @@ func Read(r io.Reader, fn func(security.NVDItem) error) (refused, skipped int, e
 	}
 	if !found {
 		return refused, skipped, errors.New("nvd: the file has no vulnerabilities array")
+	}
+	// the stream is read to its end (what follows the JSON, e.g. a line end), so a check at its
+	// end runs (Open's sha256)
+	if _, err := io.Copy(io.Discard, r); err != nil {
+		return refused, skipped, err
 	}
 	return refused, skipped, nil
 }

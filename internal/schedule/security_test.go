@@ -449,6 +449,38 @@ func TestAnNVDItemWithUPlus0000IsSkippedAndTheYearsGoOn(t *testing.T) {
 	}
 }
 
+// A year's file that is not the one its .meta describes (a stale .json.gz beside a new .meta)
+// fails the run naming it; its hash is not saved, so the next run reads it again.
+func TestAnNVDYearNotMatchingItsMetaIsReadAgain(t *testing.T) {
+	sr := newSecRig(t)
+	old := []byte(`{"vulnerabilities":[{"cve":{"id":"CVE-2003-0001","lastModified":"2025-01-01T00:00:00.000","vulnStatus":"Analyzed"}}]}`)
+	sr.f.set(func() {
+		sr.f.nvd[lastYear] = []byte(`{"vulnerabilities":[{"cve":{"id":"CVE-2003-0001","lastModified":"2026-01-01T00:00:00.000","vulnStatus":"Analyzed"}}]}`)
+		sr.f.hook = func(w http.ResponseWriter, r *http.Request) bool {
+			if r.URL.Path != nvdPath(lastYear, "json.gz") {
+				return false
+			}
+			_, _ = w.Write(gzipped(t, old)) // the file before the .meta's
+			return true
+		}
+	})
+	r := sr.importNow(security.NVD)
+	if !strings.Contains(r.Run.Error, fmt.Sprintf("nvd %d: the file's sha256 is not the one its .meta gives", lastYear)) {
+		t.Fatalf("%+v", r.Run)
+	}
+	if n := sr.count(`SELECT count(*) FROM sec_nvd_files WHERE year = $1`, lastYear); n != 0 {
+		t.Errorf("the year's hash was saved")
+	}
+	sr.f.set(func() { sr.f.hook = nil })
+	sr.clk.add(time.Hour)
+	if r := sr.importNow(security.NVD); r.Run.Error != "" || r.Run.Result != "1 of 2 years read, 1 CVE changed"+wait("0") {
+		t.Fatalf("the next run %+v", r.Run)
+	}
+	if n := sr.count(`SELECT count(*) FROM sec_nvd WHERE cve_id = 'CVE-2003-0001' AND modified_at = '2026-01-01T00:00:00Z'`); n != 1 {
+		t.Errorf("the year's new item is not stored")
+	}
+}
+
 func TestACancelledRunKeepsWhatItCommitted(t *testing.T) {
 	sr := newSecRig(t)
 	ctx, cancel := context.WithCancel(t.Context())

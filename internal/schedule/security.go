@@ -483,7 +483,7 @@ func (s *Schedules) importNVD(ctx context.Context) (string, error) {
 			continue
 		}
 		s.step(ctx, name, fmt.Sprintf("year %d of %d", year, last))
-		n, r, sk, err := s.readNVDYear(ctx, year)
+		n, r, sk, err := s.readNVDYear(ctx, year, sum)
 		changed += n
 		if err != nil {
 			return "", err
@@ -525,10 +525,11 @@ func (s *Schedules) importNVD(ctx context.Context) (string, error) {
 }
 
 // readNVDYear downloads one yearly file and writes its items; changed counts the items written,
-// skipped the items the reader left out (nvd.Read).
-func (s *Schedules) readNVDYear(ctx context.Context, year int) (changed, refused, skipped int, err error) {
+// skipped the items the reader left out (nvd.Read). A file whose hash is not sum (its .meta's)
+// fails after its items were written; its hash is then not saved, so the next run reads it again.
+func (s *Schedules) readNVDYear(ctx context.Context, year int, sum string) (changed, refused, skipped int, err error) {
 	src := s.c.Security
-	rc, err := nvd.Open(ctx, src.Client, src.NVDBase, year)
+	rc, err := nvd.Open(ctx, src.Client, src.NVDBase, year, sum)
 	if err != nil {
 		return 0, 0, 0, err
 	}

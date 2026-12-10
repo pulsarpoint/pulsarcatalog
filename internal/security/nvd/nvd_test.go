@@ -3,6 +3,8 @@ package nvd
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -184,7 +186,7 @@ func TestMetaAndOpen(t *testing.T) {
 	if err != nil || sum != "ABCDEF0123" {
 		t.Fatalf("meta %q %v", sum, err)
 	}
-	rc, err := Open(t.Context(), srv.Client(), srv.URL, 2024)
+	rc, err := Open(t.Context(), srv.Client(), srv.URL, 2024, sha(fixture(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,9 +199,43 @@ func TestMetaAndOpen(t *testing.T) {
 	if !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "2025") {
 		t.Fatalf("meta 404: %v", err)
 	}
-	_, err = Open(t.Context(), srv.Client(), srv.URL, 2025)
+	_, err = Open(t.Context(), srv.Client(), srv.URL, 2025, "AB")
 	if !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "2025") {
 		t.Fatalf("open 404: %v", err)
+	}
+}
+
+func sha(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return strings.ToUpper(hex.EncodeToString(sum[:]))
+}
+
+// The .meta's sha256 is the hash of the unpacked JSON (measured on NVD's 2003 file, 2026-12-11).
+// The stream is hashed as it is read, to its end (a line end after the JSON too); a year whose
+// hash is not its .meta's fails saying so, after its items were passed on.
+func TestAYearIsCheckedAgainstItsMeta(t *testing.T) {
+	text := fixture(t) + "\n"
+	srv := serve(t, gzipped(t, text))
+	for _, tc := range []struct {
+		name, sum string
+		ok        bool
+	}{{"the .meta's hash", sha(text), true}, {"in lower case", strings.ToLower(sha(text)), true},
+		{"another hash", sha(text + " "), false}, {"the hash without the line end", sha(strings.TrimSuffix(text, "\n")), false}} {
+		rc, err := Open(t.Context(), srv.Client(), srv.URL, 2024, tc.sum)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items, _, err := readAll2(rc)
+		rc.Close()
+		if len(items) != 3 {
+			t.Errorf("%s: %d items passed on", tc.name, len(items))
+		}
+		if tc.ok && err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if !tc.ok && (err == nil || !strings.Contains(err.Error(), "nvd 2024: the file's sha256 is not the one its .meta gives")) {
+			t.Errorf("%s: %v", tc.name, err)
+		}
 	}
 }
 
@@ -214,7 +250,7 @@ func TestAYearOverTheCapIsRefused(t *testing.T) {
 	maxUnpacked = 200
 	t.Cleanup(func() { maxUnpacked = old })
 	srv := serve(t, gzipped(t, fixture(t)))
-	rc, err := Open(t.Context(), srv.Client(), srv.URL, 2024)
+	rc, err := Open(t.Context(), srv.Client(), srv.URL, 2024, sha(fixture(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
