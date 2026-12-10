@@ -119,7 +119,7 @@ func TestParseHandlesZonelessDatesCVSSv2AndMultipleADPs(t *testing.T) {
 }
 
 func TestParseRefusesWhatIsNotARecord(t *testing.T) {
-	for _, raw := range []string{`{}`, `{"cveMetadata":{"state":"PUBLISHED"}}`, `{"cveMetadata":{"cveId":"CVE-1-2","state":"PUBLISHED"}}`, `not json`} {
+	for _, raw := range []string{`{}`, `{"cveMetadata":{"state":"PUBLISHED"}}`, `{"cveMetadata":{"cveId":"CVE-1-2","state":"PUBLISHED"}}`, `{"cveMetadata":{"cveId":"CVE-2024-123","state":"PUBLISHED"}}`, `not json`} {
 		if _, _, err := Parse([]byte(raw)); err == nil {
 			t.Errorf("%q: no error", raw)
 		}
@@ -342,5 +342,33 @@ func TestDownloadRefusesOverCapOrBadNameAndCleansStaleFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(p); err != nil {
 		t.Error("archive missing")
+	}
+}
+
+func TestParseSkipsAScoreWithoutAVersion(t *testing.T) {
+	raw := `{"cveMetadata":{"cveId":"CVE-2024-5555","state":"PUBLISHED"},
+	"containers":{"cna":{"metrics":[{"cvssV3_1":{"baseScore":5.0,"baseSeverity":"MEDIUM"}},{"cvssV2_0":{"version":"2.0","baseScore":7.5,"vectorString":"AV:N"}}]}}}`
+	c, _, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.CVSS.Version != "2.0" || c.CVSS.Score != 7.5 || c.CVSSSource != "cna" {
+		t.Fatalf("cvss %+v %q", c.CVSS, c.CVSSSource)
+	}
+	raw = `{"cveMetadata":{"cveId":"CVE-2024-5556","state":"PUBLISHED"},
+	"containers":{"cna":{"metrics":[{"cvssV3_1":{"baseScore":5.0}}]}}}`
+	c, _, err = Parse([]byte(raw))
+	if err != nil || c.CVSS != (security.CVSS{}) || c.CVSSSource != "" {
+		t.Fatalf("%+v %q %v", c.CVSS, c.CVSSSource, err)
+	}
+}
+
+func TestReadArchiveRefusesARecordUnderAnotherFileName(t *testing.T) {
+	dir := t.TempDir()
+	path := buildArchive(t, dir, map[string]string{"cves/2024/6xxx/CVE-2024-6387.json": string(fixture(t, "CVE-2025-1000"))})
+	n := 0
+	st, err := ReadArchive(path, nil, func(security.CVE) error { n++; return nil })
+	if err != nil || n != 0 || st.Records != 1 || st.Refused != 1 {
+		t.Fatalf("%+v %d %v", st, n, err)
 	}
 }

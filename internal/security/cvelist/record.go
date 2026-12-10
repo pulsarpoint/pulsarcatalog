@@ -140,7 +140,7 @@ func score(metrics []metric) (security.CVSS, bool) {
 	for v := 0; v < 4; v++ {
 		for _, m := range metrics {
 			d := [4]*cvssData{m.V40, m.V31, m.V30, m.V20}[v]
-			if d != nil {
+			if d != nil && d.Version != "" {
 				return pick(d, v == 3), true
 			}
 		}

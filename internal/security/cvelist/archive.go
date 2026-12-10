@@ -21,9 +21,6 @@ var ErrBadArchive = errors.New("cvelist: unreadable archive")
 // Stats counts what ReadArchive met.
 type Stats struct{ Records, Unchanged, Refused, CPERefused int }
 
-// maxRecordBytes caps one record file. A variable so a test can lower it.
-var maxRecordBytes int64 = 64 << 20
-
 // capReader fails, rather than ends, when more than max bytes are read.
 type capReader struct {
 	r    io.Reader
@@ -93,12 +90,17 @@ func ReadArchive(path string, known map[string]string, fn func(security.CVE) err
 			continue
 		}
 		sum := sha256.Sum256(raw)
-		if h, ok := known[strings.TrimSuffix(base, ".json")]; ok && h == hex.EncodeToString(sum[:]) {
+		stem := strings.TrimSuffix(base, ".json")
+		if h, ok := known[stem]; ok && h == hex.EncodeToString(sum[:]) {
 			st.Unchanged++
 			continue
 		}
 		c, refused, err := Parse(raw)
 		if err != nil {
+			st.Refused++
+			continue
+		}
+		if c.ID != stem { // the stored row is under the id inside the record
 			st.Refused++
 			continue
 		}
@@ -112,23 +114,17 @@ func ReadArchive(path string, known map[string]string, fn func(security.CVE) err
 
 var errUnreadableEntry = errors.New("unreadable entry")
 
-// readEntry reads one record file; a file over the cap is refused (an ordinary error), a broken
-// zip entry is errUnreadableEntry.
+// readEntry reads one record file whole; a broken zip entry is errUnreadableEntry. The size of an
+// entry is bounded by the cap on the unpacked inner zip.
 func readEntry(f *zip.File) ([]byte, error) {
-	if f.UncompressedSize64 > uint64(maxRecordBytes) {
-		return nil, fmt.Errorf("over the cap of %d bytes", maxRecordBytes)
-	}
 	rc, err := f.Open()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errUnreadableEntry, err)
 	}
 	defer rc.Close()
-	raw, err := io.ReadAll(io.LimitReader(rc, maxRecordBytes+1))
+	raw, err := io.ReadAll(rc)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errUnreadableEntry, err)
-	}
-	if int64(len(raw)) > maxRecordBytes {
-		return nil, fmt.Errorf("over the cap of %d bytes", maxRecordBytes)
 	}
 	return raw, nil
 }
