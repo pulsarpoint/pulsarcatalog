@@ -206,6 +206,8 @@ export type ImportList = {
 	has_more: boolean;
 	total: number;
 	sources: { source: string; import: ImportView | null }[];
+	/** The registry poll: whether its bucket is set up (never its address) and its last check (null when never). */
+	registry: { configured: boolean; check: BackupRun | null };
 };
 export type ImportDetail = ImportItem & { report: Record<string, unknown>; error: string; warnings: string[] };
 

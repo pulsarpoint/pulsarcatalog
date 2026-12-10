@@ -1,0 +1,132 @@
+# DNS technology signals (spec 2026-09-30-dns-detect-partition-pipeline-design.md §2).
+# A record whose label (the part of its name below the root domain) matches
+# `labels` (glob, lowercase) and whose type is in `record_types` proves the
+# technology, whoever serves it. `technology` must be a technology_catalog
+# name; `service_type` is set only when the label alone implies one.
+# Embedded in dns-detect: part of the rules version.
+#
+# A signal that takes SRV takes nothing else: a wildcard (*.domain CNAME …)
+# answers every name, _kerberos._tcp included, with a CNAME, so only an SRV
+# record proves a service-record name. Host labels are separate signals.
+signals:
+  - technology: Microsoft Active Directory
+    record_types: [SRV]
+    labels: ["_kerberos._tcp", "_kerberos._udp", "_kpasswd._tcp", "_kpasswd._udp", "_ldap._tcp", "_gc._tcp", "*._msdcs", "_kerberos._tcp.*", "_ldap._tcp.*"]
+    confidence: 0.9
+  # cPanel publishes autodiscover for every hosted domain: only Microsoft or
+  # self-hosted targets are Exchange.
+  - technology: Microsoft Exchange
+    record_types: [SRV]
+    labels: ["_autodiscover._tcp"]
+    service_type: email
+    targets: [microsoft, self-hosted]
+    confidence: 0.8
+  # cPanel & WHM's autodiscover option: the target is cPanel's shared
+  # endpoint, not whoever hosts the domain's mail, so no provider is credited.
+  - technology: cPanel
+    record_types: [SRV]
+    labels: ["_autodiscover._tcp"]
+    target_hosts: ["cpanelemaildiscovery.cpanel.net"]
+    confidence: 0.9
+  - technology: Microsoft Exchange
+    record_types: [CNAME]
+    labels: ["autodiscover"]
+    service_type: email
+    targets: [microsoft, self-hosted]
+    confidence: 0.8
+  # Lync/Skype-specific labels: Microsoft Online or an on-premises server.
+  - technology: Microsoft Teams
+    record_types: [SRV]
+    labels: ["_sipfederationtls._tcp"]
+    targets: [microsoft, self-hosted]
+    confidence: 0.8
+  - technology: Microsoft Teams
+    record_types: [CNAME]
+    labels: ["lyncdiscover"]
+    targets: [microsoft, self-hosted]
+    confidence: 0.8
+  # Generic SIP labels: only Microsoft's own targets say Teams (a PBX is not).
+  - technology: Microsoft Teams
+    record_types: [SRV]
+    labels: ["_sip._tls"]
+    targets: [microsoft]
+    confidence: 0.8
+  - technology: Microsoft Teams
+    record_types: [CNAME]
+    labels: ["sip"]
+    targets: [microsoft]
+    confidence: 0.8
+  - technology: Microsoft KMS
+    record_types: [SRV]
+    labels: ["_vlmcs._tcp"]
+    confidence: 0.9
+  - technology: Microsoft Entra ID
+    record_types: [CNAME]
+    labels: ["enterpriseregistration", "msoid"]
+    confidence: 0.9
+  - technology: Microsoft Intune
+    record_types: [CNAME]
+    labels: ["enterpriseenrollment"]
+    confidence: 0.9
+  - technology: XMPP
+    record_types: [SRV]
+    labels: ["_xmpp-client._tcp", "_xmpp-server._tcp", "_jabber._tcp", "_xmpps-client._tcp", "_xmpps-server._tcp"]
+    confidence: 0.9
+  - technology: Matrix
+    record_types: [SRV]
+    labels: ["_matrix._tcp", "_matrix-fed._tcp"]
+    confidence: 0.9
+  - technology: CalDAV
+    record_types: [SRV]
+    labels: ["_caldav._tcp", "_caldavs._tcp"]
+    confidence: 0.8
+  - technology: CardDAV
+    record_types: [SRV]
+    labels: ["_carddav._tcp", "_carddavs._tcp"]
+    confidence: 0.8
+  - technology: IMAP
+    record_types: [SRV]
+    labels: ["_imap._tcp", "_imaps._tcp"]
+    service_type: email
+    confidence: 0.8
+  - technology: POP3
+    record_types: [SRV]
+    labels: ["_pop3._tcp", "_pop3s._tcp"]
+    service_type: email
+    confidence: 0.8
+  - technology: SMTP Submission
+    record_types: [SRV]
+    labels: ["_submission._tcp", "_submissions._tcp"]
+    service_type: email
+    confidence: 0.8
+  - technology: STUN/TURN
+    record_types: [SRV]
+    labels: ["_stun._udp", "_stun._tcp", "_stuns._tcp", "_turn._udp", "_turn._tcp", "_turns._tcp"]
+    confidence: 0.8
+  - technology: Minecraft
+    record_types: [SRV]
+    labels: ["_minecraft._tcp"]
+    confidence: 0.9
+  - technology: TeamSpeak
+    record_types: [SRV]
+    labels: ["_ts3._udp", "_tsdns._tcp"]
+    confidence: 0.9
+  # No A: a wildcard A answers the mta-sts host; the _mta-sts TXT is the proof.
+  - technology: MTA-STS
+    record_types: [TXT, CNAME]
+    labels: ["_mta-sts", "mta-sts"]
+    service_type: email_security
+    confidence: 0.9
+  - technology: SMTP TLS Reporting
+    record_types: [TXT, CNAME]
+    labels: ["_smtp._tls"]
+    confidence: 0.9
+  - technology: BIMI
+    record_types: [TXT, CNAME]
+    labels: ["*._bimi"]
+    confidence: 0.9
+  - technology: DMARC
+    record_types: [CNAME]
+    labels: ["_dmarc"]
+    service_type: dmarc_reporting
+    confidence: 0.9

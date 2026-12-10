@@ -136,7 +136,7 @@ func (f *fixture) importBatch(b source.Batch) {
 
 func (f *fixture) companyCollect() {
 	f.t.Helper()
-	b, warnings, err := companycollect.Read(testdata.Path("companycollect"))
+	b, warnings, err := companycollect.Read(os.DirFS(testdata.Path("companycollect")))
 	if err != nil || len(warnings) != 0 {
 		f.t.Fatal(err, warnings)
 	}

@@ -13,9 +13,8 @@ import (
 // The session lock keys of the schedules: none is lockCatalogue, lockPublish or the
 // migration lock.
 var scheduleLocks = map[string]int64{
-	"registry":       7050211,
-	"companycollect": 7050212,
-	"backup":         7050213,
+	"registry": 7050211,
+	"backup":   7050213,
 }
 
 // ErrUnknownSchedule is returned for a schedule name the store has no lock for.

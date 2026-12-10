@@ -43,10 +43,6 @@ type Config struct {
 	// BackupPrefix is PC_BACKUP_S3_PREFIX, the prefix of the dumps' names in the backup bucket
 	// (shared with PulsarProtect's backups), DefaultBackupPrefix when not set.
 	BackupPrefix string
-
-	// CompanyCollectDir is PC_COMPANYCOLLECT_DIR, a git checkout of companycollect's data;
-	// empty: the daily companycollect import is off.
-	CompanyCollectDir string
 }
 
 // DefaultBackupPrefix is the prefix of the dumps when PC_BACKUP_S3_PREFIX is not set.
@@ -74,8 +70,7 @@ func Load() (*Config, error) {
 			AccessKey: os.Getenv("PC_BACKUP_S3_ACCESS_KEY"),
 			SecretKey: os.Getenv("PC_BACKUP_S3_SECRET_KEY"),
 		},
-		BackupPrefix:      os.Getenv("PC_BACKUP_S3_PREFIX"),
-		CompanyCollectDir: os.Getenv("PC_COMPANYCOLLECT_DIR"),
+		BackupPrefix: os.Getenv("PC_BACKUP_S3_PREFIX"),
 	}
 	if c.BackupPrefix == "" {
 		c.BackupPrefix = DefaultBackupPrefix

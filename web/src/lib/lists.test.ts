@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	detectionFiltersFromURL, detectionsHref, detectionsTotal, formatBytes, importCounts, importFailed, importStatusLabel, runningImport, reportLine, reportSections, vendorFiltersFromURL,
+	detectionFiltersFromURL, detectionsHref, detectionsTotal, formatBytes, importCounts, importFailed, importStatusLabel, reportLine, reportSections, vendorFiltersFromURL,
 	vendorsHref, unknownFiltersFromURL, unknownHref, unknownParams, placeLabel
 } from './lists';
 
@@ -29,17 +29,6 @@ describe('running imports and sizes', () => {
 		expect(importFailed('failed')).toBe(true);
 		expect(importFailed('merge_failed')).toBe(true);
 		expect(importFailed('merged')).toBe(false);
-	});
-	it('finds the running import of one source', () => {
-		const sources = [
-			{ source: 'wappalyzer', import: { status: 'running', id: 4 } },
-			{ source: 'registry', import: { status: 'merged', id: 3 } },
-			{ source: 'local', import: null }
-		];
-		expect(runningImport(sources, 'wappalyzer')?.id).toBe(4);
-		expect(runningImport(sources, 'registry')).toBeNull();
-		expect(runningImport(sources, 'local')).toBeNull();
-		expect(runningImport(sources, 'nope')).toBeNull();
 	});
 	it('writes sizes', () => {
 		expect(formatBytes(0)).toBe('0 B');

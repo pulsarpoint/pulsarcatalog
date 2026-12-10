@@ -1,8 +1,7 @@
 # PulsarCatalog on its own machine. Copied by the deploy (deploy/ansible, `make deploy`) to
 # /opt/pulsarcatalog/compose.yml (the path `make pull-prod` and `make guard-prod` use), next to
-# /opt/pulsarcatalog/.env (the settings, written by the deploy), /opt/pulsarcatalog/src (the
-# source the image is built from) and /opt/pulsarcatalog/companycollect (companycollect's six
-# files, copied there by hand with `make import-companycollect`).
+# /opt/pulsarcatalog/.env (the settings, written by the deploy) and /opt/pulsarcatalog/src (the
+# source the image is built from).
 #
 # No port is published for the service: it uses the host's network and listens only on the
 # tailnet address in PC_LISTEN (TLS comes from `tailscale serve`, README.md). Postgres is
@@ -16,14 +15,10 @@ services:
     # also how a restore from the admin comes back: the process ends after the swap
     restart: unless-stopped
     # PC_LISTEN (tailnet address:9020), PC_SECRET_KEY (the machine's key, secret.key beside it),
-    # PC_COMPANYCOLLECT_DIR (empty: the daily import of a checkout is off), PC_REGISTRY_S3_*,
-    # and PC_BACKUP_S3_* / _PREFIX; publish targets are set up in the admin
+    # PC_REGISTRY_S3_* and PC_BACKUP_S3_* / _PREFIX; publish targets are set up in the admin
     env_file: .env
     environment:
       PC_DATABASE_URL: postgres://pc:${PC_POSTGRES_PASSWORD:?set PC_POSTGRES_PASSWORD in .env}@127.0.0.1:55453/pc?sslmode=disable
-    volumes:
-      # companycollect's six files (`make import-companycollect` copies and imports them)
-      - ./companycollect:/data/companycollect
     depends_on:
       postgres:
         condition: service_healthy

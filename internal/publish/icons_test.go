@@ -106,7 +106,7 @@ func TestTheIconListIsTheLastFieldAndNeverNull(t *testing.T) {
 // fields); an icon no product or vendor names is not listed.
 func TestCompanyCollectsIconWinsAClashAndAnUnnamedIconIsNotListed(t *testing.T) {
 	e := newEnv(t)
-	cc, _, err := companycollect.Read(testdata.Path("companycollect"))
+	cc, _, err := companycollect.Read(os.DirFS(testdata.Path("companycollect")))
 	if err != nil {
 		t.Fatal(err)
 	}

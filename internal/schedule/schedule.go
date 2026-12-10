@@ -1,12 +1,12 @@
-// Package schedule is the jobs serve runs on its own: the registry poll (every tick), the
-// companycollect import (once a day) and the database backup (as often as its settings say),
-// and the backup's work the admin starts: a backup now and a restore.
+// Package schedule is the jobs serve runs on its own: the registry poll (every tick) and the
+// database backup (as often as its settings say), and the work the admin starts: the registry
+// check now, a backup now and a restore.
 //
 // A run takes the schedule's session advisory lock without waiting (so with several servers
 // one runs it and the others skip it), records its start and its end in short transactions of
-// their own, and holds no transaction while it works: a git pull, a download or a pg_dump can
-// take long, and an open transaction would hold back the database's cleanup. Nothing a job
-// runs (git, pg_dump, pg_restore) has its output logged or recorded: it can hold addresses and keys.
+// their own, and holds no transaction while it works: a download or a pg_dump can take long,
+// and an open transaction would hold back the database's cleanup. Nothing a job runs (pg_dump,
+// pg_restore) has its output logged or recorded: it can hold addresses and keys.
 package schedule
 
 import (
@@ -31,15 +31,13 @@ type Config struct {
 	Clock   func() time.Time
 	Logf    func(format string, args ...any)
 
-	RegistryBucket    *blob.Bucket // the registry poll; nil: off
-	CompanyCollectDir string       // the checkout of companycollect's data; "": off
-	Git               string       // the git command; "" is "git"
-	BackupBucket      *blob.Bucket // the backup's bucket; nil: off
-	BackupPrefix      string       // the prefix of the dumps' names in it
-	DatabaseURL       string       // what pg_dump dumps; passed through its environment
-	PgDump            string       // the pg_dump command; "" is "pg_dump"
-	PgRestore         string       // the pg_restore command; "" is "pg_restore"
-	TempDir           string       // where a restore downloads its dump; "" is os.TempDir()
+	RegistryBucket *blob.Bucket // the registry poll; nil: off
+	BackupBucket   *blob.Bucket // the backup's bucket; nil: off
+	BackupPrefix   string       // the prefix of the dumps' names in it
+	DatabaseURL    string       // what pg_dump dumps; passed through its environment
+	PgDump         string       // the pg_dump command; "" is "pg_dump"
+	PgRestore      string       // the pg_restore command; "" is "pg_restore"
+	TempDir        string       // where a restore downloads its dump; "" is os.TempDir()
 
 	// BackupBlocked says why the backup bucket may not be used now ("" when it may): serve's
 	// says so when it is a publish target's bucket (readers read it; the dumps hold password and
@@ -56,9 +54,6 @@ type Schedules struct{ c Config }
 
 // New returns the jobs of c.
 func New(c Config) *Schedules {
-	if c.Git == "" {
-		c.Git = "git"
-	}
 	if c.PgDump == "" {
 		c.PgDump = "pg_dump"
 	}
@@ -70,9 +65,6 @@ func New(c Config) *Schedules {
 	}
 	return &Schedules{c}
 }
-
-// interval is how often a daily job runs. It is the spec's "once a day", not a limit.
-const interval = 24 * time.Hour
 
 // run is one run of the named schedule: lock, skip when not due (every 0: due on every tick),
 // record the start, work, record the end, unlock. The job's error is logged and recorded as
@@ -131,12 +123,12 @@ func (s *Schedules) due(prev store.ScheduleRun, every time.Duration) bool {
 // importedBy is who the schedules' imports are recorded as.
 const importedBy = "schedule"
 
-// importBatch imports, merges and publishes b through the catalogue service and says what it
-// did (for the registry, to the address ranges too); warnings are the reader's, kept on the
+// importBatch imports, merges and publishes b through the catalogue service, recorded as by,
+// and says what it did (for the registry, to the address ranges too); warnings are the reader's, kept on the
 // import's row. The error of a publish that failed after the import and the merge committed is
 // returned with the text: the retry of the publish is serve's tick.
-func (s *Schedules) importBatch(ctx context.Context, b source.Batch, warnings []string) (string, error) {
-	res, _, _, err := s.c.Catalog.Import(ctx, b, warnings, importedBy)
+func (s *Schedules) importBatch(ctx context.Context, b source.Batch, warnings []string, by string) (string, error) {
+	res, _, _, err := s.c.Catalog.Import(ctx, b, warnings, by)
 	if res.ID == 0 {
 		return "", err
 	}
@@ -161,7 +153,7 @@ func (s *Schedules) mergeAgain(ctx context.Context, last store.LastImport) (stri
 	return fmt.Sprintf("merged %s (its earlier merge had not run or had failed)", last.Version), nil
 }
 
-// exitText says how a command ended without its output: the output of git and pg_dump can
+// exitText says how a command ended without its output: the output of pg_dump and pg_restore can
 // hold addresses, tokens and keys.
 func exitText(what string, err error) error {
 	var ee *exec.ExitError

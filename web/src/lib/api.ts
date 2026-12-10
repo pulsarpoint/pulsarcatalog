@@ -150,6 +150,10 @@ export const api = {
 	/** The key is refused from the next request on. */
 	removeKey: (name: string) => request<{ ok: boolean }>('DELETE', '/api/keys/' + encodeURIComponent(name)),
 	startNmap: (ref = '') => request<{ id: number }>('POST', '/api/imports/nmap', { ref }),
+	/** Runs the registry check now (what the 5-minute poll runs); the Imports page shows its result. */
+	startRegistry: () => request<{ ok: boolean }>('POST', '/api/imports/registry'),
+	/** Merges the stored records now in a row of its own. */
+	startMerge: () => request<{ id: number }>('POST', '/api/imports/merge'),
 	nmapEntries: (params: URLSearchParams) => {
 		const q = params.toString();
 		return request<NmapEntryList>('GET', '/api/nmap-entries' + (q ? '?' + q : ''));

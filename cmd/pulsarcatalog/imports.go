@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"reflect"
 	"strings"
 	"time"
@@ -219,7 +220,7 @@ func importReader(args []string) (reader, error) {
 		dir := fs.String("dir", "", "")
 		valid = func() bool { return *dir != "" }
 		r = func(context.Context, *config.Config) (source.Batch, []string, error) {
-			return companycollect.Read(*dir)
+			return companycollect.Read(os.DirFS(*dir))
 		}
 	case source.Nmap:
 		ref := fs.String("ref", "", "")

@@ -45,7 +45,7 @@ func fakeDump(t *testing.T) (pgDump, calls, fail string) {
 	t.Helper()
 	dir := t.TempDir()
 	calls, fail = filepath.Join(dir, "calls"), filepath.Join(dir, "fail")
-	pgDump = fakeGit(t, fmt.Sprintf(`echo x >> %q; printf 'PGDMP-fake'; if [ -f %q ]; then exit 3; fi`, calls, fail))
+	pgDump = fakeCommand(t, fmt.Sprintf(`echo x >> %q; printf 'PGDMP-fake'; if [ -f %q ]; then exit 3; fi`, calls, fail))
 	return pgDump, calls, fail
 }
 
@@ -318,8 +318,8 @@ func TestABackupOrRestoreWhileAnotherRunsIsBusy(t *testing.T) {
 	r := newRig(t)
 	bk := memBucket(t)
 	put(t, bk, prefix+"20261201T030000Z-scheduled.dump", "PGDMP")
-	git, calls, release := blockingGit(t) // a pg_dump that waits
-	s := schedule.New(r.backupConfig(bk, git))
+	pgDump, calls, release := blockingCommand(t) // a pg_dump that waits
+	s := schedule.New(r.backupConfig(bk, pgDump))
 	run, err := s.StartBackup(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -443,8 +443,8 @@ func TestARunningBackupShowsItsStep(t *testing.T) {
 		LastFinished: r.clk.now().Add(-47 * time.Hour), LastResult: "wrote old.dump"}); err != nil {
 		t.Fatal(err)
 	}
-	git, calls, release := blockingGit(t)
-	s := schedule.New(r.backupConfig(memBucket(t), git))
+	pgDump, calls, release := blockingCommand(t)
+	s := schedule.New(r.backupConfig(memBucket(t), pgDump))
 	done := make(chan struct{})
 	go func() { defer close(done); s.Backup(context.Background()) }()
 	waitFor(t, "pg_dump to start", exists(calls))

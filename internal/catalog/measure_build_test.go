@@ -79,7 +79,7 @@ func TestMeasureARealVersionWithIcons(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("wappalyzer imported and merged in %v", time.Since(start).Round(time.Millisecond))
-	ccb, warnings, err := companycollect.Read(cc)
+	ccb, warnings, err := companycollect.Read(os.DirFS(cc))
 	if err != nil {
 		t.Fatal(err)
 	}

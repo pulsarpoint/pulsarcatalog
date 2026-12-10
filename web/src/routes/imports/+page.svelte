@@ -7,46 +7,40 @@
 	import { onMount } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { api, ApiError } from '#lib/api.js';
-	import { IMPORT_COMMANDS, formatBytes, importCounts, importFailed, importStatusLabel, runningImport } from '#lib/lists.js';
+	import { formatBytes, importCounts, importFailed, importStatusLabel } from '#lib/lists.js';
+	import { REGISTRY_POLL, anyRunning, registryCheckLine, sourceAction, type ImportAction } from '#lib/imports.js';
 
 	let { data } = $props();
 	const list = $derived(data.list);
 	const versions = $derived(data.versions);
-	const running = $derived(runningImport(list.sources, 'wappalyzer'));
-	const runningNmap = $derived(runningImport(list.sources, 'nmap'));
+	const looking = $derived(anyRunning(list));
 
-	let starting = $state(false);
-	let startingNmap = $state(false);
-	let startError = $state('');
-	async function startWappalyzer() {
-		starting = true;
-		startError = '';
+	// the action being started, and the refusal of the last start (by action)
+	let starting = $state<ImportAction | ''>('');
+	let startErrors = $state<Record<string, string>>({});
+	const starts: Record<ImportAction, () => Promise<unknown>> = {
+		wappalyzer: () => api.startWappalyzer(''),
+		nmap: () => api.startNmap(''),
+		registry: () => api.startRegistry(),
+		merge: () => api.startMerge()
+	};
+	async function start(action: ImportAction) {
+		starting = action;
+		startErrors = { ...startErrors, [action]: '' };
 		try {
-			await api.startWappalyzer('');
+			await starts[action]();
 			await invalidateAll();
 		} catch (e) {
-			startError = e instanceof ApiError ? e.message : 'The import could not be started.';
+			startErrors = { ...startErrors, [action]: e instanceof ApiError ? e.message : 'It could not be started.' };
 		} finally {
-			starting = false;
-		}
-	}
-	async function startNmap() {
-		startingNmap = true;
-		startError = '';
-		try {
-			await api.startNmap('');
-			await invalidateAll();
-		} catch (e) {
-			startError = e instanceof ApiError ? e.message : 'The Nmap import could not be started.';
-		} finally {
-			startingNmap = false;
+			starting = '';
 		}
 	}
 
-	// while an import runs, the page looks again every few seconds
+	// while an import, a merge or the registry check runs, the page looks again every few seconds
 	onMount(() => {
 		const t = setInterval(() => {
-			if (running || runningNmap) void invalidateAll();
+			if (looking) void invalidateAll();
 		}, 3000);
 		return () => clearInterval(t);
 	});
@@ -74,32 +68,14 @@
 	<div>
 		<h1 class="text-xl font-semibold">Imports</h1>
 		<p class="mt-1 text-sm text-muted-foreground">
-			The Wappalyzer rules shown are those of the imported commit{#if wappalyzer}:
+			Each source is imported from its card. The Wappalyzer rules shown are those of the imported commit{#if wappalyzer}:
 				<code class="font-mono">{wappalyzer.version}</code>{:else}; none is imported yet{/if}.
 		</p>
-		<div class="mt-3 flex flex-wrap items-center gap-3">
-			<Button onclick={startWappalyzer} disabled={starting || running !== null}>
-				{running ? 'Importing Wappalyzer...' : 'Import Wappalyzer (newest commit)'}
-			</Button>
-			<Button variant="secondary" onclick={startNmap} disabled={startingNmap || runningNmap !== null}>
-				{runningNmap ? 'Importing Nmap...' : 'Import Nmap (newest commit)'}
-			</Button>
-			{#if running}
-				<span class="text-sm text-muted-foreground">
-					Wappalyzer <a class="text-primary hover:underline" href={'/imports/' + running.id}>Import {running.id}</a> is running since {when(running.started_at)}.
-				</span>
-			{/if}
-			{#if runningNmap}
-				<span class="text-sm text-muted-foreground">
-					Nmap <a class="text-primary hover:underline" href={'/imports/' + runningNmap.id}>Import {runningNmap.id}</a> is running since {when(runningNmap.started_at)}.
-				</span>
-			{/if}
-			{#if startError}<span class="text-sm text-destructive" role="alert">{startError}</span>{/if}
-		</div>
 	</div>
 
 	<div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
 		{#each list.sources as s (s.source)}
+			{@const action = sourceAction(s.source, list)}
 			<Card>
 				<CardHeader><CardTitle>{sourceName(s.source)}</CardTitle></CardHeader>
 				<CardContent class="space-y-2 text-sm">
@@ -108,13 +84,26 @@
 							<Badge variant={importFailed(s.import.status) ? 'destructive' : 'secondary'}>{importStatusLabel(s.import.status)}</Badge>
 							<a class="text-primary hover:underline" href={'/imports/' + s.import.id}>Import {s.import.id}</a>
 						</div>
-						<div class="break-all">Version <code class="font-mono text-xs">{s.import.version}</code></div>
-						<div>Started {when(s.import.started_at)}</div>
+						{#if s.import.version}<div class="break-all">Version <code class="font-mono text-xs">{s.import.version}</code></div>{/if}
+						<div>Started {when(s.import.started_at)} by {s.import.imported_by}</div>
 						{#each importCounts(s.import.counts) as line (line)}<div class="text-muted-foreground">{line}</div>{/each}
 					{:else}
 						<p class="text-muted-foreground">{s.source === 'merge' ? 'Never run on its own.' : 'Never imported.'}</p>
 					{/if}
-					<pre class="overflow-x-auto rounded-md bg-muted/60 p-2 text-xs whitespace-pre-wrap">{IMPORT_COMMANDS[s.source] ?? ''}</pre>
+					{#if s.source === 'registry'}
+						<p class="text-muted-foreground">{registryCheckLine(list.registry.check, when)} {REGISTRY_POLL}</p>
+					{/if}
+					<div class="border-t pt-3">
+						{#if action.kind === 'button'}
+							<Button size="sm" variant="secondary" onclick={() => start(action.action)} disabled={starting !== '' || action.disabled !== ''}>
+								{starting === action.action ? 'Starting...' : action.label}
+							</Button>
+							{#if action.disabled}<p class="mt-2 text-muted-foreground">{action.disabled}</p>{/if}
+							{#if startErrors[action.action]}<p class="mt-2 text-destructive" role="alert">{startErrors[action.action]}</p>{/if}
+						{:else}
+							<p class="text-muted-foreground">{action.text}</p>
+						{/if}
+					</div>
 				</CardContent>
 			</Card>
 		{/each}

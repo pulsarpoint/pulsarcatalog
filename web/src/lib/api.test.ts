@@ -47,4 +47,15 @@ describe('api client', () => {
 		expect(calls[2][0]).toBe('/api/keys/pp%20prod');
 		expect(calls[2][1]).toMatchObject({ method: 'DELETE' });
 	});
+	it('starts the registry check and the merge with a POST', async () => {
+		const f = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 202 }));
+		vi.stubGlobal('fetch', f);
+		await api.startRegistry();
+		await api.startMerge();
+		const calls = f.mock.calls as unknown as [string, RequestInit][];
+		expect(calls[0][0]).toBe('/api/imports/registry');
+		expect(calls[0][1]).toMatchObject({ method: 'POST' });
+		expect(calls[1][0]).toBe('/api/imports/merge');
+		expect(calls[1][1]).toMatchObject({ method: 'POST' });
+	});
 });

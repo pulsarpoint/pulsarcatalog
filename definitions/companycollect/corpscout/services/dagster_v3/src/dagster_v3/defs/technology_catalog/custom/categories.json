@@ -1,0 +1,26 @@
+{
+  "900": {
+    "name": "Email security",
+    "priority": 1
+  },
+  "901": {
+    "name": "Collaboration",
+    "priority": 1
+  },
+  "902": {
+    "name": "Business platforms",
+    "priority": 1
+  },
+  "903": {
+    "name": "Identity & directory",
+    "priority": 1
+  },
+  "904": {
+    "name": "Cloud platform services",
+    "priority": 1
+  },
+  "905": {
+    "name": "Communication & network services",
+    "priority": 1
+  }
+}

@@ -377,6 +377,18 @@ func (s *Store) StartImport(ctx context.Context, src, by string, now time.Time) 
 	return id, db.CleanError(err)
 }
 
+// StartMerge inserts the 'running' row of a merge the Imports page starts ("Merge now") and
+// returns its id; Merge with that id makes it merged (or merge_failed). ErrImportRunning when
+// a merge of the page runs already.
+func (s *Store) StartMerge(ctx context.Context, by string, now time.Time) (int64, error) {
+	id, err := s.q.InsertRunningImport(ctx, dbq.InsertRunningImportParams{Source: "merge", StartedAt: now.UTC().Truncate(time.Millisecond), ImportedBy: by})
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "23505" && pe.ConstraintName == "imports_one_running" {
+		return 0, ErrImportRunning
+	}
+	return id, db.CleanError(err)
+}
+
 // FailImport makes a running import a failed one with the reason; a row that is not running
 // is left alone. It is written even when ctx has ended.
 func (s *Store) FailImport(ctx context.Context, id int64, reason string, now time.Time) error {

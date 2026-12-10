@@ -1,0 +1,1388 @@
+{
+  "vendors": [
+    {
+      "vendor": "34sp",
+      "name": "34SP.com",
+      "description": "34SP.com specialises in website hosting, discount domain names, low cost VPS servers and dedicated servers.",
+      "website": "https://www.34sp.com",
+      "icon": "34sp.svg"
+    },
+    {
+      "vendor": "acme",
+      "name": "ACME Laboratories",
+      "cpe_vendors": [
+        "acme"
+      ],
+      "website": "https://acme.com",
+      "country": "US",
+      "description": "ACME Laboratories develops small web servers such as thttpd and mini_httpd."
+    },
+    {
+      "vendor": "adobe",
+      "name": "Adobe",
+      "description": "Adobe enterprise domain claim, used by the Adobe Admin Console to verify ownership of a domain for Adobe identity management.",
+      "website": "https://www.adobe.com",
+      "icon": "adobe.svg",
+      "country": "US",
+      "cpe_vendors": [
+        "adobe",
+        "magento"
+      ]
+    },
+    {
+      "vendor": "aioseo",
+      "name": "All in One SEO",
+      "cpe_vendors": [
+        "aioseo"
+      ],
+      "website": "https://aioseo.com",
+      "description": "All in One SEO (AIOSEO) develops the WordPress search-engine-optimisation plugin of the same name."
+    },
+    {
+      "vendor": "airtable",
+      "name": "Airtable",
+      "description": "Airtable is a low-code platform for building collaborative apps.",
+      "website": "https://www.airtable.com",
+      "icon": "airtable.svg"
+    },
+    {
+      "vendor": "akamai",
+      "name": "Akamai",
+      "description": "Akamai is global content delivery network (CDN) services provider for media and software delivery, and cloud security solutions.",
+      "website": "https://www.akamai.com",
+      "icon": "akamai.svg",
+      "country": "US"
+    },
+    {
+      "vendor": "all-inkl",
+      "name": "ALL-INKL",
+      "description": "ALL-INKL is a German-based web hosting provider that promises to offer high-performance services for fair prices.",
+      "website": "https://all-inkl.com",
+      "icon": "all-inkl.svg"
+    },
+    {
+      "vendor": "ans",
+      "name": "ANS (UKFast)",
+      "description": "ANS is a UK-based IT services company specializing in cloud computing, managed services, and digital transformation solutions.",
+      "website": "https://www.ans.co.uk",
+      "icon": "ans.svg"
+    },
+    {
+      "vendor": "anthropic",
+      "name": "Anthropic",
+      "description": "Anthropic is an AI safety company that develops Claude, a family of large language models, and provides an API for building AI-powered applications. The anthropic-domain-verification TXT record confirms domain ownership for Anthropic services.",
+      "website": "https://www.anthropic.com",
+      "icon": "anthropic.svg"
+    },
+    {
+      "vendor": "apache",
+      "name": "Apache Software Foundation",
+      "cpe_vendors": [
+        "apache"
+      ],
+      "website": "https://www.apache.org",
+      "country": "US",
+      "description": "The Apache Software Foundation is a non-profit that stewards open-source projects such as the Apache HTTP Server and Apache Tomcat."
+    },
+    {
+      "vendor": "apple",
+      "name": "Apple",
+      "website": "https://www.apple.com",
+      "country": "US",
+      "description": "Apple is a consumer technology company; its services include iCloud Mail and Apple Business Manager, which uses DNS domain verification."
+    },
+    {
+      "vendor": "aruba",
+      "name": "Aruba.it",
+      "description": "Aruba.it is an Italian company mainly active in the web hosting and domain registration businesses.",
+      "website": "https://www.aruba.it",
+      "icon": "aruba.svg"
+    },
+    {
+      "vendor": "atlassian",
+      "name": "Atlassian",
+      "website": "https://www.atlassian.com",
+      "country": "US",
+      "cpe_vendors": [
+        "atlassian"
+      ],
+      "description": "Atlassian develops team collaboration software including Jira, Confluence, Bitbucket and Statuspage, offered mostly as cloud services."
+    },
+    {
+      "vendor": "autodesk",
+      "name": "Autodesk",
+      "description": "Autodesk provides design, engineering and construction software.",
+      "website": "https://www.autodesk.com",
+      "icon": "autodesk.svg"
+    },
+    {
+      "vendor": "aws",
+      "name": "Amazon Web Services",
+      "description": "Amazon Web Services (AWS) is Amazon's cloud platform, offering compute, storage, networking, DNS (Route 53), content delivery (CloudFront) and email sending (SES).",
+      "website": "https://aws.amazon.com",
+      "icon": "aws.svg",
+      "country": "US"
+    },
+    {
+      "vendor": "azion",
+      "name": "Azion",
+      "description": "Azion is an edge computing platform offering content delivery, edge functions and web application security.",
+      "website": "https://www.azion.com/",
+      "icon": "azion.svg"
+    },
+    {
+      "vendor": "barracuda",
+      "name": "Barracuda Networks",
+      "description": "Barracuda Email Security is a cloud email gateway filtering inbound and outbound mail for spam, phishing and malware.",
+      "website": "https://www.barracuda.com/products/email-protection"
+    },
+    {
+      "vendor": "beebyte",
+      "name": "Beebyte",
+      "description": "Beebyte is a Swedish web hosting provider whose hosted email service handles mail for customer domains.",
+      "website": "https://beebyte.se",
+      "country": "SE"
+    },
+    {
+      "vendor": "bluehost",
+      "name": "Bluehost",
+      "description": "Bluehost is a large web host known for its WordPress expertise, variety of “one-stop-shop” services, and bargain prices.",
+      "website": "https://www.bluehost.com",
+      "icon": "bluehost.svg"
+    },
+    {
+      "vendor": "box",
+      "name": "Box",
+      "description": "Box is a cloud content management and file sharing platform.",
+      "website": "https://www.box.com",
+      "icon": "box.png"
+    },
+    {
+      "vendor": "brevo",
+      "name": "Brevo",
+      "description": "Brevo is a live chat system designed for customer support and engagement on websites.",
+      "website": "https://www.brevo.com",
+      "icon": "brevo.svg"
+    },
+    {
+      "vendor": "bugcrowd",
+      "name": "Bugcrowd",
+      "description": "Bugcrowd is a crowdsourced cybersecurity platform.",
+      "website": "https://www.bugcrowd.com",
+      "icon": "bugcrowd.svg"
+    },
+    {
+      "vendor": "bunny",
+      "name": "bunny.net",
+      "website": "https://bunny.net",
+      "country": "SI",
+      "description": "bunny.net is a content delivery network and edge platform offering CDN, storage and DNS services."
+    },
+    {
+      "vendor": "canva",
+      "name": "Canva",
+      "description": "Canva is an online graphic design platform that allows users to create various visual content using pre-designed templates and a library of elements.",
+      "website": "https://www.canva.com",
+      "icon": "canva.svg"
+    },
+    {
+      "vendor": "cisco",
+      "name": "Cisco",
+      "description": "Cisco is a networking and security company whose products include enterprise networking hardware, the Webex collaboration suite, Duo authentication and Cisco Secure Email.",
+      "website": "https://www.cisco.com",
+      "icon": "cisco.svg",
+      "country": "US"
+    },
+    {
+      "vendor": "clickfunnels",
+      "name": "ClickFunnels",
+      "description": "ClickFunnels is an online sales funnel builder that helps businesses market, sell, and deliver their products online.",
+      "website": "https://www.clickfunnels.com",
+      "icon": "clickfunnels.svg"
+    },
+    {
+      "vendor": "cloudflare",
+      "name": "Cloudflare",
+      "description": "Cloudflare is a web-infrastructure and website-security company, providing content-delivery-network services, DDoS mitigation, Internet security, and distributed domain-name-server services.",
+      "website": "https://www.cloudflare.com",
+      "icon": "cloudflare.svg",
+      "country": "US",
+      "cpe_vendors": [
+        "cloudflare"
+      ]
+    },
+    {
+      "vendor": "contabo",
+      "name": "Contabo",
+      "description": "Contabo is a German hosting provider, previously known by the name Giga-International.",
+      "website": "https://contabo.com",
+      "icon": "contabo.svg"
+    },
+    {
+      "vendor": "cursor",
+      "name": "Cursor",
+      "description": "Cursor is an AI-powered code editor (IDE) that uses large language models to generate, edit, and explain code. The cursor-domain-verification TXT record confirms domain ownership for Cursor services.",
+      "website": "https://www.cursor.com",
+      "icon": "cursor.svg"
+    },
+    {
+      "vendor": "dandomain",
+      "name": "DanDomain",
+      "description": "Dandomain is a Danish company specializing in website creation, hosting, and domain registration services.",
+      "website": "https://dandomain.dk/e-mail",
+      "icon": "dandomain.svg"
+    },
+    {
+      "vendor": "detectify",
+      "name": "Detectify",
+      "description": "Detectify is an automated scanner that checks your web application for vulnerabilities.",
+      "website": "https://detectify.com/",
+      "icon": "detectify.svg"
+    },
+    {
+      "vendor": "digitalocean",
+      "name": "DigitalOcean",
+      "website": "https://www.digitalocean.com",
+      "country": "US",
+      "description": "DigitalOcean is a cloud infrastructure provider offering virtual servers (Droplets), managed DNS and an app hosting platform."
+    },
+    {
+      "vendor": "docker",
+      "name": "Docker",
+      "description": "Docker is a tool designed to make it easier to create, deploy, and run applications by using containers.",
+      "website": "https://www.docker.com/",
+      "icon": "docker.svg",
+      "country": "US",
+      "cpe_vendors": [
+        "docker"
+      ]
+    },
+    {
+      "vendor": "docusign",
+      "name": "DocuSign",
+      "description": "DocuSign allows organisations to manage electronic agreements.",
+      "website": "https://www.docusign.com",
+      "icon": "docusign.svg"
+    },
+    {
+      "vendor": "domainfactory",
+      "name": "DomainFactory",
+      "description": "DomainFactory has been operating as a web hosting company. It is owned by GoDaddy and targets businesses in Austria and Germany.",
+      "website": "https://www.df.eu",
+      "icon": "domainfactory.svg"
+    },
+    {
+      "vendor": "dreamhost",
+      "name": "DreamHost",
+      "description": "DreamHost is a Los Angeles-based web hosting provider and domain name registrar.",
+      "website": "https://www.dreamhost.com",
+      "icon": "dreamhost.svg"
+    },
+    {
+      "vendor": "drift",
+      "name": "Drift",
+      "description": "Drift is a conversational marketing platform.",
+      "website": "https://www.drift.com/",
+      "icon": "drift.svg"
+    },
+    {
+      "vendor": "dropbox",
+      "name": "Dropbox",
+      "description": "Dropbox is a cloud file storage and sharing service; organisations verify their domains with DNS TXT records.",
+      "website": "https://www.dropbox.com",
+      "icon": "dropbox.svg",
+      "country": "US",
+      "cpe_vendors": [
+        "dropbox"
+      ]
+    },
+    {
+      "vendor": "dynatrace",
+      "name": "Dynatrace",
+      "description": "Dynatrace is a technology company that produces a software intelligence platform based on artificial intelligence to monitor and optimise application performance and development, IT infrastructure, and user experience for businesses and government agencies throughout the world.",
+      "website": "https://www.dynatrace.com",
+      "icon": "dynatrace.svg"
+    },
+    {
+      "vendor": "elastic-email",
+      "name": "Elastic Email",
+      "description": "Elastic Email is a cloud email delivery platform for transactional and marketing email.",
+      "website": "https://elasticemail.com"
+    },
+    {
+      "vendor": "elevenlabs",
+      "name": "ElevenLabs",
+      "description": "ElevenLabs provides AI speech synthesis and voice cloning services.",
+      "website": "https://elevenlabs.io",
+      "icon": "elevenlabs.svg"
+    },
+    {
+      "vendor": "embedthis",
+      "name": "Embedthis Software",
+      "cpe_vendors": [
+        "embedthis"
+      ],
+      "website": "https://www.embedthis.com",
+      "description": "Embedthis Software develops embedded web servers such as Appweb and GoAhead."
+    },
+    {
+      "vendor": "f5",
+      "name": "F5",
+      "cpe_vendors": [
+        "f5"
+      ],
+      "website": "https://www.f5.com",
+      "country": "US",
+      "description": "F5 is an application delivery and security company; it owns NGINX and the BIG-IP product line."
+    },
+    {
+      "vendor": "fastcomet",
+      "name": "FastComet",
+      "description": "FastComet is a hosting service company from San Francisco, California.",
+      "website": "https://www.fastcomet.com",
+      "icon": "fastcomet.svg"
+    },
+    {
+      "vendor": "fastly",
+      "name": "Fastly",
+      "description": "Fastly is a cloud computing services provider. Fastly's cloud platform provides a content delivery network, Internet security services, load balancing, and video & streaming services.",
+      "website": "https://www.fastly.com",
+      "icon": "fastly.svg",
+      "country": "US",
+      "cpe_vendors": [
+        "fastly"
+      ]
+    },
+    {
+      "vendor": "fastmail",
+      "name": "Fastmail",
+      "description": "Fastmail is a hosted email service for individuals and businesses on custom domains.",
+      "website": "https://www.fastmail.com"
+    },
+    {
+      "vendor": "figma",
+      "name": "Figma",
+      "description": "Figma is a collaborative interface design and prototyping platform.",
+      "website": "https://www.figma.com",
+      "icon": "figma.png"
+    },
+    {
+      "vendor": "flexera",
+      "name": "Flexera",
+      "description": "Flexera provides IT asset management and software spend optimisation.",
+      "website": "https://www.flexera.com",
+      "icon": "flexera.png"
+    },
+    {
+      "vendor": "fortinet",
+      "name": "Fortinet",
+      "description": "FortiMail Cloud is Fortinet's hosted secure email gateway filtering inbound and outbound mail for threats and spam.",
+      "website": "https://www.fortinet.com/products/email-security"
+    },
+    {
+      "vendor": "frappe",
+      "name": "Frappe Technologies",
+      "cpe_vendors": [
+        "frappe"
+      ],
+      "website": "https://frappe.io",
+      "country": "IN",
+      "description": "Frappe Technologies develops the open-source Frappe web framework and the ERPNext business application built on it."
+    },
+    {
+      "vendor": "fs-data",
+      "name": "FS Data",
+      "description": "FS Data is a Swedish web hosting provider whose hosted email service handles mail for customer domains.",
+      "website": "https://www.fsdata.se"
+    },
+    {
+      "vendor": "github",
+      "name": "GitHub",
+      "website": "https://github.com",
+      "country": "US",
+      "description": "GitHub is a code hosting and collaboration platform owned by Microsoft; GitHub Pages hosts static websites on custom domains."
+    },
+    {
+      "vendor": "glesys",
+      "name": "GleSYS",
+      "description": "GleSYS is a Swedish cloud and hosting provider whose hosted email service handles mail for customer domains.",
+      "website": "https://glesys.se",
+      "country": "SE"
+    },
+    {
+      "vendor": "globalsign",
+      "name": "GlobalSign",
+      "description": "GlobalSign is a certificate authority providing TLS, code signing and identity certificates.",
+      "website": "https://www.globalsign.com",
+      "icon": "globalsign.svg",
+      "country": "BE"
+    },
+    {
+      "vendor": "godaddy",
+      "name": "GoDaddy",
+      "description": "GoDaddy is used as a web host and domain registrar.",
+      "website": "https://www.godaddy.com",
+      "icon": "godaddy.svg",
+      "country": "US"
+    },
+    {
+      "vendor": "google",
+      "name": "Google",
+      "description": "Google is a technology company whose products include search, advertising, the Google Workspace productivity suite and the Google Cloud platform.",
+      "website": "https://about.google",
+      "icon": "google.svg",
+      "country": "US",
+      "cpe_vendors": [
+        "google"
+      ]
+    },
+    {
+      "vendor": "gumroad",
+      "name": "Gumroad",
+      "description": "Gumroad is a self-publishing digital marketplace platform to sell digital services such as books, memberships, courses and other digital services.",
+      "website": "https://gumroad.com",
+      "icon": "gumroad.svg"
+    },
+    {
+      "vendor": "hackerone",
+      "name": "HackerOne",
+      "description": "HackerOne is a vulnerability disclosure and bug bounty platform.",
+      "website": "https://www.hackerone.com",
+      "icon": "hackerone.svg"
+    },
+    {
+      "vendor": "halon",
+      "name": "Halon",
+      "description": "Halon is a programmable email infrastructure platform (MTA) used by hosting providers and email service operators.",
+      "website": "https://halon.io"
+    },
+    {
+      "vendor": "hashicorp",
+      "name": "HashiCorp",
+      "description": "HashiCorp Cloud Platform is the managed service offering for HashiCorp products such as Terraform, Vault, Consul and Boundary.",
+      "website": "https://www.hashicorp.com/cloud",
+      "icon": "hashicorp.svg"
+    },
+    {
+      "vendor": "have-i-been-pwned",
+      "name": "Have I Been Pwned",
+      "website": "https://haveibeenpwned.com",
+      "country": "AU",
+      "description": "Have I Been Pwned is a data-breach notification service; domain owners verify their domains, for example with a DNS TXT record, to search breach data for their addresses."
+    },
+    {
+      "vendor": "helhost",
+      "name": "Helhost",
+      "description": "Helhost is a web hosting provider and internet domain registrar from Democratic Republic of Congo.",
+      "website": "https://www.helhost.com",
+      "icon": "helhost.svg"
+    },
+    {
+      "vendor": "heroku",
+      "name": "Heroku",
+      "description": "Heroku is a cloud platform as a service (PaaS) supporting several programming languages.",
+      "website": "https://www.heroku.com/",
+      "icon": "heroku.svg"
+    },
+    {
+      "vendor": "hetzner",
+      "name": "Hetzner",
+      "description": "Hetzner provides dedicated hosting, shared web hosting, virtual private servers, managed servers, domain names, SSL certificates, storage boxes, and cloud.",
+      "website": "https://www.hetzner.com",
+      "icon": "hetzner.svg",
+      "country": "DE"
+    },
+    {
+      "vendor": "hornetsecurity",
+      "name": "Hornetsecurity",
+      "description": "Hornetsecurity is a cloud email security service providing spam and malware filtering, advanced threat protection and email continuity.",
+      "website": "https://www.hornetsecurity.com"
+    },
+    {
+      "vendor": "hostens",
+      "name": "Hostens",
+      "description": "Hostens is a web hosting company specialising in hosting services, virtual private server hosting, and the domain name or transition.",
+      "website": "https://www.hostens.com",
+      "icon": "hostens.svg"
+    },
+    {
+      "vendor": "hosteurope",
+      "name": "HostEurope",
+      "description": "HostEurope is a European website hosting, email and domain name registrar company headquartered Hayes, West London.",
+      "website": "https://www.hosteurope.de",
+      "icon": "hosteurope.svg"
+    },
+    {
+      "vendor": "hostgator",
+      "name": "Hostgator",
+      "description": "HostGator is a Houston-based provider of shared, reseller, virtual private server, and dedicated web hosting with an additional presence in Austin, Texas.",
+      "website": "https://www.hostgator.com",
+      "icon": "hostgator.svg"
+    },
+    {
+      "vendor": "hosting-ukraine",
+      "name": "Hosting Ukraine",
+      "description": "Hosting Ukraine is a web hosting provider and internet domain registrar.",
+      "website": "https://www.ukraine.com.ua",
+      "icon": "hosting-ukraine.png"
+    },
+    {
+      "vendor": "hostinger",
+      "name": "Hostinger",
+      "description": "Hostinger is an employee-owned Web hosting provider and internet domain registrar.",
+      "website": "https://www.hostinger.com",
+      "icon": "hostinger.svg",
+      "country": "LT",
+      "cpe_vendors": [
+        "hostinger"
+      ]
+    },
+    {
+      "vendor": "hostiq",
+      "name": "Hostiq",
+      "description": "Hostiq is a web hosting provider and internet domain registrar.",
+      "website": "https://hostiq.ua",
+      "icon": "hostiq.png"
+    },
+    {
+      "vendor": "hostpoint",
+      "name": "Hostpoint",
+      "description": "Hostpoint is a Switzerland-based web hosting company.",
+      "website": "https://www.hostpoint.ch",
+      "icon": "hostpoint.svg"
+    },
+    {
+      "vendor": "hpe",
+      "name": "Hewlett Packard Enterprise",
+      "description": "HPE GreenLake is Hewlett Packard Enterprise's hybrid cloud platform delivering infrastructure as a service.",
+      "website": "https://www.hpe.com/us/en/greenlake.html",
+      "icon": "hpe.svg"
+    },
+    {
+      "vendor": "hubspot",
+      "name": "HubSpot",
+      "description": "HubSpot is a marketing and sales software that helps companies attract visitors, convert leads, and close customers.",
+      "website": "https://www.hubspot.com",
+      "icon": "hubspot.svg"
+    },
+    {
+      "vendor": "hypernode",
+      "name": "Hypernode",
+      "description": "Hypernode is a managed ecommerce hosting platform by Byte (Netherlands); hosted domains use ns*.hypernode.com nameservers or point at *.hypernode.io via CNAME.",
+      "website": "https://www.hypernode.com",
+      "icon": "hypernode.png"
+    },
+    {
+      "vendor": "ibm",
+      "name": "IBM",
+      "description": "IBM enterprise domain claim, used by IBMid to verify ownership of a domain for IBM Cloud and IBM account management.",
+      "website": "https://www.ibm.com",
+      "icon": "ibm.svg",
+      "cpe_vendors": [
+        "ibm"
+      ]
+    },
+    {
+      "vendor": "idcloudhost",
+      "name": "idCloudHost",
+      "description": "idCloudHost is a local web service provider based in Indonesia that offer a wide range of services including domain name registration and cloud hosting.",
+      "website": "https://idcloudhost.com",
+      "icon": "idcloudhost.svg"
+    },
+    {
+      "vendor": "ilait",
+      "name": "iLait",
+      "description": "Ilait is a Swedish white-label cloud provider whose hosted email platform handles mail for domains of reseller customers.",
+      "website": "https://www.ilait.com",
+      "country": "SE"
+    },
+    {
+      "vendor": "improvmx",
+      "name": "ImprovMX",
+      "description": "ImprovMX is an email forwarding service routing mail for custom domains to destination mailboxes.",
+      "website": "https://improvmx.com"
+    },
+    {
+      "vendor": "infomaniak",
+      "name": "Infomaniak",
+      "description": "Infomaniak is a hosting company based in Geneva, Switzerland.",
+      "website": "https://www.infomaniak.com",
+      "icon": "infomaniak.svg"
+    },
+    {
+      "vendor": "inleed",
+      "name": "Inleed",
+      "website": "https://inleed.se",
+      "country": "SE",
+      "description": "Inleed is a Swedish web hosting and domain provider."
+    },
+    {
+      "vendor": "ionos",
+      "name": "IONOS",
+      "description": "IONOS is the web hosting and cloud partner for small and medium-sized businesses.",
+      "website": "https://www.ionos.com",
+      "icon": "ionos.svg"
+    },
+    {
+      "vendor": "jamf",
+      "name": "Jamf",
+      "description": "Jamf is an Apple device management (MDM) and endpoint security platform.",
+      "website": "https://www.jamf.com",
+      "icon": "jamf.svg"
+    },
+    {
+      "vendor": "jenkins",
+      "name": "Jenkins project",
+      "cpe_vendors": [
+        "jenkins"
+      ],
+      "website": "https://www.jenkins.io",
+      "description": "The Jenkins project develops Jenkins, an open-source automation server for continuous integration and delivery."
+    },
+    {
+      "vendor": "jetbrains",
+      "name": "JetBrains",
+      "description": "JetBrains develops IDEs and developer tools including IntelliJ IDEA and TeamCity.",
+      "website": "https://www.jetbrains.com",
+      "icon": "jetbrains.png",
+      "cpe_vendors": [
+        "jetbrains"
+      ]
+    },
+    {
+      "vendor": "jfrog",
+      "name": "JFrog",
+      "cpe_vendors": [
+        "jfrog"
+      ],
+      "website": "https://jfrog.com",
+      "description": "JFrog develops software supply-chain tools, including the Artifactory artifact repository."
+    },
+    {
+      "vendor": "keybase",
+      "name": "Keybase",
+      "description": "Keybase is for keeping everyone's chats and files safe, from families to communities to companies. MacOS, Windows, Linux, iPhone, and Android.",
+      "website": "https://keybase.io/",
+      "icon": "keybase.svg",
+      "cpe_vendors": [
+        "keybase"
+      ]
+    },
+    {
+      "vendor": "klaviyo",
+      "name": "Klaviyo",
+      "description": "Klaviyo is an email marketing platform for online businesses.",
+      "website": "https://www.klaviyo.com/",
+      "icon": "klaviyo.svg"
+    },
+    {
+      "vendor": "kmk",
+      "name": "KMK",
+      "description": "KMK is a company that offers ecommerce software technology in C2C, B2B, B2C areas.",
+      "website": "https://www.kmk.net.tr",
+      "icon": "kmk.svg"
+    },
+    {
+      "vendor": "knowbe4",
+      "name": "KnowBe4",
+      "description": "KnowBe4 is a security awareness training and simulated phishing platform.",
+      "website": "https://www.knowbe4.com"
+    },
+    {
+      "vendor": "leaseweb",
+      "name": "Leaseweb",
+      "description": "Leaseweb is an Infrastructure-as-a-Service (IaaS) provider offering dedicated servers, CDN, cloud hosting and hybrid cloud on a global network.",
+      "website": "https://www.leaseweb.com",
+      "icon": "leaseweb.svg"
+    },
+    {
+      "vendor": "linear",
+      "name": "Linear",
+      "description": "Linear is a platform for collecting payments and managing business operations, offering sales and marketing tools for real estate agents, extending beyond a traditional brokerage system.",
+      "website": "https://linear.fi/hinnasto",
+      "icon": "linear.svg"
+    },
+    {
+      "vendor": "linode",
+      "name": "Akamai Cloud (Linode)",
+      "description": "Akamai Connected Cloud is a distributed cloud platform that combines core compute, edge services, and security to run applications at global scale.",
+      "website": "https://www.linode.com",
+      "icon": "linode.svg",
+      "country": "US"
+    },
+    {
+      "vendor": "liquid-web",
+      "name": "Liquid Web",
+      "description": "Liquid Web is a US-based host offering premium managed web hosting solutions.",
+      "website": "https://www.liquidweb.com",
+      "icon": "liquid-web.svg"
+    },
+    {
+      "vendor": "liveramp",
+      "name": "LiveRamp",
+      "description": "LiveRamp is an identity resolution and data collaboration platform.",
+      "website": "https://liveramp.com",
+      "icon": "liveramp.svg"
+    },
+    {
+      "vendor": "logmein",
+      "name": "LogMeIn",
+      "description": "LogMeIn (now part of GoTo) provides remote access, remote support, and identity and collaboration software for individuals and businesses.",
+      "website": "https://www.logmein.com",
+      "icon": "logmein.svg"
+    },
+    {
+      "vendor": "loom",
+      "name": "Loom",
+      "description": "Loom is a video messaging tool for recording and sharing screen videos, owned by Atlassian.",
+      "website": "https://www.loom.com",
+      "icon": "loom.svg"
+    },
+    {
+      "vendor": "loopia",
+      "name": "Loopia",
+      "description": "Loopia is a Swedish web hosting and domain provider whose hosted email service handles mail for customer domains.",
+      "website": "https://www.loopia.se",
+      "country": "SE"
+    },
+    {
+      "vendor": "lovable",
+      "name": "Lovable",
+      "description": "Lovable is an AI-powered collaborative page builder for generating UI components, projects, and templates in real time.",
+      "website": "https://lovable.dev",
+      "icon": "lovable.svg"
+    },
+    {
+      "vendor": "mailchannels",
+      "name": "MailChannels",
+      "description": "MailChannels is an email delivery and filtering service used by hosting providers to relay customer email.",
+      "website": "https://www.mailchannels.com"
+    },
+    {
+      "vendor": "mailchimp",
+      "name": "MailChimp",
+      "description": "Mailchimp is a marketing automation platform and email marketing service.",
+      "website": "https://mailchimp.com",
+      "icon": "mailchimp.svg"
+    },
+    {
+      "vendor": "mailerlite",
+      "name": "MailerLite",
+      "description": "MailerLite is an email marketing tool and website builder for businesses of all shapes and sizes.",
+      "website": "https://www.mailerlite.com",
+      "icon": "mailerlite.svg"
+    },
+    {
+      "vendor": "mailgun",
+      "name": "Mailgun",
+      "description": "Mailgun is a transactional email API service for developers.",
+      "website": "https://www.mailgun.com/",
+      "icon": "mailgun.svg"
+    },
+    {
+      "vendor": "mailjet",
+      "name": "Mailjet",
+      "description": "Mailjet is an email delivery service for marketing and developer teams.",
+      "website": "https://www.mailjet.com/",
+      "icon": "mailjet.svg"
+    },
+    {
+      "vendor": "meta",
+      "name": "Meta",
+      "description": "Meta Platforms operates Facebook, Instagram and WhatsApp and develops open-source software such as React.",
+      "website": "https://about.meta.com",
+      "icon": "meta.svg",
+      "country": "US",
+      "cpe_vendors": [
+        "facebook"
+      ]
+    },
+    {
+      "vendor": "microsoft",
+      "name": "Microsoft",
+      "description": "Microsoft is a technology company whose products include Windows, the Microsoft 365 productivity suite and the Azure cloud platform.",
+      "website": "https://www.microsoft.com",
+      "icon": "microsoft.svg",
+      "country": "US",
+      "cpe_vendors": [
+        "microsoft"
+      ]
+    },
+    {
+      "vendor": "mimecast",
+      "name": "Mimecast",
+      "description": "Mimecast is a cloud email security and archiving platform providing secure email gateway, continuity and threat protection services.",
+      "website": "https://www.mimecast.com"
+    },
+    {
+      "vendor": "miro",
+      "name": "Miro",
+      "description": "Miro is a collaborative online whiteboard and visual workspace platform.",
+      "website": "https://miro.com",
+      "icon": "miro.png"
+    },
+    {
+      "vendor": "miss-hosting",
+      "name": "Miss Hosting",
+      "website": "https://www.misshosting.se",
+      "country": "SE",
+      "description": "Miss Hosting is a Swedish web hosting and email provider."
+    },
+    {
+      "vendor": "mittwald",
+      "name": "Mittwald",
+      "description": "Mittwald is a web hosting agency, established in 2003 in Espelkamp, Germany",
+      "website": "https://www.mittwald.de",
+      "icon": "mittwald.svg"
+    },
+    {
+      "vendor": "mixpanel",
+      "name": "Mixpanel",
+      "description": "Mixpanel provides a business analytics service. It tracks user interactions with web and mobile applications and provides tools for targeted communication with them. Its toolset contains in-app A/B tests and user survey forms.",
+      "website": "https://mixpanel.com",
+      "icon": "mixpanel.svg"
+    },
+    {
+      "vendor": "mongodb",
+      "name": "MongoDB",
+      "description": "MongoDB is a document-oriented NoSQL database used for high volume data storage.",
+      "website": "https://www.mongodb.org",
+      "icon": "mongodb.svg",
+      "country": "US",
+      "cpe_vendors": [
+        "mongodb"
+      ]
+    },
+    {
+      "vendor": "natro",
+      "name": "Natro",
+      "description": "Natro is a Turkish web hosting and domain registration provider; hosted domains use natrohost.com nameservers.",
+      "website": "https://www.natro.com"
+    },
+    {
+      "vendor": "notion",
+      "name": "Notion",
+      "description": "Notion is a collaboration platform with modified Markdown support that integrates kanban boards, tasks, wikis, and database.",
+      "website": "https://notion.so",
+      "icon": "notion.svg",
+      "cpe_vendors": [
+        "notion"
+      ]
+    },
+    {
+      "vendor": "oderland",
+      "name": "Oderland",
+      "description": "Oderland is a Swedish web hosting provider whose hosted email service handles mail for customer domains.",
+      "website": "https://www.oderland.se",
+      "country": "SE"
+    },
+    {
+      "vendor": "one-com",
+      "name": "One.com",
+      "description": "One.com is a Denmark-based company offering bargain-priced WordPress and shared web hosting plans.",
+      "website": "https://www.one.com",
+      "icon": "one-com.svg",
+      "country": "DK"
+    },
+    {
+      "vendor": "onetrust",
+      "name": "OneTrust",
+      "description": "OneTrust is a cloud-based data privacy management compliance platform.",
+      "website": "https://www.onetrust.com",
+      "icon": "onetrust.svg"
+    },
+    {
+      "vendor": "open-classifieds",
+      "name": "Open Classifieds",
+      "cpe_vendors": [
+        "open-classifieds"
+      ],
+      "website": "https://open-classifieds.com",
+      "description": "Open Classifieds develops open-source classified-ads software (also sold as Yclas)."
+    },
+    {
+      "vendor": "openai",
+      "name": "OpenAI",
+      "description": "OpenAI provides the GPT family of models and the ChatGPT product line.",
+      "website": "https://openai.com",
+      "icon": "openai.svg"
+    },
+    {
+      "vendor": "oracle",
+      "name": "Oracle",
+      "website": "https://www.oracle.com",
+      "country": "US",
+      "cpe_vendors": [
+        "oracle"
+      ],
+      "description": "Oracle is an enterprise software and cloud company known for its database, business applications and Oracle Cloud Infrastructure (OCI)."
+    },
+    {
+      "vendor": "ovh",
+      "name": "OVHcloud",
+      "description": "OVHcloud is a global, cloud provider delivering hosted private cloud, public cloud, and dedicated server solutions.",
+      "website": "https://www.ovhcloud.com",
+      "icon": "ovh.svg",
+      "country": "FR"
+    },
+    {
+      "vendor": "palo-alto-networks",
+      "name": "Palo Alto Networks",
+      "description": "Palo Alto Networks is a network and cloud security vendor.",
+      "website": "https://www.paloaltonetworks.com",
+      "icon": "palo-alto-networks.svg"
+    },
+    {
+      "vendor": "parallels",
+      "name": "Parallels",
+      "description": "Parallels provides virtualization and remote application delivery software, including Parallels Desktop and Parallels RAS.",
+      "website": "https://www.parallels.com",
+      "icon": "parallels.png"
+    },
+    {
+      "vendor": "pendo",
+      "name": "Pendo",
+      "description": "Pendo is a product analytics platform used in release to enrich the product experience and provide insights to the product management team.",
+      "website": "https://www.pendo.io",
+      "icon": "pendo.svg"
+    },
+    {
+      "vendor": "postman",
+      "name": "Postman",
+      "description": "Postman is an API development and testing platform.",
+      "website": "https://www.postman.com",
+      "icon": "postman.svg"
+    },
+    {
+      "vendor": "progress",
+      "name": "Progress Software",
+      "cpe_vendors": [
+        "progress"
+      ],
+      "website": "https://www.progress.com",
+      "country": "US",
+      "description": "Progress Software develops business software including the Sitefinity CMS and the MOVEit and WS_FTP file transfer products."
+    },
+    {
+      "vendor": "proofpoint",
+      "name": "Proofpoint",
+      "description": "Proofpoint Email Protection is a cloud secure email gateway filtering inbound and outbound mail for threats, spam and data loss.",
+      "website": "https://www.proofpoint.com/us/products/email-protection"
+    },
+    {
+      "vendor": "proserve",
+      "name": "Proserve",
+      "description": "Proserve is a Dutch managed-hosting group; hosted sites use its nameserver brands dn-s.nl, appserved.nl and firstfind.nl.",
+      "website": "https://proserve.nl",
+      "icon": "proserve.png"
+    },
+    {
+      "vendor": "proton",
+      "name": "Proton",
+      "description": "Proton Mail is the world’s largest secure email service with over 70 million users. Available on Web, iOS, Android, and desktop. Protected by Swiss privacy law.",
+      "website": "https://proton.me/mail",
+      "icon": "proton.svg"
+    },
+    {
+      "vendor": "ptisp",
+      "name": "PTisp",
+      "description": "PTisp is a Portuguese hosting provider; hosted domains use mydnspt.net nameservers.",
+      "website": "https://ptisp.pt"
+    },
+    {
+      "vendor": "quic-cloud",
+      "name": "QUIC.cloud",
+      "description": "QUIC.cloud is a content delivery network (CDN) and optimisation service that uses the QUIC protocol, a next-generation internet transport protocol developed by Google, to deliver content faster and more securely over the internet.",
+      "website": "https://www.quic.cloud",
+      "icon": "quic-cloud.svg"
+    },
+    {
+      "vendor": "rackspace",
+      "name": "Rackspace",
+      "description": "Rackspace is a cloud computing and managed hosting provider.",
+      "website": "https://www.rackspace.com",
+      "icon": "rackspace.png"
+    },
+    {
+      "vendor": "redhat",
+      "name": "Red Hat",
+      "cpe_vendors": [
+        "redhat"
+      ],
+      "website": "https://www.redhat.com",
+      "country": "US",
+      "description": "Red Hat is an open-source software company, part of IBM, known for Red Hat Enterprise Linux and JBoss middleware."
+    },
+    {
+      "vendor": "reg-ru",
+      "name": "REG.RU",
+      "description": "REG.RU is a web hosting provider and internet domain registrar.",
+      "website": "https://www.reg.ru",
+      "icon": "reg-ru.svg"
+    },
+    {
+      "vendor": "render-better",
+      "name": "Render Better",
+      "description": "Render Better is automated site speed and core web vital optimisation platform for Shopify.",
+      "website": "https://www.renderbetter.com",
+      "icon": "render-better.svg"
+    },
+    {
+      "vendor": "ruby-lang",
+      "name": "Ruby core team",
+      "cpe_vendors": [
+        "ruby-lang"
+      ],
+      "website": "https://www.ruby-lang.org",
+      "description": "The Ruby core team maintains the Ruby programming language and its standard library, including the WEBrick web server."
+    },
+    {
+      "vendor": "saba-host",
+      "name": "Saba.Host",
+      "description": "Saba.Host is a total web-hosting solutions. It provides shared hosting, WordPress hosting, dedicated server, virtual private server (VPS), SSL and more.",
+      "website": "https://saba.host",
+      "icon": "saba-host.svg"
+    },
+    {
+      "vendor": "sakura-internet",
+      "name": "Sakura Internet",
+      "description": "Sakura Internet is a web hosting provider that has been operating for almost 30 years.",
+      "website": "https://www.sakura.ad.jp",
+      "icon": "sakura-internet.svg"
+    },
+    {
+      "vendor": "salesforce",
+      "name": "Salesforce",
+      "description": "Salesforce is a cloud computing service software (SaaS) that specializes in customer relationship management (CRM).",
+      "website": "https://www.salesforce.com",
+      "icon": "salesforce.svg",
+      "cpe_vendors": [
+        "salesforce"
+      ]
+    },
+    {
+      "vendor": "sap",
+      "name": "SAP",
+      "cpe_vendors": [
+        "sap"
+      ],
+      "website": "https://www.sap.com",
+      "country": "DE",
+      "description": "SAP is an enterprise software company known for ERP systems and SAP Commerce Cloud."
+    },
+    {
+      "vendor": "segment",
+      "name": "Segment",
+      "description": "Segment is a customer data platform (CDP) that helps you collect, clean, and control your customer data.",
+      "website": "https://segment.com",
+      "icon": "segment.svg"
+    },
+    {
+      "vendor": "sendgrid",
+      "name": "SendGrid",
+      "description": "SendGrid is a cloud-based email delivery platform for transactional and marketing emails.",
+      "website": "https://sendgrid.com",
+      "icon": "sendgrid.svg"
+    },
+    {
+      "vendor": "sfera-networks",
+      "name": "Sfera Networks",
+      "description": "Sfera Networks is an Italian hosting provider; hosted domains use sfera.net nameservers.",
+      "website": "https://www.sfera.net",
+      "icon": "sfera-networks.png"
+    },
+    {
+      "vendor": "simply",
+      "name": "Simply.com",
+      "description": "Simply.com (formerly UnoEuro) is a Danish web hosting and domain provider whose hosted email service handles mail for customer domains.",
+      "website": "https://www.simply.com",
+      "country": "DK"
+    },
+    {
+      "vendor": "siteground",
+      "name": "SiteGround",
+      "description": "SiteGround is a web hosting service.",
+      "website": "https://www.siteground.com",
+      "icon": "siteground.svg"
+    },
+    {
+      "vendor": "slack",
+      "name": "Slack",
+      "description": "Slack is a team messaging and collaboration platform.",
+      "website": "https://slack.com",
+      "icon": "slack.svg"
+    },
+    {
+      "vendor": "smartsheet",
+      "name": "Smartsheet",
+      "description": "Smartsheet is a work management and collaborative spreadsheet platform.",
+      "website": "https://www.smartsheet.com",
+      "icon": "smartsheet.png"
+    },
+    {
+      "vendor": "sophos",
+      "name": "Sophos",
+      "description": "Sophos Central is Sophos' cloud security platform, including email security for verified domains.",
+      "website": "https://www.sophos.com"
+    },
+    {
+      "vendor": "spamexperts",
+      "name": "SpamExperts",
+      "description": "SpamExperts (N-able Mail Assure) is a hosted email filtering service used by hosting providers and resellers for inbound spam and malware protection.",
+      "website": "https://www.n-able.com/products/mail-assure"
+    },
+    {
+      "vendor": "sparkpost",
+      "name": "SparkPost",
+      "description": "SparkPost is an email infrastructure provider.",
+      "website": "https://www.sparkpost.com/",
+      "icon": "sparkpost.svg"
+    },
+    {
+      "vendor": "staysecure",
+      "name": "StaySecure",
+      "description": "StaySecure is a Swedish email security service filtering inbound mail for spam, phishing and malware.",
+      "website": "https://staysecure.se"
+    },
+    {
+      "vendor": "strato",
+      "name": "Strato",
+      "description": "Strato is an internet hosting service provider headquartered in Berlin, Germany which provide dedicated server hosting, a website builder and a cloud storage services.",
+      "website": "https://www.strato.com",
+      "icon": "strato.svg"
+    },
+    {
+      "vendor": "stripe",
+      "name": "Stripe",
+      "description": "Stripe offers online payment processing for internet businesses as well as fraud prevention, invoicing and subscription management.",
+      "website": "https://stripe.com",
+      "icon": "stripe.svg",
+      "country": "US",
+      "cpe_vendors": [
+        "stripe"
+      ]
+    },
+    {
+      "vendor": "svelte",
+      "name": "Svelte",
+      "cpe_vendors": [
+        "svelte"
+      ],
+      "website": "https://svelte.dev",
+      "description": "Svelte is an open-source front-end framework, with SvelteKit as its application framework."
+    },
+    {
+      "vendor": "svenska-domaner",
+      "name": "Svenska Domäner",
+      "description": "Svenska Domäner is a Swedish domain and web hosting provider whose hosted email service handles mail for customer domains.",
+      "website": "https://www.svenskadomaner.se",
+      "country": "SE"
+    },
+    {
+      "vendor": "tangled-network",
+      "name": "Tangled Network",
+      "description": "Tangled Network provides a managed services in website devleopment, web and database hosting and domain registration, with a focus on everything managed for small and medium sized businesses.",
+      "website": "https://tanglednetwork.com",
+      "icon": "tangled-network.svg"
+    },
+    {
+      "vendor": "teamviewer",
+      "name": "TeamViewer",
+      "description": "TeamViewer is a network and IT systems uptime monitoring service, formerly known as Monitis.",
+      "website": "https://monitis.com",
+      "icon": "teamviewer.svg"
+    },
+    {
+      "vendor": "telia",
+      "name": "Telia",
+      "description": "Telia's hosted email service handles mail for business customer domains through Telia mail exchangers.",
+      "website": "https://www.telia.se"
+    },
+    {
+      "vendor": "trend-micro",
+      "name": "Trend Micro",
+      "description": "Trend Micro Email Security is a cloud gateway filtering inbound and outbound email for threats and spam.",
+      "website": "https://www.trendmicro.com/en_us/business/products/email-security.html"
+    },
+    {
+      "vendor": "turhost",
+      "name": "Turhost",
+      "description": "Turhost is a Turkish hosting provider; hosted domains use turhost.com nameservers.",
+      "website": "https://www.turhost.com",
+      "icon": "turhost.png"
+    },
+    {
+      "vendor": "twiki",
+      "name": "TWiki",
+      "cpe_vendors": [
+        "twiki"
+      ],
+      "website": "https://twiki.org",
+      "description": "TWiki is an open-source enterprise wiki and collaboration platform."
+    },
+    {
+      "vendor": "twilio",
+      "name": "Twilio",
+      "description": "Twilio is a cloud communications platform providing SMS, voice, email and messaging APIs.",
+      "website": "https://www.twilio.com",
+      "icon": "twilio.svg"
+    },
+    {
+      "vendor": "uber",
+      "name": "Uber",
+      "description": "Uber domain verification, used by Uber for Business to prove ownership of a company domain.",
+      "website": "https://www.uber.com",
+      "icon": "uber.svg"
+    },
+    {
+      "vendor": "upcloud",
+      "name": "UpCloud",
+      "description": "UpCloud Object Storage is an S3-compatible managed object storage service for static hosting and unstructured data.",
+      "website": "https://upcloud.com/products/object-storage/",
+      "icon": "upcloud.svg"
+    },
+    {
+      "vendor": "ventraip",
+      "name": "VentraIP",
+      "description": "VentraIP is the largest privately owned web host and domain name registrar in Australia.",
+      "website": "https://ventraip.com.au",
+      "icon": "ventraip.svg"
+    },
+    {
+      "vendor": "vercel",
+      "name": "Vercel",
+      "description": "Vercel is a cloud platform for static frontends and serverless functions.",
+      "website": "https://vercel.com",
+      "icon": "vercel.svg",
+      "cpe_vendors": [
+        "vercel"
+      ]
+    },
+    {
+      "vendor": "vmware",
+      "name": "VMware",
+      "description": "CloudHealth by VMware is a multi-cloud cost management and governance platform.",
+      "website": "https://www.vmware.com",
+      "icon": "vmware.png",
+      "cpe_vendors": [
+        "vmware"
+      ]
+    },
+    {
+      "vendor": "vultr",
+      "name": "Vultr",
+      "description": "Vultr is a cloud computing service provider.",
+      "website": "https://www.vultr.com",
+      "icon": "vultr.svg"
+    },
+    {
+      "vendor": "webempresa",
+      "name": "Webempresa",
+      "description": "Webempresa is a Spanish web hosting provider specialised in WordPress, WooCommerce and Joomla hosting.",
+      "website": "https://www.webempresa.com",
+      "icon": "webempresa.png"
+    },
+    {
+      "vendor": "webhostuk",
+      "name": "WebHostUK",
+      "description": "WebHostUK is a UK based web hosting company offering cheap yet reliable and secure web hosting solutions on both Linux and Windows servers.",
+      "website": "https://www.webhostuk.co.uk",
+      "icon": "webhostuk.svg"
+    },
+    {
+      "vendor": "websupport",
+      "name": "Websupport",
+      "description": "Websupport is a Nordic and Central European web hosting and domain provider whose hosted email service handles mail for customer domains.",
+      "website": "https://websupport.se",
+      "country": "SE"
+    },
+    {
+      "vendor": "windsurf",
+      "name": "Windsurf",
+      "description": "Windsurf (formerly Codeium) is an AI-powered code editor (IDE) that uses large language models for code generation, completion, and agentic workflows. The windsurf-verification TXT record confirms domain ownership for Windsurf services.",
+      "website": "https://windsurf.com",
+      "icon": "windsurf.svg"
+    },
+    {
+      "vendor": "wix",
+      "name": "Wix",
+      "description": "Wix provides cloud-based web development services, allowing users to create HTML5 websites and mobile sites.",
+      "website": "https://www.wix.com",
+      "icon": "wix.svg",
+      "country": "IL"
+    },
+    {
+      "vendor": "wiz",
+      "name": "Wiz",
+      "description": "Wiz is a cloud-native application protection platform (CNAPP).",
+      "website": "https://www.wiz.io",
+      "icon": "wiz.png"
+    },
+    {
+      "vendor": "world4you",
+      "name": "World4You",
+      "description": "World4You operates homepage and domain solutions. World4Youu operates data centers in Austria and provides data protection.",
+      "website": "https://www.world4you.com",
+      "icon": "world4you.svg"
+    },
+    {
+      "vendor": "wp-engine",
+      "name": "WP Engine",
+      "description": "WP Engine is a website hosting provider.",
+      "website": "https://wpengine.com",
+      "icon": "wp-engine.svg"
+    },
+    {
+      "vendor": "xserver",
+      "name": "Xserver",
+      "description": "Xserver engages in web hosting, web application and internet-related services.",
+      "website": "https://www.xserver.ne.jp",
+      "icon": "xserver.svg"
+    },
+    {
+      "vendor": "yahoo",
+      "name": "Yahoo",
+      "description": "Yahoo domain verification, used to prove ownership of a domain to Yahoo services.",
+      "website": "https://www.yahoo.com",
+      "icon": "yahoo.svg",
+      "cpe_vendors": [
+        "yahoo"
+      ]
+    },
+    {
+      "vendor": "yalinhost",
+      "name": "YalinHost",
+      "description": "YalinHost is a web hosting service provider.",
+      "website": "https://yalinhost.com",
+      "icon": "yalinhost.svg"
+    },
+    {
+      "vendor": "zapier",
+      "name": "Zapier",
+      "description": "Zapier is a workflow automation platform that connects apps and services to build automated workflows (Zaps) without code. The zapier-domain-verification-challenge TXT record confirms domain ownership for Zapier services.",
+      "website": "https://zapier.com",
+      "icon": "zapier.svg"
+    },
+    {
+      "vendor": "zendesk",
+      "name": "Zendesk",
+      "description": "Zendesk is a cloud-based help desk management solution offering customizable tools to build customer service portal, knowledge base and online communities.",
+      "website": "https://zendesk.com",
+      "icon": "zendesk.svg"
+    },
+    {
+      "vendor": "zoho",
+      "name": "Zoho",
+      "description": "Zoho is a web-based online office suite.",
+      "website": "https://www.zoho.com/",
+      "icon": "zoho.svg"
+    },
+    {
+      "vendor": "zoom",
+      "name": "Zoom",
+      "description": "Zoom is a video conferencing and collaboration platform.",
+      "website": "https://www.zoom.com",
+      "icon": "zoom.png"
+    }
+  ]
+}

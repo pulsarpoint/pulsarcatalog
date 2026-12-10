@@ -1,0 +1,749 @@
+{
+  "Apple Business Manager": {
+    "cats": [
+      902
+    ],
+    "description": "Apple Business Manager is Apple's portal for managed Apple IDs, device enrollment and app distribution in organizations.",
+    "website": "https://business.apple.com",
+    "saas": true,
+    "dns": {
+      "TXT": [
+        "^apple-domain-verification=\\;confidence:75"
+      ]
+    }
+  },
+  "Azure API Management": {
+    "cats": [
+      904
+    ],
+    "description": "Azure API Management publishes, secures and manages APIs through a managed gateway.",
+    "website": "https://azure.microsoft.com/products/api-management",
+    "saas": true,
+    "vendor": "microsoft"
+  },
+  "Azure App Service": {
+    "cats": [
+      904
+    ],
+    "description": "Azure App Service hosts web applications and APIs on Microsoft Azure.",
+    "website": "https://azure.microsoft.com/products/app-service",
+    "saas": true,
+    "vendor": "microsoft"
+  },
+  "Azure Container Apps": {
+    "cats": [
+      904
+    ],
+    "description": "Azure Container Apps runs containerised applications serverlessly on Kubernetes.",
+    "website": "https://azure.microsoft.com/products/container-apps",
+    "saas": true,
+    "vendor": "microsoft"
+  },
+  "Azure Cosmos DB": {
+    "cats": [
+      904
+    ],
+    "description": "Azure Cosmos DB is Microsoft Azure's globally distributed NoSQL database.",
+    "website": "https://azure.microsoft.com/products/cosmos-db",
+    "saas": true,
+    "vendor": "microsoft"
+  },
+  "Azure DNS": {
+    "cats": [
+      904
+    ],
+    "description": "Azure DNS hosts DNS zones on Microsoft Azure's name servers.",
+    "website": "https://azure.microsoft.com/products/dns",
+    "saas": true,
+    "vendor": "microsoft"
+  },
+  "Azure Key Vault": {
+    "cats": [
+      904
+    ],
+    "description": "Azure Key Vault stores secrets, keys and certificates on Microsoft Azure.",
+    "website": "https://azure.microsoft.com/products/key-vault",
+    "saas": true,
+    "vendor": "microsoft"
+  },
+  "Azure Kubernetes Service": {
+    "cats": [
+      904
+    ],
+    "description": "Azure Kubernetes Service (AKS) is Microsoft Azure's managed Kubernetes.",
+    "website": "https://azure.microsoft.com/products/kubernetes-service",
+    "saas": true,
+    "vendor": "microsoft"
+  },
+  "Azure SQL Database": {
+    "cats": [
+      904
+    ],
+    "description": "Azure SQL Database is Microsoft Azure's managed SQL Server database service.",
+    "website": "https://azure.microsoft.com/products/azure-sql/database",
+    "saas": true,
+    "vendor": "microsoft"
+  },
+  "Azure Service Bus": {
+    "cats": [
+      904
+    ],
+    "description": "Azure Service Bus is Microsoft Azure's managed message broker.",
+    "website": "https://azure.microsoft.com/products/service-bus",
+    "saas": true,
+    "vendor": "microsoft"
+  },
+  "Azure Static Web Apps": {
+    "cats": [
+      904
+    ],
+    "description": "Azure Static Web Apps hosts static front ends with serverless APIs.",
+    "website": "https://azure.microsoft.com/products/app-service/static",
+    "saas": true,
+    "vendor": "microsoft"
+  },
+  "Azure Storage": {
+    "cats": [
+      904
+    ],
+    "description": "Azure Storage provides blob storage and static website hosting on Microsoft Azure.",
+    "website": "https://azure.microsoft.com/products/storage",
+    "saas": true,
+    "vendor": "microsoft"
+  },
+  "Azure Traffic Manager": {
+    "cats": [
+      904
+    ],
+    "description": "Azure Traffic Manager is DNS-based traffic load balancing across Azure regions and endpoints.",
+    "website": "https://azure.microsoft.com/products/traffic-manager",
+    "saas": true,
+    "vendor": "microsoft"
+  },
+  "BIMI": {
+    "cats": [
+      900
+    ],
+    "description": "BIMI (Brand Indicators for Message Identification) publishes a verified brand logo for mail clients through selector._bimi records.",
+    "website": "https://bimigroup.org"
+  },
+  "Barracuda Email Security": {
+    "cats": [
+      900
+    ],
+    "description": "Barracuda Email Security is a cloud email gateway filtering inbound and outbound mail for spam, phishing and malware.",
+    "website": "https://www.barracuda.com/products/email-protection",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.ess\\.barracudanetworks\\.com$"
+      ]
+    }
+  },
+  "Beebyte": {
+    "cats": [
+      75,
+      88
+    ],
+    "description": "Beebyte is a Swedish web hosting provider whose hosted email service handles mail for customer domains.",
+    "website": "https://beebyte.se",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.beebyte\\.se$"
+      ]
+    }
+  },
+  "CalDAV": {
+    "cats": [
+      905
+    ],
+    "description": "CalDAV is the open protocol for calendar access; SRV records let clients discover a domain's calendar server (RFC 6764).",
+    "website": "https://datatracker.ietf.org/doc/html/rfc6764"
+  },
+  "CardDAV": {
+    "cats": [
+      905
+    ],
+    "description": "CardDAV is the open protocol for contacts access; SRV records let clients discover a domain's contacts server (RFC 6764).",
+    "website": "https://datatracker.ietf.org/doc/html/rfc6764"
+  },
+  "Cisco Duo": {
+    "cats": [
+      69
+    ],
+    "description": "Cisco Duo provides multi-factor authentication and single sign-on for workforce identity security.",
+    "website": "https://duo.com",
+    "saas": true,
+    "dns": {
+      "TXT": [
+        "^duo_sso_verification=\\;confidence:75"
+      ]
+    }
+  },
+  "Cisco Secure Email": {
+    "cats": [
+      900
+    ],
+    "description": "Cisco Secure Email (formerly IronPort / Cisco Email Security) is a cloud email gateway protecting inbound and outbound mail.",
+    "website": "https://www.cisco.com/site/us/en/products/security/secure-email/index.html",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.iphmx\\.com$"
+      ]
+    }
+  },
+  "Cisco Webex": {
+    "cats": [
+      901
+    ],
+    "description": "Cisco Webex is a collaboration suite for meetings, calling and messaging.",
+    "website": "https://www.webex.com",
+    "saas": true,
+    "dns": {
+      "TXT": [
+        "^cisco-ci-domain-verification=\\;confidence:75"
+      ]
+    }
+  },
+  "Cloudflare Email Routing": {
+    "cats": [
+      75
+    ],
+    "description": "Cloudflare Email Routing forwards email for custom domains to destination mailboxes through Cloudflare's mail exchangers.",
+    "website": "https://www.cloudflare.com/developer-platform/products/email-routing/",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.mx\\.cloudflare\\.net$"
+      ]
+    }
+  },
+  "DMARC": {
+    "cats": [
+      900
+    ],
+    "description": "DMARC tells receivers how to treat mail failing SPF and DKIM and where to send reports; a _dmarc CNAME delegates the policy to a reporting vendor.",
+    "website": "https://dmarc.org"
+  },
+  "Elastic Email": {
+    "cats": [
+      75,
+      32
+    ],
+    "description": "Elastic Email is a cloud email delivery platform for transactional and marketing email.",
+    "website": "https://elasticemail.com",
+    "saas": true,
+    "dns": {
+      "TXT": [
+        "include:_spf\\.elasticemail\\.com\\;confidence:90"
+      ]
+    }
+  },
+  "Encrypted Client Hello": {
+    "cats": [
+      16
+    ],
+    "description": "Encrypted Client Hello (ECH) is a TLS 1.3 extension that encrypts the ClientHello, hiding which site a visitor connects to; a domain's DNS HTTPS record publishes the ECH keys.",
+    "website": "https://datatracker.ietf.org/doc/draft-ietf-tls-esni/"
+  },
+  "FS Data": {
+    "cats": [
+      75,
+      88
+    ],
+    "description": "FS Data is a Swedish web hosting provider whose hosted email service handles mail for customer domains.",
+    "website": "https://www.fsdata.se",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.fsdata\\.se$"
+      ]
+    }
+  },
+  "Fastmail": {
+    "cats": [
+      75,
+      30
+    ],
+    "description": "Fastmail is a hosted email service for individuals and businesses on custom domains.",
+    "website": "https://www.fastmail.com",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.messagingengine\\.com$"
+      ]
+    }
+  },
+  "Fortinet FortiMail Cloud": {
+    "cats": [
+      900
+    ],
+    "description": "FortiMail Cloud is Fortinet's hosted secure email gateway filtering inbound and outbound mail for threats and spam.",
+    "website": "https://www.fortinet.com/products/email-security",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.mailanyone\\.net$"
+      ]
+    }
+  },
+  "GleSYS": {
+    "cats": [
+      75,
+      88
+    ],
+    "description": "GleSYS is a Swedish cloud and hosting provider whose hosted email service handles mail for customer domains.",
+    "website": "https://glesys.se",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.glesys\\.se$"
+      ]
+    }
+  },
+  "Google Search Console": {
+    "cats": [
+      10
+    ],
+    "description": "Google Search Console verification shows the domain is registered and monitored in Google's webmaster tooling.",
+    "website": "https://search.google.com/search-console",
+    "saas": true,
+    "dns": {
+      "TXT": [
+        "^google-site-verification=\\;confidence:60"
+      ]
+    }
+  },
+  "Halon": {
+    "cats": [
+      75
+    ],
+    "description": "Halon is a programmable email infrastructure platform (MTA) used by hosting providers and email service operators.",
+    "website": "https://halon.io",
+    "dns": {
+      "MX": [
+        "\\.halon\\.(?:se|io)$"
+      ]
+    }
+  },
+  "Hornetsecurity": {
+    "cats": [
+      900
+    ],
+    "description": "Hornetsecurity is a cloud email security service providing spam and malware filtering, advanced threat protection and email continuity.",
+    "website": "https://www.hornetsecurity.com",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.hornetsecurity\\.com$",
+        "\\.antispameurope\\.com$"
+      ]
+    }
+  },
+  "IMAP": {
+    "cats": [
+      905
+    ],
+    "description": "IMAP is the mail access protocol; _imap/_imaps SRV records let mail clients discover a domain's mail server (RFC 6186).",
+    "website": "https://datatracker.ietf.org/doc/html/rfc6186"
+  },
+  "Ilait": {
+    "cats": [
+      75,
+      88
+    ],
+    "description": "Ilait is a Swedish white-label cloud provider whose hosted email platform handles mail for domains of reseller customers.",
+    "website": "https://www.ilait.com",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.ilait\\.se$",
+        "\\.ilait\\.com$"
+      ]
+    }
+  },
+  "ImprovMX": {
+    "cats": [
+      75
+    ],
+    "description": "ImprovMX is an email forwarding service routing mail for custom domains to destination mailboxes.",
+    "website": "https://improvmx.com",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.improvmx\\.com$"
+      ]
+    }
+  },
+  "KnowBe4": {
+    "cats": [
+      16
+    ],
+    "description": "KnowBe4 is a security awareness training and simulated phishing platform.",
+    "website": "https://www.knowbe4.com",
+    "saas": true,
+    "dns": {
+      "TXT": [
+        "^knowbe4-site-verification=\\;confidence:75"
+      ]
+    }
+  },
+  "Loopia": {
+    "cats": [
+      75,
+      88
+    ],
+    "description": "Loopia is a Swedish web hosting and domain provider whose hosted email service handles mail for customer domains.",
+    "website": "https://www.loopia.se",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.loopia\\.se$"
+      ]
+    }
+  },
+  "MTA-STS": {
+    "cats": [
+      900
+    ],
+    "description": "MTA-STS (RFC 8461) lets a domain require TLS for inbound mail delivery, published with a _mta-sts record and an mta-sts policy host.",
+    "website": "https://datatracker.ietf.org/doc/html/rfc8461"
+  },
+  "MailChannels": {
+    "cats": [
+      75
+    ],
+    "description": "MailChannels is an email delivery and filtering service used by hosting providers to relay customer email.",
+    "website": "https://www.mailchannels.com",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.mailchannels\\.net$"
+      ],
+      "TXT": [
+        "include:relay\\.mailchannels\\.net\\;confidence:90"
+      ]
+    }
+  },
+  "Matrix": {
+    "cats": [
+      905
+    ],
+    "description": "Matrix is an open protocol for decentralised chat and calling; SRV records publish a domain's Matrix homeserver.",
+    "website": "https://matrix.org"
+  },
+  "Meta Business Suite": {
+    "cats": [
+      902,
+      32
+    ],
+    "description": "Meta Business Suite manages a company's presence and advertising across Facebook and Instagram; domain verification proves ownership for ads and commerce.",
+    "website": "https://business.facebook.com",
+    "saas": true,
+    "dns": {
+      "TXT": [
+        "^facebook-domain-verification=\\;confidence:75"
+      ]
+    }
+  },
+  "Microsoft Active Directory": {
+    "cats": [
+      903
+    ],
+    "description": "Microsoft Active Directory is Windows Server's directory service for users, computers and authentication (Kerberos, LDAP); its DNS SRV records reveal an on-premises or hybrid domain.",
+    "website": "https://learn.microsoft.com/windows-server/identity/ad-ds/",
+    "vendor": "microsoft"
+  },
+  "Microsoft Dynamics 365 Marketing": {
+    "cats": [
+      32,
+      53
+    ],
+    "description": "Dynamics 365 Customer Insights - Journeys (formerly Dynamics 365 Marketing) is Microsoft's marketing automation platform; d365mktkey records verify sending domains.",
+    "website": "https://www.microsoft.com/en-us/dynamics-365/products/customer-insights",
+    "saas": true,
+    "dns": {
+      "TXT": [
+        "^d365mktkey=\\;confidence:75"
+      ]
+    }
+  },
+  "Microsoft Entra ID": {
+    "cats": [
+      903
+    ],
+    "description": "Microsoft Entra ID (formerly Azure Active Directory) is Microsoft's cloud identity service; the enterpriseregistration record enables device registration.",
+    "website": "https://www.microsoft.com/security/business/identity-access/microsoft-entra-id",
+    "saas": true,
+    "vendor": "microsoft"
+  },
+  "Microsoft Exchange": {
+    "cats": [
+      901
+    ],
+    "description": "Microsoft Exchange is Microsoft's mail and calendar server, on-premises or as Exchange Online in Microsoft 365; Autodiscover records point mail clients at it.",
+    "website": "https://www.microsoft.com/microsoft-365/exchange/email",
+    "vendor": "microsoft"
+  },
+  "Microsoft Intune": {
+    "cats": [
+      903
+    ],
+    "description": "Microsoft Intune is Microsoft's cloud device management service; the enterpriseenrollment record enables automatic device enrollment.",
+    "website": "https://www.microsoft.com/security/business/microsoft-intune",
+    "saas": true,
+    "vendor": "microsoft"
+  },
+  "Microsoft KMS": {
+    "cats": [
+      903
+    ],
+    "description": "Microsoft Key Management Service activates Windows and Office volume licences inside an organisation, published through a _vlmcs SRV record.",
+    "website": "https://learn.microsoft.com/windows-server/get-started/kms-activation-planning",
+    "vendor": "microsoft"
+  },
+  "Microsoft Teams": {
+    "cats": [
+      901
+    ],
+    "description": "Microsoft Teams (successor of Skype for Business) is Microsoft's chat, meeting and calling platform; SIP and Lync discovery records point at it.",
+    "website": "https://www.microsoft.com/microsoft-teams",
+    "saas": true,
+    "vendor": "microsoft"
+  },
+  "Mimecast": {
+    "cats": [
+      900
+    ],
+    "description": "Mimecast is a cloud email security and archiving platform providing secure email gateway, continuity and threat protection services.",
+    "website": "https://www.mimecast.com",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.mimecast\\.com$",
+        "\\.mimecast-offshore\\.com$"
+      ]
+    }
+  },
+  "Minecraft": {
+    "cats": [
+      905
+    ],
+    "description": "A Minecraft game server published under the domain through a _minecraft SRV record.",
+    "website": "https://www.minecraft.net"
+  },
+  "Oderland": {
+    "cats": [
+      75,
+      88
+    ],
+    "description": "Oderland is a Swedish web hosting provider whose hosted email service handles mail for customer domains.",
+    "website": "https://www.oderland.se",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.oderland\\.(?:com|se)$"
+      ]
+    }
+  },
+  "POP3": {
+    "cats": [
+      905
+    ],
+    "description": "POP3 is a mail download protocol; _pop3/_pop3s SRV records let mail clients discover a domain's mail server (RFC 6186).",
+    "website": "https://datatracker.ietf.org/doc/html/rfc6186"
+  },
+  "Proofpoint Email Protection": {
+    "cats": [
+      900
+    ],
+    "description": "Proofpoint Email Protection is a cloud secure email gateway filtering inbound and outbound mail for threats, spam and data loss.",
+    "website": "https://www.proofpoint.com/us/products/email-protection",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.pphosted\\.com$",
+        "\\.ppe-hosted\\.com$"
+      ]
+    }
+  },
+  "SMTP Submission": {
+    "cats": [
+      905
+    ],
+    "description": "SMTP submission is how mail clients send mail; _submission SRV records publish a domain's outgoing mail server (RFC 6186).",
+    "website": "https://datatracker.ietf.org/doc/html/rfc6186"
+  },
+  "SMTP TLS Reporting": {
+    "cats": [
+      900
+    ],
+    "description": "SMTP TLS Reporting (TLS-RPT, RFC 8460) asks senders to report TLS delivery failures to the addresses in a _smtp._tls record.",
+    "website": "https://datatracker.ietf.org/doc/html/rfc8460"
+  },
+  "STUN/TURN": {
+    "cats": [
+      905
+    ],
+    "description": "STUN and TURN servers help voice and video calls cross NATs and firewalls (WebRTC, SIP); SRV records publish them.",
+    "website": "https://datatracker.ietf.org/doc/html/rfc8489"
+  },
+  "Self-hosted email": {
+    "cats": [
+      75
+    ],
+    "description": "Inbound mail is handled by mail exchangers under the organization's own domain rather than a hosted email provider.",
+    "website": ""
+  },
+  "SendGrid": {
+    "cats": [
+      75,
+      32
+    ],
+    "description": "SendGrid (Twilio SendGrid) is a cloud platform for transactional and marketing email delivery.",
+    "website": "https://sendgrid.com",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.sendgrid\\.net$"
+      ],
+      "TXT": [
+        "include:sendgrid\\.net\\;confidence:90"
+      ]
+    }
+  },
+  "Simply.com": {
+    "cats": [
+      75,
+      88
+    ],
+    "description": "Simply.com (formerly UnoEuro) is a Danish web hosting and domain provider whose hosted email service handles mail for customer domains.",
+    "website": "https://www.simply.com",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.simply\\.com$",
+        "\\.unoeuro\\.com$"
+      ]
+    }
+  },
+  "Sophos Central": {
+    "cats": [
+      16,
+      900
+    ],
+    "description": "Sophos Central is Sophos' cloud security platform, including email security for verified domains.",
+    "website": "https://www.sophos.com",
+    "saas": true,
+    "dns": {
+      "TXT": [
+        "^sophos-domain-verification=\\;confidence:75"
+      ]
+    }
+  },
+  "SpamExperts": {
+    "cats": [
+      900
+    ],
+    "description": "SpamExperts (N-able Mail Assure) is a hosted email filtering service used by hosting providers and resellers for inbound spam and malware protection.",
+    "website": "https://www.n-able.com/products/mail-assure",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.secure-mailgate\\.com$",
+        "\\.spamexperts\\.(?:com|net|eu)$",
+        "\\.antispamcloud\\.com$"
+      ],
+      "TXT": [
+        "include:spf\\.antispamcloud\\.com\\;confidence:90"
+      ]
+    }
+  },
+  "StaySecure": {
+    "cats": [
+      900
+    ],
+    "description": "StaySecure is a Swedish email security service filtering inbound mail for spam, phishing and malware.",
+    "website": "https://staysecure.se",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.staysecuregroup\\.(?:com|net)$"
+      ]
+    }
+  },
+  "Svenska Domäner": {
+    "cats": [
+      75,
+      88
+    ],
+    "description": "Svenska Domäner is a Swedish domain and web hosting provider whose hosted email service handles mail for customer domains.",
+    "website": "https://www.svenskadomaner.se",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.svenskadomaner\\.se$"
+      ]
+    }
+  },
+  "TeamSpeak": {
+    "cats": [
+      905
+    ],
+    "description": "TeamSpeak is voice chat software; _ts3 SRV records publish a domain's TeamSpeak server.",
+    "website": "https://www.teamspeak.com"
+  },
+  "Telia Email": {
+    "cats": [
+      75
+    ],
+    "description": "Telia's hosted email service handles mail for business customer domains through Telia mail exchangers.",
+    "website": "https://www.telia.se",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.telia\\.com$",
+        "\\.telia\\.se$"
+      ]
+    }
+  },
+  "Trend Micro Email Security": {
+    "cats": [
+      900
+    ],
+    "description": "Trend Micro Email Security is a cloud gateway filtering inbound and outbound email for threats and spam.",
+    "website": "https://www.trendmicro.com/en_us/business/products/email-security.html",
+    "saas": true,
+    "dns": {
+      "TXT": [
+        "^tmes=\\;confidence:75"
+      ]
+    }
+  },
+  "Websupport": {
+    "cats": [
+      75,
+      88
+    ],
+    "description": "Websupport is a Nordic and Central European web hosting and domain provider whose hosted email service handles mail for customer domains.",
+    "website": "https://websupport.se",
+    "saas": true,
+    "dns": {
+      "MX": [
+        "\\.websupport\\.(?:se|sk|cz|hu)$"
+      ],
+      "TXT": [
+        "include:_spf\\.m1\\.websupport\\.(?:sk|se|cz|hu)\\;confidence:90"
+      ]
+    }
+  },
+  "XMPP": {
+    "cats": [
+      905
+    ],
+    "description": "XMPP (Jabber) is an open messaging and presence protocol; SRV records publish a domain's XMPP servers.",
+    "website": "https://xmpp.org"
+  }
+}

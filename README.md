@@ -1,8 +1,8 @@
 # PulsarCatalog
 
-A central catalogue of vendors, products, services and detection rules. It reads four
-sources (the Wappalyzer fork, PulsarProtect's provider registry, companycollect and
-its own definitions), merges them into one Postgres database and shows the
+A central catalogue of vendors, products, services and detection rules. It reads its sources
+(the Wappalyzer fork, Nmap's service probes, PulsarProtect's provider registry, the
+companycollect files and its own definitions), merges them into one Postgres database and shows the
 result in a read-only admin: Entries, Vendors, Detections and Imports. Nothing in the admin
 changes an entry, a vendor or a rule.
 
@@ -18,18 +18,32 @@ of this stage is next to it in `docs/superpowers/plans/`.
     bin/pulsarcatalog user-add NAME      # asks for a password twice; the migrations run on first use
     bin/pulsarcatalog serve              # admin and API on PC_LISTEN (default 127.0.0.1:9020)
 
-Import the three sources, in any order. Each import is one transaction and is followed by one
-merge (also one transaction). Run again, an unchanged source says `+0 ~0 -0`:
+On start `serve` applies its own definitions and the companycollect files built into it (below).
+Everything else is started on the admin's Imports page: the Wappalyzer and Nmap imports (the
+newest commit, downloaded from GitHub), the registry check (the same as the 5-minute poll) and a
+merge. For development the same imports run from the command line too; each import is one
+transaction and is followed by one merge (also one transaction), and run again, an unchanged
+source says `+0 ~0 -0`:
 
-    bin/pulsarcatalog import wappalyzer                  # the fork's newest commit, downloaded from GitHub (`-ref COMMIT` for another)
+    bin/pulsarcatalog import wappalyzer                  # the fork's newest commit (`-ref COMMIT` for another)
+    bin/pulsarcatalog import nmap                        # `-ref COMMIT` or `-file FILE` for another
     bin/pulsarcatalog import registry -file provider-recon-baseline.json.gz
-    bin/pulsarcatalog import companycollect -dir ~/src/companycollect
+    bin/pulsarcatalog import companycollect -dir DIR     # a folder laid out as definitions/companycollect/
+    bin/pulsarcatalog merge                              # merges the stored records again without importing
 
-The directory and the registry file are only read. `bin/pulsarcatalog merge` merges the
-stored records again without importing.
+The folder and the files are only read. `import registry -bucket` reads the registry's newest
+published run from the object store; it needs the `PC_REGISTRY_S3_*` settings in `.env`.
 
-`import registry -bucket` reads the registry's newest published run from the object store. It
-needs the `PC_REGISTRY_S3_*` settings in `.env`, and the owner runs it.
+## The companycollect files
+
+The technology, category, vendor, vendor-link and alias files, the DNS label signals and the
+vendors' logos in `definitions/companycollect/` were taken over from companycollect on
+2026-12-10 and are edited here from now on: a change is a commit and a deploy, as with the rest
+of `definitions/`. They keep the paths they had in companycollect's checkout
+(`corpscout/services/...`), so the same bytes keep the version they were imported with from
+there. On start the service imports them under the source name `companycollect` when they differ
+from the last import of that source, and merges. companycollect still holds its own copy for its
+own pipeline until it reads PulsarCatalog's published catalogue.
 
 ## Run it in Docker
 
@@ -70,8 +84,7 @@ makes a new version in the database (the snapshot's gzip file is kept there), wh
 every publish target that is on, each on its own, as `v1/versions/<n>.json.gz` plus
 `v1/latest.json` (under the target's prefix). The targets (S3 buckets: R2, RustFS, …) are set up
 on the admin's Publishing page, with a push button each and one for all. `serve` also runs the registry
-poll (every 5 minutes, with `PC_REGISTRY_S3_*`), the daily companycollect import
-(`PC_COMPANYCOLLECT_DIR`, a git checkout it pulls with `git pull --ff-only`) and the database
+poll (every 5 minutes, with `PC_REGISTRY_S3_*`; the Imports page runs it now too) and the database
 backup (`pg_dump` 18 to `<PC_BACKUP_S3_PREFIX><time>-<kind>.dump` in the `PC_BACKUP_S3_*` bucket,
 as often and with as many kept as the admin's Backups page says; the page also backs up now and
 restores, see `deploy/README.md`); each is off, and says so once at start, when its setting is

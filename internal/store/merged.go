@@ -50,7 +50,8 @@ func known(ctx context.Context, q *dbq.Queries) (merge.Known, error) {
 // an import also takes, and returns the merge's report. The report and the counts go into
 // the imports row importID (an import that was just stored), or, when importID is 0, into a
 // new imports row of source "merge". When the merge fails nothing of it is written, and the
-// imports row (the given one or a new "merge" row) gets status merge_failed and the error.
+// imports row (the given one or a new "merge" row) gets status merge_failed and the error. A
+// row of its own that StartMerge made gets its end here (an import's row keeps its own).
 func (s *Store) Merge(ctx context.Context, importID int64, now time.Time) (merge.Report, error) {
 	now = now.UTC().Truncate(time.Millisecond)
 	rep, err := s.mergeTx(ctx, importID, now)
@@ -129,7 +130,7 @@ func (s *Store) mergeIn(ctx context.Context, q *dbq.Queries, importID int64, now
 			return merge.Report{}, fmt.Errorf("merge: writing the imports row: %w", db.CleanError(err))
 		}
 	} else {
-		n, err := q.FinishMerge(ctx, dbq.FinishMergeParams{ID: importID, Counts: countsJSON, Report: report})
+		n, err := q.FinishMerge(ctx, dbq.FinishMergeParams{ID: importID, Counts: countsJSON, Report: report, FinishedAt: finished(now)})
 		if err != nil {
 			return merge.Report{}, fmt.Errorf("merge: writing the imports row: %w", db.CleanError(err))
 		}
@@ -160,7 +161,7 @@ func (s *Store) recordFailure(ctx context.Context, importID int64, now time.Time
 			Status: "merge_failed", Counts: json.RawMessage(`{}`), Report: json.RawMessage(`{}`), Error: failure.Error()})
 		return db.CleanError(err)
 	}
-	return db.CleanError(s.q.FailMerge(ctx, dbq.FailMergeParams{ID: importID, Error: failure.Error()}))
+	return db.CleanError(s.q.FailMerge(ctx, dbq.FailMergeParams{ID: importID, Error: failure.Error(), FinishedAt: finished(now)}))
 }
 
 // The rows the merge writes, as jsonb_to_recordset reads them: the JSON names are the

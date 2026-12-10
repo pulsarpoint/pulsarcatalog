@@ -3,9 +3,9 @@ package schedule_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -20,9 +20,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
-	"github.com/pulsarpoint/pulsarcatalog/testdata"
 )
 
 type clock struct {
@@ -85,10 +83,11 @@ func (r *rig) count(query string, args ...any) int {
 	return n
 }
 
-// fakeGit writes a script that stands for git: body is its shell text.
-func fakeGit(t *testing.T, body string) string {
+// fakeCommand writes a script that stands for a command the jobs run (pg_dump): body is its
+// shell text.
+func fakeCommand(t *testing.T, body string) string {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "git")
+	p := filepath.Join(t.TempDir(), "command")
 	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -108,28 +107,28 @@ func exists(p string) func() bool {
 	return func() bool { _, err := os.Stat(p); return err == nil }
 }
 
-// blockingGit is a git that notes it started (one line in calls) and waits for the go file.
-func blockingGit(t *testing.T) (git, calls, release string) {
+// blockingCommand is a command that notes it started (one line in calls) and waits for the go
+// file.
+func blockingCommand(t *testing.T) (cmd, calls, release string) {
 	dir := t.TempDir()
 	calls, release = filepath.Join(dir, "calls"), filepath.Join(dir, "go")
-	git = fakeGit(t, fmt.Sprintf(`echo x >> %q; while [ ! -f %q ]; do sleep 0.02; done`, calls, release))
-	return git, calls, release
+	cmd = fakeCommand(t, fmt.Sprintf(`echo x >> %q; while [ ! -f %q ]; do sleep 0.02; done`, calls, release))
+	return cmd, calls, release
 }
 
 func TestAScheduleHoldsNoTransactionWhileItRuns(t *testing.T) {
 	r := newRig(t)
-	git, calls, release := blockingGit(t)
-	cfg := r.config(r.st)
-	cfg.CompanyCollectDir, cfg.Git = t.TempDir(), git
+	pgDump, calls, release := blockingCommand(t)
+	cfg := r.backupConfig(memBucket(t), pgDump)
 	done := make(chan struct{})
-	go func() { defer close(done); schedule.New(cfg).CompanyCollect(context.Background()) }()
-	waitFor(t, "the fake git to start", exists(calls))
+	go func() { defer close(done); schedule.New(cfg).Backup(context.Background()) }()
+	waitFor(t, "the fake pg_dump to start", exists(calls))
 	// the schedule's lock is a session lock; no connection of the database is in a transaction
 	if n := r.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND xact_start IS NOT NULL`); n != 0 {
-		t.Errorf("%d connections are in a transaction while git runs", n)
+		t.Errorf("%d connections are in a transaction while pg_dump runs", n)
 	}
 	if n := r.count(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`); n != 1 {
-		t.Errorf("%d advisory locks held while git runs, want the schedule's one", n)
+		t.Errorf("%d advisory locks held while pg_dump runs, want the schedule's one", n)
 	}
 	if err := os.WriteFile(release, nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -142,123 +141,26 @@ func TestAScheduleHoldsNoTransactionWhileItRuns(t *testing.T) {
 
 func TestOneServerRunsASchedule(t *testing.T) {
 	r := newRig(t)
-	git, calls, release := blockingGit(t)
+	pgDump, calls, release := blockingCommand(t)
 	_, st2 := openStore(t, r.dsn) // the other server's own pool
-	a, b := r.config(r.st), r.config(st2)
-	a.CompanyCollectDir, a.Git = t.TempDir(), git
-	b.CompanyCollectDir, b.Git = a.CompanyCollectDir, git
+	bk := memBucket(t)
+	a := r.backupConfig(bk, pgDump)
+	b := a
+	b.Store = st2
 	first := make(chan struct{})
-	go func() { defer close(first); schedule.New(a).CompanyCollect(context.Background()) }()
-	waitFor(t, "the first runner's git", exists(calls))
-	schedule.New(b).CompanyCollect(context.Background()) // returns at once: the lock is taken
+	go func() { defer close(first); schedule.New(a).Backup(context.Background()) }()
+	waitFor(t, "the first runner's pg_dump", exists(calls))
+	schedule.New(b).Backup(context.Background()) // returns at once: the lock is taken
 	if err := os.WriteFile(release, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	<-first
-	if n := r.count(`SELECT count(*) FROM schedule_runs WHERE name = 'companycollect'`); n != 1 {
+	if n := r.count(`SELECT count(*) FROM schedule_runs WHERE name = 'backup'`); n != 1 {
 		t.Errorf("%d schedule rows, want 1", n)
 	}
 	raw, err := os.ReadFile(calls)
 	if err != nil || strings.Count(string(raw), "x") != 1 {
-		t.Errorf("git ran %q times (%v), want once", raw, err)
-	}
-}
-
-func TestAFailedGitPullIsRecordedWithoutItsOutput(t *testing.T) {
-	r := newRig(t)
-	git := fakeGit(t, `echo "secret-token-1 https://user:secret-token-2@host/x.git" >&2; echo secret-token-3; exit 3`)
-	cfg := r.config(r.st)
-	cfg.CompanyCollectDir, cfg.Git = t.TempDir(), git
-	schedule.New(cfg).CompanyCollect(t.Context())
-	run, ok, err := r.st.ScheduleRun(t.Context(), "companycollect")
-	if err != nil || !ok {
-		t.Fatalf("no schedule row: %v", err)
-	}
-	if run.LastError == "" || run.LastFinished.IsZero() {
-		t.Fatalf("the failure is not recorded: %+v", run)
-	}
-	for _, s := range []string{run.LastError, run.LastResult, r.log.String()} {
-		if strings.Contains(s, "secret-token") {
-			t.Errorf("git's output reached a record or a log: %q", s)
-		}
-	}
-	if r.log.String() == "" {
-		t.Error("the failure is not logged")
-	}
-	if n := r.count(`SELECT count(*) FROM imports`); n != 0 {
-		t.Errorf("%d imports after a failed pull", n)
-	}
-}
-
-// gitIn runs real git in dir.
-func gitIn(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	full := append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)
-	if out, err := exec.Command("git", full...).CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-}
-
-func TestCompanyCollectSkipsAnUnchangedFingerprint(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git is not on PATH")
-	}
-	r := newRig(t)
-	origin := t.TempDir()
-	for _, f := range []string{"technologies.json", "categories.json", "vendors.json", "technology_vendors.json", "technology_aliases.json"} {
-		copyFile(t, filepath.Join(testdata.Path("companycollect"), companycollect.CustomDir, f), filepath.Join(origin, companycollect.CustomDir, f))
-	}
-	copyFile(t, filepath.Join(testdata.Path("companycollect"), companycollect.SignalsFile), filepath.Join(origin, companycollect.SignalsFile))
-	gitIn(t, origin, "init", "-q")
-	gitIn(t, origin, "add", "-A")
-	gitIn(t, origin, "commit", "-q", "-m", "one")
-	checkout := filepath.Join(t.TempDir(), "checkout")
-	if out, err := exec.Command("git", "clone", "-q", origin, checkout).CombinedOutput(); err != nil {
-		t.Fatalf("clone: %v\n%s", err, out)
-	}
-	cfg := r.config(r.st)
-	cfg.CompanyCollectDir = checkout
-	s := schedule.New(cfg)
-	imports := func() int { return r.count(`SELECT count(*) FROM imports WHERE source = 'companycollect'`) }
-
-	s.CompanyCollect(t.Context())
-	if imports() != 1 {
-		t.Fatalf("the first run made %d imports, log: %s", imports(), r.log.String())
-	}
-	s.CompanyCollect(t.Context()) // not due yet: a day has not passed
-	r.clk.add(25 * time.Hour)
-	s.CompanyCollect(t.Context()) // due, the files are the same
-	if imports() != 1 {
-		t.Errorf("an unchanged fingerprint was imported again (%d imports)", imports())
-	}
-	// the files change upstream
-	p := filepath.Join(origin, companycollect.CustomDir, "technology_aliases.json")
-	raw, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, append(raw, '\n'), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gitIn(t, origin, "commit", "-q", "-am", "two")
-	r.clk.add(25 * time.Hour)
-	s.CompanyCollect(t.Context())
-	if imports() != 2 {
-		t.Errorf("a changed fingerprint made %d imports in all, want 2; log: %s", imports(), r.log.String())
-	}
-}
-
-func copyFile(t *testing.T, from, to string) {
-	t.Helper()
-	b, err := os.ReadFile(from)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(to, b, 0o644); err != nil {
-		t.Fatal(err)
+		t.Errorf("pg_dump ran %q times (%v), want once", raw, err)
 	}
 }
 
@@ -362,5 +264,95 @@ func TestBackupWithABadDatabaseAddressLeavesTheBucketEmpty(t *testing.T) {
 	})
 	if len(left) != 0 {
 		t.Errorf("the bucket directory holds %v", left)
+	}
+}
+
+// "Import now" on the Imports page runs the poll's job at once under the poll's lock: the new
+// run is imported (recorded as the person who pressed it), the same run again is "no new run",
+// and the page reads the last check.
+func TestStartRegistryRunsThePollNow(t *testing.T) {
+	r := newRig(t)
+	bk := memblob.OpenBucket(nil)
+	t.Cleanup(func() { bk.Close() })
+	put(t, bk, "changes/index.json", `{"runs":[{"run_id":"r1","published_at":"2026-12-02T00:00:00Z"}],"providers":["acme"]}`)
+	put(t, bk, "providers/acme/latest.json", providerDoc("acme"))
+	cfg := r.config(r.st)
+	cfg.RegistryBucket = bk
+	s := schedule.New(cfg)
+	if !s.RegistryConfigured() {
+		t.Fatal("a bucket is set: configured")
+	}
+	if run, err := s.RegistryRun(t.Context()); err != nil || run.Ran {
+		t.Fatalf("before: %+v %v", run, err)
+	}
+	work, err := s.StartRegistry(t.Context(), "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run, err := s.RegistryRun(t.Context()); err != nil || !run.Running {
+		t.Errorf("not running while its work waits: %+v %v", run, err)
+	}
+	work()
+	if n := r.count(`SELECT count(*) FROM imports WHERE source = 'registry' AND imported_by = 'owner' AND status = 'merged'`); n != 1 {
+		t.Fatalf("%d imports by owner; log: %s", n, r.log.String())
+	}
+	run, err := s.RegistryRun(t.Context())
+	if err != nil || run.Running || run.Error != "" || !strings.HasPrefix(run.Result, "imported r1") || run.Finished.IsZero() {
+		t.Fatalf("after: %+v %v", run, err)
+	}
+	work, err = s.StartRegistry(t.Context(), "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	work()
+	if run, _ := s.RegistryRun(t.Context()); run.Result != "no new run" {
+		t.Errorf("the same run again: %+v", run)
+	}
+}
+
+// While the poll runs (its lock is held, here or on another server) "Import now" is refused,
+// and without a registry bucket it says so.
+func TestStartRegistryRefusals(t *testing.T) {
+	r := newRig(t)
+	if _, err := schedule.New(r.config(r.st)).StartRegistry(t.Context(), "owner"); !errors.Is(err, schedule.ErrRegistryNotConfigured) {
+		t.Fatalf("no bucket: %v", err)
+	}
+	bk := memblob.OpenBucket(nil)
+	t.Cleanup(func() { bk.Close() })
+	cfg := r.config(r.st)
+	cfg.RegistryBucket = bk
+	s := schedule.New(cfg)
+	l, taken, err := r.st.TryLockSchedule(t.Context(), "registry")
+	if err != nil || !taken {
+		t.Fatal(err)
+	}
+	if _, err := s.StartRegistry(t.Context(), "owner"); !errors.Is(err, schedule.ErrRegistryBusy) {
+		t.Fatalf("while the poll runs: %v", err)
+	}
+	if run, err := s.RegistryRun(t.Context()); err != nil || run.Ran {
+		t.Errorf("a refused start is recorded: %+v %v", run, err)
+	}
+	l.Release()
+}
+
+// A registry bucket that cannot be read ends the check with a reason, and nothing is imported.
+func TestStartRegistryRecordsAFailure(t *testing.T) {
+	r := newRig(t)
+	bk := memblob.OpenBucket(nil) // no changes/index.json
+	t.Cleanup(func() { bk.Close() })
+	cfg := r.config(r.st)
+	cfg.RegistryBucket = bk
+	s := schedule.New(cfg)
+	work, err := s.StartRegistry(t.Context(), "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	work()
+	run, err := s.RegistryRun(t.Context())
+	if err != nil || run.Error == "" || run.Running {
+		t.Fatalf("%+v %v", run, err)
+	}
+	if n := r.count(`SELECT count(*) FROM imports`); n != 0 {
+		t.Errorf("%d imports", n)
 	}
 }

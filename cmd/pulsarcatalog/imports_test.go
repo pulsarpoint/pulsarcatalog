@@ -136,7 +136,7 @@ func checkOutput(t *testing.T, out, imported string) {
 func TestImportCompanyCollect(t *testing.T) {
 	c := newCLI(t)
 	dir := testdata.Path("companycollect")
-	b, _, err := companycollect.Read(dir)
+	b, _, err := companycollect.Read(os.DirFS(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
