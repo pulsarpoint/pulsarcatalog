@@ -27,7 +27,7 @@ func fixture(t *testing.T) string {
 func readAll(t *testing.T, text string) ([]security.NVDItem, int, error) {
 	t.Helper()
 	var items []security.NVDItem
-	refused, err := Read(strings.NewReader(text), func(it security.NVDItem) error {
+	refused, _, err := Read(strings.NewReader(text), func(it security.NVDItem) error {
 		items = append(items, it)
 		return nil
 	})
@@ -97,11 +97,27 @@ func TestAnItemWithOnlyVersion2IsScored(t *testing.T) {
 	}
 }
 
-// The database refuses U+0000 in a text: an item holding one fails the read, naming its CVE.
-func TestAnItemWithUPlus0000InATextIsAnError(t *testing.T) {
-	text := `{"vulnerabilities":[{"cve":{"id":"CVE-2010-0002","lastModified":"2010-01-02T00:00:00.000","vulnStatus":"Analyzed","metrics":{"cvssMetricV2":[{"type":"Primary","cvssData":{"version":"2.0","vectorString":"AV:N\u0000","baseScore":9.3}}]}}}]}`
-	if _, _, err := readAll(t, text); err == nil || !strings.Contains(err.Error(), "CVE-2010-0002") || !strings.Contains(err.Error(), "U+0000") {
-		t.Fatalf("%v", err)
+// The database refuses U+0000 in a text: an item holding one is left out and counted, and the
+// items around it are read as usual, so one such item never stops a year.
+func TestAnItemWithUPlus0000InATextIsSkipped(t *testing.T) {
+	text := `{"vulnerabilities":[` +
+		`{"cve":{"id":"CVE-2010-0001","lastModified":"2010-01-02T00:00:00.000","vulnStatus":"Analyzed"}},` +
+		`{"cve":{"id":"CVE-2010-0002","lastModified":"2010-01-02T00:00:00.000","vulnStatus":"Analyzed","metrics":{"cvssMetricV2":[{"type":"Primary","cvssData":{"version":"2.0","vectorString":"AV:N\u0000","baseScore":9.3}}]}}},` +
+		`{"cve":{"id":"CVE-2010-0003","lastModified":"2010-01-02T00:00:00.000","vulnStatus":"Rejected","metrics":{"cvssMetricV2":[{"type":"Primary","cvssData":{"version":"2.0","vectorString":"AV:N\u0000","baseScore":1}}]}}},` +
+		`{"cve":{"id":"CVE-2010-0004","lastModified":"2010-01-02T00:00:00.000","vulnStatus":"Analyzed"}}]}`
+	var ids []string
+	refused, skipped, err := Read(strings.NewReader(text), func(it security.NVDItem) error {
+		ids = append(ids, it.ID)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"CVE-2010-0001", "CVE-2010-0004"}; !reflect.DeepEqual(ids, want) {
+		t.Fatalf("items passed on: %v, want %v", ids, want)
+	}
+	if skipped != 2 || refused != 0 {
+		t.Fatalf("skipped %d, refused %d; want 2 and 0", skipped, refused)
 	}
 }
 
@@ -109,7 +125,7 @@ func TestATruncatedYearIsAnError(t *testing.T) {
 	text := fixture(t)
 	cut := strings.Index(text, `{"cve":{"id":"CVE-2024-0002"`) + 40
 	n := 0
-	_, err := Read(strings.NewReader(text[:cut]), func(security.NVDItem) error { n++; return nil })
+	_, _, err := Read(strings.NewReader(text[:cut]), func(security.NVDItem) error { n++; return nil })
 	if err == nil {
 		t.Fatal("a cut file must be an error")
 	}
@@ -189,7 +205,7 @@ func TestMetaAndOpen(t *testing.T) {
 
 func readAll2(r interface{ Read([]byte) (int, error) }) ([]security.NVDItem, int, error) {
 	var items []security.NVDItem
-	refused, err := Read(r, func(it security.NVDItem) error { items = append(items, it); return nil })
+	refused, _, err := Read(r, func(it security.NVDItem) error { items = append(items, it); return nil })
 	return items, refused, err
 }
 

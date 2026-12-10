@@ -460,7 +460,7 @@ func (s *Schedules) importNVD(ctx context.Context) (string, error) {
 		last = src.NVDLastYear()
 	}
 	files := sha256.New() // the version: every (year, sha256) pair
-	years, read, changed, refused := 0, 0, 0, 0
+	years, read, changed, refused, skipped := 0, 0, 0, 0, 0
 	for year := nvd.FirstYear; year <= last; year++ {
 		sum, err := nvd.Meta(ctx, src.Client, src.NVDBase, year)
 		if errors.Is(err, nvd.ErrNotFound) && year == last {
@@ -479,12 +479,13 @@ func (s *Schedules) importNVD(ctx context.Context) (string, error) {
 			continue
 		}
 		s.step(ctx, name, fmt.Sprintf("year %d of %d", year, last))
-		n, r, err := s.readNVDYear(ctx, year)
+		n, r, sk, err := s.readNVDYear(ctx, year)
 		changed += n
 		if err != nil {
 			return "", err
 		}
 		refused += r
+		skipped += sk
 		if err := st.SaveNVDFile(ctx, year, sum, s.c.Clock()); err != nil {
 			return "", err
 		}
@@ -504,22 +505,28 @@ func (s *Schedules) importNVD(ctx context.Context) (string, error) {
 		return "", err
 	}
 	counts, err := json.Marshal(map[string]int64{"years_read": int64(read), "items_changed": int64(changed),
-		"cpe_refused": int64(refused), "with_cpe": withCPE})
+		"cpe_refused": int64(refused), "items_skipped": int64(skipped), "with_cpe": withCPE})
 	if err != nil {
 		return "", err
 	}
 	if err := st.SaveSecFeed(ctx, store.SecFeed{Name: string(security.NVD), Version: version, ImportedAt: s.c.Clock(), Counts: counts}); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s of %s read, %s changed", number(read), count(years, "year", "years"), count(changed, "CVE", "CVEs")), nil
+	text := fmt.Sprintf("%s of %s read, %s changed", number(read), count(years, "year", "years"), count(changed, "CVE", "CVEs"))
+	if skipped > 0 {
+		// an item the database would refuse (U+0000 in a text): left out, the rest of its year read
+		text += fmt.Sprintf(", %s not read", number(skipped))
+	}
+	return text, nil
 }
 
-// readNVDYear downloads one yearly file and writes its items; changed counts the items written.
-func (s *Schedules) readNVDYear(ctx context.Context, year int) (changed, refused int, err error) {
+// readNVDYear downloads one yearly file and writes its items; changed counts the items written,
+// skipped the items the reader left out (nvd.Read).
+func (s *Schedules) readNVDYear(ctx context.Context, year int) (changed, refused, skipped int, err error) {
 	src := s.c.Security
 	rc, err := nvd.Open(ctx, src.Client, src.NVDBase, year)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	defer rc.Close()
 	var batch []security.NVDItem
@@ -530,7 +537,7 @@ func (s *Schedules) readNVDYear(ctx context.Context, year int) (changed, refused
 		batch, rows = batch[:0], 0
 		return err
 	}
-	refused, err = nvd.Read(rc, func(it security.NVDItem) error {
+	refused, skipped, err = nvd.Read(rc, func(it security.NVDItem) error {
 		batch = append(batch, it)
 		rows += len(it.Matches)
 		if len(batch) >= secBatch || rows >= secBatchRows {
@@ -541,7 +548,7 @@ func (s *Schedules) readNVDYear(ctx context.Context, year int) (changed, refused
 	if err == nil && len(batch) > 0 {
 		err = flush()
 	}
-	return changed, refused, err
+	return changed, refused, skipped, err
 }
 
 // importCVEList downloads the newest release's archive when its name is not the last imported

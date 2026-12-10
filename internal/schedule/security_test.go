@@ -400,6 +400,38 @@ func TestNVDCurrentYear404IsSkipped(t *testing.T) {
 	}
 }
 
+// One NVD item the database would refuse (U+0000 in a text) is left out and said so; its year is
+// done and every later year is still read, so the item never stops the list.
+func TestAnNVDItemWithUPlus0000IsSkippedAndTheYearsGoOn(t *testing.T) {
+	sr := newSecRig(t)
+	sr.f.set(func() {
+		sr.f.nvd[nvd.FirstYear] = []byte(`{"vulnerabilities":[` +
+			`{"cve":{"id":"CVE-2002-0001","lastModified":"2025-01-01T00:00:00.000","vulnStatus":"Analyzed"}},` +
+			`{"cve":{"id":"CVE-2002-0002","lastModified":"2025-01-01T00:00:00.000","vulnStatus":"Analyzed","metrics":{"cvssMetricV2":[{"type":"Primary","cvssData":{"version":"2.0","vectorString":"AV:N\u0000","baseScore":9.3}}]}}}]}`)
+		sr.f.nvd[lastYear] = []byte(`{"vulnerabilities":[{"cve":{"id":"CVE-2003-0001","lastModified":"2025-01-01T00:00:00.000","vulnStatus":"Analyzed"}}]}`)
+	})
+	r := sr.importNow(security.NVD)
+	if r.Run.Error != "" || r.Run.Result != "2 of 2 years read, 2 CVEs changed, 1 not read"+wait("0") {
+		t.Fatalf("%+v", r.Run)
+	}
+	if n := sr.count(`SELECT count(*) FROM sec_nvd WHERE cve_id IN ('CVE-2002-0001', 'CVE-2003-0001')`); n != 2 {
+		t.Errorf("%d of the two good items stored", n)
+	}
+	if n := sr.count(`SELECT count(*) FROM sec_nvd WHERE cve_id = 'CVE-2002-0002'`); n != 0 {
+		t.Error("the refused item was stored")
+	}
+	if n := sr.count(`SELECT count(*) FROM sec_nvd_files`); n != 2 {
+		t.Errorf("%d years recorded as read, want 2: the item must not hold its year back", n)
+	}
+	if n := sr.count(`SELECT (counts->>'items_skipped')::int FROM sec_feeds WHERE name = 'nvd'`); n != 1 {
+		t.Errorf("counts.items_skipped = %d, want 1", n)
+	}
+	// the next run finds nothing to do: the year is not downloaded again for that item
+	if r := sr.importNow(security.NVD); r.Run.Error != "" || !strings.HasPrefix(r.Run.Result, "no change") {
+		t.Fatalf("second run: %+v", r.Run)
+	}
+}
+
 func TestACancelledRunKeepsWhatItCommitted(t *testing.T) {
 	sr := newSecRig(t)
 	ctx, cancel := context.WithCancel(t.Context())

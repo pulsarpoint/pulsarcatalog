@@ -205,55 +205,62 @@ func score(v *vulnerability) security.CVSS {
 
 // Read streams the "vulnerabilities" array and calls fn for each item; it never holds the file in
 // memory. refused counts CPE strings ReadCPEMatch refused. An item whose vulnStatus is "Rejected"
-// is passed on with no matches. A file that ends before the array does is an error.
-func Read(r io.Reader, fn func(security.NVDItem) error) (refused int, err error) {
+// is passed on with no matches. An item with U+0000 in a text it stores is not passed on: the
+// database would refuse its whole batch, on every run. skipped counts those items, so one of them
+// never stops its year, and the year is not read again for it (the item comes back when NVD
+// changes the file). A file that ends before the array does is an error.
+func Read(r io.Reader, fn func(security.NVDItem) error) (refused, skipped int, err error) {
 	dec := json.NewDecoder(r)
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
-		return 0, fmt.Errorf("nvd: not a feed file: %v", firstErr(err, tok))
+		return 0, 0, fmt.Errorf("nvd: not a feed file: %v", firstErr(err, tok))
 	}
 	found := false
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
-			return refused, fmt.Errorf("nvd: %w", err)
+			return refused, skipped, fmt.Errorf("nvd: %w", err)
 		}
 		key, _ := tok.(string)
 		if key != "vulnerabilities" {
 			var skip json.RawMessage
 			if err := dec.Decode(&skip); err != nil {
-				return refused, fmt.Errorf("nvd: %w", err)
+				return refused, skipped, fmt.Errorf("nvd: %w", err)
 			}
 			continue
 		}
 		found = true
 		if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
-			return refused, fmt.Errorf("nvd: \"vulnerabilities\" is not an array: %v", firstErr(err, tok))
+			return refused, skipped, fmt.Errorf("nvd: \"vulnerabilities\" is not an array: %v", firstErr(err, tok))
 		}
 		for dec.More() {
 			var raw json.RawMessage
 			if err := dec.Decode(&raw); err != nil {
-				return refused, fmt.Errorf("nvd: %w", err)
+				return refused, skipped, fmt.Errorf("nvd: %w", err)
 			}
 			item, n, err := parseItem(raw)
 			if err != nil {
-				return refused, err
+				return refused, skipped, err
 			}
 			refused += n
+			if security.HasNUL(item) {
+				skipped++
+				continue
+			}
 			if err := fn(item); err != nil {
-				return refused, err
+				return refused, skipped, err
 			}
 		}
 		if _, err := dec.Token(); err != nil {
-			return refused, fmt.Errorf("nvd: %w", err)
+			return refused, skipped, fmt.Errorf("nvd: %w", err)
 		}
 	}
 	if _, err := dec.Token(); err != nil {
-		return refused, fmt.Errorf("nvd: %w", err)
+		return refused, skipped, fmt.Errorf("nvd: %w", err)
 	}
 	if !found {
-		return refused, errors.New("nvd: the file has no vulnerabilities array")
+		return refused, skipped, errors.New("nvd: the file has no vulnerabilities array")
 	}
-	return refused, nil
+	return refused, skipped, nil
 }
 
 func firstErr(err error, tok any) any {
@@ -279,7 +286,7 @@ func parseItem(raw json.RawMessage) (security.NVDItem, int, error) {
 		item.Modified = t
 	}
 	if item.Status == "Rejected" {
-		return item, 0, nulFree(item)
+		return item, 0, nil
 	}
 	refused := 0
 	for _, c := range v.CVE.Configurations {
@@ -303,14 +310,5 @@ func parseItem(raw json.RawMessage) (security.NVDItem, int, error) {
 			}
 		}
 	}
-	return item, refused, nulFree(item)
-}
-
-// nulFree fails an item with U+0000 in a text it stores (the database would refuse its whole
-// batch), naming its CVE: refused counts CPE strings, not items, so the item is not skipped.
-func nulFree(item security.NVDItem) error {
-	if security.HasNUL(item) {
-		return fmt.Errorf("nvd: %s: a text holds the character U+0000", item.ID)
-	}
-	return nil
+	return item, refused, nil
 }
