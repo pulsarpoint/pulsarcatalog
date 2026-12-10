@@ -9,10 +9,6 @@ pulsarcatalog_port: 9020
 # TLS in front of the admin: `tailscale serve` on the machine (https://<machine>.<tailnet>.ts.net).
 pulsarcatalog_tls: true
 
-# The container's user (the image's `pulsarcatalog`, uid 10001): owner of the folder that
-# companycollect's files are copied into (`make import-companycollect`).
-pulsarcatalog_uid: 10001
-
 # Buckets (endpoint, region, bucket, access key, secret key each). The names of the vault's
 # variables are in vault.yml.example.
 pulsarcatalog_registry_s3:

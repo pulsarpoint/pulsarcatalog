@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
 	"github.com/pulsarpoint/pulsarcatalog/testdata"
 )
 
@@ -103,6 +104,23 @@ func TestThePublishedFixtures(t *testing.T) {
 		}
 		if kinds["vendor"] == 0 || name == "small" && (kinds["product"] < 2 || len(shas) == len(s.Icons)) {
 			t.Errorf("%s: icons %v, %d contents for %d names", name, kinds, len(shas), len(s.Icons))
+		}
+	}
+}
+
+// The fixtures were built from testdata/companycollect read as a checkout folder; the files
+// built into the service are read through the same reader from an fs.FS, so the version the
+// fixtures name is the version the reader gives for those files today, and the fixtures need
+// no rebuild for where the files come from.
+func TestTheFixturesNameTheCompanyCollectVersionTheReaderGives(t *testing.T) {
+	want, err := companycollect.Fingerprint(os.DirFS(testdata.Path("companycollect")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"small", "baseline"} {
+		s := readFixture(t, name)
+		if got := s.Sources["companycollect"]; got != want {
+			t.Errorf("%s: companycollect %q, the reader gives %q", name, got, want)
 		}
 	}
 }

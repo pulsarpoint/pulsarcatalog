@@ -1,7 +1,7 @@
 COMPOSE := docker compose -f compose.dev.yml -p pulsarcatalog-dev
 GO_TEST := go test -count=1 -p 2
 
-.PHONY: pull-prod guard-prod guard-committed deploy import-companycollect dev-db test-db fixtures gen sqlc-check fmt-check test check web web-dev build up down logs
+.PHONY: pull-prod guard-prod guard-committed deploy dev-db test-db fixtures gen sqlc-check fmt-check test check web web-dev build up down logs
 
 # the development Postgres (compose.dev.yml, port 55443, database pc)
 dev-db:
@@ -97,28 +97,3 @@ VAULT_FILE  := $(ANSIBLE_DIR)/group_vars/pulsarcatalog_servers/vault.yml
 deploy: guard-committed
 	@test ! -e $(VAULT_FILE) || head -c 14 $(VAULT_FILE) | grep -q '^\$$ANSIBLE_VAULT' || { echo "$(VAULT_FILE) is not encrypted: run ansible-vault encrypt on it first"; exit 1; }
 	cd $(ANSIBLE_DIR) && ansible-playbook site.yml $(VAULT_ARG) $(ANSIBLE_ARGS)
-
-# TEMPORARY, until PulsarCatalog owns these files itself: copy the six files the companycollect
-# import reads (internal/sources/companycollect) and the vendors' logos (custom/icons/vendors/)
-# from a local checkout to the machine and import them there. The machine has no checkout of the
-# private repository and the daily import is off, so run this again when one of the files or a
-# logo changes. COMPANYCOLLECT is the checkout's path.
-CC_CUSTOM := corpscout/services/dagster_v3/src/dagster_v3/defs/technology_catalog/custom
-CC_FILES  := $(CC_CUSTOM)/technologies.json $(CC_CUSTOM)/categories.json $(CC_CUSTOM)/vendors.json \
-             $(CC_CUSTOM)/technology_vendors.json $(CC_CUSTOM)/technology_aliases.json \
-             corpscout/services/provider_recon/detect/signals/dns_signals.yaml \
-             $(CC_CUSTOM)/icons/vendors
-
-# The local files are checked first; the copy is unpacked on the machine into a staging folder,
-# and only when the whole archive arrived (the local tar did not fail: pipefail, under bash; the
-# remote tar did not fail: set -e) is the logos folder replaced. The paths removed are literal.
-CC_MACHINE := /opt/pulsarcatalog/companycollect
-CC_STAGING := /opt/pulsarcatalog/companycollect.incoming
-
-import-companycollect: SHELL := /bin/bash
-import-companycollect:
-	@test -n "$(COMPANYCOLLECT)" || { echo "COMPANYCOLLECT=<path of a companycollect checkout> is required"; exit 1; }
-	@for f in $(CC_FILES); do test -e "$(COMPANYCOLLECT)/$$f" || { echo "$(COMPANYCOLLECT)/$$f is missing"; exit 1; }; done
-	@test -d "$(COMPANYCOLLECT)/$(CC_CUSTOM)/icons/vendors" || { echo "$(COMPANYCOLLECT)/$(CC_CUSTOM)/icons/vendors is not a folder"; exit 1; }
-	set -o pipefail; COPYFILE_DISABLE=1 tar -C "$(COMPANYCOLLECT)" -cf - $(CC_FILES) | ssh $(PROD) 'set -e; rm -rf $(CC_STAGING); mkdir -p $(CC_STAGING) $(CC_MACHINE); tar -x -C $(CC_STAGING) -f -; rm -rf $(CC_MACHINE)/$(CC_CUSTOM)/icons/vendors; cp -R $(CC_STAGING)/. $(CC_MACHINE)/; rm -rf $(CC_STAGING); chown -R 10001:10001 $(CC_MACHINE)'
-	ssh $(PROD) 'cd /opt/pulsarcatalog && docker compose exec -T pulsarcatalog pulsarcatalog import companycollect -dir /data/companycollect'

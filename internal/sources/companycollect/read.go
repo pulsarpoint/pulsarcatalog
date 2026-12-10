@@ -1,5 +1,7 @@
-// Package companycollect reads companycollect's own technology, vendor, mapping,
-// category and DNS-signal files from a checkout directory into raw records.
+// Package companycollect reads the technology, vendor, mapping, category and DNS-signal files
+// taken over from companycollect (built into the service: definitions.CompanyCollect) into raw
+// records. The files keep the paths they had in companycollect's checkout, so the version of
+// the same bytes is the same as it was when they were imported from there.
 package companycollect
 
 import (
@@ -11,8 +13,6 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 
@@ -21,7 +21,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
 
-// The places in a checkout that hold the files, relative to its root: the five files of
+// The places that hold the files, relative to the folder's root: the five files of
 // CustomDir, SignalsFile, and the vendors' logos in LogosDir (named by vendors.json's icon).
 const (
 	CustomDir   = "corpscout/services/dagster_v3/src/dagster_v3/defs/technology_catalog/custom"
@@ -133,9 +133,9 @@ func DecodeCategory(doc json.RawMessage) (name string, priority int, err error) 
 }
 
 // readFiles reads the files Read uses and returns them with their fingerprint: the six files,
-// then every file in LogosDir (by name; a checkout without the folder has none), so a logo
+// then every file in LogosDir (by name; a folder without it has none), so a logo
 // changed alone gives a new version. data holds the six files, logos the logos by file name.
-func readFiles(dir string) (data, logos map[string][]byte, fingerprint string, err error) {
+func readFiles(fsys fs.FS) (data, logos map[string][]byte, fingerprint string, err error) {
 	h := sha256.New()
 	add := func(rel string, b []byte) {
 		fmt.Fprintf(h, "%d:%s\n%d:", len(rel), rel, len(b))
@@ -144,7 +144,7 @@ func readFiles(dir string) (data, logos map[string][]byte, fingerprint string, e
 	}
 	data = make(map[string][]byte, len(files))
 	for _, rel := range files {
-		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		b, err := fs.ReadFile(fsys, rel)
 		if err != nil {
 			return nil, nil, "", fmt.Errorf("companycollect: %s: %s", rel, reason(err))
 		}
@@ -152,7 +152,7 @@ func readFiles(dir string) (data, logos map[string][]byte, fingerprint string, e
 		add(rel, b)
 	}
 	logos = map[string][]byte{}
-	entries, err := os.ReadDir(filepath.Join(dir, filepath.FromSlash(LogosDir)))
+	entries, err := fs.ReadDir(fsys, LogosDir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, "", fmt.Errorf("companycollect: %s: %s", LogosDir, reason(err))
 	}
@@ -161,7 +161,7 @@ func readFiles(dir string) (data, logos map[string][]byte, fingerprint string, e
 			continue
 		}
 		rel := LogosDir + "/" + e.Name()
-		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		b, err := fs.ReadFile(fsys, rel)
 		if err != nil {
 			return nil, nil, "", fmt.Errorf("companycollect: %s: %s", rel, reason(err))
 		}
@@ -173,16 +173,16 @@ func readFiles(dir string) (data, logos map[string][]byte, fingerprint string, e
 
 // Fingerprint is the hash of the files Read uses: the version of the batch Read would give,
 // without parsing them.
-func Fingerprint(dir string) (string, error) {
-	_, _, f, err := readFiles(dir)
+func Fingerprint(fsys fs.FS) (string, error) {
+	_, _, f, err := readFiles(fsys)
 	return f, err
 }
 
-// Read turns the files of the checkout at dir into one batch. It writes nothing. The batch's
+// Read turns the files of fsys into one batch. It writes nothing. The batch's
 // icons are the logos the vendors name (kind vendor, once per file); the warnings name a logo
 // that is left out (no plain file name, no such file, or not SVG or PNG), never a byte of it.
-func Read(dir string) (source.Batch, []string, error) {
-	data, logoFiles, fingerprint, err := readFiles(dir)
+func Read(fsys fs.FS) (source.Batch, []string, error) {
+	data, logoFiles, fingerprint, err := readFiles(fsys)
 	if err != nil {
 		return source.Batch{}, nil, err
 	}
@@ -369,9 +369,9 @@ func compact(doc []byte) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// reason is the error without the absolute path os puts in it.
+// reason is the error without the path the file system puts in it.
 func reason(err error) string {
-	if pe, ok := err.(*os.PathError); ok {
+	if pe, ok := err.(*fs.PathError); ok {
 		return pe.Err.Error()
 	}
 	return err.Error()

@@ -607,7 +607,7 @@ func TestTheFixturesMergeTwiceTheSame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, _, err := companycollect.Read(testdata.Path("companycollect"))
+	c, _, err := companycollect.Read(os.DirFS(testdata.Path("companycollect")))
 	if err != nil {
 		t.Fatal(err)
 	}

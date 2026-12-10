@@ -94,9 +94,9 @@ and by its Push now button.
 
 ## First deploy, in this order
 
-1. `make deploy`. At its end it prints the admin's address and what is left.
-2. Import companycollect's files (below): `make import-companycollect COMPANYCOLLECT=<checkout>`.
-3. Make the first user and the keys; each key is printed once:
+1. `make deploy`. At its end it prints the admin's address and what is left. On its start the
+   service imports the definitions and the companycollect files built into it.
+2. Make the first user and the keys; each key is printed once:
 
         ssh -t root@pulsarcatalog 'cd /opt/pulsarcatalog && docker compose exec pulsarcatalog pulsarcatalog user-add NAME'
         ssh root@pulsarcatalog 'cd /opt/pulsarcatalog && docker compose exec -T pulsarcatalog pulsarcatalog key-add pulsarprotect -role client'
@@ -106,13 +106,13 @@ and by its Push now button.
    settings (`/api/mcp`). `key-list` shows the keys, never the key itself. Once the user is
    made, the admin's Keys page does the same as `key-add`, `key-list` and `key-remove`
    (signed in; the key is shown once there too); the commands stay.
-4. Fill in the vault (above) and `make deploy` again: the registry import and the backup are on.
-5. On the Publishing page add the targets (R2 for PulsarProtect, RustFS for companycollect's
+3. Fill in the vault (above) and `make deploy` again: the registry import and the backup are on.
+4. On the Publishing page add the targets (R2 for PulsarProtect, RustFS for companycollect's
    services) with their keys. The newest version is pushed to each at once.
-6. In the admin, press the Wappalyzer import. Then wait for the schedule's first registry
+5. On the Imports page, press the Wappalyzer and the Nmap imports. Then wait for the schedule's first registry
    import; the Publishing page shows the newest version and that each target holds it
    (`v1/latest.json` in each bucket).
-7. On the Backups page press "Back up now", then try a restore once (below).
+6. On the Backups page press "Back up now", then try a restore once (below).
 
 When HTTPS certificates are not switched on for the tailnet, the deploy does not start
 `tailscale serve` (it would wait for a person) and says so; the service still runs on
@@ -134,43 +134,11 @@ does not have. Pull it, commit, and deploy again:
     git add definitions && git commit
 
 On start the service applies `definitions/` and merges, so what was pulled and committed comes
-back unchanged. `PROD=user@host` overrides the machine `pull-prod` and `guard-prod` ask
+back unchanged. It also imports the companycollect files of `definitions/companycollect/`
+when they differ from the last import of them, so a change to them is a commit and a deploy. `PROD=user@host` overrides the machine `pull-prod` and `guard-prod` ask
 (default `root@pulsarcatalog`); the machine the deploy itself goes to is the inventory's.
 `make deploy` is the way in: it runs `guard-committed` first and refuses a `vault.yml` that is
 not encrypted, which a bare `ansible-playbook` does not.
-
-### Once, after the deploy that brings the icons
-
-On a machine that already runs, the icons arrive only with the next imports of their sources;
-until then each version carries no icons (an empty `icons` list). Mind the deploy order with
-PulsarProtect above. After `make deploy`:
-
-1. `make import-companycollect COMPANYCOLLECT=<checkout>`: it now copies the vendors' logos too,
-   and their bytes change the import's fingerprint, so it imports even when the six files did not
-   change.
-2. In the admin, press the Wappalyzer import again: an import made before this change kept no
-   icon files, and the import does not skip a commit it has imported before, so the same commit
-   now brings its icons.
-3. On the Publishing page the newest version says "with N icon files" (about 7,150 entries make
-   about 7,000 files), and each target shows its icons pushed of that total.
-
-## companycollect's files (temporary)
-
-One of the catalogue's sources is six files of the companycollect repository (its custom
-technologies, categories, vendors, vendor links and aliases, and the DNS label signals). The
-machine has no checkout of that private repository, so the daily import is off
-(`PC_COMPANYCOLLECT_DIR` is empty). Until PulsarCatalog owns these files itself, they are
-copied from a local checkout and imported by hand:
-
-    make import-companycollect COMPANYCOLLECT=/path/to/companycollect
-
-It copies the six files and the vendors' logos (`custom/icons/vendors/`, replaced whole) into
-`/opt/pulsarcatalog/companycollect` and runs
-`pulsarcatalog import companycollect` in the container (every target that is on is checked, then
-import, merge and the version made, whose number is printed, then the push to every target that is
-on, each target's result printed; a target that fails does not fail the import). Ctrl-C during the
-pushes is safe: the import and the version are committed, and serve's tick pushes them. Run it
-again when one of the files or a logo changes.
 
 ## Backups and restore
 

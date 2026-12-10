@@ -9,7 +9,6 @@
 - name: Set the paths
   ansible.builtin.set_fact:
     pc_repo_root: "{{ playbook_dir }}/../.."
-    pc_cc_dir: "{{ pulsarcatalog_dir }}/companycollect"
     pc_tar: "/tmp/pulsarcatalog-src-{{ ansible_facts.date_time.epoch }}.tar"
 
 - name: Require a machine with apt (Ubuntu or Debian)
@@ -78,16 +77,6 @@
     state: directory
     owner: root
     group: root
-    mode: "0755"
-
-# companycollect's six files are copied here by hand and imported (`make import-companycollect`)
-# until PulsarCatalog owns them itself; the daily import of a checkout is off.
-- name: Make the folder of companycollect's files, owned by the container's user
-  ansible.builtin.file:
-    path: "{{ pc_cc_dir }}"
-    state: directory
-    owner: "{{ pulsarcatalog_uid }}"
-    group: "{{ pulsarcatalog_uid }}"
     mode: "0755"
 
 # --- the Postgres password: made once on the machine, never on the control machine or in git ---

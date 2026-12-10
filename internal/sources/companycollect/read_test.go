@@ -63,7 +63,7 @@ func writeLogo(t *testing.T, dir, name, content string) {
 }
 
 func TestReadFixture(t *testing.T) {
-	b, warnings, err := Read(testdata.Path("companycollect"))
+	b, warnings, err := Read(os.DirFS(testdata.Path("companycollect")))
 	if err != nil || len(warnings) != 0 {
 		t.Fatal(err, warnings)
 	}
@@ -134,11 +134,11 @@ func TestReadFixture(t *testing.T) {
 }
 
 func TestSignalKeys(t *testing.T) {
-	b1, _, err := Read(testdata.Path("companycollect"))
+	b1, _, err := Read(os.DirFS(testdata.Path("companycollect")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	b2, _, err := Read(testdata.Path("companycollect"))
+	b2, _, err := Read(os.DirFS(testdata.Path("companycollect")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,11 +183,11 @@ func TestSignalKeys(t *testing.T) {
 
 func TestVersion(t *testing.T) {
 	dir := copyTree(t)
-	a, _, err := Read(dir)
+	a, _, err := Read(os.DirFS(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _, err := Read(dir)
+	b, _, err := Read(os.DirFS(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestVersion(t *testing.T) {
 	if err := os.WriteFile(p, []byte(strings.Replace(string(raw), "Collaboration", "Collaboratiom", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	c, _, err := Read(dir)
+	c, _, err := Read(os.DirFS(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,14 +213,14 @@ func TestMissingFiles(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, CustomDir, "vendors.json")); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := Read(dir)
+	_, _, err := Read(os.DirFS(dir))
 	if err == nil || !strings.Contains(err.Error(), CustomDir+"/vendors.json") {
 		t.Fatalf("error %v", err)
 	}
 	if strings.Contains(err.Error(), dir) {
 		t.Fatalf("error names the absolute path: %v", err)
 	}
-	_, _, err = Read(t.TempDir())
+	_, _, err = Read(os.DirFS(t.TempDir()))
 	if err == nil || !strings.Contains(err.Error(), files[0]) {
 		t.Fatalf("empty dir: error %v, want it to name %s", err, files[0])
 	}
@@ -232,7 +232,7 @@ func TestBadShape(t *testing.T) {
 	if err := os.WriteFile(p, []byte(`[1,2]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := Read(dir)
+	_, _, err := Read(os.DirFS(dir))
 	if err == nil || !strings.Contains(err.Error(), CustomDir+"/vendors.json") {
 		t.Fatalf("error %v", err)
 	}
@@ -240,7 +240,7 @@ func TestBadShape(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, SignalsFile), []byte("signals: [unclosed"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := Read(dir); err == nil || !strings.Contains(err.Error(), SignalsFile) {
+	if _, _, err := Read(os.DirFS(dir)); err == nil || !strings.Contains(err.Error(), SignalsFile) {
 		t.Fatalf("yaml error %v", err)
 	}
 }
@@ -251,7 +251,7 @@ func readWith(t *testing.T, rel, content string) (source.Batch, error) {
 	if err := os.WriteFile(filepath.Join(dir, rel), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	b, _, err := Read(dir)
+	b, _, err := Read(os.DirFS(dir))
 	return b, err
 }
 
@@ -309,7 +309,7 @@ func TestReadKeepsTheNamedLogos(t *testing.T) {
 	writeLogo(t, dir, "shared.png", png)
 	writeLogo(t, dir, "bad.svg", "GIF89a")
 	writeLogo(t, dir, "unused.svg", "<svg/>")
-	b, warnings, err := Read(dir)
+	b, warnings, err := Read(os.DirFS(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,21 +338,21 @@ func TestReadKeepsTheNamedLogos(t *testing.T) {
 // A logo changed alone gives a new version: the fingerprint covers the logos' bytes.
 func TestALogoChangedAloneChangesTheFingerprint(t *testing.T) {
 	dir := copyTree(t)
-	a, err := Fingerprint(dir)
+	a, err := Fingerprint(os.DirFS(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _, err := Read(dir)
+	b, _, err := Read(os.DirFS(dir))
 	if err != nil || b.Version != a {
 		t.Fatalf("%q %q %v", b.Version, a, err)
 	}
 	writeLogo(t, dir, "microsoft.svg", "<svg><!-- another --></svg>")
-	c, err := Fingerprint(dir)
+	c, err := Fingerprint(os.DirFS(dir))
 	if err != nil || c == a {
 		t.Fatalf("the fingerprint did not change with the logo: %q %v", c, err)
 	}
 	writeLogo(t, dir, "new.svg", "<svg/>")
-	if d, err := Fingerprint(dir); err != nil || d == c {
+	if d, err := Fingerprint(os.DirFS(dir)); err != nil || d == c {
 		t.Fatalf("the fingerprint did not change with a new logo: %q %v", d, err)
 	}
 }

@@ -365,8 +365,8 @@ func TestTheOverviewShowsTheRunThatHoldsTheLock(t *testing.T) {
 	r := newRig(t)
 	bk := memBucket(t)
 	put(t, bk, prefix+"20261201T030000Z-scheduled.dump", "PGDMP")
-	git, calls, release := blockingGit(t) // a pg_dump that waits: the backup before the restore
-	cfg := r.backupConfig(bk, git)
+	pgDump, calls, release := blockingCommand(t) // a pg_dump that waits: the backup before the restore
+	cfg := r.backupConfig(bk, pgDump)
 	s := schedule.New(cfg)
 	if err := r.st.ScheduleStarted(t.Context(), "backup", r.clk.now()); err != nil { // cut off by a stop
 		t.Fatal(err)

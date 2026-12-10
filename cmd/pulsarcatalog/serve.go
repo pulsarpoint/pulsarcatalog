@@ -20,6 +20,8 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/config"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
+	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
@@ -48,6 +50,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		logf("%s", noSecretKey)
 	}
 	applyDefinitions(ctx, st, definitions.FS(), stderr)
+	applyCompanyCollect(ctx, st, definitions.CompanyCollect(), stderr)
 	// no import runs yet: a row left running is one a stop or a crash cut off
 	if n, err := st.FailRunningImports(ctx, "interrupted by a stop of the service", time.Now()); err != nil {
 		logf("running imports not cleared: %v", err)
@@ -81,8 +84,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	// (a make cut off by a stop has taken it already) and the targets behind are pushed. Then on
 	// every tick, after the merge of any import not merged, a make while pending and a push of
 	// the targets behind. A make touches no bucket; the pushes run in the background, each
-	// target on its own. The registry poll runs with it (an import makes a version). The daily jobs have a
-	// goroutine of their own: a long git pull or pg_dump never holds back a make.
+	// target on its own. The registry poll runs with it (an import makes a version). The backup has a
+	// goroutine of its own: a long pg_dump never holds back a make.
 	var jobs sync.WaitGroup
 	jobs.Add(2)
 	go func() {
@@ -92,9 +95,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}()
 	go func() {
 		defer jobs.Done()
-		sched.CompanyCollect(ctx)
 		sched.Backup(ctx)
-		periodic(ctx, periodicEvery, sched.CompanyCollect, sched.Backup)
+		periodic(ctx, periodicEvery, sched.Backup)
 	}()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
@@ -160,7 +162,7 @@ func (r *restarter) exitCode(code int) int {
 // is off while its bucket is a publish target's (backupBlocked, asked on every run and by the
 // page).
 func openSchedules(ctx context.Context, cfg *config.Config, st *store.Store, svc *catalog.Service, logf func(string, ...any), restart func()) (*schedule.Schedules, func()) {
-	sc := schedule.Config{Store: st, Catalog: svc, Clock: time.Now, Logf: logf, CompanyCollectDir: cfg.CompanyCollectDir,
+	sc := schedule.Config{Store: st, Catalog: svc, Clock: time.Now, Logf: logf,
 		DatabaseURL: cfg.DatabaseURL, BackupPrefix: cfg.BackupPrefix, Restart: restart}
 	var closers []func()
 	if cfg.RegistryS3.Set() {
@@ -172,9 +174,6 @@ func openSchedules(ctx context.Context, cfg *config.Config, st *store.Store, svc
 		}
 	} else {
 		logf("the registry poll is off (PC_REGISTRY_S3_* not set)")
-	}
-	if cfg.CompanyCollectDir == "" {
-		logf("the daily companycollect import is off (PC_COMPANYCOLLECT_DIR not set)")
 	}
 	if cfg.BackupS3.Set() {
 		if b, err := publish.OpenBucket(publish.S3(cfg.BackupS3)); err != nil {
@@ -228,6 +227,46 @@ func applyDefinitions(ctx context.Context, st *store.Store, fsys fs.FS, stderr i
 		logf("definitions applied: %d added, %d changed", res.Added, res.Changed)
 	}
 }
+
+// applyCompanyCollect imports the companycollect files built into the service (fsys) unless
+// they are the version of the last companycollect import (their fingerprint): a start after a
+// deploy that changed none of them imports nothing. Like applyDefinitions it does not merge:
+// runServe's merge of the imports not merged merges it, and publishes after it. A failure is
+// logged and the service starts with what it has.
+func applyCompanyCollect(ctx context.Context, st *store.Store, fsys fs.FS, stderr io.Writer) {
+	logf := func(format string, args ...any) { fmt.Fprintf(stderr, "pulsarcatalog: "+format+"\n", args...) }
+	fp, err := companycollect.Fingerprint(fsys)
+	if err != nil {
+		logf("companycollect's files built into the service not imported, starting with what the database has: %v", err)
+		return
+	}
+	last, ok, err := st.LastImport(ctx, source.CompanyCollect)
+	if err != nil {
+		logf("companycollect's files built into the service not imported, starting with what the database has: %v", err)
+		return
+	}
+	if ok && last.Version == fp {
+		return
+	}
+	b, warnings, err := companycollect.Read(fsys)
+	if err != nil {
+		logf("companycollect's files built into the service not imported, starting with what the database has: %v", err)
+		return
+	}
+	for _, w := range warnings {
+		logf("companycollect's files: warning: %s", w)
+	}
+	res, err := st.Import(ctx, b, warnings, importedByStart, time.Now())
+	if err != nil {
+		logf("companycollect's files built into the service not imported, starting with what the database has: %v", err)
+		return
+	}
+	logf("companycollect's files built into the service imported: +%d ~%d -%d =%d", res.Added, res.Changed, res.Removed, res.Unchanged)
+}
+
+// importedByStart is who the start's imports are recorded as (the local definitions' apply
+// records the same).
+const importedByStart = "start"
 
 // backupBlocked says why the backup bucket may not be used now: while it is a publish target's
 // bucket, which readers read, and the dumps hold password and key hashes.
