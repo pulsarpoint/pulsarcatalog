@@ -28,7 +28,7 @@ func listFrame(items any, page int64, more bool, total int64) map[string]any {
 // vendors answers GET /api/vendors.
 func (s *Server) vendors(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	f := store.VendorFilter{Search: q.Get("q"), Source: q.Get("source"), Retired: q.Get("retired") == "1", Sort: q.Get("sort")}
+	f := store.VendorFilter{Search: q.Get("q"), Source: q.Get("source"), Retired: q.Get("retired") == "1", Sort: q.Get("sort"), Icon: q.Get("icon")}
 	page := pageParam(r)
 	rows, more, err := s.st.Vendors(r.Context(), f, page)
 	var total int64

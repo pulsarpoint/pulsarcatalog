@@ -341,12 +341,15 @@ type PublishedIcon struct {
 }
 
 type PublishedVersion struct {
-	Version       int64
-	ContentSha256 string
-	FileSha256    string
-	Bytes         int64
-	CreatedAt     time.Time
-	Report        json.RawMessage
+	Version          int64
+	ContentSha256    string
+	FileSha256       string
+	Bytes            int64
+	CreatedAt        time.Time
+	Report           json.RawMessage
+	IconNamesProduct sql.NullInt64
+	IconNamesVendor  sql.NullInt64
+	IconFiles        sql.NullInt64
 }
 
 type RateLimit struct {

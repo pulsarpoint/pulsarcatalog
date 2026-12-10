@@ -71,7 +71,8 @@ type PublishedVersionRow struct {
 	Version   int64
 	CreatedAt time.Time
 	Bytes     int64
-	LeftOut   int64 // how many rules the Go check left out of it
+	LeftOut   int64       // how many rules the Go check left out of it
+	Icons     *IconCounts // nil when the version was made before its icons were counted
 }
 
 // PublishedVersions lists the published versions, newest first, one page.
@@ -87,7 +88,8 @@ func (s *Store) PublishedVersions(ctx context.Context, page int64) ([]PublishedV
 	}
 	out := make([]PublishedVersionRow, len(rows))
 	for i, r := range rows {
-		out[i] = PublishedVersionRow{Version: r.Version, CreatedAt: r.CreatedAt, Bytes: r.Bytes, LeftOut: r.LeftOut}
+		out[i] = PublishedVersionRow{Version: r.Version, CreatedAt: r.CreatedAt, Bytes: r.Bytes, LeftOut: r.LeftOut,
+			Icons: iconCounts(r.IconNamesProduct, r.IconNamesVendor, r.IconFiles)}
 	}
 	return out, more, nil
 }

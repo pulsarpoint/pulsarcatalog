@@ -6,11 +6,11 @@ import {
 
 describe('list addresses', () => {
 	it('builds the vendors address and reads it back', () => {
-		const f = { q: 'a&b #c+d', source: 'registry', retired: true, sort: 'products' };
+		const f = { q: 'a&b #c+d', source: 'registry', retired: true, sort: 'products', icon: 'yes' };
 		const href = vendorsHref(f, 3);
 		expect(vendorFiltersFromURL(new URL('http://x' + href))).toEqual(f);
 		expect(new URL('http://x' + href).searchParams.get('page')).toBe('3');
-		expect(vendorsHref({ q: '', source: '', retired: false, sort: '' }, 1)).toBe('/vendors');
+		expect(vendorsHref({ q: '', source: '', retired: false, sort: '', icon: '' }, 1)).toBe('/vendors');
 	});
 	it('builds the detections address and reads it back', () => {
 		const f = { q: 'x-powered by', source: 'wappalyzer', method: 'headers', evaluated: '0' as const };

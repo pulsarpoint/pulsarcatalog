@@ -33,7 +33,8 @@ type targetView struct {
 }
 
 // publishTargets answers GET /api/publish-targets?page=: the newest version (null before the
-// first; icons is how many icon objects it has), whether the machine has its secret key (machine_key: without it no target can be
+// first; icons its icon names by kind and its files, null when they were not counted;
+// icon_objects how many icon objects a target must hold for it), whether the machine has its secret key (machine_key: without it no target can be
 // saved), the targets whose first check after the start the first make waits for
 // (waiting_for: switching one off or removing it releases the make), and one page of the
 // targets by name.
@@ -49,7 +50,7 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 		var f store.PublishedFile
 		var ok bool
 		if f, ok, err = s.st.PublishedFileInfo(r.Context()); ok {
-			n := map[string]any{"version": f.Version, "created_at": f.CreatedAt.UTC(), "bytes": f.Bytes, "sha256": f.SHA256}
+			n := map[string]any{"version": f.Version, "created_at": f.CreatedAt.UTC(), "bytes": f.Bytes, "sha256": f.SHA256, "icons": f.Icons}
 			newest = &n
 		}
 	}
@@ -57,7 +58,7 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		var total int64
 		if pushed, total, err = s.st.IconsPushed(r.Context()); err == nil && newest != nil {
-			(*newest)["icons"] = total
+			(*newest)["icon_objects"] = total
 		}
 	}
 	if err != nil {

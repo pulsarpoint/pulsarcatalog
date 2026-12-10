@@ -2,7 +2,9 @@
 	import { Badge } from '#lib/components/ui/badge';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
+	import IconImage from '#lib/components/IconImage.svelte';
 	import { fieldLabel, fieldValueText, safeLink, sourceLabel, sourceLabels } from '#lib/entries.js';
+	import { iconNameLine } from '#lib/icons.js';
 	import type { FieldValue } from '#lib/types.js';
 
 	let { data } = $props();
@@ -24,7 +26,11 @@
 <div class="space-y-6">
 	<div>
 		<a href="/vendors" class="text-sm text-muted-foreground hover:underline">Vendors</a>
-		<h1 class="mt-1 text-2xl font-semibold">{v.name}</h1>
+		<div class="mt-1 flex items-center gap-3">
+			<IconImage sha256={v.icon_sha256} label="Logo of {v.name}" size="lg" />
+			<h1 class="text-2xl font-semibold">{v.name}</h1>
+		</div>
+		<p class="mt-1 text-sm text-muted-foreground">{iconNameLine('logo', v.icon, v.icon_sha256)}</p>
 		<div class="mt-2 flex flex-wrap items-center gap-2 text-sm">
 			<code class="font-mono text-muted-foreground">{v.key}</code>
 			{#if v.retired}<Badge variant="destructive">Retired</Badge>{/if}

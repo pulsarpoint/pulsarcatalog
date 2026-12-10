@@ -20,7 +20,7 @@ func entryFilter(r *http.Request) (store.EntryFilter, error) {
 	f := store.EntryFilter{Search: q.Get("q"), Source: q.Get("source"), Method: q.Get("method"), Vendor: q.Get("vendor"),
 		CPEPart: q.Get("cpe_part"), CPEVendor: q.Get("cpe_vendor"), CPEProduct: q.Get("cpe_product"),
 		HasService: flag("has_service"), NoVendor: flag("no_vendor"), NoDetection: flag("no_detection"),
-		Disagree: flag("disagree"), Protocol: flag("protocol"), Retired: flag("retired"), Sort: q.Get("sort")}
+		Disagree: flag("disagree"), Protocol: flag("protocol"), Retired: flag("retired"), Sort: q.Get("sort"), Icon: q.Get("icon")}
 	if c := q.Get("category"); c != "" {
 		n, err := strconv.Atoi(c)
 		if err != nil {

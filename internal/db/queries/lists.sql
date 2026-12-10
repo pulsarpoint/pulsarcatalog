@@ -4,10 +4,16 @@
 -- KEEP IN STEP: the WHERE clause of ListEntries and of CountEntries must be edited together. sqlc cannot
 -- share a SQL fragment between two queries, so the filters are written twice; if they differ, the
 -- list's rows and its total disagree.
+-- icon_sha256 is the stored file of the entry's icon ('' when there is none), taken as the
+-- snapshot takes it when two sources name the same icon (source.FieldOrder: local, custom,
+-- wappalyzer); the icon filter is 'yes' (a stored file), 'no' or '' (any). The vendors list does
+-- the same with the vendor's logo.
 -- name: ListEntries :many
 SELECT p.key, p.name, p.name_from, p.vendor_key, v.name AS vendor_name, p.saas, p.oss, p.protocol, to_jsonb(p.sources) AS sources,
     p.methods, p.detection_count, p.service_count, p.disagreement_count, p.first_seen, p.retired_at,
-    p.replaced_by, r.name AS replaced_by_name,
+    p.replaced_by, r.name AS replaced_by_name, p.icon,
+    COALESCE((SELECT ir.sha256 FROM icon_refs ir WHERE ir.kind = 'product' AND ir.name = p.icon
+        ORDER BY array_position(ARRAY['local', 'custom', 'wappalyzer']::text[], ir.source), ir.source LIMIT 1), '')::text AS icon_sha256,
     COALESCE((SELECT jsonb_agg(c.name ORDER BY lower(c.name), c.id) FROM product_categories pc
         JOIN categories c ON c.id = pc.category_id WHERE pc.product_key = p.key), '[]'::jsonb)::jsonb AS category_names
 FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key LEFT JOIN products r ON r.key = p.replaced_by
@@ -46,6 +52,7 @@ WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
   AND (NOT @no_detection::boolean OR p.detection_count = 0)
   AND (NOT @disagree::boolean OR p.disagreement_count > 0)
   AND (NOT @protocol::boolean OR p.protocol)
+  AND (@icon::text = '' OR (@icon::text = 'yes') = EXISTS (SELECT 1 FROM icon_refs ir WHERE ir.kind = 'product' AND ir.name = p.icon))
 ORDER BY
     CASE WHEN @sort::text = 'vendor' AND v.name IS NULL THEN 1 ELSE 0 END,
     CASE WHEN @sort::text = 'vendor' THEN lower(v.name) END,
@@ -92,7 +99,8 @@ WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
   AND (NOT @no_vendor::boolean OR p.vendor_key IS NULL)
   AND (NOT @no_detection::boolean OR p.detection_count = 0)
   AND (NOT @disagree::boolean OR p.disagreement_count > 0)
-  AND (NOT @protocol::boolean OR p.protocol);
+  AND (NOT @protocol::boolean OR p.protocol)
+  AND (@icon::text = '' OR (@icon::text = 'yes') = EXISTS (SELECT 1 FROM icon_refs ir WHERE ir.kind = 'product' AND ir.name = p.icon));
 
 -- name: FilterMethods :many
 SELECT method FROM detections WHERE evaluated GROUP BY method ORDER BY method COLLATE "C";
@@ -135,7 +143,9 @@ LIMIT 200;
 -- name: EntryProduct :one
 SELECT p.key, p.name, p.name_from, p.description, p.website, p.icon, p.saas, p.oss, p.protocol, to_jsonb(p.pricing) AS pricing,
     p.cpe_vendor, p.cpe_product, to_jsonb(p.sources) AS sources, p.methods, p.detection_count, p.service_count, p.disagreement_count,
-    p.first_seen, p.retired_at, p.vendor_key, v.name AS vendor_name, p.replaced_by, r.name AS replaced_by_name
+    p.first_seen, p.retired_at, p.vendor_key, v.name AS vendor_name, p.replaced_by, r.name AS replaced_by_name,
+    COALESCE((SELECT ir.sha256 FROM icon_refs ir WHERE ir.kind = 'product' AND ir.name = p.icon
+        ORDER BY array_position(ARRAY['local', 'custom', 'wappalyzer']::text[], ir.source), ir.source LIMIT 1), '')::text AS icon_sha256
 FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key LEFT JOIN products r ON r.key = p.replaced_by WHERE p.key = $1;
 
 -- name: EntryNames :many
@@ -201,7 +211,9 @@ ORDER BY alias COLLATE "C";
 
 -- name: ListVendors :many
 SELECT v.key, v.name, v.website, v.country, to_jsonb(v.sources) AS sources, v.retired_at,
-    (SELECT count(*) FROM products p WHERE p.vendor_key = v.key AND p.retired_at IS NULL)::int AS product_count
+    (SELECT count(*) FROM products p WHERE p.vendor_key = v.key AND p.retired_at IS NULL)::int AS product_count, v.icon,
+    COALESCE((SELECT ir.sha256 FROM icon_refs ir WHERE ir.kind = 'vendor' AND ir.name = v.icon
+        ORDER BY array_position(ARRAY['local', 'custom', 'wappalyzer']::text[], ir.source), ir.source LIMIT 1), '')::text AS icon_sha256
 FROM vendors v
 WHERE (@retired::boolean = (v.retired_at IS NOT NULL))
   AND (@search::text = '' OR strpos(lower(v.name), lower(@search::text)) > 0 OR strpos(lower(v.key), lower(@search::text)) > 0
@@ -209,6 +221,7 @@ WHERE (@retired::boolean = (v.retired_at IS NOT NULL))
        OR strpos(lower(v.country), lower(@search::text)) > 0)
   AND (@source::text = '' OR @source::text = ANY (v.sources)
        OR (@source::text = 'internal' AND v.sources && ARRAY['local', 'custom']::text[]))
+  AND (@icon::text = '' OR (@icon::text = 'yes') = EXISTS (SELECT 1 FROM icon_refs ir WHERE ir.kind = 'vendor' AND ir.name = v.icon))
 ORDER BY
     CASE WHEN @sort::text = 'products'
         THEN (SELECT count(*) FROM products p WHERE p.vendor_key = v.key AND p.retired_at IS NULL) END DESC,
@@ -224,12 +237,15 @@ WHERE (@retired::boolean = (v.retired_at IS NOT NULL))
        OR EXISTS (SELECT 1 FROM unnest(v.aliases) AS a WHERE strpos(lower(a), lower(@search::text)) > 0)
        OR strpos(lower(v.country), lower(@search::text)) > 0)
   AND (@source::text = '' OR @source::text = ANY (v.sources)
-       OR (@source::text = 'internal' AND v.sources && ARRAY['local', 'custom']::text[]));
+       OR (@source::text = 'internal' AND v.sources && ARRAY['local', 'custom']::text[]))
+  AND (@icon::text = '' OR (@icon::text = 'yes') = EXISTS (SELECT 1 FROM icon_refs ir WHERE ir.kind = 'vendor' AND ir.name = v.icon));
 
 -- name: VendorByKey :one
-SELECT key, name, description, website, country, icon, to_jsonb(cpe_vendors) AS cpe_vendors,
-    to_jsonb(provider_keys) AS provider_keys, to_jsonb(aliases) AS aliases, to_jsonb(sources) AS sources, retired_at
-FROM vendors WHERE key = $1;
+SELECT v.key, v.name, v.description, v.website, v.country, v.icon, to_jsonb(v.cpe_vendors) AS cpe_vendors,
+    to_jsonb(v.provider_keys) AS provider_keys, to_jsonb(v.aliases) AS aliases, to_jsonb(v.sources) AS sources, v.retired_at,
+    COALESCE((SELECT ir.sha256 FROM icon_refs ir WHERE ir.kind = 'vendor' AND ir.name = v.icon
+        ORDER BY array_position(ARRAY['local', 'custom', 'wappalyzer']::text[], ir.source), ir.source LIMIT 1), '')::text AS icon_sha256
+FROM vendors v WHERE v.key = $1;
 
 -- name: VendorFields :many
 SELECT field, source, value, wins FROM field_values WHERE owner_kind = 'vendor' AND owner_key = $1

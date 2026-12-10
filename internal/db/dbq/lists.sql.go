@@ -84,6 +84,7 @@ WHERE ($1::boolean = (p.retired_at IS NOT NULL))
   AND (NOT $12::boolean OR p.detection_count = 0)
   AND (NOT $13::boolean OR p.disagreement_count > 0)
   AND (NOT $14::boolean OR p.protocol)
+  AND ($15::text = '' OR ($15::text = 'yes') = EXISTS (SELECT 1 FROM icon_refs ir WHERE ir.kind = 'product' AND ir.name = p.icon))
 `
 
 type CountEntriesParams struct {
@@ -101,6 +102,7 @@ type CountEntriesParams struct {
 	NoDetection bool
 	Disagree    bool
 	Protocol    bool
+	Icon        string
 }
 
 // KEEP IN STEP: the WHERE clause of CountEntries and of ListEntries must be edited together. sqlc cannot
@@ -122,6 +124,7 @@ func (q *Queries) CountEntries(ctx context.Context, arg CountEntriesParams) (int
 		arg.NoDetection,
 		arg.Disagree,
 		arg.Protocol,
+		arg.Icon,
 	)
 	var count int64
 	err := row.Scan(&count)
@@ -162,17 +165,24 @@ WHERE ($1::boolean = (v.retired_at IS NOT NULL))
        OR strpos(lower(v.country), lower($2::text)) > 0)
   AND ($3::text = '' OR $3::text = ANY (v.sources)
        OR ($3::text = 'internal' AND v.sources && ARRAY['local', 'custom']::text[]))
+  AND ($4::text = '' OR ($4::text = 'yes') = EXISTS (SELECT 1 FROM icon_refs ir WHERE ir.kind = 'vendor' AND ir.name = v.icon))
 `
 
 type CountVendorsParams struct {
 	Retired bool
 	Search  string
 	Source  string
+	Icon    string
 }
 
 // KEEP IN STEP with ListVendors: the two WHERE clauses must be edited together.
 func (q *Queries) CountVendors(ctx context.Context, arg CountVendorsParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countVendors, arg.Retired, arg.Search, arg.Source)
+	row := q.db.QueryRowContext(ctx, countVendors,
+		arg.Retired,
+		arg.Search,
+		arg.Source,
+		arg.Icon,
+	)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -516,7 +526,9 @@ const entryProduct = `-- name: EntryProduct :one
 
 SELECT p.key, p.name, p.name_from, p.description, p.website, p.icon, p.saas, p.oss, p.protocol, to_jsonb(p.pricing) AS pricing,
     p.cpe_vendor, p.cpe_product, to_jsonb(p.sources) AS sources, p.methods, p.detection_count, p.service_count, p.disagreement_count,
-    p.first_seen, p.retired_at, p.vendor_key, v.name AS vendor_name, p.replaced_by, r.name AS replaced_by_name
+    p.first_seen, p.retired_at, p.vendor_key, v.name AS vendor_name, p.replaced_by, r.name AS replaced_by_name,
+    COALESCE((SELECT ir.sha256 FROM icon_refs ir WHERE ir.kind = 'product' AND ir.name = p.icon
+        ORDER BY array_position(ARRAY['local', 'custom', 'wappalyzer']::text[], ir.source), ir.source LIMIT 1), '')::text AS icon_sha256
 FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key LEFT JOIN products r ON r.key = p.replaced_by WHERE p.key = $1
 `
 
@@ -544,6 +556,7 @@ type EntryProductRow struct {
 	VendorName        sql.NullString
 	ReplacedBy        sql.NullString
 	ReplacedByName    sql.NullString
+	IconSha256        string
 }
 
 // The entry's detail: one query per part.
@@ -574,6 +587,7 @@ func (q *Queries) EntryProduct(ctx context.Context, key string) (EntryProductRow
 		&i.VendorName,
 		&i.ReplacedBy,
 		&i.ReplacedByName,
+		&i.IconSha256,
 	)
 	return i, err
 }
@@ -957,7 +971,9 @@ const listEntries = `-- name: ListEntries :many
 
 SELECT p.key, p.name, p.name_from, p.vendor_key, v.name AS vendor_name, p.saas, p.oss, p.protocol, to_jsonb(p.sources) AS sources,
     p.methods, p.detection_count, p.service_count, p.disagreement_count, p.first_seen, p.retired_at,
-    p.replaced_by, r.name AS replaced_by_name,
+    p.replaced_by, r.name AS replaced_by_name, p.icon,
+    COALESCE((SELECT ir.sha256 FROM icon_refs ir WHERE ir.kind = 'product' AND ir.name = p.icon
+        ORDER BY array_position(ARRAY['local', 'custom', 'wappalyzer']::text[], ir.source), ir.source LIMIT 1), '')::text AS icon_sha256,
     COALESCE((SELECT jsonb_agg(c.name ORDER BY lower(c.name), c.id) FROM product_categories pc
         JOIN categories c ON c.id = pc.category_id WHERE pc.product_key = p.key), '[]'::jsonb)::jsonb AS category_names
 FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key LEFT JOIN products r ON r.key = p.replaced_by
@@ -996,12 +1012,13 @@ WHERE ($1::boolean = (p.retired_at IS NOT NULL))
   AND (NOT $12::boolean OR p.detection_count = 0)
   AND (NOT $13::boolean OR p.disagreement_count > 0)
   AND (NOT $14::boolean OR p.protocol)
+  AND ($15::text = '' OR ($15::text = 'yes') = EXISTS (SELECT 1 FROM icon_refs ir WHERE ir.kind = 'product' AND ir.name = p.icon))
 ORDER BY
-    CASE WHEN $15::text = 'vendor' AND v.name IS NULL THEN 1 ELSE 0 END,
-    CASE WHEN $15::text = 'vendor' THEN lower(v.name) END,
-    CASE WHEN $15::text = 'detections' THEN p.detection_count END DESC,
+    CASE WHEN $16::text = 'vendor' AND v.name IS NULL THEN 1 ELSE 0 END,
+    CASE WHEN $16::text = 'vendor' THEN lower(v.name) END,
+    CASE WHEN $16::text = 'detections' THEN p.detection_count END DESC,
     lower(p.name), p.key
-LIMIT $17::int OFFSET $16::int
+LIMIT $18::int OFFSET $17::int
 `
 
 type ListEntriesParams struct {
@@ -1019,6 +1036,7 @@ type ListEntriesParams struct {
 	NoDetection bool
 	Disagree    bool
 	Protocol    bool
+	Icon        string
 	Sort        string
 	PageOffset  int32
 	PageLimit   int32
@@ -1042,6 +1060,8 @@ type ListEntriesRow struct {
 	RetiredAt         sql.NullTime
 	ReplacedBy        sql.NullString
 	ReplacedByName    sql.NullString
+	Icon              string
+	IconSha256        string
 	CategoryNames     json.RawMessage
 }
 
@@ -1050,6 +1070,10 @@ type ListEntriesRow struct {
 // KEEP IN STEP: the WHERE clause of ListEntries and of CountEntries must be edited together. sqlc cannot
 // share a SQL fragment between two queries, so the filters are written twice; if they differ, the
 // list's rows and its total disagree.
+// icon_sha256 is the stored file of the entry's icon (” when there is none), taken as the
+// snapshot takes it when two sources name the same icon (source.FieldOrder: local, custom,
+// wappalyzer); the icon filter is 'yes' (a stored file), 'no' or ” (any). The vendors list does
+// the same with the vendor's logo.
 func (q *Queries) ListEntries(ctx context.Context, arg ListEntriesParams) ([]ListEntriesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listEntries,
 		arg.Retired,
@@ -1066,6 +1090,7 @@ func (q *Queries) ListEntries(ctx context.Context, arg ListEntriesParams) ([]Lis
 		arg.NoDetection,
 		arg.Disagree,
 		arg.Protocol,
+		arg.Icon,
 		arg.Sort,
 		arg.PageOffset,
 		arg.PageLimit,
@@ -1095,6 +1120,8 @@ func (q *Queries) ListEntries(ctx context.Context, arg ListEntriesParams) ([]Lis
 			&i.RetiredAt,
 			&i.ReplacedBy,
 			&i.ReplacedByName,
+			&i.Icon,
+			&i.IconSha256,
 			&i.CategoryNames,
 		); err != nil {
 			return nil, err
@@ -1113,7 +1140,9 @@ func (q *Queries) ListEntries(ctx context.Context, arg ListEntriesParams) ([]Lis
 const listVendors = `-- name: ListVendors :many
 
 SELECT v.key, v.name, v.website, v.country, to_jsonb(v.sources) AS sources, v.retired_at,
-    (SELECT count(*) FROM products p WHERE p.vendor_key = v.key AND p.retired_at IS NULL)::int AS product_count
+    (SELECT count(*) FROM products p WHERE p.vendor_key = v.key AND p.retired_at IS NULL)::int AS product_count, v.icon,
+    COALESCE((SELECT ir.sha256 FROM icon_refs ir WHERE ir.kind = 'vendor' AND ir.name = v.icon
+        ORDER BY array_position(ARRAY['local', 'custom', 'wappalyzer']::text[], ir.source), ir.source LIMIT 1), '')::text AS icon_sha256
 FROM vendors v
 WHERE ($1::boolean = (v.retired_at IS NOT NULL))
   AND ($2::text = '' OR strpos(lower(v.name), lower($2::text)) > 0 OR strpos(lower(v.key), lower($2::text)) > 0
@@ -1121,17 +1150,19 @@ WHERE ($1::boolean = (v.retired_at IS NOT NULL))
        OR strpos(lower(v.country), lower($2::text)) > 0)
   AND ($3::text = '' OR $3::text = ANY (v.sources)
        OR ($3::text = 'internal' AND v.sources && ARRAY['local', 'custom']::text[]))
+  AND ($4::text = '' OR ($4::text = 'yes') = EXISTS (SELECT 1 FROM icon_refs ir WHERE ir.kind = 'vendor' AND ir.name = v.icon))
 ORDER BY
-    CASE WHEN $4::text = 'products'
+    CASE WHEN $5::text = 'products'
         THEN (SELECT count(*) FROM products p WHERE p.vendor_key = v.key AND p.retired_at IS NULL) END DESC,
     lower(v.name), v.key
-LIMIT $6::int OFFSET $5::int
+LIMIT $7::int OFFSET $6::int
 `
 
 type ListVendorsParams struct {
 	Retired    bool
 	Search     string
 	Source     string
+	Icon       string
 	Sort       string
 	PageOffset int32
 	PageLimit  int32
@@ -1145,6 +1176,8 @@ type ListVendorsRow struct {
 	Sources      json.RawMessage
 	RetiredAt    sql.NullTime
 	ProductCount int32
+	Icon         string
+	IconSha256   string
 }
 
 // The vendors list. KEEP IN STEP: the WHERE clause of ListVendors and of CountVendors must be
@@ -1154,6 +1187,7 @@ func (q *Queries) ListVendors(ctx context.Context, arg ListVendorsParams) ([]Lis
 		arg.Retired,
 		arg.Search,
 		arg.Source,
+		arg.Icon,
 		arg.Sort,
 		arg.PageOffset,
 		arg.PageLimit,
@@ -1173,6 +1207,8 @@ func (q *Queries) ListVendors(ctx context.Context, arg ListVendorsParams) ([]Lis
 			&i.Sources,
 			&i.RetiredAt,
 			&i.ProductCount,
+			&i.Icon,
+			&i.IconSha256,
 		); err != nil {
 			return nil, err
 		}
@@ -1231,9 +1267,11 @@ func (q *Queries) NewestImports(ctx context.Context) ([]Import, error) {
 }
 
 const vendorByKey = `-- name: VendorByKey :one
-SELECT key, name, description, website, country, icon, to_jsonb(cpe_vendors) AS cpe_vendors,
-    to_jsonb(provider_keys) AS provider_keys, to_jsonb(aliases) AS aliases, to_jsonb(sources) AS sources, retired_at
-FROM vendors WHERE key = $1
+SELECT v.key, v.name, v.description, v.website, v.country, v.icon, to_jsonb(v.cpe_vendors) AS cpe_vendors,
+    to_jsonb(v.provider_keys) AS provider_keys, to_jsonb(v.aliases) AS aliases, to_jsonb(v.sources) AS sources, v.retired_at,
+    COALESCE((SELECT ir.sha256 FROM icon_refs ir WHERE ir.kind = 'vendor' AND ir.name = v.icon
+        ORDER BY array_position(ARRAY['local', 'custom', 'wappalyzer']::text[], ir.source), ir.source LIMIT 1), '')::text AS icon_sha256
+FROM vendors v WHERE v.key = $1
 `
 
 type VendorByKeyRow struct {
@@ -1248,6 +1286,7 @@ type VendorByKeyRow struct {
 	Aliases      json.RawMessage
 	Sources      json.RawMessage
 	RetiredAt    sql.NullTime
+	IconSha256   string
 }
 
 func (q *Queries) VendorByKey(ctx context.Context, key string) (VendorByKeyRow, error) {
@@ -1265,6 +1304,7 @@ func (q *Queries) VendorByKey(ctx context.Context, key string) (VendorByKeyRow, 
 		&i.Aliases,
 		&i.Sources,
 		&i.RetiredAt,
+		&i.IconSha256,
 	)
 	return i, err
 }

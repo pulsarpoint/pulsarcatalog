@@ -6,6 +6,8 @@
 	import { Checkbox } from '#lib/components/ui/checkbox';
 	import { Input } from '#lib/components/ui/input';
 	import FilterSelect from '#lib/components/FilterSelect.svelte';
+	import IconImage from '#lib/components/IconImage.svelte';
+	import { ICON_FILTERS } from '#lib/icons.js';
 	import CpeFilterSheet from '#lib/components/CpeFilterSheet.svelte';
 	import { Label } from '#lib/components/ui/label';
 	import * as Table from '#lib/components/ui/table';
@@ -95,6 +97,7 @@
 				options={[{ value: '', label: 'Any category' }, ...list.filters.categories.map((c) => ({ value: String(c.id), label: c.name }))]}
 				onchange={(v) => go({ category: v })}
 			/>
+			<FilterSelect label="Icon" value={f.icon} options={ICON_FILTERS} onchange={(v) => go({ icon: v })} />
 			<FilterSelect label="Sort by" value={f.sort} options={sorts} onchange={(v) => go({ sort: v })} />
 		</div>
 
@@ -163,7 +166,10 @@
 								{/if}
 							</Table.Cell>
 							<Table.Cell>
-								<a class="font-medium text-primary hover:underline" href={'/entries/' + encodeURIComponent(e.key)}>{e.name}</a>
+								<div class="flex items-center gap-2">
+									<IconImage sha256={e.icon_sha256} label="Icon of {e.name}" />
+									<a class="font-medium text-primary hover:underline" href={'/entries/' + encodeURIComponent(e.key)}>{e.name}</a>
+								</div>
 								<div class="mt-1 flex flex-wrap gap-1">
 									{#if e.protocol}<Badge variant="outline">Protocol</Badge>{/if}
 									{#if e.name_from === 'service'}<Badge variant="outline">Named by its service</Badge>{/if}

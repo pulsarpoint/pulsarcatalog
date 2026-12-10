@@ -39,7 +39,7 @@ type targetsAnswer struct {
 		CreatedAt time.Time `json:"created_at"`
 		Bytes     int64     `json:"bytes"`
 		SHA256    string    `json:"sha256"`
-		Icons     *int64    `json:"icons"`
+		Icons     *int64    `json:"icon_objects"`
 	} `json:"newest"`
 	Items    []targetAnswer `json:"items"`
 	Page     int64          `json:"page"`

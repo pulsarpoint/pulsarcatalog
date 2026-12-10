@@ -283,3 +283,42 @@ func TestTheCustomSourceMigrationGoesDownAndUp(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// 0023 counts the icons of the newest version, whose list is kept (published_icons); an older
+// version's list was not kept, so its counts stay NULL ("not counted").
+func TestTheIconCountsMigrationCountsTheNewestVersion(t *testing.T) {
+	dsn := dbtest.NewEmpty(t)
+	if err := db.MigrateTo(t.Context(), dsn, 22); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for _, q := range []string{
+		`INSERT INTO published_versions (version, content_sha256, file_sha256, bytes, created_at, report) VALUES
+			(1, 'c', 'f', 1, now(), '{}'), (2, 'c', 'f', 1, now(), '{}')`,
+		`INSERT INTO published_file (version, file, sha256, bytes) VALUES (2, '\x00', 'f', 1)`,
+		`INSERT INTO icon_blobs (sha256, bytes, content_type, data) VALUES ('` + a + `', 1, 'image/png', '\x00'), ('` + b + `', 1, 'image/png', '\x01')`,
+		`INSERT INTO published_icons (version, kind, name, sha256, bytes, content_type) VALUES
+			(2, 'product', 'A.png', '` + a + `', 1, 'image/png'), (2, 'product', 'C.png', '` + a + `', 1, 'image/png'),
+			(2, 'vendor', 'acme.png', '` + a + `', 1, 'image/png'), (2, 'vendor', 'beta.png', '` + b + `', 1, 'image/png')`,
+	} {
+		if _, err := d.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := d.QueryRowContext(t.Context(), `SELECT string_agg(version || ':' || COALESCE(icon_names_product::text, 'null') || ',' ||
+		COALESCE(icon_names_vendor::text, 'null') || ',' || COALESCE(icon_files::text, 'null'), ' ' ORDER BY version) FROM published_versions`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "1:null,null,null 2:2,2,2" {
+		t.Errorf("counts %q", got)
+	}
+}

@@ -30,7 +30,11 @@ type EntryFilter struct {
 	Category                                                       int
 	HasService, NoVendor, NoDetection, Disagree, Protocol, Retired bool
 	Sort                                                           string // "name" (or ""), "vendor" or "detections"
+	Icon                                                           string // "" (any), "yes" (has an icon file) or "no"
 }
+
+// iconFilterOK says whether an icon filter is one of "" (any), "yes" and "no".
+func iconFilterOK(v string) bool { return v == "" || v == "yes" || v == "no" }
 
 // VendorRef is a vendor as an entry names it.
 type VendorRef struct {
@@ -64,6 +68,8 @@ type EntryRow struct {
 	Retired           bool           `json:"retired"`
 	RetiredAt         *time.Time     `json:"retired_at"`
 	ReplacedBy        *ProductRef    `json:"replaced_by" jsonschema:"for a retired entry: the living entry that replaced it, or null"`
+	Icon              string         `json:"icon" jsonschema:"the file name of the entry's icon, or empty"`
+	IconSHA256        string         `json:"icon_sha256" jsonschema:"the sha256 of the stored icon file, or empty when there is none"`
 }
 
 // Category is a category as the lists name it.
@@ -95,7 +101,7 @@ var (
 )
 
 func (f EntryFilter) params() (dbq.ListEntriesParams, error) {
-	if f.Source != "" && !slices.Contains(EntrySources, f.Source) {
+	if f.Source != "" && !slices.Contains(EntrySources, f.Source) || !iconFilterOK(f.Icon) {
 		return dbq.ListEntriesParams{}, ErrBadFilter
 	}
 	switch f.CPEPart {
@@ -117,7 +123,7 @@ func (f EntryFilter) params() (dbq.ListEntriesParams, error) {
 	return dbq.ListEntriesParams{Retired: f.Retired, Search: f.Search, Source: f.Source,
 		CpePart: f.CPEPart, CpeVendor: f.CPEVendor, CpeProduct: f.CPEProduct, Method: f.Method,
 		Category: int32(f.Category), Vendor: f.Vendor, HasService: f.HasService, NoVendor: f.NoVendor,
-		NoDetection: f.NoDetection, Disagree: f.Disagree, Protocol: f.Protocol, Sort: f.Sort}, nil
+		NoDetection: f.NoDetection, Disagree: f.Disagree, Protocol: f.Protocol, Sort: f.Sort, Icon: f.Icon}, nil
 }
 
 // Entries lists one page of the entries that match the filter. The bool says whether more
@@ -148,7 +154,7 @@ func (s *Store) Entries(ctx context.Context, f EntryFilter, page int64) ([]Entry
 			Categories: strs(r.CategoryNames), SaaS: nullBool(r.Saas), OSS: nullBool(r.Oss), Protocol: r.Protocol,
 			Sources: strs(r.Sources), Methods: m, DetectionCount: int(r.DetectionCount), ServiceCount: int(r.ServiceCount),
 			DisagreementCount: int(r.DisagreementCount), FirstSeen: r.FirstSeen.UTC(), Retired: r.RetiredAt.Valid,
-			RetiredAt: nullTime(r.RetiredAt)}
+			RetiredAt: nullTime(r.RetiredAt), Icon: r.Icon, IconSHA256: r.IconSha256}
 		if r.ReplacedBy.Valid {
 			out[i].ReplacedBy = &ProductRef{Key: r.ReplacedBy.String, Name: r.ReplacedByName.String}
 		}
@@ -165,7 +171,7 @@ func (s *Store) CountEntries(ctx context.Context, f EntryFilter) (int64, error) 
 	n, err := s.q.CountEntries(ctx, dbq.CountEntriesParams{Retired: p.Retired, Search: p.Search, Source: p.Source,
 		CpePart: p.CpePart, CpeVendor: p.CpeVendor, CpeProduct: p.CpeProduct,
 		Method: p.Method, Category: p.Category, Vendor: p.Vendor, HasService: p.HasService, NoVendor: p.NoVendor,
-		NoDetection: p.NoDetection, Disagree: p.Disagree, Protocol: p.Protocol})
+		NoDetection: p.NoDetection, Disagree: p.Disagree, Protocol: p.Protocol, Icon: p.Icon})
 	return n, db.CleanError(err)
 }
 
@@ -366,6 +372,7 @@ type EntryDetail struct {
 	Description       string            `json:"description"`
 	Website           string            `json:"website"`
 	Icon              string            `json:"icon"`
+	IconSHA256        string            `json:"icon_sha256"` // the stored icon file; "" when there is none
 	SaaS              *bool             `json:"saas"`
 	OSS               *bool             `json:"oss"`
 	Protocol          bool              `json:"protocol"`
@@ -412,7 +419,7 @@ func (s *Store) Entry(ctx context.Context, key string) (EntryDetail, error) {
 		return EntryDetail{}, errors.New("an entry's methods are not readable")
 	}
 	d := EntryDetail{Key: p.Key, Name: p.Name, NameFrom: p.NameFrom, Description: p.Description, Website: p.Website,
-		Icon: p.Icon, SaaS: nullBool(p.Saas), OSS: nullBool(p.Oss), Protocol: p.Protocol, Pricing: strs(p.Pricing),
+		Icon: p.Icon, IconSHA256: p.IconSha256, SaaS: nullBool(p.Saas), OSS: nullBool(p.Oss), Protocol: p.Protocol, Pricing: strs(p.Pricing),
 		CPEVendor: p.CpeVendor, CPEProduct: p.CpeProduct, Sources: strs(p.Sources), Methods: m,
 		DetectionCount: int(p.DetectionCount), ServiceCount: int(p.ServiceCount), DisagreementCount: int(p.DisagreementCount),
 		FirstSeen: p.FirstSeen.UTC(), Retired: p.RetiredAt.Valid, RetiredAt: nullTime(p.RetiredAt),

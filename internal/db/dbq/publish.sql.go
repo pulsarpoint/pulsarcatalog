@@ -24,17 +24,22 @@ func (q *Queries) CountPublishedVersions(ctx context.Context) (int64, error) {
 }
 
 const insertPublishedVersion = `-- name: InsertPublishedVersion :exec
-INSERT INTO published_versions (version, content_sha256, file_sha256, bytes, created_at, report)
-VALUES ($1, $2, $3, $4, $5::timestamptz, $6)
+INSERT INTO published_versions (version, content_sha256, file_sha256, bytes, created_at, report,
+    icon_names_product, icon_names_vendor, icon_files)
+VALUES ($1, $2, $3, $4, $5::timestamptz, $6,
+    $7::bigint, $8::bigint, $9::bigint)
 `
 
 type InsertPublishedVersionParams struct {
-	Version       int64
-	ContentSha256 string
-	FileSha256    string
-	Bytes         int64
-	CreatedAt     time.Time
-	Report        json.RawMessage
+	Version          int64
+	ContentSha256    string
+	FileSha256       string
+	Bytes            int64
+	CreatedAt        time.Time
+	Report           json.RawMessage
+	IconNamesProduct int64
+	IconNamesVendor  int64
+	IconFiles        int64
 }
 
 func (q *Queries) InsertPublishedVersion(ctx context.Context, arg InsertPublishedVersionParams) error {
@@ -45,12 +50,16 @@ func (q *Queries) InsertPublishedVersion(ctx context.Context, arg InsertPublishe
 		arg.Bytes,
 		arg.CreatedAt,
 		arg.Report,
+		arg.IconNamesProduct,
+		arg.IconNamesVendor,
+		arg.IconFiles,
 	)
 	return err
 }
 
 const listPublishedVersions = `-- name: ListPublishedVersions :many
-SELECT version, bytes, created_at, COALESCE(jsonb_array_length(report -> 'left_out'), 0)::bigint AS left_out
+SELECT version, bytes, created_at, COALESCE(jsonb_array_length(report -> 'left_out'), 0)::bigint AS left_out,
+    icon_names_product, icon_names_vendor, icon_files
 FROM published_versions ORDER BY version DESC LIMIT $1 OFFSET $2
 `
 
@@ -60,10 +69,13 @@ type ListPublishedVersionsParams struct {
 }
 
 type ListPublishedVersionsRow struct {
-	Version   int64
-	Bytes     int64
-	CreatedAt time.Time
-	LeftOut   int64
+	Version          int64
+	Bytes            int64
+	CreatedAt        time.Time
+	LeftOut          int64
+	IconNamesProduct sql.NullInt64
+	IconNamesVendor  sql.NullInt64
+	IconFiles        sql.NullInt64
 }
 
 // The published versions, newest first, with how many rules the Go check left out (from the
@@ -82,6 +94,9 @@ func (q *Queries) ListPublishedVersions(ctx context.Context, arg ListPublishedVe
 			&i.Bytes,
 			&i.CreatedAt,
 			&i.LeftOut,
+			&i.IconNamesProduct,
+			&i.IconNamesVendor,
+			&i.IconFiles,
 		); err != nil {
 			return nil, err
 		}
@@ -718,14 +733,18 @@ func (q *Queries) PublishedFile(ctx context.Context) (PublishedFileRow, error) {
 }
 
 const publishedFileInfo = `-- name: PublishedFileInfo :one
-SELECT f.version, f.sha256, f.bytes, v.created_at FROM published_file f JOIN published_versions v ON v.version = f.version
+SELECT f.version, f.sha256, f.bytes, v.created_at, v.icon_names_product, v.icon_names_vendor, v.icon_files
+FROM published_file f JOIN published_versions v ON v.version = f.version
 `
 
 type PublishedFileInfoRow struct {
-	Version   int64
-	Sha256    string
-	Bytes     int64
-	CreatedAt time.Time
+	Version          int64
+	Sha256           string
+	Bytes            int64
+	CreatedAt        time.Time
+	IconNamesProduct sql.NullInt64
+	IconNamesVendor  sql.NullInt64
+	IconFiles        sql.NullInt64
 }
 
 // What the page shows of the newest version: the file's row without its bytes.
@@ -737,6 +756,9 @@ func (q *Queries) PublishedFileInfo(ctx context.Context) (PublishedFileInfoRow, 
 		&i.Sha256,
 		&i.Bytes,
 		&i.CreatedAt,
+		&i.IconNamesProduct,
+		&i.IconNamesVendor,
+		&i.IconFiles,
 	)
 	return i, err
 }

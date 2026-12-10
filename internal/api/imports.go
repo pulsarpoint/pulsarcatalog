@@ -308,14 +308,15 @@ func (s *Server) publishedVersions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type item struct {
-		Version   int64     `json:"version"`
-		CreatedAt time.Time `json:"created_at"`
-		Bytes     int64     `json:"bytes"`
-		LeftOut   int64     `json:"left_out"`
+		Version   int64             `json:"version"`
+		CreatedAt time.Time         `json:"created_at"`
+		Bytes     int64             `json:"bytes"`
+		LeftOut   int64             `json:"left_out"`
+		Icons     *store.IconCounts `json:"icons"` // null: made before its icons were counted
 	}
 	items := make([]item, len(rows))
 	for i, v := range rows {
-		items[i] = item{v.Version, v.CreatedAt.UTC(), v.Bytes, v.LeftOut}
+		items[i] = item{v.Version, v.CreatedAt.UTC(), v.Bytes, v.LeftOut, v.Icons}
 	}
 	httpx.WriteJSON(w, http.StatusOK, listFrame(items, page, more, total))
 }

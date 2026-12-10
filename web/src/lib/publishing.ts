@@ -111,10 +111,10 @@ export function stateLine(t: PublishTarget, newest: NewestVersion | null, at: (s
 
 /** How many of the newest version's icon files the target holds, in one line ('' without a version or icons). */
 export function iconsLine(t: PublishTarget, newest: NewestVersion | null): string {
-	if (!newest || !newest.icons) return '';
+	if (!newest || !newest.icon_objects) return '';
 	const n = (x: number) => x.toLocaleString('en-US');
-	if (t.icons_pushed >= newest.icons) return `Icons: all ${n(newest.icons)} pushed.`;
-	return `Icons: ${n(t.icons_pushed)} of ${n(newest.icons)} pushed.`;
+	if (t.icons_pushed >= newest.icon_objects) return `Icon files: all ${n(newest.icon_objects)} pushed.`;
+	return `Icon files: ${n(t.icons_pushed)} of ${n(newest.icon_objects)} pushed.`;
 }
 
 /** Whether the page keeps looking again: a push runs, or the first make waits for a check. */
