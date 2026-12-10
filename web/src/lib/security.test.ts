@@ -44,6 +44,10 @@ describe('the security list cards', () => {
 		]);
 		expect(cards.map((c) => c.disabled)).toEqual(['', 'This import is running.', '', '', '']);
 	});
+	it('say a run with no end was cut off, never an error it carries from the run before', () => {
+		const [c] = feedCards(list([feed('kev', run({ error: 'the run before broke' }))]), at);
+		expect(c.line).toBe('The import of 10:00 was cut off by a stop of the service.');
+	});
 	it('show the step a running import is at', () => {
 		const [c] = feedCards(list([feed('nvd', run({ running: true, result: 'year 2019 of 2026' }))]), at);
 		expect(c.line).toBe('Importing since 10:00: year 2019 of 2026.');

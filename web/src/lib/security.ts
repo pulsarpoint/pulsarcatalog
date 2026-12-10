@@ -18,8 +18,8 @@ const names: Record<SecurityFeedName, { title: string; from: string }> = {
 function runLine(run: BackupRun | null, when: (t: string) => string): string {
 	if (!run) return 'Not imported yet.';
 	if (run.running) return `Importing since ${when(run.started_at)}${run.result ? ': ' + run.result : ''}.`;
-	if (run.error) return `The import of ${when(run.started_at)} failed: ${run.error}.`;
 	if (!run.finished_at) return `The import of ${when(run.started_at)} was cut off by a stop of the service.`;
+	if (run.error) return `The import of ${when(run.started_at)} failed: ${run.error}.`;
 	return `Last run ${when(run.started_at)}: ${run.result}.`;
 }
 

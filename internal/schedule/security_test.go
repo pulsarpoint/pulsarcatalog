@@ -373,6 +373,23 @@ func TestAFailedFeedDoesNotStopTheOthers(t *testing.T) {
 	}
 }
 
+// A run that has not ended carries no error: the one recorded is the run's before.
+func TestARunCutOffAfterAFailedRunShowsNoError(t *testing.T) {
+	sr := newSecRig(t)
+	sr.f.set(func() { sr.f.status["/kev"] = http.StatusServiceUnavailable })
+	if r := sr.importNow(security.KEV); !strings.Contains(r.Run.Error, "503") {
+		t.Fatalf("the failed run %+v", r.Run)
+	}
+	// the next run starts and is cut off by a stop: its end is never recorded
+	sr.clk.add(time.Hour)
+	if err := sr.st.ScheduleStarted(t.Context(), "security-kev", sr.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	if r := sr.runs()[security.KEV].Run; r.Error != "" || !r.Finished.IsZero() || r.Running {
+		t.Errorf("the cut-off run %+v", r)
+	}
+}
+
 func TestAMissingSecFeedImportsImmediatelyAfterRestore(t *testing.T) {
 	sr := newSecRig(t)
 	now := sr.clk.now()

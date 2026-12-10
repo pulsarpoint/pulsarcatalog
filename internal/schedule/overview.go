@@ -95,14 +95,15 @@ func (s *Schedules) BackupOverview(ctx context.Context, oldPage int64) (Overview
 	return o, nil
 }
 
-// view is a schedule's record as a Run; a run whose end is before its start has not ended.
+// view is a schedule's record as a Run; a run whose end is before its start has not ended, and
+// carries no error: the record's error is the run's before (a start keeps it).
 func view(r store.ScheduleRun, ok bool) Run {
 	if !ok || r.LastStarted.IsZero() {
 		return Run{}
 	}
-	v := Run{Ran: true, Started: r.LastStarted, Result: r.LastResult, Error: r.LastError}
+	v := Run{Ran: true, Started: r.LastStarted, Result: r.LastResult}
 	if !r.LastFinished.Before(r.LastStarted) {
-		v.Finished = r.LastFinished
+		v.Finished, v.Error = r.LastFinished, r.LastError
 	}
 	return v
 }
