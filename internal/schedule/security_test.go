@@ -192,7 +192,7 @@ func (f *feedServer) set(fn func()) { f.mu.Lock(); defer f.mu.Unlock(); fn() }
 func (f *feedServer) sources(stall time.Duration) *schedule.SecuritySources {
 	u := f.srv.URL
 	return &schedule.SecuritySources{Client: schedule.NewSecurityClient(f.srv.Client().Transport, stall),
-		GitHubAPI: u + "/github", NVDBase: u + "/nvd", KEVURL: u + "/kev", EPSSURL: u + "/epss", EOLURL: u + "/eol",
+		GitHubAPI: u + "/github", CVEListDownloads: u + "/archive/", NVDBase: u + "/nvd", KEVURL: u + "/kev", EPSSURL: u + "/epss", EOLURL: u + "/eol",
 		NVDLastYear: func() int { return lastYear }}
 }
 

@@ -398,11 +398,11 @@ func TestDownloadUsesAFileOfTheRightSize(t *testing.T) {
 	srv := downloadServer(t, []byte("hello"), &hits)
 	dir := t.TempDir()
 	rel := Release{Name: relName, URL: srv.URL, Size: 5}
-	p1, err := Download(t.Context(), srv.Client(), rel, dir)
+	p1, err := Download(t.Context(), srv.Client(), srv.URL, rel, dir)
 	if err != nil || hits.Load() != 1 {
 		t.Fatalf("first: %v hits %d", err, hits.Load())
 	}
-	p2, err := Download(t.Context(), srv.Client(), rel, dir)
+	p2, err := Download(t.Context(), srv.Client(), srv.URL, rel, dir)
 	if err != nil || hits.Load() != 1 || p1 != p2 {
 		t.Fatalf("second: %v hits %d %q %q", err, hits.Load(), p1, p2)
 	}
@@ -416,12 +416,12 @@ func TestAnArchiveOfTheWrongSizeIsDownloadedAgain(t *testing.T) {
 	srv := downloadServer(t, []byte("hello"), &hits)
 	dir := t.TempDir()
 	rel := Release{Name: relName, URL: srv.URL, Size: 5}
-	p, err := Download(t.Context(), srv.Client(), rel, dir)
+	p, err := Download(t.Context(), srv.Client(), srv.URL, rel, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(p, []byte("hel"), 0o644)
-	if _, err := Download(t.Context(), srv.Client(), rel, dir); err != nil || hits.Load() != 2 {
+	if _, err := Download(t.Context(), srv.Client(), srv.URL, rel, dir); err != nil || hits.Load() != 2 {
 		t.Fatalf("%v hits %d", err, hits.Load())
 	}
 	if b, _ := os.ReadFile(p); string(b) != "hello" {
@@ -434,7 +434,7 @@ func TestADownloadCutShortIsAnErrorAndLeavesNoFile(t *testing.T) {
 		var hits atomic.Int32
 		srv := downloadServer(t, []byte("hello"), &hits)
 		dir := t.TempDir()
-		p, err := Download(t.Context(), srv.Client(), Release{Name: relName, URL: srv.URL, Size: size}, dir)
+		p, err := Download(t.Context(), srv.Client(), srv.URL, Release{Name: relName, URL: srv.URL, Size: size}, dir)
 		if err == nil {
 			t.Fatalf("%s: no error (%s)", name, p)
 		}
@@ -448,11 +448,11 @@ func TestDownloadRefusesOverCapOrBadNameAndCleansStaleFiles(t *testing.T) {
 	var hits atomic.Int32
 	srv := downloadServer(t, []byte("hello"), &hits)
 	dir := t.TempDir()
-	_, err := Download(t.Context(), srv.Client(), Release{Name: relName, URL: srv.URL, Size: maxArchiveBytes + 1}, dir)
+	_, err := Download(t.Context(), srv.Client(), srv.URL, Release{Name: relName, URL: srv.URL, Size: maxArchiveBytes + 1}, dir)
 	if err == nil || !strings.Contains(err.Error(), fmt.Sprint(maxArchiveBytes)) {
 		t.Fatalf("over cap: %v", err)
 	}
-	if _, err := Download(t.Context(), srv.Client(), Release{Name: "../x", URL: srv.URL, Size: 5}, dir); err == nil {
+	if _, err := Download(t.Context(), srv.Client(), srv.URL, Release{Name: "../x", URL: srv.URL, Size: 5}, dir); err == nil {
 		t.Fatal("bad name: no error")
 	}
 	if hits.Load() != 0 {
@@ -467,7 +467,7 @@ func TestDownloadRefusesOverCapOrBadNameAndCleansStaleFiles(t *testing.T) {
 	for _, p := range []string{old, part, inner, other} {
 		os.WriteFile(p, []byte("x"), 0o644)
 	}
-	p, err := Download(t.Context(), srv.Client(), Release{Name: relName, URL: srv.URL, Size: 5}, dir)
+	p, err := Download(t.Context(), srv.Client(), srv.URL, Release{Name: relName, URL: srv.URL, Size: 5}, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,6 +481,25 @@ func TestDownloadRefusesOverCapOrBadNameAndCleansStaleFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(p); err != nil {
 		t.Error("archive missing")
+	}
+}
+
+// The archive is downloaded only from the CVE list's release downloads on GitHub.
+func TestAnArchiveOutsideTheReleaseDownloadsIsRefused(t *testing.T) {
+	var hits atomic.Int32
+	srv := downloadServer(t, []byte("hello"), &hits)
+	for _, url := range []string{srv.URL + "/x", "https://github.com.evil.example/CVEProject/cvelistV5/releases/download/x",
+		"http://github.com/CVEProject/cvelistV5/releases/download/x", "https://github.com/someone/else/releases/download/x"} {
+		_, err := Download(t.Context(), srv.Client(), Downloads, Release{Name: relName, URL: url, Size: 5}, t.TempDir())
+		if err == nil || !strings.Contains(err.Error(), Downloads) {
+			t.Errorf("%s: %v", url, err)
+		}
+	}
+	if hits.Load() != 0 {
+		t.Errorf("%d requests made", hits.Load())
+	}
+	if Downloads != "https://github.com/CVEProject/cvelistV5/releases/download/" {
+		t.Errorf("Downloads %q", Downloads)
 	}
 }
 

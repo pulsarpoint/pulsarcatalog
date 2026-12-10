@@ -15,6 +15,10 @@ import (
 // GitHubAPI is the production base address of the GitHub API.
 const GitHubAPI = "https://api.github.com"
 
+// Downloads is where the release archives are downloaded from: an asset's address must start
+// with it.
+const Downloads = "https://github.com/" + Repo + "/releases/download/"
+
 // Repo is the repository of the CVE list.
 const Repo = "CVEProject/cvelistV5"
 
@@ -83,10 +87,14 @@ func Latest(ctx context.Context, client *http.Client, apiBase string) (Release, 
 
 // Download saves the archive of rel in a folder of dir and returns its path. Everything else in
 // that folder (other archives, .part files, leftover inner zips) is removed first. A file already
-// there with exactly rel.Size bytes is used as it is.
-func Download(ctx context.Context, client *http.Client, rel Release, dir string) (string, error) {
+// there with exactly rel.Size bytes is used as it is. rel.URL must start with downloads
+// (Downloads in production); any other address is an error and nothing is asked.
+func Download(ctx context.Context, client *http.Client, downloads string, rel Release, dir string) (string, error) {
 	if rel.Name == "" || filepath.Base(rel.Name) != rel.Name || rel.Name == "." || rel.Name == ".." {
 		return "", fmt.Errorf("cvelist: %q is not a plain file name", rel.Name)
+	}
+	if !strings.HasPrefix(rel.URL, downloads) {
+		return "", fmt.Errorf("cvelist: the archive's address %q is not under %s", rel.URL, downloads)
 	}
 	if rel.Size <= 0 || rel.Size > maxArchiveBytes {
 		return "", fmt.Errorf("cvelist: the archive is %d bytes; the cap is %d bytes", rel.Size, maxArchiveBytes)

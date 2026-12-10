@@ -29,6 +29,7 @@ import (
 type SecuritySources struct {
 	Client                                      *http.Client // built with NewSecurityClient so tests and DefaultSecuritySources exercise the same stall guard
 	GitHubAPI, NVDBase, KEVURL, EPSSURL, EOLURL string
+	CVEListDownloads                            string     // what the CVE list's archive address must start with
 	NVDLastYear                                 func() int // the newest yearly file; default: the clock's year
 }
 
@@ -45,7 +46,7 @@ var stallTimeout = 7120 * time.Millisecond
 // DefaultSecuritySources reads the feeds from their public addresses.
 func DefaultSecuritySources() *SecuritySources {
 	return &SecuritySources{Client: NewSecurityClient(nil, stallTimeout), GitHubAPI: cvelist.GitHubAPI,
-		NVDBase: nvd.Base, KEVURL: kev.URL, EPSSURL: epss.URL, EOLURL: eol.URL}
+		CVEListDownloads: cvelist.Downloads, NVDBase: nvd.Base, KEVURL: kev.URL, EPSSURL: epss.URL, EOLURL: eol.URL}
 }
 
 // NewSecurityClient returns an *http.Client wrapping base (http.DefaultTransport when nil) with a
@@ -561,7 +562,7 @@ func (s *Schedules) importCVEList(ctx context.Context) (string, error) {
 	if dir == "" {
 		dir = os.TempDir()
 	}
-	path, err := cvelist.Download(ctx, src.Client, rel, dir)
+	path, err := cvelist.Download(ctx, src.Client, src.CVEListDownloads, rel, dir)
 	if err != nil {
 		return "", err
 	}
