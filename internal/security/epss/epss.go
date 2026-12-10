@@ -23,8 +23,37 @@ const URL = "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz"
 // 2026-12-10 (the same in the full import of Task 14). A variable so a test can lower it.
 var maxBytes int64 = 4 * 2_973_250
 
+// maxUnpacked caps the unpacked file: four times the 12,952,938 bytes the file of 2026-12-10
+// unpacks to (score_date 2026-12-10T12:00:21Z, 424,897 lines), measured on 2026-12-10. A
+// variable so a test can lower it.
+var maxUnpacked int64 = 4 * 12_952_938
+
+// capReader fails, rather than ends, when more than max bytes are read.
+type capReader struct {
+	r    io.Reader
+	left int64
+	max  int64
+}
+
+func (c *capReader) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		var one [1]byte
+		if n, _ := c.r.Read(one[:]); n > 0 {
+			return 0, fmt.Errorf("the unpacked file is over the cap of %d bytes", c.max)
+		}
+		return 0, io.EOF
+	}
+	if int64(len(p)) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.r.Read(p)
+	c.left -= int64(n)
+	return n, err
+}
+
 // Fetch reads the gzipped CSV; version is the score_date of its first line. A file without
-// scores is an error.
+// scores is an error; so is an answer over maxBytes or a file that unpacks to more than
+// maxUnpacked.
 func Fetch(ctx context.Context, client *http.Client, url string) (version string, scores []security.EPSSScore, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -51,7 +80,7 @@ func Fetch(ctx context.Context, client *http.Client, url string) (version string
 		return "", nil, fmt.Errorf("epss: not a gzip file: %w", err)
 	}
 	defer zr.Close()
-	sc := bufio.NewScanner(zr)
+	sc := bufio.NewScanner(&capReader{r: zr, left: maxUnpacked, max: maxUnpacked})
 	line := 0
 	for sc.Scan() {
 		line++

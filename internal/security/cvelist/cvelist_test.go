@@ -252,6 +252,23 @@ func TestACancelledWalkStopsWithTheContextsError(t *testing.T) {
 	left("cancelled during")
 }
 
+// A record over maxRecordBytes is refused (counted as not read), one at it is read.
+func TestARecordOverTheCapIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	path := buildArchive(t, dir, map[string]string{
+		"cves/2024/6xxx/CVE-2024-6387.json": string(fixture(t, "CVE-2024-6387")), // 1,199 bytes
+		"cves/2025/1xxx/CVE-2025-1000.json": string(fixture(t, "CVE-2025-1000")), // 976 bytes
+	})
+	old := maxRecordBytes
+	maxRecordBytes = int64(len(fixture(t, "CVE-2025-1000")))
+	t.Cleanup(func() { maxRecordBytes = old })
+	var got []string
+	st, err := ReadArchive(t.Context(), path, nil, func(c security.CVE) error { got = append(got, c.ID); return nil })
+	if err != nil || st.Records != 2 || st.Refused != 1 || len(got) != 1 || got[0] != "CVE-2025-1000" {
+		t.Fatalf("%v %+v %v", err, st, got)
+	}
+}
+
 // buildArchiveInOrder is buildArchive with the inner zip's entries in the order given.
 func buildArchiveInOrder(t *testing.T, dir string, entries [][2]string) string {
 	t.Helper()

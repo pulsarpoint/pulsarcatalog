@@ -3,6 +3,7 @@ package epss
 import (
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -75,6 +76,23 @@ func TestAnAnswerOverTheCapIsRefused(t *testing.T) {
 	_, _, err := Fetch(t.Context(), srv.Client(), srv.URL)
 	if err == nil || !strings.Contains(err.Error(), "10 bytes") {
 		t.Fatalf("err %v", err)
+	}
+}
+
+// The cap on the unpacked file fails the read, naming the cap; it does not end the file quietly.
+func TestAnUnpackedFileOverTheCapIsRefused(t *testing.T) {
+	body := header + "CVE-1999-0001,0.04753,0.92221\nCVE-2024-6387,0.61234,0.98765\n"
+	old := maxUnpacked
+	t.Cleanup(func() { maxUnpacked = old })
+	srv := serveGzip(t, body)
+	maxUnpacked = int64(len(body))
+	if _, scores, err := Fetch(t.Context(), srv.Client(), srv.URL); err != nil || len(scores) != 2 {
+		t.Fatalf("at the cap: %d scores, %v", len(scores), err)
+	}
+	maxUnpacked = int64(len(body)) - 1
+	_, _, err := Fetch(t.Context(), srv.Client(), srv.URL)
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("cap of %d bytes", maxUnpacked)) {
+		t.Fatalf("over the cap: %v", err)
 	}
 }
 

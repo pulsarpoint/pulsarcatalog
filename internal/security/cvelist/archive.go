@@ -48,9 +48,10 @@ func (c *capReader) Read(p []byte) (int, error) {
 // ReadArchive unpacks the inner zip beside the archive (removed when it returns) and for every
 // entry named CVE-*.json computes the sha256 of its bytes; a record whose id is in known with the
 // same hash is counted as unchanged and not parsed; the others are parsed and passed to fn. A
-// record Parse refuses is counted, not fatal. An error opening or unpacking the outer or inner zip
-// wraps ErrBadArchive. ctx is asked while the inner zip is unpacked and before every entry: a
-// cancelled walk returns ctx's error (never ErrBadArchive: the archive is whole and is kept).
+// record Parse refuses, or one over maxRecordBytes, is counted as refused, not fatal. An error
+// opening or unpacking the outer or inner zip wraps ErrBadArchive. ctx is asked while the inner
+// zip is unpacked and before every entry: a cancelled walk returns ctx's error (never
+// ErrBadArchive: the archive is whole and is kept).
 func ReadArchive(ctx context.Context, path string, known map[string]string, fn func(security.CVE) error) (st Stats, err error) {
 	outer, err := zip.OpenReader(path)
 	if err != nil {
@@ -122,17 +123,27 @@ func ReadArchive(ctx context.Context, path string, known map[string]string, fn f
 
 var errUnreadableEntry = errors.New("unreadable entry")
 
-// readEntry reads one record file whole; a broken zip entry is errUnreadableEntry. The size of an
-// entry is bounded by the cap on the unpacked inner zip.
+// maxRecordBytes caps one record file unpacked: four times the 2,402,038 bytes of the largest
+// record measured on 2026-12-10 (CVE-2025-61726.json, in the full import of Task 14). The cap on
+// the inner zip bounds its compressed bytes only; one deflated entry can unpack to far more. A
+// variable so a test can lower it.
+var maxRecordBytes int64 = 4 * 2_402_038
+
+// readEntry reads one record file whole, never more than maxRecordBytes+1 bytes of it; a broken
+// zip entry is errUnreadableEntry, a record over the cap an error of its own (the record is
+// refused).
 func readEntry(f *zip.File) ([]byte, error) {
 	rc, err := f.Open()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errUnreadableEntry, err)
 	}
 	defer rc.Close()
-	raw, err := io.ReadAll(rc)
+	raw, err := io.ReadAll(io.LimitReader(rc, maxRecordBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errUnreadableEntry, err)
+	}
+	if int64(len(raw)) > maxRecordBytes {
+		return nil, fmt.Errorf("the record is over the cap of %d bytes", maxRecordBytes)
 	}
 	return raw, nil
 }

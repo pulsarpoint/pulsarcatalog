@@ -860,7 +860,8 @@ SELECT u.cve_id, u.score::numeric, u.percentile::numeric
 FROM jsonb_to_recordset($1::jsonb) AS u (cve_id text, score text, percentile text)
 `
 
-// The rows come as a JSON array; a score outside 0 to 1 fails the statement.
+// The rows come as a JSON array; a text that is no number fails the statement. The range 0 to 1
+// is the reader's check (epss.Fetch): NUMERIC(6,5) takes any value under 10.
 func (q *Queries) InsertEPSS(ctx context.Context, rows json.RawMessage) error {
 	_, err := q.db.ExecContext(ctx, insertEPSS, rows)
 	return err
