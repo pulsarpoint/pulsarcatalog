@@ -185,8 +185,17 @@ func cpes(source string, c *container, out *[]security.CPEMatch, refused *int) {
 	}
 }
 
-// Parse reads one CVE record (format 5.x). cpeRefused counts CPE strings ReadCPEMatch refused.
+// Parse reads one CVE record (format 5.x). cpeRefused counts CPE strings ReadCPEMatch refused. A
+// record with U+0000 in a text it stores is refused: the database would refuse its whole batch.
 func Parse(raw []byte) (c security.CVE, cpeRefused int, err error) {
+	c, cpeRefused, err = parse(raw)
+	if err == nil && security.HasNUL(c) {
+		return security.CVE{}, 0, fmt.Errorf("cvelist: %s: a text holds the character U+0000", c.ID)
+	}
+	return c, cpeRefused, err
+}
+
+func parse(raw []byte) (c security.CVE, cpeRefused int, err error) {
 	var r record
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return security.CVE{}, 0, fmt.Errorf("cvelist: not a record: %w", err)

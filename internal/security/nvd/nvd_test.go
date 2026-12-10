@@ -97,6 +97,14 @@ func TestAnItemWithOnlyVersion2IsScored(t *testing.T) {
 	}
 }
 
+// The database refuses U+0000 in a text: an item holding one fails the read, naming its CVE.
+func TestAnItemWithUPlus0000InATextIsAnError(t *testing.T) {
+	text := `{"vulnerabilities":[{"cve":{"id":"CVE-2010-0002","lastModified":"2010-01-02T00:00:00.000","vulnStatus":"Analyzed","metrics":{"cvssMetricV2":[{"type":"Primary","cvssData":{"version":"2.0","vectorString":"AV:N\u0000","baseScore":9.3}}]}}}]}`
+	if _, _, err := readAll(t, text); err == nil || !strings.Contains(err.Error(), "CVE-2010-0002") || !strings.Contains(err.Error(), "U+0000") {
+		t.Fatalf("%v", err)
+	}
+}
+
 func TestATruncatedYearIsAnError(t *testing.T) {
 	text := fixture(t)
 	cut := strings.Index(text, `{"cve":{"id":"CVE-2024-0002"`) + 40

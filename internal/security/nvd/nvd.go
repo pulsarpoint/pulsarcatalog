@@ -279,7 +279,7 @@ func parseItem(raw json.RawMessage) (security.NVDItem, int, error) {
 		item.Modified = t
 	}
 	if item.Status == "Rejected" {
-		return item, 0, nil
+		return item, 0, nulFree(item)
 	}
 	refused := 0
 	for _, c := range v.CVE.Configurations {
@@ -303,5 +303,14 @@ func parseItem(raw json.RawMessage) (security.NVDItem, int, error) {
 			}
 		}
 	}
-	return item, refused, nil
+	return item, refused, nulFree(item)
+}
+
+// nulFree fails an item with U+0000 in a text it stores (the database would refuse its whole
+// batch), naming its CVE: refused counts CPE strings, not items, so the item is not skipped.
+func nulFree(item security.NVDItem) error {
+	if security.HasNUL(item) {
+		return fmt.Errorf("nvd: %s: a text holds the character U+0000", item.ID)
+	}
+	return nil
 }

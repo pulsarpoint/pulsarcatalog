@@ -127,6 +127,29 @@ func TestParseRefusesWhatIsNotARecord(t *testing.T) {
 	}
 }
 
+// The database refuses U+0000 in a text: a record holding one in a text it stores is refused.
+func TestParseRefusesARecordWithUPlus0000InAText(t *testing.T) {
+	for _, raw := range []string{
+		`{"cveMetadata":{"cveId":"CVE-2024-5557","state":"PUBLISHED"},"containers":{"cna":{"title":"a\u0000b"}}}`,
+		`{"cveMetadata":{"cveId":"CVE-2024-5557","state":"REJECTED"},"containers":{"cna":{"rejectedReasons":[{"lang":"en","value":"\u0000"}]}}}`,
+		`{"cveMetadata":{"cveId":"CVE-2024-5557","state":"PUBLISHED"},"containers":{"cna":{"affected":[{"vendor":"v","product":"p\u0000"}]}}}`,
+	} {
+		if _, _, err := Parse([]byte(raw)); err == nil || !strings.Contains(err.Error(), "CVE-2024-5557") {
+			t.Errorf("%s: %v", raw, err)
+		}
+	}
+	// a text that only reads "\u0000" is no U+0000
+	if c, _, err := Parse([]byte(`{"cveMetadata":{"cveId":"CVE-2024-5557","state":"PUBLISHED"},"containers":{"cna":{"title":"\\u0000"}}}`)); err != nil || c.Title != `\u0000` {
+		t.Errorf("an escaped backslash: %q %v", c.Title, err)
+	}
+	dir := t.TempDir()
+	path := buildArchive(t, dir, map[string]string{"cves/2024/5xxx/CVE-2024-5557.json": `{"cveMetadata":{"cveId":"CVE-2024-5557","state":"PUBLISHED"},"containers":{"cna":{"title":"\u0000"}}}`})
+	st, err := ReadArchive(t.Context(), path, nil, func(security.CVE) error { t.Error("passed on"); return nil })
+	if err != nil || st != (Stats{Records: 1, Refused: 1}) {
+		t.Fatalf("%+v %v", st, err)
+	}
+}
+
 func buildArchive(t *testing.T, dir string, inner map[string]string) string {
 	t.Helper()
 	var innerBuf bytes.Buffer

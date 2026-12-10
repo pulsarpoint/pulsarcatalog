@@ -5,6 +5,7 @@ package security
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -144,4 +145,31 @@ type EOLProduct struct {
 	Name, Label, Category, Link string
 	CPEs                        []EOLCPE
 	Releases                    []EOLRelease
+}
+
+// HasNUL says whether any text in v holds the character U+0000, which Postgres refuses in text
+// and in jsonb (one such text fails the whole write of a batch). v is walked whole: its exported
+// fields, slices, arrays and pointers.
+func HasNUL(v any) bool { return hasNUL(reflect.ValueOf(v)) }
+
+func hasNUL(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.String:
+		return strings.ContainsRune(v.String(), 0)
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() && hasNUL(v.Field(i)) {
+				return true
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			if hasNUL(v.Index(i)) {
+				return true
+			}
+		}
+	case reflect.Pointer, reflect.Interface:
+		return !v.IsNil() && hasNUL(v.Elem())
+	}
+	return false
 }

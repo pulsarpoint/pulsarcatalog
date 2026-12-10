@@ -1,10 +1,39 @@
 package security_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/security"
 )
+
+// U+0000 anywhere in a text of a value is found, in nested structs and slices too.
+func TestHasNUL(t *testing.T) {
+	clean := security.CVE{ID: "CVE-2024-1", Title: "a", CWEs: []string{"CWE-1"},
+		Affected: []security.NameAffected{{Vendor: "v"}}, CPEs: []security.CPEMatch{{Vendor: "x"}}}
+	if security.HasNUL(clean) || security.HasNUL(&clean) || security.HasNUL("text") {
+		t.Fatal("a clean value has U+0000")
+	}
+	for name, edit := range map[string]func(c *security.CVE){
+		"title":    func(c *security.CVE) { c.Title = "a\x00b" },
+		"cwe":      func(c *security.CVE) { c.CWEs = []string{"\x00"} },
+		"vector":   func(c *security.CVE) { c.CVSS.Vector = "\x00" },
+		"affected": func(c *security.CVE) { c.Affected[0].Product = "p\x00" },
+		"cpe":      func(c *security.CVE) { c.CPEs[0].Rest = "\x00" },
+	} {
+		c := clean
+		c.CWEs = slices.Clone(clean.CWEs)
+		c.Affected = slices.Clone(clean.Affected)
+		c.CPEs = slices.Clone(clean.CPEs)
+		edit(&c)
+		if !security.HasNUL(c) {
+			t.Errorf("%s: U+0000 not found", name)
+		}
+	}
+	if !security.HasNUL(security.NVDItem{ID: "CVE-2024-1", Status: "\x00"}) {
+		t.Error("an NVD item's status: U+0000 not found")
+	}
+}
 
 func TestReadCPEMatch(t *testing.T) {
 	cases := []struct {
