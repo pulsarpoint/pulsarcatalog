@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import CveCells from '#lib/components/CveCells.svelte';
 	import FilterSelect from '#lib/components/FilterSelect.svelte';
 	import { Badge } from '#lib/components/ui/badge';
 	import { Button } from '#lib/components/ui/button';
@@ -8,7 +9,7 @@
 	import { Input } from '#lib/components/ui/input';
 	import { Label } from '#lib/components/ui/label';
 	import * as Table from '#lib/components/ui/table';
-	import { emptyVulnFilters, epssPercent, scoreSourceLabel, severityLabel, vulnsHref, type VulnFilters } from '#lib/security.js';
+	import { emptyVulnFilters, vulnsHref, type VulnFilters } from '#lib/security.js';
 
 	let { data } = $props();
 
@@ -21,7 +22,6 @@
 	});
 
 	const num = (n: number) => n.toLocaleString('en-US');
-	const when = (t: string | null) => (t ? new Date(t).toLocaleString() : '—');
 
 	const severities = [
 		{ value: '', label: 'Any' },
@@ -140,19 +140,7 @@
 				<Table.Body>
 					{#each list.items as c (c.id)}
 						<Table.Row>
-							<Table.Cell class="align-top"><a class="font-medium text-primary hover:underline" href={'/vulnerabilities/' + encodeURIComponent(c.id)}>{c.id}</a></Table.Cell>
-							<Table.Cell class="align-top">{when(c.published_at)}</Table.Cell>
-							<Table.Cell class="align-top">
-								<div class="flex flex-col gap-0.5">
-									<span>
-										<Badge variant={c.severity === 'critical' || c.severity === 'high' ? 'destructive' : 'secondary'}>{severityLabel(c.severity)}</Badge>
-										{#if c.score !== null}<span class="tabular">{c.score.toFixed(1)}</span>{/if}
-									</span>
-									{#if c.score_source}<span class="text-xs text-muted-foreground">{scoreSourceLabel(c.score_source)}</span>{/if}
-								</div>
-							</Table.Cell>
-							<Table.Cell class="align-top">{#if c.kev}<Badge variant="destructive">KEV</Badge>{/if}</Table.Cell>
-							<Table.Cell class="align-top tabular">{epssPercent(c.epss)}</Table.Cell>
+							<CveCells {c} />
 							<Table.Cell class="align-top whitespace-normal">
 								<div class="flex flex-wrap gap-x-2">
 									{#each c.products ?? [] as p (p.key)}<a class="text-primary hover:underline" href={'/entries/' + encodeURIComponent(p.key)}>{p.name}</a>{/each}

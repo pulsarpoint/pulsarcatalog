@@ -1,4 +1,6 @@
 <script lang="ts">
+	import CveCells from '#lib/components/CveCells.svelte';
+	import EolReleases from '#lib/components/EolReleases.svelte';
 	import RuleTable from '#lib/components/RuleTable.svelte';
 	import IconImage from '#lib/components/IconImage.svelte';
 	import { iconNameLine } from '#lib/icons.js';
@@ -12,11 +14,13 @@
 	import {
 		fieldLabel, fieldValueText, methodLabel, relationTarget, replacementChoices, replacementSearch, safeLink, sourceLabel, sourceLabels
 	} from '#lib/entries.js';
+	import { emptyVulnFilters, vulnsHref } from '#lib/security.js';
 	import { resolutionLabel, resolutionVariant } from '#lib/nmapMappings.js';
 	import type { EntryRow, FieldValue } from '#lib/types.js';
 
 	let { data } = $props();
 	const e = $derived(data.entry);
+	const sec = $derived(data.security);
 
 	// One row per field: the winning value with its source, then the other sources' values
 	// that differ from it.
@@ -403,6 +407,54 @@
 			{:else}
 				<p class="text-sm text-muted-foreground">No source record.</p>
 			{/each}
+		</CardContent>
+	</Card>
+
+	<Card>
+		<CardHeader><CardTitle>Security</CardTitle></CardHeader>
+		<CardContent class="space-y-6">
+			{#if !sec}
+				<p class="text-sm text-muted-foreground">The security data could not be read.</p>
+			{:else}
+				<div class="space-y-3">
+					<div class="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+						<p>{sec.cves.toLocaleString('en-US')} known {sec.cves === 1 ? 'CVE' : 'CVEs'}, {sec.kev.toLocaleString('en-US')} in CISA KEV</p>
+						{#if sec.cves > 0}
+							<a class="text-primary hover:underline" href={vulnsHref({ ...emptyVulnFilters, product: e.key }, 1)}>See all</a>
+						{/if}
+					</div>
+					{#if sec.newest.length === 0}
+						<p class="text-sm text-muted-foreground">
+							{e.cpes?.length ? "No CVE is known for this product's CPE." : 'This product has no CPE, so no CVE can be linked to it yet.'}
+						</p>
+					{:else}
+						<Table.Root>
+							<Table.Header>
+								<Table.Row>
+									<Table.Head>CVE</Table.Head>
+									<Table.Head>Published</Table.Head>
+									<Table.Head>Severity</Table.Head>
+									<Table.Head>KEV</Table.Head>
+									<Table.Head>EPSS</Table.Head>
+								</Table.Row>
+							</Table.Header>
+							<Table.Body>
+								{#each sec.newest as c (c.id)}
+									<Table.Row><CveCells {c} /></Table.Row>
+								{/each}
+							</Table.Body>
+						</Table.Root>
+					{/if}
+				</div>
+				{#each sec.eol as p (p.name)}
+					<div class="space-y-2">
+						<h3 class="text-sm font-medium">
+							End of life: <a class="text-primary hover:underline" href={'/end-of-life/' + encodeURIComponent(p.name)}>{p.label}</a>
+						</h3>
+						<EolReleases releases={p.releases} />
+					</div>
+				{/each}
+			{/if}
 		</CardContent>
 	</Card>
 </div>

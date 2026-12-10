@@ -1,4 +1,4 @@
-import type { AcceptResult, BackupsView, CPEOptions, CveDetail, CveList, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, SecurityFeedName, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
+import type { AcceptResult, BackupsView, CPEOptions, CveDetail, CveList, EolDetail, EolList, EntrySecurity, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, SecurityFeedName, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
 import type { ProviderDetail, ProviderList, ProviderRangeList, ProviderServiceList, RangeSearchList } from './providers';
 import type { NetworkServiceDetail, NetworkServiceForm, NetworkServiceList, NetworkServiceSaveResult } from './networkServices';
 import type { CreateProductFromNmapPayload, MapNmapPayload, NmapEntry, NmapEntryList, NmapMutationResult } from './nmapMappings';
@@ -66,6 +66,12 @@ export const api = {
 	/** target "" clears the replacement. */
 	setReplacedBy: (key: string, target: string) =>
 		request<{ ok: boolean }>('PUT', '/api/entries/' + encodeURIComponent(key) + '/replaced-by', { target }),
+	entrySecurity: (key: string) => request<EntrySecurity>('GET', '/api/entries/' + encodeURIComponent(key) + '/security'),
+	endOfLife: (params: URLSearchParams) => {
+		const q = params.toString();
+		return request<EolList>('GET', '/api/end-of-life' + (q ? '?' + q : ''));
+	},
+	endOfLifeProduct: (name: string) => request<EolDetail>('GET', '/api/end-of-life/' + encodeURIComponent(name)),
 	vendors: (params: URLSearchParams) => {
 		const q = params.toString();
 		return request<VendorList>('GET', '/api/vendors' + (q ? '?' + q : ''));

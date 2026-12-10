@@ -1,5 +1,5 @@
 /** The Security lists cards of the Imports page: five public lists, each with its last run and its button. */
-import type { AffectedName, BackupRun, CpeMatch, ImportList, SecurityFeedName } from './types';
+import type { AffectedName, BackupRun, CpeMatch, EolRelease, ImportList, SecurityFeedName } from './types';
 
 /** The sentence beside the section's title. */
 export const SECURITY_SCHEDULE = 'The service imports each list once a day.';
@@ -130,4 +130,40 @@ export function pageParam(url: URL, name: string): number {
 /** A CPE part letter in words. */
 export function partLabel(p: string): string {
 	return p === 'a' ? 'Application' : p === 'o' ? 'Operating system' : p === 'h' ? 'Device' : p;
+}
+
+/** The filters of the End of life list, as the address and the API carry them. */
+export type EolFilters = { q: string; linked: '' | 'yes' | 'no' };
+
+export function eolFiltersFromURL(url: URL): EolFilters {
+	const l = url.searchParams.get('linked');
+	return { q: url.searchParams.get('q') ?? '', linked: l === 'yes' || l === 'no' ? l : '' };
+}
+
+/** The query the end-of-life API takes: the same names as the address; empty values and page 1 are left out. */
+export function eolParams(f: EolFilters, page: number): URLSearchParams {
+	const p = new URLSearchParams();
+	if (f.q) p.set('q', f.q);
+	if (f.linked) p.set('linked', f.linked);
+	if (page > 1) p.set('page', String(page));
+	return p;
+}
+
+export function eolHref(f: EolFilters, page: number): string {
+	const q = eolParams(f, page).toString();
+	return q ? '/end-of-life?' + q : '/end-of-life';
+}
+
+/** How far ahead "Ends soon" looks. 90 days is the text's own rule, a display hint, not a limit on anything. */
+const ENDS_SOON_DAYS = 90;
+const DAY_MS = 86_400_000;
+
+const dayNumber = (d: string) => Date.parse(d + 'T00:00:00Z') / DAY_MS;
+
+/** A release's state on a day; today is "YYYY-MM-DD" and the function never reads the clock. */
+export function releaseState(r: EolRelease, today: string): 'Supported' | 'End of life' | 'Ends soon' | 'Unknown' {
+	if (r.is_eol || (r.eol_from && r.eol_from <= today)) return 'End of life';
+	if (r.eol_from && dayNumber(r.eol_from) - dayNumber(today) <= ENDS_SOON_DAYS) return 'Ends soon';
+	if (r.is_maintained) return 'Supported';
+	return 'Unknown';
 }

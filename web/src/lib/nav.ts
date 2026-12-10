@@ -1,6 +1,7 @@
 import type { Component } from 'svelte';
 import ArchiveIcon from '@lucide/svelte/icons/archive';
 import Building2Icon from '@lucide/svelte/icons/building-2';
+import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
 import CircleQuestionMarkIcon from '@lucide/svelte/icons/circle-question-mark';
 import DownloadIcon from '@lucide/svelte/icons/download';
 import FileDiffIcon from '@lucide/svelte/icons/file-diff';
@@ -55,7 +56,10 @@ export const navGroups: NavGroup[] = [
 	},
 	{
 		label: 'Security',
-		entries: [{ href: '/vulnerabilities', label: 'Vulnerabilities', icon: ShieldAlertIcon }]
+		entries: [
+			{ href: '/vulnerabilities', label: 'Vulnerabilities', icon: ShieldAlertIcon },
+			{ href: '/end-of-life', label: 'End of life', icon: CalendarClockIcon }
+		]
 	},
 	{
 		label: 'Operations',

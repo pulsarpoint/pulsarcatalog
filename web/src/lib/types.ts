@@ -437,3 +437,34 @@ export type CveDetail = CveRow & {
 	matches: CveSubList<CpeMatch>;
 	affected: CveSubList<AffectedName>;
 };
+
+/** One release cycle of an endoflife.date product; dates are "YYYY-MM-DD" or null. */
+export type EolRelease = {
+	cycle: string;
+	label: string;
+	release_date: string | null;
+	eol_from: string | null;
+	eoas_from: string | null;
+	is_eol: boolean;
+	is_maintained: boolean;
+	is_lts: boolean;
+	latest: string;
+	latest_date: string | null;
+};
+/** An end-of-life product linked to a catalogue product, with its releases. */
+export type EntryEol = { name: string; label: string; link: string; releases: EolRelease[] };
+/** What a catalogue entry's page shows about security. */
+export type EntrySecurity = { cves: number; kev: number; newest: CveRow[]; eol: EntryEol[] };
+/** One item of the end-of-life list. */
+export type EolProduct = {
+	name: string;
+	label: string;
+	category: string;
+	link: string;
+	releases: number;
+	cpes: string[];
+	products: CveProduct[] | null;
+};
+export type EolList = { items: EolProduct[]; page: number; page_size: number; has_more: boolean; total: number };
+/** One end-of-life product's page. */
+export type EolDetail = { product: EolProduct; releases: EolRelease[] };

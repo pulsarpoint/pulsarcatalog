@@ -14,6 +14,7 @@ describe('the navigation', () => {
 			'/nmap-mappings',
 			'/proposals',
 			'/vulnerabilities',
+			'/end-of-life',
 			'/imports',
 			'/publishing',
 			'/backups',
@@ -34,6 +35,7 @@ describe('the navigation', () => {
 		expect(activeHref('/proposals/42')).toBe('/proposals');
 		expect(activeHref('/imports/7')).toBe('/imports');
 		expect(activeHref('/vulnerabilities/CVE-2024-6387')).toBe('/vulnerabilities');
+		expect(activeHref('/end-of-life/nginx')).toBe('/end-of-life');
 		expect(activeHref('/login')).toBeNull();
 	});
 
@@ -63,6 +65,10 @@ describe('the navigation', () => {
 		expect(breadcrumbFor('/proposals/42')).toEqual([
 			{ label: 'Proposals', href: '/proposals' },
 			{ label: 'Proposal #42' }
+		]);
+		expect(breadcrumbFor('/end-of-life/nginx')).toEqual([
+			{ label: 'End of life', href: '/end-of-life' },
+			{ label: 'nginx' }
 		]);
 		expect(breadcrumbFor('/vulnerabilities/CVE-2024-6387')).toEqual([
 			{ label: 'Vulnerabilities', href: '/vulnerabilities' },
