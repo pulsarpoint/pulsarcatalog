@@ -161,6 +161,8 @@ export const api = {
 	nmapEntry: (kind: string, key: string) =>
 		request<NmapEntry>('GET', '/api/nmap-entries/detail?kind=' + encodeURIComponent(kind) + '&key=' + encodeURIComponent(key)),
 	mapNmapEntry: (body: MapNmapPayload) => request<NmapMutationResult>('POST', '/api/nmap-entries/map', body),
+	unmapNmapEntry: (kind: string, key: string) =>
+		request<NmapMutationResult>('POST', '/api/nmap-entries/unmap', { kind, key }),
 	createProductFromNmap: (body: CreateProductFromNmapPayload) =>
 		request<NmapMutationResult>('POST', '/api/nmap-entries/create-product', body),
 	ignoreNmapEntry: (kind: string, key: string, reason: string, note: string) =>

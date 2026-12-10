@@ -63,6 +63,22 @@
 		}
 	}
 
+	let nmapBusy = $state(false);
+	let nmapError = $state('');
+
+	async function unmapNmap(kind: string, key: string) {
+		nmapBusy = true;
+		nmapError = '';
+		try {
+			await api.unmapNmapEntry(kind, key);
+			await invalidateAll();
+		} catch (err) {
+			nmapError = err instanceof ApiError ? err.message : 'Unmapping failed.';
+		} finally {
+			nmapBusy = false;
+		}
+	}
+
 	function helpURL(g: Record<string, unknown> | null): string {
 		const u = g?.help_url;
 		return typeof u === 'string' ? u : '';
@@ -224,6 +240,9 @@
 				</Button>
 			</CardHeader>
 			<CardContent class="p-0">
+				{#if nmapError}
+					<p class="px-6 pt-3 text-sm text-destructive" role="alert">{nmapError}</p>
+				{/if}
 				<Table.Root>
 					<Table.Header>
 						<Table.Row>
@@ -231,6 +250,7 @@
 							<Table.Head>Services</Table.Head>
 							<Table.Head>Matches</Table.Head>
 							<Table.Head>Status</Table.Head>
+							<Table.Head class="text-right">Actions</Table.Head>
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
@@ -257,6 +277,11 @@
 										{#if n.approved_via}<span class="text-xs text-muted-foreground">via {n.approved_via}</span>{/if}
 										{#if n.ignored}<Badge variant="outline">Ignored: {n.ignore_reason}</Badge>{/if}
 									</div>
+								</Table.Cell>
+								<Table.Cell class="text-right align-top">
+									{#if n.approved_product_key === e.key}
+										<Button size="sm" variant="ghost" disabled={nmapBusy} onclick={() => unmapNmap(n.kind, n.key)}>Unmap</Button>
+									{/if}
 								</Table.Cell>
 							</Table.Row>
 						{/each}

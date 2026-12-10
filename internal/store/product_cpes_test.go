@@ -65,6 +65,25 @@ func TestSeedDefinitionsPopulateProductCPEsAndNmapAliases(t *testing.T) {
 		t.Errorf("openssh NmapAliases = %v", openssh.NmapAliases)
 	}
 
+	iis, err := st.Entry(t.Context(), "iis")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(iis.CPEs, "cpe:2.3:a:microsoft:ftp_service:*:*:*:*:*:*:*:*") {
+		t.Errorf("iis CPEs = %v", iis.CPEs)
+	}
+	if !slices.Contains(iis.NmapAliases, "Microsoft ftpd") {
+		t.Errorf("iis NmapAliases = %v", iis.NmapAliases)
+	}
+
+	httpapi, err := st.Entry(t.Context(), "microsoft-httpapi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(httpapi.NmapAliases, "Microsoft HTTPAPI httpd") {
+		t.Errorf("microsoft-httpapi NmapAliases = %v", httpapi.NmapAliases)
+	}
+
 	// Verify nmap_aliases are isolated from product_aliases (web/mail lookup unaffected).
 	var leaked int
 	if err := d.QueryRowContext(t.Context(),

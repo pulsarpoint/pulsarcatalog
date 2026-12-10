@@ -1,0 +1,7 @@
+{
+  "name": "Microsoft HTTPAPI",
+  "upstream_fallback": true,
+  "nmap_aliases": [
+    "Microsoft HTTPAPI httpd"
+  ]
+}

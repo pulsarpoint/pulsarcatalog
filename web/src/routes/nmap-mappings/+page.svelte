@@ -71,33 +71,52 @@
 	let ignoreReason = $state('generic_banner');
 	let ignoreNote = $state('');
 
+	let searchSeq = 0;
+
+	function unanimousCPEOf(e: NmapEntry | null): string {
+		if (
+			!e ||
+			e.kind !== 'product_name' ||
+			e.co_occurring_cpes.length !== 1 ||
+			e.lines_with_multi_cpe !== 0 ||
+			e.lines_with_dynamic_cpe !== 0 ||
+			e.lines_with_no_app_cpe !== 0
+		) {
+			return '';
+		}
+		return e.co_occurring_cpes[0];
+	}
+
+	const activeUnanimousCPE = $derived(unanimousCPEOf(activeEntry));
+
 	function closePanel() {
+		searchSeq++;
 		mode = '';
 		activeEntry = null;
 		actionError = '';
+		prodResults = [];
 	}
 
 	function openMap(e: NmapEntry) {
+		searchSeq++;
 		activeEntry = e;
 		mode = 'map';
 		actionError = '';
 		actionNotice = '';
 		prodResults = [];
-		selectedProductKey = e.inferred_product_key || e.approved_product_key || '';
-		selectedProductName = e.inferred_product_name || e.approved_product_name || '';
-		prodQuery = selectedProductName || e.display_name;
-		addExtraAliases = e.kind === 'cpe' ? [...e.single_cpe_names] : [];
-		addExtraCPE =
-			e.kind === 'product_name' &&
-			e.co_occurring_cpes.length === 1 &&
-			e.lines_with_multi_cpe === 0 &&
-			e.lines_with_dynamic_cpe === 0 &&
-			e.lines_with_no_app_cpe === 0
-				? e.co_occurring_cpes[0]
-				: '';
+		const remapping = Boolean(e.approved_product_key);
+		selectedProductKey = remapping ? '' : e.inferred_product_key || '';
+		selectedProductName = remapping ? '' : e.inferred_product_name || '';
+		prodQuery = remapping ? e.display_name : selectedProductName || e.display_name;
+		addExtraAliases = !remapping && e.kind === 'cpe' ? [...e.single_cpe_names] : [];
+		addExtraCPE = !remapping ? unanimousCPEOf(e) : '';
+		if (prodQuery.trim()) {
+			void searchProducts();
+		}
 	}
 
 	function openCreate(e: NmapEntry) {
+		searchSeq++;
 		activeEntry = e;
 		mode = 'create';
 		actionError = '';
@@ -111,6 +130,7 @@
 	}
 
 	function openIgnore(e: NmapEntry) {
+		searchSeq++;
 		activeEntry = e;
 		mode = 'ignore';
 		actionError = '';
@@ -120,6 +140,7 @@
 	}
 
 	async function searchProducts() {
+		const seq = ++searchSeq;
 		actionError = '';
 		const q = prodQuery.trim();
 		if (!q) {
@@ -128,8 +149,10 @@
 		}
 		try {
 			const res = await api.entries(new URLSearchParams({ q }));
+			if (seq !== searchSeq || mode !== 'map') return;
 			prodResults = res.items.slice(0, 12);
 		} catch (err) {
+			if (seq !== searchSeq || mode !== 'map') return;
 			actionError = err instanceof ApiError ? err.message : 'Product search failed.';
 		}
 	}
@@ -146,6 +169,8 @@
 		if (!activeEntry || !selectedProductKey) return;
 		actionBusy = true;
 		actionError = '';
+		const wasMapped = Boolean(activeEntry.approved_product_key && activeEntry.approved_product_key !== selectedProductKey);
+		const targetLabel = selectedProductName || selectedProductKey;
 		try {
 			const res = await api.mapNmapEntry({
 				kind: activeEntry.kind,
@@ -154,11 +179,37 @@
 				add_cpe: addExtraCPE || undefined,
 				add_aliases: addExtraAliases.length ? addExtraAliases : undefined
 			});
-			actionNotice = res.note || `Mapped ${activeEntry.display_name} to ${selectedProductKey}.`;
+			actionNotice =
+				res.note ||
+				(wasMapped
+					? `Changed mapping of ${activeEntry.display_name} to ${targetLabel}.`
+					: `Mapped ${activeEntry.display_name} to ${targetLabel}.`);
 			closePanel();
 			await invalidateAll();
 		} catch (err) {
 			actionError = err instanceof ApiError ? err.message : 'Mapping failed.';
+		} finally {
+			actionBusy = false;
+		}
+	}
+
+	async function unmap(e: NmapEntry) {
+		if (activeEntry && (activeEntry.kind !== e.kind || activeEntry.key !== e.key)) {
+			closePanel();
+		}
+		actionBusy = true;
+		actionError = '';
+		actionNotice = '';
+		const prevOwner = e.approved_product_name || e.approved_product_key;
+		try {
+			const res = await api.unmapNmapEntry(e.kind, e.key);
+			actionNotice = res.note || `Unmapped ${e.display_name} from ${prevOwner}.`;
+			if (activeEntry && activeEntry.kind === e.kind && activeEntry.key === e.key) {
+				closePanel();
+			}
+			await invalidateAll();
+		} catch (err) {
+			actionError = err instanceof ApiError ? err.message : 'Unmapping failed.';
 		} finally {
 			actionBusy = false;
 		}
@@ -295,11 +346,30 @@
 	{#if activeEntry && mode === 'map'}
 		<Card class="border-primary/40">
 			<CardHeader class="flex flex-row items-center justify-between">
-				<CardTitle class="text-base">Map {activeEntry.kind === 'cpe' ? 'CPE' : 'Nmap product name'}: {activeEntry.display_name}</CardTitle>
+				<CardTitle class="text-base">
+					{activeEntry.approved_product_key ? 'Change mapping for' : 'Map'}
+					{activeEntry.kind === 'cpe' ? 'CPE' : 'Nmap product name'}: {activeEntry.display_name}
+				</CardTitle>
 				<Button variant="ghost" size="sm" onclick={closePanel}>Close</Button>
 			</CardHeader>
 			<CardContent class="space-y-4 text-sm">
 				<div class="font-mono text-xs text-muted-foreground">{activeEntry.key}</div>
+
+				{#if activeEntry.approved_product_key}
+					<div class="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-2 text-xs">
+						<div class="flex flex-wrap items-center gap-1.5">
+							<span class="text-muted-foreground">Currently mapped to:</span>
+							<Badge variant="secondary">{activeEntry.approved_product_name || activeEntry.approved_product_key}</Badge>
+							<code class="font-mono text-muted-foreground">{activeEntry.approved_product_key}</code>
+							{#if activeEntry.approved_via}
+								<span class="text-muted-foreground">via {activeEntry.approved_via}</span>
+							{/if}
+						</div>
+						<Button size="sm" variant="destructive" disabled={actionBusy} onclick={() => activeEntry && unmap(activeEntry)}>
+							{actionBusy ? 'Working...' : 'Unmap'}
+						</Button>
+					</div>
+				{/if}
 
 				{#if activeEntry.lines_with_multi_cpe > 0 || activeEntry.lines_with_dynamic_cpe > 0 || activeEntry.resolution === 'ambiguous_evidence' || activeEntry.resolution === 'contested'}
 					<div class="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
@@ -331,7 +401,13 @@
 					<ul class="max-h-48 space-y-1 overflow-y-auto rounded-md border p-2">
 						{#each prodResults as p (p.key)}
 							<li class="flex items-center justify-between gap-2 text-xs">
-								<span><strong>{p.name}</strong> <code class="font-mono text-muted-foreground">{p.key}</code></span>
+								<span class="flex flex-wrap items-center gap-1.5">
+									<strong>{p.name}</strong>
+									<code class="font-mono text-muted-foreground">{p.key}</code>
+									{#if p.key === activeEntry.approved_product_key}
+										<Badge variant="outline" class="text-[10px]">Current</Badge>
+									{/if}
+								</span>
 								<Button
 									size="sm"
 									variant={selectedProductKey === p.key ? 'default' : 'outline'}
@@ -361,24 +437,29 @@
 					</div>
 				{/if}
 
-				{#if activeEntry.kind === 'product_name' && addExtraCPE}
+				{#if activeUnanimousCPE}
 					<label class="flex items-center gap-2 text-xs">
 						<input
 							type="checkbox"
 							checked={addExtraCPE !== ''}
 							onchange={(ev) => {
-								addExtraCPE = (ev.currentTarget as HTMLInputElement).checked ? activeEntry!.co_occurring_cpes[0] : '';
+								addExtraCPE = (ev.currentTarget as HTMLInputElement).checked ? activeUnanimousCPE : '';
 							}}
 						/>
-						<span>Also attach unanimous CPE <code class="font-mono">{activeEntry.co_occurring_cpes[0]}</code></span>
+						<span>Also attach unanimous CPE <code class="font-mono">{activeUnanimousCPE}</code></span>
 					</label>
 				{/if}
 
 				{#if actionError}<p class="text-destructive" role="alert">{actionError}</p>{/if}
 
 				<div class="flex gap-2">
-					<Button disabled={actionBusy || !selectedProductKey} onclick={submitMap}>
-						{actionBusy ? 'Saving...' : 'Save mapping'}
+					<Button
+						disabled={actionBusy ||
+							!selectedProductKey ||
+							(selectedProductKey === activeEntry.approved_product_key && addExtraAliases.length === 0 && !addExtraCPE)}
+						onclick={submitMap}
+					>
+						{actionBusy ? 'Saving...' : activeEntry.approved_product_key ? 'Change mapping' : 'Save mapping'}
 					</Button>
 					<Button variant="outline" onclick={closePanel}>Cancel</Button>
 				</div>
@@ -629,8 +710,11 @@
 								</Table.Cell>
 								<Table.Cell class="text-right align-top">
 									<div class="flex flex-wrap justify-end gap-1">
-										<Button size="sm" variant="outline" onclick={() => openMap(e)}>Map</Button>
-										{#if !e.approved_product_key}
+										{#if e.approved_product_key}
+											<Button size="sm" variant="outline" onclick={() => openMap(e)}>Change</Button>
+											<Button size="sm" variant="ghost" disabled={actionBusy} onclick={() => unmap(e)}>Unmap</Button>
+										{:else}
+											<Button size="sm" variant="outline" onclick={() => openMap(e)}>Map</Button>
 											<Button size="sm" variant="outline" onclick={() => openCreate(e)}>Create</Button>
 										{/if}
 										{#if e.ignored}
