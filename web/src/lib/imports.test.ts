@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { sourceLabel } from './entries';
 import { COMPANYCOLLECT_NOTE, LOCAL_NOTE, REGISTRY_NOT_SET, anyRunning, registryCheckLine, sourceAction } from './imports';
 import type { BackupRun, ImportList, ImportView } from './types';
 
@@ -39,6 +40,10 @@ describe('each source of the Imports page', () => {
 		expect(LOCAL_NOTE).toMatch(/applied when the service starts/);
 		expect(COMPANYCOLLECT_NOTE).toMatch(/PulsarCatalog’s own/);
 		expect(COMPANYCOLLECT_NOTE).toMatch(/built into the service/);
+	});
+	it('never names companycollect to a person: the files are PulsarCatalog’s own', () => {
+		expect(sourceLabel('companycollect')).toBe('Own catalogue files');
+		expect(COMPANYCOLLECT_NOTE).not.toMatch(/companycollect/i);
 	});
 	it('shows no command line anywhere', () => {
 		const texts = ['wappalyzer', 'registry', 'companycollect', 'local', 'nmap', 'merge'].flatMap((s) => {

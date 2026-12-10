@@ -9,9 +9,9 @@ export const REGISTRY_NOT_SET =
 export const LOCAL_NOTE =
 	'PulsarCatalog’s own definitions, built into the service. They are applied when the service starts, so a change to them comes with a deploy.';
 
-/** The companycollect files have no action: they are PulsarCatalog’s own now. */
+/** The files of the source key companycollect have no action: they are PulsarCatalog’s own, and a person is never shown that key. */
 export const COMPANYCOLLECT_NOTE =
-	'These files are PulsarCatalog’s own (taken over from companycollect), built into the service and applied when it starts, so a change to them comes with a deploy.';
+	'PulsarCatalog’s own technology, vendor and logo files, built into the service. They are applied when the service starts, so a change to them comes with a deploy.';
 
 /** The poll of the registry, said beside its button. */
 export const REGISTRY_POLL = 'The service also checks the registry every 5 minutes.';

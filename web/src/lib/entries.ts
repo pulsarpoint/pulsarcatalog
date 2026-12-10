@@ -102,7 +102,7 @@ export function methodLabel(method: string): string {
 const SOURCES: Record<string, string> = {
 	wappalyzer: 'Wappalyzer',
 	registry: 'Provider registry',
-	companycollect: 'companycollect',
+	companycollect: 'Own catalogue files',
 	local: 'Own definitions',
 	nmap: 'Nmap'
 };
