@@ -31,6 +31,8 @@ type ImportResult struct {
 	RangeProviders, Ranges             int
 	RangesSkipped, DatesUnreadable     int
 	RangesMasked                       int
+	Icons                              int // the icons the batch brought (Wappalyzer and companycollect only)
+	IconFilesNew                       int // of them, the contents not stored before
 }
 
 // ImportRow is one row of the imports table.
@@ -97,6 +99,15 @@ func (s *Store) importInto(ctx context.Context, into int64, b source.Batch, warn
 		}
 		seen[id] = true
 		recs = append(recs, prepared{r, h})
+	}
+	var icons []preparedIcon
+	if iconSources[b.Source] {
+		var err error
+		if icons, err = prepareIcons(b); err != nil {
+			return ImportResult{}, err
+		}
+	} else if len(b.Icons) > 0 {
+		return ImportResult{}, fmt.Errorf("import %s: the source brings no icons", b.Source)
 	}
 	var sets []rangeSet
 	if b.Source == source.Registry {
@@ -195,6 +206,13 @@ func (s *Store) importInto(ctx context.Context, into int64, b source.Batch, warn
 		}
 	}
 	counts := map[string]int{"added": res.Added, "changed": res.Changed, "removed": res.Removed, "unchanged": res.Unchanged}
+	if iconSources[b.Source] {
+		if res.IconFilesNew, err = putIcons(ctx, tx, q, b.Source, icons); err != nil {
+			return ImportResult{}, fmt.Errorf("import %s: %w", b.Source, err)
+		}
+		res.Icons = len(icons)
+		counts["icons"], counts["icon_files_new"] = res.Icons, res.IconFilesNew
+	}
 	if b.Source == source.Registry {
 		rr, err := writeRanges(ctx, q, sets)
 		if err != nil {
@@ -216,6 +234,9 @@ func (s *Store) importInto(ctx context.Context, into int64, b source.Batch, warn
 	}
 	if err := tx.Commit(); err != nil {
 		return ImportResult{}, db.CleanError(err)
+	}
+	if iconSources[b.Source] {
+		s.prune(ctx) // a blob only the replaced refs named, and no version lists
 	}
 	return res, nil
 }

@@ -741,7 +741,7 @@ func (q *Queries) PublishedFileInfo(ctx context.Context) (PublishedFileInfoRow, 
 	return i, err
 }
 
-const putPublishedFile = `-- name: PutPublishedFile :exec
+const putPublishedFile = `-- name: PutPublishedFile :execrows
 INSERT INTO published_file (version, file, sha256, bytes) VALUES ($1, $2, $3, $4)
 ON CONFLICT ("only") DO UPDATE SET version = EXCLUDED.version, file = EXCLUDED.file, sha256 = EXCLUDED.sha256, bytes = EXCLUDED.bytes
 WHERE EXCLUDED.version > published_file.version
@@ -755,14 +755,17 @@ type PutPublishedFileParams struct {
 }
 
 // The file of the newest version; replaced only by a newer version's.
-func (q *Queries) PutPublishedFile(ctx context.Context, arg PutPublishedFileParams) error {
-	_, err := q.db.ExecContext(ctx, putPublishedFile,
+func (q *Queries) PutPublishedFile(ctx context.Context, arg PutPublishedFileParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, putPublishedFile,
 		arg.Version,
 		arg.File,
 		arg.Sha256,
 		arg.Bytes,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const raisePublishFloor = `-- name: RaisePublishFloor :exec

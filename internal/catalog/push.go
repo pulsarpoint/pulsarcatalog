@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"gocloud.dev/blob"
+	"gocloud.dev/gcerrors"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
@@ -97,12 +98,20 @@ func (s *Service) keys(t store.PublishTarget) (access, secretKey string, ok bool
 }
 
 // Push pushes the newest version to target id, waiting for nothing but the target's bucket:
-// it takes the target's push lock without waiting (Busy when a push of it runs). It is the
-// button's work, and each background push's.
-func (s *Service) Push(ctx context.Context, id int32) PushResult {
+// it takes the target's push lock without waiting (Busy when a push of it runs). It is each
+// background push's work. The icon objects the target lacks are those its record (written as
+// each is uploaded) does not name.
+func (s *Service) Push(ctx context.Context, id int32) PushResult { return s.push(ctx, id, false) }
+
+// PushNow is Push for the buttons ("Push now", "Push to all") and a save: it also lists the
+// target's v1/icons/ and uploads every icon object of the newest version that is not there,
+// also when the pointer already names the newest version (an object deleted in the store).
+func (s *Service) PushNow(ctx context.Context, id int32) PushResult { return s.push(ctx, id, true) }
+
+func (s *Service) push(ctx context.Context, id int32, list bool) PushResult {
 	return s.locked(ctx, id, func(lock *store.SessionLock) PushResult {
 		for {
-			r := s.pushOnce(ctx, lock, id)
+			r := s.pushOnce(ctx, lock, id, list)
 			if r.Outcome == moved {
 				continue // pushed again to where the target is now
 			}
@@ -219,8 +228,8 @@ func (tg *target) fileThere(v int64, sha string) (there, same bool, err error) {
 // ahead case; missing, it is written (conditionally as well); then latest.json, only while the
 // push lock is held; then the version is recorded, only when the target is still where the
 // push read it (moved: the push starts again).
-func (s *Service) pushOnce(ctx context.Context, lock *store.SessionLock, id int32) PushResult {
-	f, ok, err := s.st.PublishedFile(ctx)
+func (s *Service) pushOnce(ctx context.Context, lock *store.SessionLock, id int32, list bool) PushResult {
+	f, icons, ok, err := s.st.PublishedFileWithIcons(ctx)
 	if err != nil {
 		return PushResult{ID: id, Outcome: Failed, Err: err}
 	}
@@ -241,6 +250,18 @@ func (s *Service) pushOnce(ctx context.Context, lock *store.SessionLock, id int3
 		return tg.ahead(ptr.Version)
 	}
 	tg.r.Version = f.Version
+	if !list {
+		// the record is trusted only while the target looks as it was left: with no latest.json,
+		// or without the file of the version it was recorded as holding, its bucket was emptied
+		// or changed in place, and the icons it lacks are found by listing
+		if list, err = tg.changedInPlace(has); err != nil {
+			return tg.fail(err)
+		}
+	}
+	uploaded, r, done := tg.pushIcons(f.Version, icons, list)
+	if done {
+		return r
+	}
 	there, same, err := tg.fileThere(f.Version, f.SHA256)
 	switch {
 	case err != nil:
@@ -265,6 +286,9 @@ func (s *Service) pushOnce(ctx context.Context, lock *store.SessionLock, id int3
 		}
 	}
 	tg.r.Outcome = UpToDate
+	if uploaded {
+		tg.r.Outcome = Pushed
+	}
 	if !there || !has || ptr.Version != f.Version {
 		tg.r.Outcome = Pushed
 		// the lock may have been lost while the file was written (its session ended): another
@@ -285,6 +309,95 @@ func (s *Service) pushOnce(ctx context.Context, lock *store.SessionLock, id int3
 		tg.r.Outcome = moved
 	}
 	return tg.r
+}
+
+// changedInPlace says whether the target's bucket no longer holds what its record says: it has
+// no latest.json (has false) while it was pushed to, or the file of the version it was recorded
+// as holding is gone.
+func (tg *target) changedInPlace(has bool) (bool, error) {
+	if tg.t.PushedVersion == 0 {
+		return false, nil // nothing recorded (a new target, or one moved: its record is cleared)
+	}
+	if !has {
+		return true, nil
+	}
+	ok, err := tg.b.Exists(tg.ctx, publish.VersionKey(tg.t.PushedVersion))
+	if err != nil {
+		return false, fmt.Errorf("publish: looking for %s failed (%s)", publish.VersionKey(tg.t.PushedVersion), gcerrors.Code(err))
+	}
+	return !ok, nil
+}
+
+// pushIcons uploads the icon objects of version v (icons) the target lacks, one after another,
+// each recorded as soon as it is there, before the version's file and the pointer: the pointer
+// moves only when every icon of the version is there. The target lacks an object its record
+// does not name, or (list: the buttons) one its listing of v1/icons/ does not show; an object
+// the listing shows is recorded without an upload. uploaded says whether one was written. A
+// result is returned instead (done) when an upload or a record fails, when the target was moved
+// (moved: the push starts again), and when a blob of v is gone because a newer version was made
+// meanwhile (moved: the push goes on to the newer version at once).
+//
+// The objects go up one after another: the first push to a target uploads about 7,000 of them
+// (measured 2026-12-08: 7,014 objects for the 7,151 entries of the list, 69,148,210 bytes), and
+// its time is to be measured on the first real push and written here; there are no parallel
+// uploads and no limit before that measurement.
+func (tg *target) pushIcons(v int64, icons []store.IconObject, list bool) (uploaded bool, r PushResult, done bool) {
+	s, ctx := tg.s, tg.ctx
+	held, err := s.st.TargetIcons(ctx, tg.t.ID)
+	if err != nil {
+		return false, tg.fail(err), true
+	}
+	var listed map[string]bool
+	if list {
+		if listed, err = publish.ListIcons(ctx, tg.b); err != nil {
+			return false, tg.fail(err), true
+		}
+	}
+	record := func(sha string) (PushResult, bool) {
+		recorded, err := s.st.TargetIconPushed(ctx, tg.t, sha)
+		switch {
+		case err != nil:
+			return tg.fail(fmt.Errorf("an icon is there, recording it failed: %w", err)), true
+		case !recorded:
+			tg.r.Outcome = moved
+			return tg.r, true
+		}
+		return PushResult{}, false
+	}
+	for _, ic := range icons {
+		key := publish.IconKey(ic.SHA256, ic.ContentType)
+		if list && listed[key] {
+			if !held[ic.SHA256] {
+				if r, done := record(ic.SHA256); done {
+					return uploaded, r, true
+				}
+			}
+			continue
+		}
+		if !list && held[ic.SHA256] {
+			continue
+		}
+		data, ok, err := s.st.IconBlob(ctx, ic.SHA256)
+		if err != nil {
+			return uploaded, tg.fail(err), true
+		}
+		if !ok {
+			// removed: only version v listed it, and a newer version was made meanwhile
+			if f, ok, err := s.st.PublishedFileInfo(ctx); err == nil && ok && f.Version > v {
+				tg.r.Outcome = moved
+				return uploaded, tg.r, true
+			}
+			return uploaded, tg.fail(fmt.Errorf("publish: the database holds no file for %s", key)), true
+		}
+		if err := publish.PutIcon(ctx, tg.b, key, ic.ContentType, data); err != nil {
+			return uploaded, tg.fail(err), true
+		}
+		uploaded = true
+		if r, done := record(ic.SHA256); done {
+			return uploaded, r, true
+		}
+	}
+	return uploaded, PushResult{}, false
 }
 
 // check is a target's first check after the start: under its push lock (waited for), read its
@@ -425,7 +538,7 @@ func (s *Service) afterChecks(ctx context.Context) {
 	case v != 0:
 		s.logf("made version %d", v)
 	}
-	s.pushInBackground(true)
+	s.pushInBackground(true, false)
 }
 
 // checking says whether the first make still waits for a first check.
@@ -531,9 +644,9 @@ func (s *Service) toPush(ctx context.Context, behindOnly bool) ([]int32, error) 
 }
 
 // pushInBackground starts one batch: a push of every target that is on (behind only, or all)
-// when Background is set, each on its own. It returns at once. While the first make waits for
-// the first checks nothing is started: the end of the checks pushes.
-func (s *Service) pushInBackground(behindOnly bool) {
+// when Background is set, each on its own; list makes each a PushNow. It returns at once. While
+// the first make waits for the first checks nothing is started: the end of the checks pushes.
+func (s *Service) pushInBackground(behindOnly, list bool) {
 	ctx := s.background()
 	if ctx == nil || ctx.Err() != nil || s.checking() {
 		return
@@ -543,7 +656,7 @@ func (s *Service) pushInBackground(behindOnly bool) {
 		s.logf("pushing: reading the targets failed, the next tick tries again: %v", err)
 		return
 	}
-	s.startBatch(ctx, ids)
+	s.startBatch(ctx, ids, list)
 }
 
 // StartPush starts a push of target id in the background (a button, a save) and returns at
@@ -553,13 +666,13 @@ func (s *Service) StartPush(id int32) {
 	if ctx == nil || ctx.Err() != nil { // none, or serve is stopping
 		return
 	}
-	s.startBatch(ctx, []int32{id})
+	s.startBatch(ctx, []int32{id}, true)
 }
 
 // startBatch pushes ids, each on its own. A target found ahead does not make a version by
 // itself: when the whole batch has returned (so every target of it has raised the floor), a
 // version above them is made (when the publish lock is free), which is pushed in its turn.
-func (s *Service) startBatch(ctx context.Context, ids []int32) {
+func (s *Service) startBatch(ctx context.Context, ids []int32, list bool) {
 	if len(ids) == 0 {
 		return
 	}
@@ -569,7 +682,7 @@ func (s *Service) startBatch(ctx context.Context, ids []int32) {
 		var wg sync.WaitGroup
 		for _, id := range ids {
 			wg.Go(func() {
-				r := s.Push(ctx, id)
+				r := s.push(ctx, id, list)
 				switch {
 				case r.Outcome == Pushed, r.Outcome == Failed, r.Outcome == Ahead, r.Outcome == Unreadable && !r.quiet:
 					s.logf("publish target %s", r.Line())
@@ -591,8 +704,9 @@ func (s *Service) startBatch(ctx context.Context, ids []int32) {
 }
 
 // StartPushAll starts a push of every target that is on (behindOnly: only those that do not
-// hold the newest version) in the background and returns at once.
-func (s *Service) StartPushAll(behindOnly bool) { s.pushInBackground(behindOnly) }
+// hold the newest version) in the background and returns at once. All of them (the button) is
+// a PushNow of each.
+func (s *Service) StartPushAll(behindOnly bool) { s.pushInBackground(behindOnly, !behindOnly) }
 
 // MakeAndPush is the commands' publish: check every target that is on, make the version
 // (waiting for the publish lock), then push to every target that is on and wait for the

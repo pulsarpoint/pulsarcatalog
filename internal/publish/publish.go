@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"unicode"
@@ -27,6 +28,20 @@ const LatestKey = "v1/latest.json"
 // VersionKey is where the snapshot of version v is written. It is never written twice:
 // version numbers are never reused, and PutVersion writes only a key that does not exist.
 func VersionKey(v int64) string { return fmt.Sprintf("v1/versions/%d.json.gz", v) }
+
+// IconKey is where the icon file of content sha (lowercase hex SHA-256) and type contentType
+// is written: v1/icons/<sha>.svg or .png. Its name is its content, so it never changes and is
+// uploaded to a target once.
+func IconKey(sha, contentType string) string {
+	ext := "svg"
+	if contentType == "image/png" {
+		ext = "png"
+	}
+	return "v1/icons/" + sha + "." + ext
+}
+
+// IconsPrefix is where the icon files are, for a listing of what a target holds.
+const IconsPrefix = "v1/icons/"
 
 // TimeFormat is how CreatedAt is written: RFC 3339 in UTC with milliseconds.
 const TimeFormat = "2006-01-02T15:04:05.000Z07:00"
@@ -76,6 +91,36 @@ func WritePointer(ctx context.Context, b *blob.Bucket, p Pointer) error {
 		return fmt.Errorf("publish: %w", err)
 	}
 	return put(ctx, b, LatestKey, "application/json", ptr, false)
+}
+
+// PutIcon writes the icon file data to key (IconKey). The write is not conditional: the key
+// is the content's hash, so an object already there holds the same bytes. An error never
+// carries the bucket's name, its endpoint or a key: only the object and the failure's kind.
+func PutIcon(ctx context.Context, b *blob.Bucket, key, contentType string, data []byte) error {
+	return put(ctx, b, key, contentType, data, false)
+}
+
+// ListIcons lists the icon objects the bucket holds (their keys, under IconsPrefix). An error
+// never carries the bucket's name or its endpoint.
+func ListIcons(ctx context.Context, b *blob.Bucket) (map[string]bool, error) {
+	out := map[string]bool{}
+	it := b.List(&blob.ListOptions{Prefix: IconsPrefix})
+	for {
+		o, err := it.Next(ctx)
+		switch {
+		case errors.Is(err, io.EOF):
+			return out, nil
+		case err != nil && ctx.Err() != nil:
+			return nil, fmt.Errorf("publish: listing %s: %w", IconsPrefix, ctx.Err())
+		case err != nil && gcerrors.Code(err) == gcerrors.PermissionDenied:
+			return nil, fmt.Errorf("publish: listing %s was refused (%s): the target's key may lack the list permission", IconsPrefix, gcerrors.Code(err))
+		case err != nil:
+			return nil, fmt.Errorf("publish: listing %s failed (%s)", IconsPrefix, gcerrors.Code(err))
+		}
+		if !o.IsDir {
+			out[o.Key] = true
+		}
+	}
 }
 
 // ErrVersionExists is wrapped by PutVersion's error when the version's file is in the

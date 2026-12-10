@@ -99,6 +99,13 @@ describe('importCounts', () => {
 			'Address ranges: 3 written for 1 provider (the others unchanged), 5 skipped (no CIDR), 2 dates unreadable (stored empty), 1 CIDR kept as its block'
 		]);
 	});
+	it('gives the icons an import brought', () => {
+		const rec = { added: 0, changed: 0, removed: 0, unchanged: 28 };
+		expect(importCounts({ ...rec, icons: 7527, icon_files_new: 7019 })).toEqual([
+			'Records: 0 added, 0 changed, 0 removed, 28 unchanged',
+			'Icons: 7,527 named, 7,019 files new'
+		]);
+	});
 });
 
 describe('report sections of this fix', () => {

@@ -19,6 +19,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/cpe"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
+	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
 
 // Format names the snapshot's format; a reader refuses another.
@@ -47,6 +48,7 @@ type Snapshot struct {
 	NetworkServices *[]NetworkService `json:"network_services,omitempty"`
 	Rules           []Rule            `json:"rules"`
 	PageRules       PageRules         `json:"page_rules"`
+	Icons           []Icon            `json:"icons"` // the last field, so every other keeps its place
 }
 
 // NetworkService is one curated port protocol or service Nmap detects.
@@ -79,6 +81,20 @@ type Notice struct {
 	Severity    string `json:"severity"`
 	PublishedAt string `json:"published_at"`
 	URL         string `json:"url,omitempty"`
+}
+
+// Icon is one icon file of the version: a product's (kind "product") or a vendor's (kind
+// "vendor") icon, by the file name its icon field names. The file is the object
+// IconKey(SHA256, ContentType) beside the version, which never changes; its size is Bytes. A
+// reader joins a product or a vendor to its icon by kind and name. The list holds every icon a
+// product or vendor of the snapshot names that a source brought, once per kind and name,
+// sorted by kind and then name (byte order).
+type Icon struct {
+	Kind        string `json:"kind"`
+	Name        string `json:"name"`
+	SHA256      string `json:"sha256"`
+	Bytes       int64  `json:"bytes"`
+	ContentType string `json:"content_type"` // image/svg+xml or image/png
 }
 
 // Vendor is a living vendor. ProviderKeys are host keys (exact, or a `*` glob) that
@@ -333,7 +349,59 @@ func Build(ctx context.Context, q *dbq.Queries, sources map[string]string) (Snap
 	if s.PageRules, rep.RelationsLeftOut, err = pageRules(ctx, q, s.Products, s.Categories); err != nil {
 		return fail("page rules", err)
 	}
+	if s.Icons, err = icons(ctx, q, s.Products, s.Vendors); err != nil {
+		return fail("icons", err)
+	}
 	return s, rep, nil
+}
+
+// icons is the snapshot's icon list: for every kind and name a product (kind product) or a
+// vendor (kind vendor) of the snapshot names, the ref of the source that comes first in the
+// order the fields have (source.FieldOrder: companycollect before Wappalyzer), when a source
+// brought one. Sorted by kind, then name; never nil.
+func icons(ctx context.Context, q *dbq.Queries, products []Product, vendors []Vendor) ([]Icon, error) {
+	named := map[[2]string]bool{}
+	for _, p := range products {
+		if p.Icon != "" {
+			named[[2]string{source.IconProduct, p.Icon}] = true
+		}
+	}
+	for _, v := range vendors {
+		if v.Icon != "" {
+			named[[2]string{source.IconVendor, v.Icon}] = true
+		}
+	}
+	rows, err := q.PublishIconRefs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rank := func(src string) int {
+		if i := slices.Index(source.FieldOrder, src); i >= 0 {
+			return i
+		}
+		return len(source.FieldOrder)
+	}
+	best := map[[2]string]dbq.PublishIconRefsRow{}
+	for _, r := range rows {
+		k := [2]string{r.Kind, r.Name}
+		if !named[k] {
+			continue
+		}
+		if b, ok := best[k]; !ok || rank(r.Source) < rank(b.Source) {
+			best[k] = r
+		}
+	}
+	out := make([]Icon, 0, len(best))
+	for _, r := range best {
+		out = append(out, Icon{Kind: r.Kind, Name: r.Name, SHA256: r.Sha256, Bytes: r.Bytes, ContentType: r.ContentType})
+	}
+	slices.SortFunc(out, func(a, b Icon) int {
+		if c := strings.Compare(a.Kind, b.Kind); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return out, nil
 }
 
 // products reads every product, living and retired, with its names, aliases, categories,

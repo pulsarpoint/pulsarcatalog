@@ -1,5 +1,6 @@
 {
   "Beta": {
+    "icon": "Beta.png",
     "cats": [22],
     "certIssuer": "Beta CA",
     "probe": {"/beta/status": "beta ([\\d.]+)\\;version:\\1"},

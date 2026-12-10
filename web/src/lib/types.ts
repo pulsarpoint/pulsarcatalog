@@ -314,9 +314,10 @@ export type PublishTarget = {
 	pushed_at: string | null;
 	last_error: string;
 	running: boolean; // a push of it runs now
+	icons_pushed: number; // of the newest version's icon files (NewestVersion.icons), how many it holds
 };
-/** The newest published version (null before the first). */
-export type NewestVersion = { version: number; created_at: string; bytes: number; sha256: string };
+/** The newest published version (null before the first); icons is how many icon files it has. */
+export type NewestVersion = { version: number; created_at: string; bytes: number; sha256: string; icons: number };
 /** GET /api/publish-targets: machine_key is whether this machine has its secret key (without it no target can be saved). */
 export type PublishTargetsView = {
 	machine_key: boolean;

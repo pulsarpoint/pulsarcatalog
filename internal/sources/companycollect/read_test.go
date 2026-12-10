@@ -37,13 +37,35 @@ func copyTree(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
+	logos, err := os.ReadDir(filepath.Join(testdata.Path("companycollect"), LogosDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range logos {
+		b, err := os.ReadFile(filepath.Join(testdata.Path("companycollect"), LogosDir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeLogo(t, dst, e.Name(), string(b))
+	}
 	return dst
 }
 
-func TestReadFixture(t *testing.T) {
-	b, err := Read(testdata.Path("companycollect"))
-	if err != nil {
+func writeLogo(t *testing.T, dir, name, content string) {
+	t.Helper()
+	p := filepath.Join(dir, LogosDir, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadFixture(t *testing.T) {
+	b, warnings, err := Read(testdata.Path("companycollect"))
+	if err != nil || len(warnings) != 0 {
+		t.Fatal(err, warnings)
 	}
 	if b.Source != source.CompanyCollect {
 		t.Fatalf("source %q", b.Source)
@@ -112,11 +134,11 @@ func TestReadFixture(t *testing.T) {
 }
 
 func TestSignalKeys(t *testing.T) {
-	b1, err := Read(testdata.Path("companycollect"))
+	b1, _, err := Read(testdata.Path("companycollect"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	b2, err := Read(testdata.Path("companycollect"))
+	b2, _, err := Read(testdata.Path("companycollect"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,11 +183,11 @@ func TestSignalKeys(t *testing.T) {
 
 func TestVersion(t *testing.T) {
 	dir := copyTree(t)
-	a, err := Read(dir)
+	a, _, err := Read(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := Read(dir)
+	b, _, err := Read(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +199,7 @@ func TestVersion(t *testing.T) {
 	if err := os.WriteFile(p, []byte(strings.Replace(string(raw), "Collaboration", "Collaboratiom", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	c, err := Read(dir)
+	c, _, err := Read(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,14 +213,14 @@ func TestMissingFiles(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, CustomDir, "vendors.json")); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Read(dir)
+	_, _, err := Read(dir)
 	if err == nil || !strings.Contains(err.Error(), CustomDir+"/vendors.json") {
 		t.Fatalf("error %v", err)
 	}
 	if strings.Contains(err.Error(), dir) {
 		t.Fatalf("error names the absolute path: %v", err)
 	}
-	_, err = Read(t.TempDir())
+	_, _, err = Read(t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), files[0]) {
 		t.Fatalf("empty dir: error %v, want it to name %s", err, files[0])
 	}
@@ -210,7 +232,7 @@ func TestBadShape(t *testing.T) {
 	if err := os.WriteFile(p, []byte(`[1,2]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Read(dir)
+	_, _, err := Read(dir)
 	if err == nil || !strings.Contains(err.Error(), CustomDir+"/vendors.json") {
 		t.Fatalf("error %v", err)
 	}
@@ -218,7 +240,7 @@ func TestBadShape(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, SignalsFile), []byte("signals: [unclosed"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Read(dir); err == nil || !strings.Contains(err.Error(), SignalsFile) {
+	if _, _, err := Read(dir); err == nil || !strings.Contains(err.Error(), SignalsFile) {
 		t.Fatalf("yaml error %v", err)
 	}
 }
@@ -229,7 +251,8 @@ func readWith(t *testing.T, rel, content string) (source.Batch, error) {
 	if err := os.WriteFile(filepath.Join(dir, rel), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return Read(dir)
+	b, _, err := Read(dir)
+	return b, err
 }
 
 func TestInvalidDocuments(t *testing.T) {
@@ -267,5 +290,69 @@ func TestDuplicateSignalKeptOnce(t *testing.T) {
 	}
 	if got := keys(b, "dns_signal"); len(got) != 1 {
 		t.Fatalf("signal keys %v, want one", got)
+	}
+}
+
+// The import keeps the logo of every vendor that names one (once per file, with its bytes),
+// from custom/icons/vendors/; a named file that is missing, not SVG or PNG, or named with a
+// path is left out and named in a warning; a file no vendor names is not kept.
+func TestReadKeepsTheNamedLogos(t *testing.T) {
+	dir := copyTree(t)
+	if err := os.WriteFile(filepath.Join(dir, files[2]), []byte(`{"vendors": [
+		{"vendor": "microsoft", "name": "Microsoft", "icon": "microsoft.svg"},
+		{"vendor": "a", "name": "A", "icon": "shared.png"}, {"vendor": "b", "name": "B", "icon": "shared.png"},
+		{"vendor": "c", "name": "C", "icon": "missing.svg"}, {"vendor": "d", "name": "D", "icon": "bad.svg"},
+		{"vendor": "e", "name": "E", "icon": "../up.svg"}, {"vendor": "f", "name": "F"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	png := "\x89PNG\r\n\x1a\nrest"
+	writeLogo(t, dir, "shared.png", png)
+	writeLogo(t, dir, "bad.svg", "GIF89a")
+	writeLogo(t, dir, "unused.svg", "<svg/>")
+	b, warnings, err := Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, err := os.ReadFile(filepath.Join(testdata.Path("companycollect"), LogosDir, "microsoft.svg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, ic := range b.Icons {
+		got = append(got, ic.Kind+" "+ic.Name+" "+string(ic.Data))
+	}
+	if want := []string{"vendor microsoft.svg " + string(ms), "vendor shared.png " + png}; strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("kept %q", got)
+	}
+	joined := strings.Join(warnings, "\n")
+	for _, want := range []string{`logo "missing.svg"`, `logo "bad.svg"`, `logo "../up.svg"`} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("no %q in %q", want, warnings)
+		}
+	}
+	if len(warnings) != 3 || strings.Contains(joined, "unused") || strings.Contains(joined, dir) {
+		t.Fatalf("%q", warnings)
+	}
+}
+
+// A logo changed alone gives a new version: the fingerprint covers the logos' bytes.
+func TestALogoChangedAloneChangesTheFingerprint(t *testing.T) {
+	dir := copyTree(t)
+	a, err := Fingerprint(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _, err := Read(dir)
+	if err != nil || b.Version != a {
+		t.Fatalf("%q %q %v", b.Version, a, err)
+	}
+	writeLogo(t, dir, "microsoft.svg", "<svg><!-- another --></svg>")
+	c, err := Fingerprint(dir)
+	if err != nil || c == a {
+		t.Fatalf("the fingerprint did not change with the logo: %q %v", c, err)
+	}
+	writeLogo(t, dir, "new.svg", "<svg/>")
+	if d, err := Fingerprint(dir); err != nil || d == c {
+		t.Fatalf("the fingerprint did not change with a new logo: %q %v", d, err)
 	}
 }

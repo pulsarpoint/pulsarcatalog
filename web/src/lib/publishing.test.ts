@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-	NO_SECRET_KEY, POLLS_AFTER_PUSH, anyRunning, canAdd, keepLooking, credentialsLine, emptyForm, formError, keyLabel, nextPoll, publishingHref, stateLine,
-	targetBody, targetForm, waitingLine
+	NO_SECRET_KEY, POLLS_AFTER_PUSH, anyRunning, canAdd, keepLooking, credentialsLine, emptyForm, formError, iconsLine, keyLabel, nextPoll, publishingHref,
+	stateLine, targetBody, targetForm, waitingLine
 } from './publishing';
 import type { PublishTarget, PublishTargetsView } from './types';
 
@@ -18,12 +18,13 @@ const target = (t: Partial<PublishTarget> = {}): PublishTarget => ({
 	pushed_at: '2026-12-08T10:00:00Z',
 	last_error: '',
 	running: false,
+	icons_pushed: 7019,
 	...t
 });
 const view = (v: Partial<PublishTargetsView> = {}): PublishTargetsView => ({
 	machine_key: true,
 	waiting_for: [],
-	newest: { version: 3, created_at: '2026-12-08T09:59:00Z', bytes: 878444, sha256: 'ab'.repeat(32) },
+	newest: { version: 3, created_at: '2026-12-08T09:59:00Z', bytes: 878444, sha256: 'ab'.repeat(32), icons: 7151 },
 	items: [target()],
 	page: 1,
 	page_size: 50,
@@ -143,5 +144,17 @@ describe('a target state', () => {
 	it('builds the page address', () => {
 		expect(publishingHref(1)).toBe('/publishing');
 		expect(publishingHref(2)).toBe('/publishing?page=2');
+	});
+});
+
+describe('the icons line', () => {
+	it('says how many of the newest version\'s icon files a target holds', () => {
+		expect(iconsLine(target(), view().newest)).toBe('Icons: 7,019 of 7,151 pushed.');
+		expect(iconsLine(target({ icons_pushed: 7151 }), view().newest)).toBe('Icons: all 7,151 pushed.');
+		expect(iconsLine(target({ icons_pushed: 0 }), view().newest)).toBe('Icons: 0 of 7,151 pushed.');
+	});
+	it('says nothing without a version or without icons', () => {
+		expect(iconsLine(target(), null)).toBe('');
+		expect(iconsLine(target(), { ...view().newest!, icons: 0 })).toBe('');
 	});
 });

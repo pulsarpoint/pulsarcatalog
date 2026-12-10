@@ -20,6 +20,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
+	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -562,5 +563,60 @@ func TestARestoreRemovesTheDumpFilesAStopLeft(t *testing.T) {
 	}
 	if _, err := os.Stat(other); err != nil {
 		t.Errorf("another file was removed: %v", err)
+	}
+}
+
+// A restore brings the icon files and their names back like every other table: the bytes of
+// the dump's moment, not the ones imported after it.
+func TestARestoreBringsTheIconsBack(t *testing.T) {
+	rr := newRestoreRig(t)
+	ctx := t.Context()
+	rr.addUser("kept")
+	icons := func(body string) source.Batch {
+		return source.Batch{Source: source.Wappalyzer, Version: body, Records: []source.Record{{Kind: "technology", Key: "A", Document: []byte(`{"icon":"A.svg"}`)}},
+			Icons: []source.Icon{{Kind: source.IconProduct, Name: "A.svg", Data: []byte("<svg>" + body + "</svg>")},
+				{Kind: source.IconProduct, Name: "B.png", Data: []byte("\x89PNG\r\n\x1a\n" + body)}}}
+	}
+	if _, err := rr.st.Import(ctx, icons("dumped"), nil, "test", rr.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	name := rr.backup(rr.s)
+	if _, err := rr.st.Import(ctx, icons("later"), nil, "test", rr.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	rr.clk.add(time.Hour)
+	run, err := rr.s.StartRestore(ctx, name, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if rr.restarts != 1 {
+		t.Fatalf("%d restarts; log: %s", rr.restarts, rr.log.String())
+	}
+	d, err := db.Open(ctx, rr.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	rows, err := d.QueryContext(ctx, `SELECT r.name, b.data FROM icon_refs r JOIN icon_blobs b ON b.sha256 = r.sha256 ORDER BY r.name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var n string
+		var data []byte
+		if err := rows.Scan(&n, &data); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, n+"="+string(data))
+	}
+	if want := "A.svg=<svg>dumped</svg>|B.png=\x89PNG\r\n\x1a\ndumped"; strings.Join(got, "|") != want {
+		t.Fatalf("%q", got)
+	}
+	var blobs int
+	if err := d.QueryRowContext(ctx, `SELECT count(*) FROM icon_blobs`).Scan(&blobs); err != nil || blobs != 2 {
+		t.Fatalf("%d blobs %v", blobs, err)
 	}
 }

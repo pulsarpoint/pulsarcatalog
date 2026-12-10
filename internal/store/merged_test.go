@@ -402,7 +402,7 @@ func TestAFailedMergeChangesNothing(t *testing.T) {
 	var counts map[string]int
 	json.Unmarshal(row.Counts, &counts)
 	if row.Status != "merge_failed" || !strings.Contains(row.Error, "the test fails the write") ||
-		counts["added"] != 1 || counts["changed"] != 1 || counts["removed"] != 1 || counts["unchanged"] != 0 || len(counts) != 4 {
+		counts["added"] != 1 || counts["changed"] != 1 || counts["removed"] != 1 || counts["unchanged"] != 0 || counts["icons"] != 0 || len(counts) != 6 {
 		t.Fatalf("%+v counts=%s", row, row.Counts)
 	}
 	if _, err := st.Merge(ctx, 0, at); err == nil {
@@ -607,7 +607,7 @@ func TestTheFixturesMergeTwiceTheSame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := companycollect.Read(testdata.Path("companycollect"))
+	c, _, err := companycollect.Read(testdata.Path("companycollect"))
 	if err != nil {
 		t.Fatal(err)
 	}

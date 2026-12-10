@@ -7,9 +7,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"gopkg.in/yaml.v3"
@@ -17,10 +21,12 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
 
-// The two places in a checkout that hold the files, relative to its root.
+// The places in a checkout that hold the files, relative to its root: the five files of
+// CustomDir, SignalsFile, and the vendors' logos in LogosDir (named by vendors.json's icon).
 const (
 	CustomDir   = "corpscout/services/dagster_v3/src/dagster_v3/defs/technology_catalog/custom"
 	SignalsFile = "corpscout/services/provider_recon/detect/signals/dns_signals.yaml"
+	LogosDir    = CustomDir + "/icons/vendors"
 )
 
 // The kinds of record this source produces.
@@ -126,40 +132,65 @@ func DecodeCategory(doc json.RawMessage) (name string, priority int, err error) 
 	return d.Name, d.Priority, nil
 }
 
-// readFiles reads the files Read uses and returns them with their fingerprint.
-func readFiles(dir string) (data map[string][]byte, fingerprint string, err error) {
+// readFiles reads the files Read uses and returns them with their fingerprint: the six files,
+// then every file in LogosDir (by name; a checkout without the folder has none), so a logo
+// changed alone gives a new version. data holds the six files, logos the logos by file name.
+func readFiles(dir string) (data, logos map[string][]byte, fingerprint string, err error) {
 	h := sha256.New()
-	data = make(map[string][]byte, len(files))
-	for _, rel := range files {
-		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
-		if err != nil {
-			return nil, "", fmt.Errorf("companycollect: %s: %s", rel, reason(err))
-		}
-		data[rel] = b
+	add := func(rel string, b []byte) {
 		fmt.Fprintf(h, "%d:%s\n%d:", len(rel), rel, len(b))
 		h.Write(b)
 		h.Write([]byte{'\n'})
 	}
-	return data, hex.EncodeToString(h.Sum(nil)), nil
+	data = make(map[string][]byte, len(files))
+	for _, rel := range files {
+		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil {
+			return nil, nil, "", fmt.Errorf("companycollect: %s: %s", rel, reason(err))
+		}
+		data[rel] = b
+		add(rel, b)
+	}
+	logos = map[string][]byte{}
+	entries, err := os.ReadDir(filepath.Join(dir, filepath.FromSlash(LogosDir)))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, "", fmt.Errorf("companycollect: %s: %s", LogosDir, reason(err))
+	}
+	for _, e := range entries { // sorted by name
+		if !e.Type().IsRegular() {
+			continue
+		}
+		rel := LogosDir + "/" + e.Name()
+		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil {
+			return nil, nil, "", fmt.Errorf("companycollect: %s: %s", rel, reason(err))
+		}
+		logos[e.Name()] = b
+		add(rel, b)
+	}
+	return data, logos, hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // Fingerprint is the hash of the files Read uses: the version of the batch Read would give,
 // without parsing them.
 func Fingerprint(dir string) (string, error) {
-	_, f, err := readFiles(dir)
+	_, _, f, err := readFiles(dir)
 	return f, err
 }
 
-// Read turns the files of the checkout at dir into one batch. It writes nothing.
-func Read(dir string) (source.Batch, error) {
-	data, fingerprint, err := readFiles(dir)
+// Read turns the files of the checkout at dir into one batch. It writes nothing. The batch's
+// icons are the logos the vendors name (kind vendor, once per file); the warnings name a logo
+// that is left out (no plain file name, no such file, or not SVG or PNG), never a byte of it.
+func Read(dir string) (source.Batch, []string, error) {
+	data, logoFiles, fingerprint, err := readFiles(dir)
 	if err != nil {
-		return source.Batch{}, err
+		return source.Batch{}, nil, err
 	}
 	batch := source.Batch{Source: source.CompanyCollect, Version: fingerprint}
-	fail := func(rel string, err error) (source.Batch, error) {
-		return source.Batch{}, fmt.Errorf("companycollect: %s: %w", rel, err)
+	fail := func(rel string, err error) (source.Batch, []string, error) {
+		return source.Batch{}, nil, fmt.Errorf("companycollect: %s: %w", rel, err)
 	}
+	logos := map[string]bool{}
 
 	var recs []source.Record
 	add := func(kind, key string, doc []byte) {
@@ -222,6 +253,9 @@ func Read(dir string) (source.Batch, error) {
 			return fail(files[2], fmt.Errorf("vendor %q appears twice", v.Vendor))
 		}
 		seenVendor[v.Vendor] = true
+		if v.Icon != "" {
+			logos[v.Icon] = true
+		}
 		c, err := compact(doc)
 		if err != nil {
 			return fail(files[2], err)
@@ -302,7 +336,25 @@ func Read(dir string) (source.Batch, error) {
 		return recs[i].Key < recs[j].Key
 	})
 	batch.Records = recs
-	return batch, nil
+	var warnings []string
+	for _, name := range slices.Sorted(maps.Keys(logos)) {
+		b, ok := logoFiles[name]
+		var problem string
+		switch {
+		case !source.IconNameOK(name):
+			problem = "it is not a plain file name"
+		case !ok:
+			problem = "there is no such file in " + LogosDir
+		default:
+			_, problem = source.IconType(name, b)
+		}
+		if problem != "" {
+			warnings = append(warnings, fmt.Sprintf("logo %q: %s; it is left out", name, problem))
+			continue
+		}
+		batch.Icons = append(batch.Icons, source.Icon{Kind: source.IconVendor, Name: name, Data: b})
+	}
+	return batch, warnings, nil
 }
 
 func isObject(doc []byte) bool {

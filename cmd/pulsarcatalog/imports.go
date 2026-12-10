@@ -219,8 +219,7 @@ func importReader(args []string) (reader, error) {
 		dir := fs.String("dir", "", "")
 		valid = func() bool { return *dir != "" }
 		r = func(context.Context, *config.Config) (source.Batch, []string, error) {
-			b, err := companycollect.Read(*dir)
-			return b, nil, err
+			return companycollect.Read(*dir)
 		}
 	case source.Nmap:
 		ref := fs.String("ref", "", "")

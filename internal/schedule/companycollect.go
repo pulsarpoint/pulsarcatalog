@@ -39,10 +39,10 @@ func (s *Schedules) CompanyCollect(ctx context.Context) {
 			}
 			return "unchanged", nil
 		}
-		b, err := companycollect.Read(dir)
+		b, warnings, err := companycollect.Read(dir)
 		if err != nil {
 			return "", err
 		}
-		return s.importBatch(ctx, b)
+		return s.importBatch(ctx, b, warnings)
 	})
 }

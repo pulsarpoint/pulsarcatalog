@@ -70,6 +70,20 @@ type FieldValue struct {
 	Wins      bool
 }
 
+type IconBlob struct {
+	Sha256      string
+	Bytes       int64
+	ContentType string
+	Data        []byte
+}
+
+type IconRef struct {
+	Source string
+	Kind   string
+	Name   string
+	Sha256 string
+}
+
 type Import struct {
 	ID         int64
 	Source     string
@@ -304,12 +318,26 @@ type PublishTarget struct {
 	UpdatedAt     time.Time
 }
 
+type PublishTargetIcon struct {
+	TargetID int32
+	Sha256   string
+}
+
 type PublishedFile struct {
 	Only    bool
 	Version int64
 	File    []byte
 	Sha256  string
 	Bytes   int64
+}
+
+type PublishedIcon struct {
+	Version     int64
+	Kind        string
+	Name        string
+	Sha256      string
+	Bytes       int64
+	ContentType string
 }
 
 type PublishedVersion struct {

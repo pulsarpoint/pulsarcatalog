@@ -109,6 +109,14 @@ export function stateLine(t: PublishTarget, newest: NewestVersion | null, at: (s
 	return `Holds version ${t.pushed_version}; ` + toPush;
 }
 
+/** How many of the newest version's icon files the target holds, in one line ('' without a version or icons). */
+export function iconsLine(t: PublishTarget, newest: NewestVersion | null): string {
+	if (!newest || !newest.icons) return '';
+	const n = (x: number) => x.toLocaleString('en-US');
+	if (t.icons_pushed >= newest.icons) return `Icons: all ${n(newest.icons)} pushed.`;
+	return `Icons: ${n(t.icons_pushed)} of ${n(newest.icons)} pushed.`;
+}
+
 /** Whether the page keeps looking again: a push runs, or the first make waits for a check. */
 export function keepLooking(v: Pick<PublishTargetsView, 'items' | 'waiting_for'>): boolean {
 	return anyRunning(v) || v.waiting_for.length > 0;

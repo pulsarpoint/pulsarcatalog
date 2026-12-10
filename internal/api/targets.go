@@ -29,10 +29,11 @@ type targetView struct {
 	PushedAt      *time.Time `json:"pushed_at"`
 	LastError     string     `json:"last_error"`
 	Running       bool       `json:"running"`
+	IconsPushed   int64      `json:"icons_pushed"` // of the newest version's icon objects (newest.icons), how many it holds
 }
 
 // publishTargets answers GET /api/publish-targets?page=: the newest version (null before the
-// first), whether the machine has its secret key (machine_key: without it no target can be
+// first; icons is how many icon objects it has), whether the machine has its secret key (machine_key: without it no target can be
 // saved), the targets whose first check after the start the first make waits for
 // (waiting_for: switching one off or removing it releases the make), and one page of the
 // targets by name.
@@ -52,6 +53,13 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 			newest = &n
 		}
 	}
+	var pushed map[int32]int64
+	if err == nil {
+		var total int64
+		if pushed, total, err = s.st.IconsPushed(r.Context()); err == nil && newest != nil {
+			(*newest)["icons"] = total
+		}
+	}
 	if err != nil {
 		slog.Error("publish targets page failed", "err", err)
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the publish targets")
@@ -60,7 +68,8 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 	items := make([]targetView, len(rows))
 	for i, t := range rows {
 		items[i] = targetView{ID: t.ID, Name: t.Name, Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, Prefix: t.Prefix,
-			Enabled: t.Enabled, Credentials: creds[i], PushedVersion: t.PushedVersion, LastError: t.LastError, Running: t.Running}
+			Enabled: t.Enabled, Credentials: creds[i], PushedVersion: t.PushedVersion, LastError: t.LastError, Running: t.Running,
+			IconsPushed: pushed[t.ID]}
 		if !t.PushedAt.IsZero() {
 			at := t.PushedAt.UTC()
 			items[i].PushedAt = &at

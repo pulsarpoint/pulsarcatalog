@@ -99,7 +99,7 @@ SELECT pending, last_error, version_floor FROM publish_state;
 UPDATE publish_state SET version_floor = GREATEST(version_floor, @floor::bigint), pending = true;
 
 -- The file of the newest version; replaced only by a newer version's.
--- name: PutPublishedFile :exec
+-- name: PutPublishedFile :execrows
 INSERT INTO published_file (version, file, sha256, bytes) VALUES (@version, @file, @sha256, @bytes)
 ON CONFLICT ("only") DO UPDATE SET version = EXCLUDED.version, file = EXCLUDED.file, sha256 = EXCLUDED.sha256, bytes = EXCLUDED.bytes
 WHERE EXCLUDED.version > published_file.version;

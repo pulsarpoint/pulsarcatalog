@@ -43,6 +43,6 @@ func (s *Schedules) Registry(ctx context.Context) {
 		if err != nil {
 			return "", err
 		}
-		return s.importBatch(ctx, b)
+		return s.importBatch(ctx, b, nil)
 	})
 }

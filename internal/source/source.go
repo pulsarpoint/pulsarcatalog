@@ -19,9 +19,12 @@ type Record struct {
 	Document  json.RawMessage
 }
 
+// Batch is one import of a source. Icons are the icon files it brings (Wappalyzer's and
+// companycollect's imports; nil for the others, whose imports leave the icons alone).
 type Batch struct {
 	Source, Version string
 	Records         []Record
+	Icons           []Icon
 	// Ranges are a registry batch's address ranges by provider (the record's key), every
 	// service's in the document's order. They are no part of any record's document: the import
 	// keeps them in tables of their own (provider_ranges), beside the records.
