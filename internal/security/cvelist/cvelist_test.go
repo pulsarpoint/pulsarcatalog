@@ -503,6 +503,20 @@ func TestAnArchiveOutsideTheReleaseDownloadsIsRefused(t *testing.T) {
 	}
 }
 
+// Sources built without the downloads prefix fail before any request: an empty prefix would
+// let every address through.
+func TestAnEmptyDownloadsPrefixIsAnError(t *testing.T) {
+	var hits atomic.Int32
+	srv := downloadServer(t, []byte("hello"), &hits)
+	_, err := Download(t.Context(), srv.Client(), "", Release{Name: relName, URL: srv.URL, Size: 5}, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "the download address prefix is not set") {
+		t.Errorf("empty prefix: %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Errorf("%d requests made", hits.Load())
+	}
+}
+
 func TestParseSkipsAScoreWithoutAVersion(t *testing.T) {
 	raw := `{"cveMetadata":{"cveId":"CVE-2024-5555","state":"PUBLISHED"},
 	"containers":{"cna":{"metrics":[{"cvssV3_1":{"baseScore":5.0,"baseSeverity":"MEDIUM"}},{"cvssV2_0":{"version":"2.0","baseScore":7.5,"vectorString":"AV:N"}}]}}}`

@@ -88,8 +88,12 @@ func Latest(ctx context.Context, client *http.Client, apiBase string) (Release, 
 // Download saves the archive of rel in a folder of dir and returns its path. Everything else in
 // that folder (other archives, .part files, leftover inner zips) is removed first. A file already
 // there with exactly rel.Size bytes is used as it is. rel.URL must start with downloads
-// (Downloads in production); any other address is an error and nothing is asked.
+// (Downloads in production); any other address is an error and nothing is asked. An empty
+// downloads is an error too: it would let every address through.
 func Download(ctx context.Context, client *http.Client, downloads string, rel Release, dir string) (string, error) {
+	if downloads == "" {
+		return "", errors.New("cvelist: the download address prefix is not set")
+	}
 	if rel.Name == "" || filepath.Base(rel.Name) != rel.Name || rel.Name == "." || rel.Name == ".." {
 		return "", fmt.Errorf("cvelist: %q is not a plain file name", rel.Name)
 	}
