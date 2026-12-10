@@ -165,31 +165,42 @@ func (q *Queries) DeleteStaleCatalogueSourceHeads(ctx context.Context) error {
 }
 
 const failMerge = `-- name: FailMerge :exec
-UPDATE imports SET status = 'merge_failed', error = $1 WHERE id = $2
+UPDATE imports SET status = 'merge_failed', error = $1, finished_at = COALESCE(finished_at, $2) WHERE id = $3
 `
 
 type FailMergeParams struct {
-	Error string
-	ID    int64
+	Error      string
+	FinishedAt sql.NullTime
+	ID         int64
 }
 
 func (q *Queries) FailMerge(ctx context.Context, arg FailMergeParams) error {
-	_, err := q.db.ExecContext(ctx, failMerge, arg.Error, arg.ID)
+	_, err := q.db.ExecContext(ctx, failMerge, arg.Error, arg.FinishedAt, arg.ID)
 	return err
 }
 
 const finishMerge = `-- name: FinishMerge :execrows
-UPDATE imports SET status = 'merged', counts = counts || $1::jsonb, report = $2, error = '' WHERE id = $3
+UPDATE imports SET status = 'merged', counts = counts || $1::jsonb, report = $2, error = '',
+    finished_at = COALESCE(finished_at, $3)
+WHERE id = $4
 `
 
 type FinishMergeParams struct {
-	Counts json.RawMessage
-	Report json.RawMessage
-	ID     int64
+	Counts     json.RawMessage
+	Report     json.RawMessage
+	FinishedAt sql.NullTime
+	ID         int64
 }
 
+// A merge into an import's row keeps the import's end; a merge's own row ("Merge now", which
+// was running) ends here.
 func (q *Queries) FinishMerge(ctx context.Context, arg FinishMergeParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, finishMerge, arg.Counts, arg.Report, arg.ID)
+	result, err := q.db.ExecContext(ctx, finishMerge,
+		arg.Counts,
+		arg.Report,
+		arg.FinishedAt,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}

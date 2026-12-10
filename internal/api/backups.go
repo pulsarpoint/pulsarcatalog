@@ -14,8 +14,8 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
-// runView is a backup's or a restore's last run; null when it never ran. While a restore
-// runs, result is the step it is at.
+// runView is the last run of a backup, a restore or the registry check; null when it never
+// ran. While a restore runs, result is the step it is at.
 type runView struct {
 	StartedAt  time.Time  `json:"started_at"`
 	FinishedAt *time.Time `json:"finished_at"` // null while running, or when a stop cut it off
@@ -47,7 +47,7 @@ func (s *Server) backupsPage(w http.ResponseWriter, r *http.Request) {
 		opage = 1
 	}
 	opage = store.Page(opage)
-	o, err := s.backups.BackupOverview(r.Context(), opage)
+	o, err := s.sched.BackupOverview(r.Context(), opage)
 	if err != nil {
 		slog.Error("backups page failed", "err", err)
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the backups")
@@ -144,7 +144,7 @@ func (s *Server) saveBackupSettings(w http.ResponseWriter, r *http.Request) {
 // the dump in the background and answers 202 at once; the page follows the run. A backup or a
 // restore running, or no bucket, is a 409.
 func (s *Server) backUpNow(w http.ResponseWriter, r *http.Request) {
-	run, err := s.backups.StartBackup(s.bg)
+	run, err := s.sched.StartBackup(s.bg)
 	if s.refusedBackup(w, err, "could not start the backup") {
 		return
 	}
@@ -165,7 +165,7 @@ func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "type the dump's name to confirm the restore")
 		return
 	}
-	run, err := s.backups.StartRestore(s.bg, body.Name, Username(r.Context()))
+	run, err := s.sched.StartRestore(s.bg, body.Name, Username(r.Context()))
 	if errors.Is(err, schedule.ErrNoSuchDump) {
 		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", err.Error())
 		return

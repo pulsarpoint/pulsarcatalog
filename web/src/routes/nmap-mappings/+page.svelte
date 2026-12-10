@@ -535,8 +535,8 @@
 			{#if list.items.length === 0}
 				<p class="p-6 text-sm text-muted-foreground">
 					{#if summary.total === 0}
-						No Nmap service probes imported yet. Use <a class="text-primary hover:underline" href="/imports">Imports</a> or
-						<code class="font-mono text-xs">pulsarcatalog import nmap</code> to load them.
+						No Nmap service probes imported yet. On the <a class="text-primary hover:underline" href="/imports">Imports</a> page,
+						press "Import Nmap" to load them.
 					{:else}
 						No Nmap entries match the current filters.
 					{/if}

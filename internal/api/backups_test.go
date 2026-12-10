@@ -81,7 +81,7 @@ func (e *env) withBackups(bk *blob.Bucket, pgDump string) *schedule.Schedules {
 	e.t.Helper()
 	s := schedule.New(schedule.Config{Store: e.st, Clock: e.clk.now, Logf: func(string, ...any) {},
 		BackupBucket: bk, BackupPrefix: dumpPrefix, DatabaseURL: e.dsn, PgDump: pgDump, TempDir: e.t.TempDir()})
-	e.srv.SetBackups(s)
+	e.srv.SetSchedules(s)
 	return s
 }
 
@@ -364,7 +364,7 @@ func TestTheBackupsPageSaysWhyABlockedBackupIsOff(t *testing.T) {
 	s := schedule.New(schedule.Config{Store: e.st, Clock: e.clk.now, Logf: func(string, ...any) {}, BackupBucket: memblob.OpenBucket(nil),
 		BackupPrefix: dumpPrefix, DatabaseURL: e.dsn, TempDir: t.TempDir(),
 		BackupBlocked: func(context.Context) (string, error) { return "its bucket is the bucket of publish target r2", nil }})
-	e.srv.SetBackups(s)
+	e.srv.SetSchedules(s)
 	if a := e.backupsPage(c); !a.Configured || !strings.Contains(a.Blocked, "publish target r2") {
 		t.Fatalf("%+v", a)
 	}

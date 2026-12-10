@@ -3,6 +3,7 @@ package schedule_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -263,5 +264,95 @@ func TestBackupWithABadDatabaseAddressLeavesTheBucketEmpty(t *testing.T) {
 	})
 	if len(left) != 0 {
 		t.Errorf("the bucket directory holds %v", left)
+	}
+}
+
+// "Import now" on the Imports page runs the poll's job at once under the poll's lock: the new
+// run is imported (recorded as the person who pressed it), the same run again is "no new run",
+// and the page reads the last check.
+func TestStartRegistryRunsThePollNow(t *testing.T) {
+	r := newRig(t)
+	bk := memblob.OpenBucket(nil)
+	t.Cleanup(func() { bk.Close() })
+	put(t, bk, "changes/index.json", `{"runs":[{"run_id":"r1","published_at":"2026-12-02T00:00:00Z"}],"providers":["acme"]}`)
+	put(t, bk, "providers/acme/latest.json", providerDoc("acme"))
+	cfg := r.config(r.st)
+	cfg.RegistryBucket = bk
+	s := schedule.New(cfg)
+	if !s.RegistryConfigured() {
+		t.Fatal("a bucket is set: configured")
+	}
+	if run, err := s.RegistryRun(t.Context()); err != nil || run.Ran {
+		t.Fatalf("before: %+v %v", run, err)
+	}
+	work, err := s.StartRegistry(t.Context(), "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run, err := s.RegistryRun(t.Context()); err != nil || !run.Running {
+		t.Errorf("not running while its work waits: %+v %v", run, err)
+	}
+	work()
+	if n := r.count(`SELECT count(*) FROM imports WHERE source = 'registry' AND imported_by = 'owner' AND status = 'merged'`); n != 1 {
+		t.Fatalf("%d imports by owner; log: %s", n, r.log.String())
+	}
+	run, err := s.RegistryRun(t.Context())
+	if err != nil || run.Running || run.Error != "" || !strings.HasPrefix(run.Result, "imported r1") || run.Finished.IsZero() {
+		t.Fatalf("after: %+v %v", run, err)
+	}
+	work, err = s.StartRegistry(t.Context(), "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	work()
+	if run, _ := s.RegistryRun(t.Context()); run.Result != "no new run" {
+		t.Errorf("the same run again: %+v", run)
+	}
+}
+
+// While the poll runs (its lock is held, here or on another server) "Import now" is refused,
+// and without a registry bucket it says so.
+func TestStartRegistryRefusals(t *testing.T) {
+	r := newRig(t)
+	if _, err := schedule.New(r.config(r.st)).StartRegistry(t.Context(), "owner"); !errors.Is(err, schedule.ErrRegistryNotConfigured) {
+		t.Fatalf("no bucket: %v", err)
+	}
+	bk := memblob.OpenBucket(nil)
+	t.Cleanup(func() { bk.Close() })
+	cfg := r.config(r.st)
+	cfg.RegistryBucket = bk
+	s := schedule.New(cfg)
+	l, taken, err := r.st.TryLockSchedule(t.Context(), "registry")
+	if err != nil || !taken {
+		t.Fatal(err)
+	}
+	if _, err := s.StartRegistry(t.Context(), "owner"); !errors.Is(err, schedule.ErrRegistryBusy) {
+		t.Fatalf("while the poll runs: %v", err)
+	}
+	if run, err := s.RegistryRun(t.Context()); err != nil || run.Ran {
+		t.Errorf("a refused start is recorded: %+v %v", run, err)
+	}
+	l.Release()
+}
+
+// A registry bucket that cannot be read ends the check with a reason, and nothing is imported.
+func TestStartRegistryRecordsAFailure(t *testing.T) {
+	r := newRig(t)
+	bk := memblob.OpenBucket(nil) // no changes/index.json
+	t.Cleanup(func() { bk.Close() })
+	cfg := r.config(r.st)
+	cfg.RegistryBucket = bk
+	s := schedule.New(cfg)
+	work, err := s.StartRegistry(t.Context(), "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	work()
+	run, err := s.RegistryRun(t.Context())
+	if err != nil || run.Error == "" || run.Running {
+		t.Fatalf("%+v %v", run, err)
+	}
+	if n := r.count(`SELECT count(*) FROM imports`); n != 0 {
+		t.Errorf("%d imports", n)
 	}
 }

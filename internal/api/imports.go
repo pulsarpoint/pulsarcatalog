@@ -11,6 +11,7 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
+	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/nmap"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
@@ -53,8 +54,9 @@ type historyItem struct {
 	Source string `json:"source"`
 }
 
-// imports answers GET /api/imports: the newest import of each source (the four sources and
-// the merge, null when none) and one page of the history, newest first.
+// imports answers GET /api/imports: the newest import of each source (the sources and the
+// merge, null when none), one page of the history, newest first, and the registry poll:
+// whether its bucket is set up (never its address) and its last check (null when never).
 func (s *Server) imports(w http.ResponseWriter, r *http.Request) {
 	page := pageParam(r)
 	rows, more, err := s.st.Imports(r.Context(), page)
@@ -88,9 +90,66 @@ func (s *Server) imports(w http.ResponseWriter, r *http.Request) {
 			sources[i].Import = &v
 		}
 	}
+	check, err := s.sched.RegistryRun(r.Context())
+	if err != nil {
+		slog.Error("imports list: the registry check failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the imports")
+		return
+	}
 	body := listFrame(items, page, more, total)
 	body["sources"] = sources
+	body["registry"] = map[string]any{"configured": s.sched.RegistryConfigured(), "check": viewRun(check)}
 	httpx.WriteJSON(w, http.StatusOK, body)
+}
+
+// startRegistry answers POST /api/imports/registry ("Import now"): 202, and the registry
+// poll's work runs at once in the background (an import it makes is recorded as the person
+// who pressed it); the Imports page shows the check's result. A 409 with the reason when the
+// registry bucket is not set up or the poll runs.
+func (s *Server) startRegistry(w http.ResponseWriter, r *http.Request) {
+	run, err := s.sched.StartRegistry(s.bg, Username(r.Context()))
+	switch {
+	case errors.Is(err, schedule.ErrRegistryNotConfigured), errors.Is(err, schedule.ErrRegistryBusy):
+		httpx.WriteErr(w, http.StatusConflict, "conflict", err.Error())
+		return
+	case err != nil:
+		slog.Error("starting the registry check failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not start the registry check")
+		return
+	}
+	s.background(run)
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
+}
+
+// startMerge answers POST /api/imports/merge ("Merge now"): it inserts the running row of a
+// merge, answers 202 with its id and merges in the background what `pulsarcatalog merge`
+// merges (every source's stored records), then makes the version (pushed to every target
+// that is on). The row ends merged, or merge_failed with the reason. A 409 while one runs.
+func (s *Server) startMerge(w http.ResponseWriter, r *http.Request) {
+	id, err := s.st.StartMerge(r.Context(), Username(r.Context()), s.clock())
+	if errors.Is(err, store.ErrImportRunning) {
+		httpx.WriteErr(w, http.StatusConflict, "conflict", "a merge is running")
+		return
+	}
+	if err != nil {
+		slog.Error("starting the merge failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not start the merge")
+		return
+	}
+	s.background(func() {
+		ctx := s.bg
+		_, _, err := s.cat.Merge(ctx, id)
+		if err == nil {
+			return
+		}
+		slog.Error("merge failed", "err", err)
+		// Store.Merge records a failure on the row; this ends it only when that record failed
+		// too (a row that is not running is left alone), so the page never shows it running
+		if ferr := s.st.FailImport(ctx, id, err.Error(), s.clock()); ferr != nil {
+			slog.Error("merge: recording the failure failed", "err", ferr)
+		}
+	})
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]int64{"id": id})
 }
 
 // importByID answers GET /api/imports/{id}: the row with its report, error and the

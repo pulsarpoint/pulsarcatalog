@@ -71,7 +71,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	svc.CheckFirst(ctx)
 	apiServer := api.New(st, svc, time.Now)
 	apiServer.Background(ctx)
-	apiServer.SetBackups(sched)
+	apiServer.SetSchedules(sched)
 	srv := newServer(siteHandler(apiServer.Handler(), webui.Handler()))
 	fmt.Fprintf(stderr, "pulsarcatalog: listening on %s\n", ln.Addr())
 	if warnAboutListen(cfg.Listen) {

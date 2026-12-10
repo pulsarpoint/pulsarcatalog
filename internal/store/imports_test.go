@@ -316,3 +316,38 @@ func TestUnmergedImportsAreTheNewestOfEachSource(t *testing.T) {
 		t.Fatalf("last wappalyzer import %+v %v %v", lastW, ok, err)
 	}
 }
+
+// "Merge now" has a running row of source merge of its own: a second one is refused while it
+// runs, and the merge into it makes it merged, by the person who pressed it, with its end.
+// A failed one ends with its end too.
+func TestAMergeRunsInARowOfItsOwn(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	id, err := st.StartMerge(ctx, "owner", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.StartMerge(ctx, "other", at); !errors.Is(err, store.ErrImportRunning) {
+		t.Fatalf("a second merge while one runs: %v", err)
+	}
+	if _, err := st.Merge(ctx, id, at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	row, err := st.ImportByID(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Source != "merge" || row.Status != "merged" || row.ImportedBy != "owner" || !row.FinishedAt.Equal(at.Add(time.Minute)) {
+		t.Fatalf("%+v", row)
+	}
+	id2, err := st.StartMerge(ctx, "owner", at.Add(2*time.Minute))
+	if err != nil {
+		t.Fatalf("after the first ended: %v", err)
+	}
+	if err := st.FailImport(ctx, id2, "stopped", at.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if row, _ := st.ImportByID(ctx, id2); row.Status != "failed" || row.FinishedAt.IsZero() {
+		t.Fatalf("%+v", row)
+	}
+}

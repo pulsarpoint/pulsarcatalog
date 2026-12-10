@@ -161,11 +161,15 @@ INSERT INTO imports (source, version, started_at, finished_at, imported_by, stat
 VALUES ('merge', '', @started_at, @finished_at, 'cli', @status, @counts, @report, @error)
 RETURNING id;
 
+-- A merge into an import's row keeps the import's end; a merge's own row ("Merge now", which
+-- was running) ends here.
 -- name: FinishMerge :execrows
-UPDATE imports SET status = 'merged', counts = counts || @counts::jsonb, report = @report, error = '' WHERE id = @id;
+UPDATE imports SET status = 'merged', counts = counts || @counts::jsonb, report = @report, error = '',
+    finished_at = COALESCE(finished_at, @finished_at)
+WHERE id = @id;
 
 -- name: FailMerge :exec
-UPDATE imports SET status = 'merge_failed', error = @error WHERE id = @id;
+UPDATE imports SET status = 'merge_failed', error = @error, finished_at = COALESCE(finished_at, @finished_at) WHERE id = @id;
 
 -- A product that is living after the merge has no replaced_by: the merge clears it and says
 -- which products it cleared, so the merge can log it.
