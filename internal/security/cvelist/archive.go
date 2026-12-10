@@ -2,6 +2,7 @@ package cvelist
 
 import (
 	"archive/zip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -48,8 +49,9 @@ func (c *capReader) Read(p []byte) (int, error) {
 // entry named CVE-*.json computes the sha256 of its bytes; a record whose id is in known with the
 // same hash is counted as unchanged and not parsed; the others are parsed and passed to fn. A
 // record Parse refuses is counted, not fatal. An error opening or unpacking the outer or inner zip
-// wraps ErrBadArchive.
-func ReadArchive(path string, known map[string]string, fn func(security.CVE) error) (st Stats, err error) {
+// wraps ErrBadArchive. ctx is asked while the inner zip is unpacked and before every entry: a
+// cancelled walk returns ctx's error (never ErrBadArchive: the archive is whole and is kept).
+func ReadArchive(ctx context.Context, path string, known map[string]string, fn func(security.CVE) error) (st Stats, err error) {
 	outer, err := zip.OpenReader(path)
 	if err != nil {
 		return st, fmt.Errorf("%w: %v", ErrBadArchive, err)
@@ -67,7 +69,10 @@ func ReadArchive(path string, known map[string]string, fn func(security.CVE) err
 	}
 	innerPath := path + ".inner"
 	defer os.Remove(innerPath)
-	if err := unpack(innerEntry, innerPath); err != nil {
+	if err := unpack(ctx, innerEntry, innerPath); err != nil {
+		if ctx.Err() != nil {
+			return st, ctx.Err()
+		}
 		return st, fmt.Errorf("%w: %v", ErrBadArchive, err)
 	}
 	inner, err := zip.OpenReader(innerPath)
@@ -79,6 +84,9 @@ func ReadArchive(path string, known map[string]string, fn func(security.CVE) err
 		base := pathpkg.Base(f.Name)
 		if f.FileInfo().IsDir() || !strings.HasPrefix(base, "CVE-") || !strings.HasSuffix(base, ".json") {
 			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return st, err
 		}
 		st.Records++
 		raw, err := readEntry(f)
@@ -129,7 +137,21 @@ func readEntry(f *zip.File) ([]byte, error) {
 	return raw, nil
 }
 
-func unpack(f *zip.File, dest string) (err error) {
+// ctxReader ends a read with ctx's error once ctx is done.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
+// unpack copies f to dest under maxArchiveBytes; the copy stops when ctx is done.
+func unpack(ctx context.Context, f *zip.File, dest string) (err error) {
 	rc, err := f.Open()
 	if err != nil {
 		return err
@@ -140,6 +162,6 @@ func unpack(f *zip.File, dest string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, out.Close()) }()
-	_, err = io.Copy(out, &capReader{r: rc, left: maxArchiveBytes, max: maxArchiveBytes})
+	_, err = io.Copy(out, ctxReader{ctx: ctx, r: &capReader{r: rc, left: maxArchiveBytes, max: maxArchiveBytes}})
 	return err
 }

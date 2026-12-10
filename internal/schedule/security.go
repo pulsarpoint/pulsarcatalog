@@ -497,7 +497,7 @@ func (s *Schedules) importCVEList(ctx context.Context) (string, error) {
 		s.step(ctx, name, "reading archive: "+count(changed, "record", "records")+" written")
 		return nil
 	}
-	stats, err := cvelist.ReadArchive(path, known, func(c security.CVE) error {
+	stats, err := cvelist.ReadArchive(ctx, path, known, func(c security.CVE) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

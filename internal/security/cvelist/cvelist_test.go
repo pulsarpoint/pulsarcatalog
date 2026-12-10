@@ -3,6 +3,7 @@ package cvelist
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -173,7 +174,7 @@ func TestReadArchive(t *testing.T) {
 	})
 	known := map[string]string{"CVE-2024-0002": hashOf(rejected), "CVE-2025-1000": "another hash"}
 	got := map[string]security.CVE{}
-	st, err := ReadArchive(path, known, func(c security.CVE) error { got[c.ID] = c; return nil })
+	st, err := ReadArchive(t.Context(), path, known, func(c security.CVE) error { got[c.ID] = c; return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,12 +194,12 @@ func TestReadArchiveErrors(t *testing.T) {
 	dir := t.TempDir()
 	bad := filepath.Join(dir, "bad.zip.zip")
 	os.WriteFile(bad, []byte("not a zip"), 0o644)
-	if _, err := ReadArchive(bad, nil, func(security.CVE) error { return nil }); !errors.Is(err, ErrBadArchive) {
+	if _, err := ReadArchive(t.Context(), bad, nil, func(security.CVE) error { return nil }); !errors.Is(err, ErrBadArchive) {
 		t.Fatalf("bad outer: %v", err)
 	}
 	path := buildArchive(t, dir, map[string]string{"cves/2024/6xxx/CVE-2024-6387.json": string(fixture(t, "CVE-2024-6387"))})
 	boom := errors.New("boom")
-	if _, err := ReadArchive(path, nil, func(security.CVE) error { return boom }); !errors.Is(err, boom) || errors.Is(err, ErrBadArchive) {
+	if _, err := ReadArchive(t.Context(), path, nil, func(security.CVE) error { return boom }); !errors.Is(err, boom) || errors.Is(err, ErrBadArchive) {
 		t.Fatalf("fn error: %v", err)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 2 {
@@ -207,9 +208,84 @@ func TestReadArchiveErrors(t *testing.T) {
 	old := maxArchiveBytes
 	maxArchiveBytes = 100
 	defer func() { maxArchiveBytes = old }()
-	if _, err := ReadArchive(path, nil, func(security.CVE) error { return nil }); !errors.Is(err, ErrBadArchive) || !strings.Contains(err.Error(), "100") {
+	if _, err := ReadArchive(t.Context(), path, nil, func(security.CVE) error { return nil }); !errors.Is(err, ErrBadArchive) || !strings.Contains(err.Error(), "100") {
 		t.Fatalf("over cap: %v", err)
 	}
+}
+
+// A stop ends the walk: before it (in the unpack) and between two entries, among records passed
+// on or only hashed, with the context's error (the archive is not called unreadable, so it is
+// kept) and no inner zip left beside it.
+func TestACancelledWalkStopsWithTheContextsError(t *testing.T) {
+	dir := t.TempDir()
+	ids := []string{"CVE-2024-6387", "CVE-2024-0002", "CVE-2025-1000"}
+	var entries [][2]string
+	for _, id := range ids {
+		entries = append(entries, [2]string{"cves/" + id + ".json", string(fixture(t, id))})
+	}
+	path := buildArchiveInOrder(t, dir, entries)
+	left := func(what string) {
+		t.Helper()
+		if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+			t.Errorf("%s: files left: %v", what, entries)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	calls := 0
+	st, err := ReadArchive(ctx, path, nil, func(security.CVE) error { calls++; return nil })
+	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrBadArchive) || calls != 0 || st.Records != 0 {
+		t.Fatalf("cancelled before: %v, %d calls, %+v", err, calls, st)
+	}
+	left("cancelled before")
+
+	// the first record is passed on and the stop comes; the next two are unchanged (only hashed)
+	known := map[string]string{ids[1]: hashOf(fixture(t, ids[1])), ids[2]: hashOf(fixture(t, ids[2]))}
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	calls = 0
+	st, err = ReadArchive(ctx, path, known, func(security.CVE) error { calls++; cancel(); return nil })
+	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrBadArchive) || calls != 1 || st != (Stats{Records: 1, CPERefused: 1}) {
+		t.Fatalf("cancelled during: %v, %d calls, %+v", err, calls, st)
+	}
+	left("cancelled during")
+}
+
+// buildArchiveInOrder is buildArchive with the inner zip's entries in the order given.
+func buildArchiveInOrder(t *testing.T, dir string, entries [][2]string) string {
+	t.Helper()
+	var innerBuf bytes.Buffer
+	iw := zip.NewWriter(&innerBuf)
+	for _, e := range entries {
+		w, err := iw.Create(e[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(e[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := iw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "2026-12-10_all_CVEs_at_midnight.zip.zip")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ow := zip.NewWriter(f)
+	w, err := ow.Create("cves.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(innerBuf.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(ow.Close(), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func TestLatestFindsTheMidnightAsset(t *testing.T) {
@@ -367,7 +443,7 @@ func TestReadArchiveRefusesARecordUnderAnotherFileName(t *testing.T) {
 	dir := t.TempDir()
 	path := buildArchive(t, dir, map[string]string{"cves/2024/6xxx/CVE-2024-6387.json": string(fixture(t, "CVE-2025-1000"))})
 	n := 0
-	st, err := ReadArchive(path, nil, func(security.CVE) error { n++; return nil })
+	st, err := ReadArchive(t.Context(), path, nil, func(security.CVE) error { n++; return nil })
 	if err != nil || n != 0 || st.Records != 1 || st.Refused != 1 {
 		t.Fatalf("%+v %d %v", st, n, err)
 	}

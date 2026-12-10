@@ -442,6 +442,79 @@ func TestACancelledRunKeepsWhatItCommitted(t *testing.T) {
 	}
 }
 
+// A stop during the CVE list's walk keeps the records written, fails the run, frees the lock and
+// keeps the archive (with no inner zip beside it): the next run downloads nothing.
+func TestACancelledCVEListRunKeepsWhatItCommittedAndTheArchive(t *testing.T) {
+	t.Cleanup(schedule.SetSecBatch(1, 10000)) // every record is a write of its own
+	sr := newSecRig(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// the second write waits on a lock the test holds; the stop comes while it waits
+	const hold = 7059901
+	conn, err := sr.d.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(t.Context(), `SELECT pg_advisory_lock($1)`, hold); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sr.d.ExecContext(t.Context(), fmt.Sprintf(`CREATE FUNCTION test_hold_cve() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF EXISTS (SELECT 1 FROM sec_cves) THEN PERFORM pg_advisory_xact_lock(%d); END IF; RETURN NEW; END $$;
+		CREATE TRIGGER test_hold_cve BEFORE INSERT ON sec_cves FOR EACH ROW EXECUTE FUNCTION test_hold_cve()`, hold)); err != nil {
+		t.Fatal(err)
+	}
+	run, err := sr.s.StartSecurity(ctx, security.CVEList, "goran")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { run(); close(done) }()
+	for waiting := false; !waiting; {
+		select {
+		case <-done:
+			t.Fatal("the run ended before its second write")
+		default:
+		}
+		if err := sr.d.QueryRowContext(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND objid::bigint = $1)`, hold).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancel()
+	<-done
+	if _, err := conn.ExecContext(t.Context(), `SELECT pg_advisory_unlock($1)`, hold); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sr.d.ExecContext(t.Context(), `DROP TRIGGER test_hold_cve ON sec_cves`); err != nil {
+		t.Fatal(err)
+	}
+
+	if n := sr.count(`SELECT count(*) FROM sec_cves`); n != 1 {
+		t.Errorf("sec_cves has %d rows; the first write's 1 was committed", n)
+	}
+	if r := sr.runs()[security.CVEList]; r.Run.Error == "" || r.Run.Finished.IsZero() || r.Version != "" {
+		t.Errorf("the cancelled run %+v", r)
+	}
+	if !sr.lockFree("security-cvelist") {
+		t.Error("the lock is held after the cancelled run")
+	}
+	entries, err := os.ReadDir(filepath.Join(sr.cfg.TempDir, "cvelist"))
+	if err != nil || len(entries) != 1 || entries[0].Name() != archiveName {
+		t.Fatalf("after the stop the archive's folder holds %v (%v); want the archive alone", entries, err)
+	}
+
+	sr.clk.add(time.Hour)
+	sr.s.Security(t.Context())
+	if n := sr.f.hit("/archive/" + archiveName); n != 1 {
+		t.Errorf("the kept archive was downloaded again: %d requests", n)
+	}
+	if r := sr.runs()[security.CVEList]; r.Run.Error != "" || r.Run.Result != "3 records, 2 changed, 0 not read ("+archiveName+")" ||
+		sr.count(`SELECT count(*) FROM sec_cves`) != 3 {
+		t.Errorf("the next run %+v", r.Run)
+	}
+}
+
 func TestImportNowRunsOneFeed(t *testing.T) {
 	sr := newSecRig(t)
 	ctx := t.Context()
