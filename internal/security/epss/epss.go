@@ -20,7 +20,7 @@ import (
 const URL = "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz"
 
 // maxBytes caps the download: four times the 2,973,250 bytes measured with 424,895 rows on
-// 2026-12-10. A variable so a test can lower it.
+// 2026-12-10 (the same in the full import of Task 14). A variable so a test can lower it.
 var maxBytes int64 = 4 * 2_973_250
 
 // Fetch reads the gzipped CSV; version is the score_date of its first line. A file without

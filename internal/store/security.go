@@ -90,9 +90,14 @@ func (s *Store) ReplaceKEV(ctx context.Context, version string, entries []securi
 	return db.CleanError(tx.Commit())
 }
 
-// batchRows is how many rows a replace statement carries; a starting value. Task 14 writes the
-// measured time of a full replace here (and checks whether staging into a TEMP TABLE to apply
-// only changed/deleted rows is needed to reduce daily WAL and index bloat).
+// batchRows is how many rows a replace statement carries. Measured on 2026-12-10 (the full
+// import of Task 14, a laptop's Docker Postgres 18): KEV's replace of 1,825 entries took 0.3 s
+// (the whole run), end of life's 490 products and 9,520 releases 0.6 s, EPSS's 424,895 scores
+// 2.7 s into the empty table and 3.1 to 3.7 s replacing them. Each EPSS replace writes about
+// 145 MB of WAL; sec_epss with its two indexes is 67 MB after the first insert and 128 MB after
+// a replace (the deleted rows' space, which autovacuum frees and the next replace reuses: a third
+// replace did not grow it). A daily cost of that size does not need staging into a TEMP TABLE
+// to write only the changed rows.
 var batchRows = 5000
 
 // ReplaceEPSS replaces the whole EPSS table (in statements of batchRows rows) and saves the

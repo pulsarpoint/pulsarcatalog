@@ -15,9 +15,9 @@ import (
 // URL is the catalogue's address.
 const URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 
-// maxBytes caps the download: four times the 1,933,675 bytes measured with 1,824 entries on
-// 2026-12-10. A variable so a test can lower it.
-var maxBytes int64 = 4 * 1_933_675
+// maxBytes caps the download: four times the 1,935,636 bytes measured with 1,825 entries on
+// 2026-12-10 (the full import of Task 14). A variable so a test can lower it.
+var maxBytes int64 = 4 * 1_935_636
 
 type catalogue struct {
 	CatalogVersion  string `json:"catalogVersion"`

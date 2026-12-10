@@ -22,7 +22,9 @@ const Repo = "CVEProject/cvelistV5"
 const maxAPIAnswer = 1 << 20
 
 // maxArchiveBytes caps the archive and its unpacked inner zip: four times the 694,939,266 bytes
-// of the archive on 2026-12-10. A variable so a test can lower it.
+// of the archive on 2026-12-10 (the same in the full import of Task 14, whose inner zip unpacked
+// to 768,048,028 bytes with 444,845 entries; the largest record, CVE-2025-61726.json, is
+// 2,402,038 bytes). A variable so a test can lower it.
 var maxArchiveBytes int64 = 4 * 694_939_266
 
 const assetSuffix = "_all_CVEs_at_midnight.zip.zip"

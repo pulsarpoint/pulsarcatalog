@@ -19,7 +19,8 @@ import (
 const URL = "https://endoflife.date/api/v1/products/full"
 
 // maxBytes caps the download: four times the 3,086,712 bytes measured with 490 products and
-// 9,520 releases on 2026-12-10. A variable so a test can lower it.
+// 9,520 releases on 2026-12-10 (the same in the full import of Task 14). A variable so a test
+// can lower it.
 var maxBytes int64 = 4 * 3_086_712
 
 type answer struct {

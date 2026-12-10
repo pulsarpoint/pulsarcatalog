@@ -140,6 +140,28 @@ so a change to them is a commit and a deploy. `PROD=user@host` overrides the mac
 `make deploy` is the way in: it runs `guard-committed` first and refuses a `vault.yml` that is
 not encrypted, which a bare `ansible-playbook` does not.
 
+## Security lists
+
+The service imports five public lists by itself, each once a day: the CVE list (cve.org), the
+NVD's yearly files, CISA KEV, EPSS and endoflife.date. On a new machine they start at the first
+tick; the Imports page shows each one's last run and starts one by hand ("Import now"). Nothing
+needs setting up: the lists are public and need no key.
+
+The first run of the CVE list needs about 1.5 GB of temporary disk in the container's `/tmp`
+(the 695 MB archive and its 768 MB inner zip side by side; both are removed after the run). The
+compose file mounts nothing on `/tmp`, so this is the container's writable layer on the host's
+Docker disk; a `tmpfs` on `/tmp` would have to hold 1.5 GB of memory. Measured on 2026-12-10: the
+first import of all five took about 4 minutes (NVD 98 s, CVE list 119 s, the three others under
+3 s each); a daily run takes about a minute (the CVE list 51 s, the NVD 16 s for the year that
+changed). The database grows by about 1.5 GB (`sec_cpe_matches` 616 MB, `sec_cves` 319 MB,
+`sec_cna_affected` 233 MB, `sec_epss` 122 MB, `sec_nvd` 104 MB); each daily EPSS replace writes
+about 145 MB of WAL.
+
+Backups leave these rows out (`pg_dump --exclude-table-data=sec_*`: the `sec_` prefix is reserved
+for public feed data that can be imported again), so a dump stays at the size it was (41 MB
+instead of 188 MB). A restored database has the tables but no rows; the next tick imports the
+lists again by itself.
+
 ## Backups and restore
 
 The Backups page of the admin sets the backup up: on or off, every how many hours, and how many

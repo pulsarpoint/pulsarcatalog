@@ -31,10 +31,13 @@ type SecuritySources struct {
 	NVDLastYear                                 func() int // the newest yearly file; default: the clock's year
 }
 
-// stallTimeout is how long a download may go without a byte before it fails. Starting value;
-// Task 14 records the measured longest pause between response headers/chunks across the five
-// feeds and adjusts this as 10× the measured pause, the rule of serve.go.
-var stallTimeout = 60 * time.Second
+// stallTimeout is how long a download may go without a byte before it fails: 10 times the
+// longest pause measured, the rule of serve.go. Measured on 2026-12-10 over two full runs of the
+// five lists (every request: 25 yearly .meta and .json.gz files of the NVD, GitHub's release
+// answer and the 695 MB archive, KEV, EPSS, endoflife.date): the longest wait for response
+// headers was 712 ms (GitHub's release answer; the NVD's at most 481 ms), the longest wait
+// between two reads of a body 348 ms (the archive).
+var stallTimeout = 7120 * time.Millisecond
 
 // DefaultSecuritySources reads the feeds from their public addresses.
 func DefaultSecuritySources() *SecuritySources {
@@ -121,9 +124,20 @@ var (
 )
 
 // secBatch and secBatchRows are how many records a write of the NVD or the CVE list carries at
-// most, and how many child rows (CPE matches, "affected" statements). Starting values; Task 14
-// writes the measured time of a first full import here (secBatchRows caps huge single-CVE CPE
-// fan-out batches).
+// most, and how many child rows (CPE matches, "affected" statements); a run cut off keeps the
+// writes it finished. Measured on 2026-12-10 with these values, on a laptop's Docker Postgres 18:
+//   - NVD, first import: 98 s for 25 years, 444,338 items and 2,697,428 CPE rows in 504 writes,
+//     the longest 499 ms; one year read again with no item changed (the daily case): 16 s; a
+//     run with no yearly file changed: 4 s (25 .meta reads).
+//   - CVE list, first import: 119 s (36 s of it the 694,939,266-byte download) for 444,165
+//     records, 1,351,430 "affected" rows and 578,098 CNA/ADP CPE rows in 468 writes, the longest
+//     541 ms; a new archive with no record changed (the daily case): 51 s (30 s download, the
+//     rest unpacking and hashing); the same archive again: 1.4 s (no download).
+//   - One CVE has up to 8,232 sec_cpe_matches rows (CVE-2024-20481; 7,943 of them from an ADP;
+//     NVD's most is 4,891, CVE-2016-1409) and up to 9,196 sec_cna_affected rows
+//     (CVE-2023-20210): a single record nearly fills secBatchRows on its own.
+//
+// The writes stay well under a second, so the values stay.
 var (
 	secBatch     = 1000
 	secBatchRows = 10000

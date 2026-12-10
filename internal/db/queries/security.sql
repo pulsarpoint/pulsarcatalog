@@ -159,6 +159,34 @@ FROM jsonb_to_recordset(@rows::jsonb) AS u (cve_id text, source text, ord int, p
 --
 -- KEEP IN STEP: the SELECT list of every list statement, and the WHERE clauses of each list
 -- and its count.
+--
+-- Measured on 2026-12-10 on the full import (424,661 published CVEs, 3,275,996 CPE rows, a
+-- laptop's Docker Postgres 18), each statement PREPAREd and EXECUTEd warm, in ms: the custom
+-- plan (plan_cache_mode auto, the first five runs of a prepared statement) / the generic plan
+-- (force_generic_plan). EXPLAIN (ANALYZE, BUFFERS) gives the same plans, a little slower.
+--   default page: ListCVEs 6 / 137 (nearly all of it JIT compiling: the generic plans of the
+--     whole list are estimated at millions, past jit_above_cost; the same ~150 ms in every
+--     generic page of the whole list), CountCVEs 81 / 762 (runs on every page view)
+--   page 2,000 (OFFSET 99,950): ListCVEs 855 / 545; the last page (OFFSET 424,650) 1,416 / 1,406
+--   sort=epss: ListCVEsByEPSS 3 / 173 (both plans walk sec_epss_score, an Index Only Scan
+--     stopping at 51 rows; the generic plan's time is JIT), CountCVEsWithEPSS 90 / 1,017 (only for a page past every scored CVE),
+--     ListCVEsWithoutEPSS 769 / 715; its last page (OFFSET 424,650) 4,213 / 3,142
+--   linked=1: ListCVEs 63 / 227, CountCVEs 140 / 515
+--   kev=1: ListCVEsInKEV 56 / 52, CountCVEsInKEV 13 / 17
+--   severity=critical: ListCVEs 16 / 167, CountCVEs 110 / 810; with sort=epss 2 / 165
+--   q=CVE-2026 (149,000 ids): ListCVEsByPrefix 1 / 337, CountCVEsByPrefix 34 / 167
+--   q=2024: ListCVEsByPrefix 24 / 134, with sort=epss 61 / 124, CountCVEsByPrefix 29 / 70
+--   q=CVE- (every id; since then no condition, read as the default page): ListCVEsByPrefix
+--     1 / 1,552 (the generic plan reads all 424,661 rows and sorts them), its count 24 / 681
+--   product=arc (2 CVEs of 2005): ListCVEsOfProduct 1.4 / 1.2, CountCVEsOfProduct 0.4 / 0.6
+--   cpe_vendor=07fly, cpe_product=07fly-cms (2 CVEs): ListCVEsOfCPE 0.5 / 0.8, its count 0.2 / 0.6
+--   cpe_vendor=linux, cpe_product=linux_kernel: ListCVEsOfCPE 92 / 164, its count 57 / 111
+--   CVESummary 174 / 171
+--   EntrySecurity of gitlab (1,587 CVEs, the most): CountCVEsOfProduct 11 / 18, with kev 11 / 12,
+--     ListCVEsOfProduct 24 / 20, EntryEOLProducts 0.5 / 0.4
+-- Every one is far inside the server's 22 s write timeout; those over a second are a deep OFFSET
+-- (reached only by typing the page into the address: the page has Previous and Next) and the
+-- generic plans of a range of every id and of the scored CVEs' count.
 
 -- name: ListCVEsOfProduct :many
 SELECT c.id, c.published_at, c.title, c.summary,
