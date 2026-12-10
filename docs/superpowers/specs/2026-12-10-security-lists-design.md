@@ -72,16 +72,20 @@ Each feed owns its tables, so the feeds import in any order and none waits for a
 - `sec_cna_affected`: the publisher's "affected" statements by name, one row per version
   entry. Stored and shown in A; used for linking in B.
 - `sec_nvd`: NVD's status, modified date and CVSS per CVE.
-- `sec_cpe_matches`: every "affected" statement by CPE, with its version or range and its
-  source (`nvd`, or `cna`/`adp` for CPEs inside the CVE record). Vendor and product are stored
-  as decoded lowercase literals, the same form as `product_cpes`.
+- `sec_cpe_matches`: every "affected" statement by CPE, with its `version` (canonical CPE 2.3
+  formatted value, `""` for ANY, `"-"` for NA), `update` (same CPE 2.3 formatted form),
+  version range bounds (raw strings as NVD/CNA write them — Part C's matcher accounts for the
+  two forms, and the admin unescapes `version`/`update` for display), remaining qualifiers
+  (`rest`), and source (`nvd`, or `cna`/`adp` for CPEs inside the CVE record). Vendor and
+  product are stored as decoded lowercase literals, the same form as `product_cpes`.
 - `sec_kev`, `sec_epss`: one row per CVE.
 - `sec_eol_products`, `sec_eol_cpes`, `sec_eol_releases`.
 - `sec_feeds` (what each feed imported last) and `sec_nvd_files` (the sha256 of each year).
 
 Links in part A are two views, not tables: `sec_product_cves` and `sec_product_eol` join
-`product_cpes` to the CPE names. A product that gains a CPE (a merge, an Nmap mapping) has its
-CVEs at once, with nothing to rebuild.
+`product_cpes` to the CPE names (`sec_product_cves` also filters `sec_cves.state = 'published'`
+so a CVE rejected in the CVE list never leaks through lagging NVD rows). A product that gains
+a CPE (a merge, an Nmap mapping) has its CVEs at once, with nothing to rebuild.
 
 ### Imports
 
@@ -92,25 +96,45 @@ CVEs at once, with nothing to rebuild.
   out of every list.
 - KEV, EPSS and endoflife.date are small: each is replaced whole in one transaction when its
   state changed.
-- The CVE list archive is downloaded into the temporary folder under its asset name; a file
-  already there with the release's size is used again, so a run that failed does not
-  download 695 MB again. The archive is a zip holding one zip; the inner one is unpacked
-  beside it, so a run needs about 1.4 GB of temporary disk.
-- CPE strings are read by the repository's `cpe` package. A string it refuses is counted and
+- The CVE list archive is downloaded atomically (`.part` then rename) into a dedicated
+  folder/prefix in the temporary directory under its asset name, capped at four times the
+  measured size; a file already there with the release's size is used again, so a run that
+  failed downstream (database error, service stop) does not download 695 MB again, whereas an
+  archive that fails to open/unpack is deleted so the next run fetches a fresh copy. Archives
+  of another name and leftover inner zips from a killed run are removed at the start of each
+  run. The archive is a zip holding one zip; the inner one is unpacked beside it, so a run
+  needs about 1.4 GB of temporary disk.
+- NVD skips a 404 on the current year's `.meta` (early January before NIST creates the new
+  year's file). Nodes/configurations with `negate: true` are skipped. `AND` "running on"
+  configurations (e.g., an application vulnerable only on one OS) are flattened to their
+  `vulnerable: true` matches in part A; part C will revisit OS preconditions if needed.
+- Every CPE string (including `endoflife.date`'s short 3-part `cpe:2.3:<part>:<vendor>:<product>`
+  prefixes) is read by the repository's `cpe` package. A string it refuses is counted and
   skipped, never guessed.
 
 ### Schedule and buttons
 
-Five jobs on serve's 5-minute tick, each due 24 hours after its last start (the existing
-`schedule` rule: a run that failed is due again on the next tick). Each has its own lock and
-its row in `schedule_runs`. The Imports page gets a "Security lists" section with one card
-per feed: last run, what it did, and "Import now".
+Five jobs run on a 5-minute tick in their own goroutine in `serve` (separate from publishing
+and the registry poll, like backups, so a long import never holds back a publish). Each feed
+uses a no-bytes-read stall guard (so a hung connection cannot hold the lock, while a slow
+695 MB download still completes; its duration is set from Task 14's measurements), has its own
+advisory lock and its row in `schedule_runs`, and reports live progress via `ScheduleStep`.
+Security jobs use their own due check in this exact order: after a failed or cut-off run →
+due after 1 hour (a rate-limit/churn policy, not a measured limit, respecting GitHub's 60
+req/hr unauthenticated window and avoiding repeated 1.4 GB unpacks); else when `sec_feeds`
+has no row for the feed (fresh install or after a restore) → due immediately; else → due 24
+hours after its last start. The Imports page gets a "Security lists" section with one card
+per feed: last run (and live step while running), what it did, and "Import now".
 
 ### Pages
 
-- **Vulnerabilities** (`/vulnerabilities`): server-side list; filters: CVE id, severity,
-  in KEV, linked to a catalogue product, one product, one CPE name; sorted by publish date or
-  EPSS. Counts on top.
+- **Vulnerabilities** (`/vulnerabilities`): server-side list; filters: CVE id, severity
+  (`critical`, `high`, `medium`, `low`, `none` for CVSS 0.0, `unscored` for no score), in KEV,
+  linked to a catalogue product, one product, one CPE (`cpe_vendor` and `cpe_product` both
+  required, optional `cpe_part`); sorted by publish date or EPSS. Counts on top (`Published`,
+  `In CISA KEV`, and `Of catalogue products` are over published CVEs in `sec_cves`; `With CPE
+  data in NVD` comes from NVD's own import count, which can differ briefly from `sec_cves` for
+  a CVE rejected since NVD last updated or published after midnight UTC).
 - **A CVE** (`/vulnerabilities/CVE-…`): record, CVSS from the publisher and from NVD, KEV,
   EPSS, the publisher's affected names and versions, the CPE matches with their ranges, each
   with the catalogue product that holds that CPE.
@@ -124,9 +148,12 @@ per feed: last run, what it did, and "Import now".
 - Size caps on downloads follow the repository's rule (four times the measured size, the
   measurement named in the comment); a download over its cap fails the run with a text that
   names the cap.
-- Backups leave out the rows of the `sec_` tables (`pg_dump --exclude-table-data`): they are
+- Backups leave out the rows of the `sec_` tables (`pg_dump --exclude-table-data=sec_*`): they are
   public data the feeds bring back, about 4 million rows a day would otherwise go into every
-  dump. After a restore the tables are empty and the next tick imports everything again.
+  dump. The `sec_` prefix is strictly reserved for re-importable public feed data — human-curated
+  state in part B must not use `sec_`. On an admin restore, `restore` clears the `security-*`
+  rows of `schedule_runs`, and `serve` also treats any feed missing from `sec_feeds` as
+  immediately due, so both admin restores and manual `pg_restore` re-import on the next tick.
 - The CVE list is imported as it was at midnight UTC; the hourly delta files are not used.
 - No search in summaries (it needs an index of its own); the list is searched by CVE id.
 - References of a CVE are not stored; the CVE page links to cve.org and NVD.
