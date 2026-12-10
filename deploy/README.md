@@ -147,8 +147,10 @@ NVD's yearly files, CISA KEV, EPSS and endoflife.date. On a new machine they sta
 tick; the Imports page shows each one's last run and starts one by hand ("Import now"). Nothing
 needs setting up: the lists are public and need no key.
 
-The first run of the CVE list needs about 1.5 GB of temporary disk in the container's `/tmp`
-(the 695 MB archive and its 768 MB inner zip side by side; both are removed after the run). The
+Every run of the CVE list that finds a new archive (in practice every day: a new one is published
+each midnight) downloads and unpacks it again, so it needs about 1.5 GB of temporary disk in the
+container's `/tmp` each time (the 695 MB archive and its 768 MB inner zip side by side; both are
+removed after the run). The
 compose file mounts nothing on `/tmp`, so this is the container's writable layer on the host's
 Docker disk; a `tmpfs` on `/tmp` would have to hold 1.5 GB of memory. Measured on 2026-12-10: the
 first import of all five took about 4 minutes (NVD 98 s, CVE list 119 s, the three others under

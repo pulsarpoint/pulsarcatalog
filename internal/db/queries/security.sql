@@ -169,12 +169,14 @@ FROM jsonb_to_recordset(@rows::jsonb) AS u (cve_id text, source text, ord int, p
 --     generic page of the whole list), CountCVEs 81 / 762 (runs on every page view)
 --   page 2,000 (OFFSET 99,950): ListCVEs 855 / 545; the last page (OFFSET 424,650) 1,416 / 1,406
 --   sort=epss: ListCVEsByEPSS 3 / 173 (both plans walk sec_epss_score, an Index Only Scan
---     stopping at 51 rows; the generic plan's time is JIT), CountCVEsWithEPSS 90 / 1,017 (only for a page past every scored CVE),
---     ListCVEsWithoutEPSS 769 / 715; its last page (OFFSET 424,650) 4,213 / 3,142
+--     stopping at 51 rows; the generic plan's time is JIT), CountCVEsWithEPSS 90 / 1,017 (only
+--     for a page past every scored CVE), ListCVEsWithoutEPSS at OFFSET 0 769 / 715; on the last
+--     page ListCVEsByEPSS at OFFSET 424,650 (it walks every scored CVE and returns none) takes
+--     4,213 / 3,142 before those two run
 --   linked=1: ListCVEs 63 / 227, CountCVEs 140 / 515
 --   kev=1: ListCVEsInKEV 56 / 52, CountCVEsInKEV 13 / 17
 --   severity=critical: ListCVEs 16 / 167, CountCVEs 110 / 810; with sort=epss 2 / 165
---   q=CVE-2026 (149,000 ids): ListCVEsByPrefix 1 / 337, CountCVEsByPrefix 34 / 167
+--   q=CVE-2026 (about 107,900 published ids): ListCVEsByPrefix 1 / 337, CountCVEsByPrefix 34 / 167
 --   q=2024: ListCVEsByPrefix 24 / 134, with sort=epss 61 / 124, CountCVEsByPrefix 29 / 70
 --   q=CVE- (every id; since then no condition, read as the default page): ListCVEsByPrefix
 --     1 / 1,552 (the generic plan reads all 424,661 rows and sorts them), its count 24 / 681
