@@ -14,7 +14,7 @@ func TestAVendorWithTheKeyOfAProviderIsOneVendor(t *testing.T) {
 		ccVendor("microsoft", map[string]any{"name": "Microsoft Corp", "description": "Software maker"})), merge.Known{})
 	v := vendorOf(t, r, "microsoft")
 	if len(r.Vendors) != 1 || v.Description != "Software maker" || v.Name != "Microsoft Corp" ||
-		!slices.Equal(v.Sources, []string{"companycollect", "registry"}) || len(r.Report.VendorsJoinedByName) != 0 || r.Report.Counts["vendors"] != 1 {
+		!slices.Equal(v.Sources, []string{"custom", "registry"}) || len(r.Report.VendorsJoinedByName) != 0 || r.Report.Counts["vendors"] != 1 {
 		t.Fatalf("%+v %+v", r.Vendors, r.Report)
 	}
 	if got := []string{v.Website, v.Country}; got[0] != "https://microsoft.example" || got[1] != "US" || !slices.Equal(v.ProviderKeys, []string{"microsoft-key"}) {
@@ -32,15 +32,15 @@ func TestAVendorJoinsAProviderByNameAndKeepsTheProvidersKey(t *testing.T) {
 		t.Fatalf("%+v", r.Vendors)
 	}
 	want := []merge.Join{
-		{Name: "amazon  web services", Names: []merge.DeclaredName{{Name: "Amazon Web Services", Source: "registry"}, {Name: "amazon  web services", Source: "companycollect"}}},
+		{Name: "amazon  web services", Names: []merge.DeclaredName{{Name: "Amazon Web Services", Source: "registry"}, {Name: "amazon  web services", Source: "custom"}}},
 	}
 	if got := r.Report.VendorsJoinedByName; !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v", got)
 	}
 }
 
-func TestTwoCompanycollectVendorsJoiningOneProviderGiveOneValuePerField(t *testing.T) {
-	// The companycollect vendor with the provider's own key gives the fields, although
+func TestTwoCustomVendorsJoiningOneProviderGiveOneValuePerField(t *testing.T) {
+	// The custom vendor with the provider's own key gives the fields, although
 	// "amazon" (joined by its name) and "amzn" (joined by the provider's alias) sort before it;
 	// the others are reported in key order, whatever the order of the records.
 	groups := [][]rec{provider("aws", "Amazon Web Services", []string{"AWS Cloud"}),
@@ -62,7 +62,7 @@ func TestTwoCompanycollectVendorsJoiningOneProviderGiveOneValuePerField(t *testi
 	}
 	n := 0
 	for _, f := range v.Fields {
-		if f.Field == "website" && f.Source == "companycollect" {
+		if f.Field == "website" && f.Source == "custom" {
 			n++
 		}
 	}
@@ -73,7 +73,7 @@ func TestTwoCompanycollectVendorsJoiningOneProviderGiveOneValuePerField(t *testi
 
 func TestAVendorOfItsOwn(t *testing.T) {
 	r := merge1(t, recs(ccVendor("acme", map[string]any{"name": "Acme"})), merge.Known{})
-	if v := vendorOf(t, r, "acme"); len(r.Vendors) != 1 || !slices.Equal(v.Sources, []string{"companycollect"}) || v.Name != "Acme" {
+	if v := vendorOf(t, r, "acme"); len(r.Vendors) != 1 || !slices.Equal(v.Sources, []string{"custom"}) || v.Name != "Acme" {
 		t.Fatalf("%+v", r.Vendors)
 	}
 }
@@ -92,7 +92,7 @@ func TestTheRegistryComesFirstForAProductsVendor(t *testing.T) {
 		d.Values[1] != (merge.FieldValue{Field: "vendor", Source: "technology_vendors", Value: "other"}) {
 		t.Fatalf("%+v", d)
 	}
-	if !slices.Contains(p.Records, merge.SourceRef{Source: "companycollect", Kind: "technology_vendor", Key: "Microsoft Intune"}) {
+	if !slices.Contains(p.Records, merge.SourceRef{Source: "custom", Kind: "technology_vendor", Key: "Microsoft Intune"}) {
 		t.Errorf("the line is not a contributing record: %+v", p.Records)
 	}
 }

@@ -21,7 +21,7 @@
 	});
 
 	// only these two sources give vendors
-	const sources = ['registry', 'companycollect'];
+	const sources = ['registry', 'custom'];
 	const sorts = [
 		{ value: '', label: 'Name' },
 		{ value: 'products', label: 'Number of products' }

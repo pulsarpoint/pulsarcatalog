@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/custom"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
 )
@@ -21,7 +21,7 @@ var productFields = []string{"description", "website", "saas", "oss", "pricing",
 // facts is what the records say about each candidate, found by the candidate's index.
 type facts struct {
 	wap   map[int]wappalyzer.Technology
-	cc    map[int]companycollect.Technology
+	cc    map[int]custom.Technology
 	pp    map[int]local.Product
 	lines map[int][]vendorLine // technology_vendor lines, in key order
 	marks map[int][]SourceRef  // protocol marks
@@ -46,7 +46,7 @@ func sortedRecords(rs []source.Record) []source.Record {
 // name no product are reported. When a source has two records for one candidate, the first
 // by (kind, key) is the one read.
 func readFacts(records map[string][]source.Record, dec *decoded, candOfName map[string]int, rep *Report) (*facts, error) {
-	f := &facts{wap: map[int]wappalyzer.Technology{}, cc: map[int]companycollect.Technology{}, pp: map[int]local.Product{},
+	f := &facts{wap: map[int]wappalyzer.Technology{}, cc: map[int]custom.Technology{}, pp: map[int]local.Product{},
 		lines: map[int][]vendorLine{}, marks: map[int][]SourceRef{}}
 	fail := func(src string, r source.Record, err error) error {
 		return fmt.Errorf("merge: %s %s %q: %w", src, r.Kind, r.Key, err)
@@ -65,23 +65,23 @@ func readFacts(records map[string][]source.Record, dec *decoded, candOfName map[
 			}
 		}
 	}
-	for _, r := range sortedRecords(records[source.CompanyCollect]) {
-		ref := SourceRef{Source: source.CompanyCollect, Kind: r.Kind, Key: r.Key}
+	for _, r := range sortedRecords(records[source.Custom]) {
+		ref := SourceRef{Source: source.Custom, Kind: r.Kind, Key: r.Key}
 		switch r.Kind {
-		case companycollect.KindTechnology:
-			t, err := companycollect.DecodeTechnology(r.Document)
+		case custom.KindTechnology:
+			t, err := custom.DecodeTechnology(r.Document)
 			if err != nil {
-				return nil, fail(source.CompanyCollect, r, err)
+				return nil, fail(source.Custom, r, err)
 			}
 			if ci, ok := candOfName[r.Key]; ok {
 				if _, done := f.cc[ci]; !done {
 					f.cc[ci] = t
 				}
 			}
-		case companycollect.KindTechnologyVendor:
-			v, err := companycollect.DecodeTechnologyVendor(r.Document)
+		case custom.KindTechnologyVendor:
+			v, err := custom.DecodeTechnologyVendor(r.Document)
 			if err != nil {
-				return nil, fail(source.CompanyCollect, r, err)
+				return nil, fail(source.Custom, r, err)
 			}
 			if ci, ok := candOfName[r.Key]; ok {
 				f.lines[ci] = append(f.lines[ci], vendorLine{vendor: strings.TrimSpace(v), ref: ref})
@@ -188,7 +188,7 @@ func (f *facts) sources(ci int) []*srcFields {
 			s.bools(p.SaaS, p.OSS)
 			s.cpe(deref(p.CPEVendor), deref(p.CPEProduct))
 			s.categories(p.Categories)
-		case source.CompanyCollect:
+		case source.Custom:
 			t, ok := f.cc[ci]
 			if !ok {
 				continue
@@ -319,7 +319,7 @@ func relationsOf(t wappalyzer.Technology, has bool, target func(Relation) Relati
 }
 
 // buildCategories reads the category records of Wappalyzer (with the names of their
-// groups) and of companycollect. On the same id companycollect's wins and the difference
+// groups) and of custom. On the same id custom's wins and the difference
 // is reported. The list is sorted by id.
 func buildCategories(records map[string][]source.Record, rep *Report) ([]Category, error) {
 	groups := map[string]string{} // group id → its name
@@ -363,17 +363,17 @@ func buildCategories(records map[string][]source.Record, rep *Report) ([]Categor
 		}
 		byID[id] = c
 	}
-	for _, r := range records[source.CompanyCollect] {
-		if r.Kind != companycollect.KindCategory {
+	for _, r := range records[source.Custom] {
+		if r.Kind != custom.KindCategory {
 			continue
 		}
 		id, err := strconv.Atoi(r.Key)
 		if err != nil {
-			return nil, fmt.Errorf("merge: %s %s %q: the key is not a number", source.CompanyCollect, r.Kind, r.Key)
+			return nil, fmt.Errorf("merge: %s %s %q: the key is not a number", source.Custom, r.Kind, r.Key)
 		}
-		name, priority, err := companycollect.DecodeCategory(r.Document)
+		name, priority, err := custom.DecodeCategory(r.Document)
 		if err != nil {
-			return nil, fmt.Errorf("merge: %s %s %q: %w", source.CompanyCollect, r.Kind, r.Key, err)
+			return nil, fmt.Errorf("merge: %s %s %q: %w", source.Custom, r.Kind, r.Key, err)
 		}
 		if w, clash := byID[id]; clash {
 			for _, d := range []struct {
@@ -385,13 +385,13 @@ func buildCategories(records map[string][]source.Record, rep *Report) ([]Categor
 			} {
 				if d.differs {
 					rep.FieldDisagreements = append(rep.FieldDisagreements, Disagreement{Key: "category:" + r.Key, Field: d.field, Values: []FieldValue{
-						{Field: d.field, Source: source.CompanyCollect, Value: d.cc, Wins: true},
+						{Field: d.field, Source: source.Custom, Value: d.cc, Wins: true},
 						{Field: d.field, Source: source.Wappalyzer, Value: d.wap},
 					}})
 				}
 			}
 		}
-		byID[id] = Category{ID: id, Name: name, Priority: priority, Source: source.CompanyCollect}
+		byID[id] = Category{ID: id, Name: name, Priority: priority, Source: source.Custom}
 	}
 	var out []Category
 	for _, id := range slices.Sorted(maps.Keys(byID)) {

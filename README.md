@@ -1,8 +1,8 @@
 # PulsarCatalog
 
 A central catalogue of vendors, products, services and detection rules. It reads its sources
-(the Wappalyzer fork, Nmap's service probes, PulsarProtect's provider registry, the
-companycollect files and its own definitions), merges them into one Postgres database and shows the
+(the Wappalyzer fork, Nmap's service probes, PulsarProtect's provider registry, and its own
+internal definitions), merges them into one Postgres database and shows the
 result in a read-only admin: Entries, Vendors, Detections and Imports. Nothing in the admin
 changes an entry, a vendor or a rule.
 
@@ -18,7 +18,7 @@ of this stage is next to it in `docs/superpowers/plans/`.
     bin/pulsarcatalog user-add NAME      # asks for a password twice; the migrations run on first use
     bin/pulsarcatalog serve              # admin and API on PC_LISTEN (default 127.0.0.1:9020)
 
-On start `serve` applies its own definitions and the companycollect files built into it (below).
+On start `serve` applies its internal definitions, which are built into it (below).
 Everything else is started on the admin's Imports page: the Wappalyzer and Nmap imports (the
 newest commit, downloaded from GitHub), the registry check (the same as the 5-minute poll) and a
 merge. For development the same imports run from the command line too; each import is one
@@ -28,21 +28,26 @@ source says `+0 ~0 -0`:
     bin/pulsarcatalog import wappalyzer                  # the fork's newest commit (`-ref COMMIT` for another)
     bin/pulsarcatalog import nmap                        # `-ref COMMIT` or `-file FILE` for another
     bin/pulsarcatalog import registry -file provider-recon-baseline.json.gz
-    bin/pulsarcatalog import companycollect -dir DIR     # a folder laid out as definitions/companycollect/
+    bin/pulsarcatalog import custom -dir DIR             # a folder laid out as definitions/custom/
     bin/pulsarcatalog merge                              # merges the stored records again without importing
 
 The folder and the files are only read. `import registry -bucket` reads the registry's newest
 published run from the object store; it needs the `PC_REGISTRY_S3_*` settings in `.env`.
 
-## The companycollect files
+## The internal definitions
 
-The technology, category, vendor, vendor-link and alias files, the DNS label signals and the
-vendors' logos in `definitions/companycollect/` were taken over from companycollect on
-2026-12-10 and are edited here from now on: a change is a commit and a deploy, as with the rest
-of `definitions/`. They keep the paths they had in companycollect's checkout
-(`corpscout/services/...`), so the same bytes keep the version they were imported with from
-there. On start the service imports them under the source name `companycollect` when they differ
-from the last import of that source, and merges. companycollect still holds its own copy for its
+Two sources are PulsarCatalog's own and live in this repository, built into the service; the
+admin shows both as "Internal definitions", and its lists filter them with one option:
+
+- `local`, the product definitions: `definitions/products/`, `definitions/network_services/`,
+  `protocols.json` and `pulled.json`.
+- `custom`, the technologies and vendors: `definitions/custom/` holds `technologies.json`,
+  `categories.json`, `vendors.json`, `technology_vendors.json`, `technology_aliases.json`,
+  `dns_signals.yaml` and the vendors' logos in `logos/`.
+
+A change to either is a commit and a deploy. On start the service applies each when it differs
+from what it applied last, and merges. The files of `custom` were taken over from companycollect
+on 2026-12-10 and are edited here from now on; companycollect still holds its own copy for its
 own pipeline until it reads PulsarCatalog's published catalogue.
 
 ## Run it in Docker

@@ -9,8 +9,8 @@ export const REGISTRY_NOT_SET =
 export const LOCAL_NOTE =
 	'PulsarCatalog’s own definitions, built into the service. They are applied when the service starts, so a change to them comes with a deploy.';
 
-/** The files of the source key companycollect have no action: they are PulsarCatalog’s own, and a person is never shown that key. */
-export const COMPANYCOLLECT_NOTE =
+/** The files of the source custom have no action: they are PulsarCatalog’s own. */
+export const CUSTOM_NOTE =
 	'PulsarCatalog’s own technology, vendor and logo files, built into the service. They are applied when the service starts, so a change to them comes with a deploy.';
 
 /** The poll of the registry, said beside its button. */
@@ -42,8 +42,8 @@ export function sourceAction(source: string, list: ImportList): SourceAction {
 		}
 		case 'local':
 			return { kind: 'note', text: LOCAL_NOTE };
-		case 'companycollect':
-			return { kind: 'note', text: COMPANYCOLLECT_NOTE };
+		case 'custom':
+			return { kind: 'note', text: CUSTOM_NOTE };
 		default:
 			return { kind: 'note', text: '' };
 	}

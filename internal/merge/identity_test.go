@@ -17,7 +17,7 @@ func TestExactNamesAreOneProduct(t *testing.T) {
 	r := merge1(t, recs(wap("Nginx"), cc("Nginx"), reg("f5", "f5.nginx", "Nginx", "NGINX hosting")), merge.Known{})
 	p := only(t, r.Products)
 	if p.Key != "nginx" || p.IdentityKey != "norm:nginx" || p.NameFrom != "product" || len(p.Services) != 1 ||
-		!slices.Equal(p.Sources, []string{"companycollect", "registry", "wappalyzer"}) {
+		!slices.Equal(p.Sources, []string{"custom", "registry", "wappalyzer"}) {
 		t.Fatalf("%+v", p)
 	}
 }
@@ -165,7 +165,7 @@ func TestTheSameExactNameInTwoSourcesOneDropsIt(t *testing.T) {
 	first := merge1(t, recs(wap("Nginx"), cc("Nginx")), merge.Known{})
 	second := merge1(t, recs(cc("Nginx")), known(first))
 	p := only(t, second.Products)
-	if p.Key != "nginx" || p.IdentityKey != "norm:nginx" || !slices.Equal(p.Sources, []string{"companycollect"}) ||
+	if p.Key != "nginx" || p.IdentityKey != "norm:nginx" || !slices.Equal(p.Sources, []string{"custom"}) ||
 		len(second.Report.New) != 0 || len(second.Report.Retired) != 0 || len(second.Report.IdentityChanged) != 0 {
 		t.Fatalf("%+v %+v", p, second.Report)
 	}
@@ -248,8 +248,8 @@ func TestAServiceGetsATechnology(t *testing.T) {
 func TestADNSSignalsTechnologyNobodyElseNames(t *testing.T) {
 	r := merge1(t, recs(ccSignal("Mailgun")), merge.Known{})
 	p := only(t, r.Products)
-	if p.Key != "mailgun" || p.IdentityKey != "norm:mailgun" || !slices.Equal(p.Sources, []string{"companycollect"}) ||
-		!slices.Equal(p.Records, []merge.SourceRef{{Source: "companycollect", Kind: "dns_signal", Key: "Mailgun#0123456789ab"}}) {
+	if p.Key != "mailgun" || p.IdentityKey != "norm:mailgun" || !slices.Equal(p.Sources, []string{"custom"}) ||
+		!slices.Equal(p.Records, []merge.SourceRef{{Source: "custom", Kind: "dns_signal", Key: "Mailgun#0123456789ab"}}) {
 		t.Fatalf("%+v", p)
 	}
 }
@@ -298,7 +298,7 @@ func TestReportLines(t *testing.T) {
 	}
 	nginx := r.Products[slices.IndexFunc(r.Products, func(p merge.Product) bool { return p.Key == "nginx" })]
 	if !slices.Equal(nginx.Records, []merge.SourceRef{
-		{Source: "companycollect", Kind: "technology", Key: "Nginx"}, {Source: "registry", Kind: "provider", Key: "f5"}, {Source: "wappalyzer", Kind: "technology", Key: "Nginx"},
+		{Source: "custom", Kind: "technology", Key: "Nginx"}, {Source: "registry", Kind: "provider", Key: "f5"}, {Source: "wappalyzer", Kind: "technology", Key: "Nginx"},
 	}) || len(nginx.Names) != 3 {
 		t.Errorf("nginx: %+v", nginx)
 	}

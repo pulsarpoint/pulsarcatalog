@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { sourceLabel } from './entries';
-import { COMPANYCOLLECT_NOTE, LOCAL_NOTE, REGISTRY_NOT_SET, anyRunning, registryCheckLine, sourceAction } from './imports';
+import { CUSTOM_NOTE, LOCAL_NOTE, REGISTRY_NOT_SET, anyRunning, registryCheckLine, sourceAction } from './imports';
 import type { BackupRun, ImportList, ImportView } from './types';
 
 const imp = (status: string): ImportView => ({
@@ -9,7 +9,7 @@ const imp = (status: string): ImportView => ({
 const check = (r: Partial<BackupRun>): BackupRun => ({ started_at: '2026-12-10T10:00:00Z', finished_at: null, running: false, result: '', error: '', ...r });
 
 function list(over: { sources?: Record<string, ImportView | null>; configured?: boolean; check?: BackupRun | null } = {}): ImportList {
-	const names = ['wappalyzer', 'registry', 'companycollect', 'local', 'nmap', 'merge'];
+	const names = ['wappalyzer', 'registry', 'custom', 'local', 'nmap', 'merge'];
 	return {
 		items: [], page: 1, page_size: 50, has_more: false, total: 0,
 		sources: names.map((source) => ({ source, import: over.sources?.[source] ?? null })),
@@ -36,17 +36,17 @@ describe('each source of the Imports page', () => {
 	});
 	it('has no action for what is built into the service', () => {
 		expect(sourceAction('local', list())).toEqual({ kind: 'note', text: LOCAL_NOTE });
-		expect(sourceAction('companycollect', list())).toEqual({ kind: 'note', text: COMPANYCOLLECT_NOTE });
+		expect(sourceAction('custom', list())).toEqual({ kind: 'note', text: CUSTOM_NOTE });
 		expect(LOCAL_NOTE).toMatch(/applied when the service starts/);
-		expect(COMPANYCOLLECT_NOTE).toMatch(/PulsarCatalog’s own/);
-		expect(COMPANYCOLLECT_NOTE).toMatch(/built into the service/);
+		expect(CUSTOM_NOTE).toMatch(/PulsarCatalog’s own/);
+		expect(CUSTOM_NOTE).toMatch(/built into the service/);
 	});
 	it('never names companycollect to a person: the files are PulsarCatalog’s own', () => {
-		expect(sourceLabel('companycollect')).toBe('Own catalogue files');
-		expect(COMPANYCOLLECT_NOTE).not.toMatch(/companycollect/i);
+		expect(sourceLabel('custom')).toBe('Own catalogue files');
+		expect(CUSTOM_NOTE).not.toMatch(/companycollect/i);
 	});
 	it('shows no command line anywhere', () => {
-		const texts = ['wappalyzer', 'registry', 'companycollect', 'local', 'nmap', 'merge'].flatMap((s) => {
+		const texts = ['wappalyzer', 'registry', 'custom', 'local', 'nmap', 'merge'].flatMap((s) => {
 			const a = sourceAction(s, list({ configured: false }));
 			return a.kind === 'note' ? [a.text] : [a.label, a.disabled];
 		});

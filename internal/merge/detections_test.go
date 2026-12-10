@@ -37,7 +37,7 @@ func TestRulesNoScannerEvaluatesAreMarkedAndNotCounted(t *testing.T) {
 		if want := d.Method == "headers"; d.Evaluated != want {
 			t.Errorf("%+v", d)
 		}
-		if d.Source == "companycollect" {
+		if d.Source == "custom" {
 			l = d
 		}
 	}
@@ -90,13 +90,13 @@ func TestASignalWithThreeLabelsIsThreeRows(t *testing.T) {
 		t.Fatalf("%+v", rows)
 	}
 	d := rows[0]
-	if d.Pattern != "_a" || d.Subject != "CNAME,TXT" || d.Source != "companycollect" || !d.Evaluated || d.Confidence == nil || *d.Confidence != 0.6 ||
+	if d.Pattern != "_a" || d.Subject != "CNAME,TXT" || d.Source != "custom" || !d.Evaluated || d.Confidence == nil || *d.Confidence != 0.6 ||
 		string(d.Constraints) != `{"target_hosts":["h.example"]}` || string(d.Attributes) != `{"service_type":"email"}` ||
 		d.RecordKind != "dns_signal" || d.RecordKey != "Mailer#aaa" || d.ProductKey != "mailer" {
 		t.Fatalf("%+v", d)
 	}
 	p := only(t, r.Products)
-	if !slices.Contains(p.Records, merge.SourceRef{Source: "companycollect", Kind: "dns_signal", Key: "Mailer#aaa"}) {
+	if !slices.Contains(p.Records, merge.SourceRef{Source: "custom", Kind: "dns_signal", Key: "Mailer#aaa"}) {
 		t.Fatalf("records %+v", p.Records)
 	}
 }
@@ -258,7 +258,7 @@ func TestARuleWithoutAProductMakesNoRowAndIsReported(t *testing.T) {
 	if len(r.Detections) != 0 {
 		t.Fatalf("%+v", r.Detections)
 	}
-	want := []string{`companycollect dns_signal "Bare#2"`, `companycollect dns_signal "Ghost#1"`}
+	want := []string{`custom dns_signal "Bare#2"`, `custom dns_signal "Ghost#1"`}
 	if !slices.Equal(r.Report.RulesWithoutProduct, want) {
 		t.Fatalf("%q", r.Report.RulesWithoutProduct)
 	}

@@ -59,7 +59,7 @@ func catalogueRecords(withGone bool) [][]rec {
 		mk(source.Wappalyzer, "technology", "Proto", map[string]any{}),
 		mk(source.Local, "protocol_mark", "Proto", map[string]any{}),
 		mk(source.Wappalyzer, "technology", "Quarrel", map[string]any{"description": "From Wappalyzer"}),
-		mk(source.CompanyCollect, "technology", "Quarrel", map[string]any{"description": "From companycollect"}),
+		mk(source.Custom, "technology", "Quarrel", map[string]any{"description": "From custom"}),
 		mk(source.Wappalyzer, "technology", "Aliased", map[string]any{"html": "<aliased"}),
 		mk(source.Local, "product", "aliased", map[string]any{"name": "Aliased", "aliases": []string{"Nickname"}, "oss": false}),
 	}
@@ -240,7 +240,7 @@ func TestEntryFilters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(f.Sources, []string{"local", "companycollect", "wappalyzer", "registry", "nmap"}) ||
+	if !slices.Equal(f.Sources, []string{"local", "custom", "wappalyzer", "registry", "nmap"}) ||
 		!slices.Equal(f.Methods, []string{"dns_record", "headers", "html"}) ||
 		len(f.Categories) != 2 || f.Categories[0] != (Category{2, "Mail"}) || f.Categories[1] != (Category{1, "Web servers"}) {
 		t.Errorf("%+v", f)
@@ -275,11 +275,11 @@ func TestEntryCategoryNamesOfEverySource(t *testing.T) {
 	importAll(t, st,
 		mk(source.Wappalyzer, "category", "1", map[string]any{"groups": []int{1}, "name": "Web servers", "priority": 2}),
 		mk(source.Wappalyzer, "category", "3", map[string]any{"groups": []int{1}, "name": "Unused", "priority": 2}),
-		mk(source.CompanyCollect, "category", "900", map[string]any{"name": "Email security", "priority": 1}),
-		// the two sources disagree: companycollect wins, Wappalyzer's id 1 is only in the losing value;
+		mk(source.Custom, "category", "900", map[string]any{"name": "Email security", "priority": 1}),
+		// the two sources disagree: custom wins, Wappalyzer's id 1 is only in the losing value;
 		// 4242 has no category row
 		mk(source.Wappalyzer, "technology", "Split", map[string]any{"cats": []int{1}}),
-		mk(source.CompanyCollect, "technology", "Split", map[string]any{"cats": []int{900, 4242}}),
+		mk(source.Custom, "technology", "Split", map[string]any{"cats": []int{900, 4242}}),
 		mk(source.Wappalyzer, "technology", "Plain", map[string]any{}),
 	)
 	if _, err := st.Merge(t.Context(), 0, at); err != nil {
@@ -295,7 +295,7 @@ func TestEntryCategoryNamesOfEverySource(t *testing.T) {
 			values[f.Source] = f.Value
 		}
 	}
-	if values["companycollect"] != "900,4242" || values["wappalyzer"] != "1" {
+	if values["custom"] != "900,4242" || values["wappalyzer"] != "1" {
 		t.Fatalf("the sources do not disagree as the test wants: %v", values)
 	}
 	if want := map[string]string{"1": "Web servers", "900": "Email security"}; !maps.Equal(d.CategoryNames, want) {
@@ -342,7 +342,7 @@ func TestEntryDetail(t *testing.T) {
 	}
 
 	q, err := st.Entry(t.Context(), "quarrel")
-	if err != nil || len(q.Fields) != 2 || q.Fields[0].Source != "companycollect" || !q.Fields[0].Wins ||
+	if err != nil || len(q.Fields) != 2 || q.Fields[0].Source != "custom" || !q.Fields[0].Wins ||
 		q.Fields[1].Source != "wappalyzer" || q.Fields[1].Wins || q.Fields[0].Field != "description" {
 		t.Errorf("fields: %+v %v", q.Fields, err)
 	}

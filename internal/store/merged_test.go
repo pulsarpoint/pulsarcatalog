@@ -20,7 +20,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/merge"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/custom"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
@@ -64,9 +64,9 @@ func wapDoc(name, doc string) []rec {
 	return []rec{{source.Wappalyzer, source.Record{Kind: "technology", Key: name, Document: json.RawMessage(doc)}}}
 }
 
-// ccTech gives a companycollect technology record with the document given as JSON.
+// ccTech gives a custom technology record with the document given as JSON.
 func ccTech(name, doc string) []rec {
-	return []rec{{source.CompanyCollect, source.Record{Kind: "technology", Key: name, Document: json.RawMessage(doc)}}}
+	return []rec{{source.Custom, source.Record{Kind: "technology", Key: name, Document: json.RawMessage(doc)}}}
 }
 
 // reg gives a registry provider record with one service; technology "" = the service names no product.
@@ -300,7 +300,7 @@ func TestMergeWritesTheDenormalisedColumns(t *testing.T) {
 	if n := count(t, st, `SELECT disagreement_count FROM products WHERE key = 'nginx'`); n != 1 { // description only
 		t.Fatalf("disagreement_count %d", n)
 	}
-	if got := text(t, st, `SELECT sources::text FROM products WHERE key = 'nginx'`); got != "{companycollect,wappalyzer}" {
+	if got := text(t, st, `SELECT sources::text FROM products WHERE key = 'nginx'`); got != "{custom,wappalyzer}" {
 		t.Fatalf("sources %s", got)
 	}
 	if got := text(t, st, `SELECT description FROM products WHERE key = 'nginx'`); got != "A web server" {
@@ -607,7 +607,7 @@ func TestTheFixturesMergeTwiceTheSame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, _, err := companycollect.Read(os.DirFS(testdata.Path("companycollect")))
+	c, _, err := custom.Read(os.DirFS(testdata.Path("custom")))
 	if err != nil {
 		t.Fatal(err)
 	}

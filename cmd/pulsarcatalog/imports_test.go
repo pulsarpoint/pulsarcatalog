@@ -24,7 +24,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/secret"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/custom"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
@@ -133,26 +133,26 @@ func checkOutput(t *testing.T, out, imported string) {
 	}
 }
 
-func TestImportCompanyCollect(t *testing.T) {
+func TestImportCustom(t *testing.T) {
 	c := newCLI(t)
-	dir := testdata.Path("companycollect")
-	b, _, err := companycollect.Read(os.DirFS(dir))
+	dir := testdata.Path("custom")
+	b, _, err := custom.Read(os.DirFS(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, out, errb := c.run("import", "companycollect", "-dir", dir)
+	code, out, errb := c.run("import", "custom", "-dir", dir)
 	if code != 0 || errb != "" {
 		t.Fatalf("exit %d: %s", code, errb)
 	}
-	checkOutput(t, out, fmt.Sprintf("imported companycollect %s: +%d ~0 -0 =0", b.Version, len(b.Records)))
+	checkOutput(t, out, fmt.Sprintf("imported custom %s: +%d ~0 -0 =0", b.Version, len(b.Records)))
 	if c.count(`SELECT count(*) FROM source_records`) != len(b.Records) || c.count(`SELECT count(*) FROM products`) == 0 ||
-		c.count(`SELECT count(*) FROM imports WHERE source = 'companycollect' AND status = 'merged'`) != 1 {
+		c.count(`SELECT count(*) FROM imports WHERE source = 'custom' AND status = 'merged'`) != 1 {
 		t.Fatal("the database does not hold the import and the merge")
 	}
 
 	// the same again: nothing changed
-	code, out, _ = c.run("import", "companycollect", "-dir", dir)
-	if code != 0 || !strings.HasPrefix(out, fmt.Sprintf("imported companycollect %s: +0 ~0 -0 =%d\n", b.Version, len(b.Records))) {
+	code, out, _ = c.run("import", "custom", "-dir", dir)
+	if code != 0 || !strings.HasPrefix(out, fmt.Sprintf("imported custom %s: +0 ~0 -0 =%d\n", b.Version, len(b.Records))) {
 		t.Fatalf("exit %d: %s", code, out)
 	}
 
@@ -269,7 +269,7 @@ func TestImportUsageErrors(t *testing.T) {
 		{"import", "registry"},
 		{"import", "registry", "-bucket", "-file", "x.json"},
 		{"import", "registry", "-file", "x.json", "extra"},
-		{"import", "companycollect"},
+		{"import", "custom"},
 		{"import", "pulsarprotect"},
 		{"import", "local"},
 		{"import", "wappalyzer", "-nope"},
@@ -316,7 +316,7 @@ func TestAnUnreadableDatabaseAddressIsNotPrinted(t *testing.T) {
 		live,
 	} {
 		t.Setenv("PC_DATABASE_URL", dsn)
-		for _, args := range [][]string{{"merge"}, {"import", "companycollect", "-dir", testdata.Path("companycollect")}} {
+		for _, args := range [][]string{{"merge"}, {"import", "custom", "-dir", testdata.Path("custom")}} {
 			var out, errb bytes.Buffer
 			code := run(t.Context(), args, strings.NewReader(""), &out, &errb)
 			if code != 1 || errb.Len() == 0 {
@@ -345,8 +345,8 @@ func TestImportRegistryBucketNotConfigured(t *testing.T) {
 
 func TestAFailingImportChangesNothing(t *testing.T) {
 	c := newCLI(t)
-	code, out, errb := c.run("import", "companycollect", "-dir", t.TempDir())
-	if code != 1 || out != "" || !strings.Contains(errb, "companycollect: ") {
+	code, out, errb := c.run("import", "custom", "-dir", t.TempDir())
+	if code != 1 || out != "" || !strings.Contains(errb, "custom: ") {
 		t.Fatalf("exit %d: %q %q", code, out, errb)
 	}
 	if c.count(`SELECT count(*) FROM imports`)+c.count(`SELECT count(*) FROM source_records`) != 0 {
@@ -356,7 +356,7 @@ func TestAFailingImportChangesNothing(t *testing.T) {
 
 func TestAMergeSkipsARecordItCannotRead(t *testing.T) {
 	c := newCLI(t)
-	if code, _, errb := c.run("import", "companycollect", "-dir", testdata.Path("companycollect")); code != 0 {
+	if code, _, errb := c.run("import", "custom", "-dir", testdata.Path("custom")); code != 0 {
 		t.Fatal(errb)
 	}
 	// a record the merge cannot read can only come from the database
@@ -405,7 +405,7 @@ func TestTheCommandsPrintEachTargetsResult(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	code, out, errb := c.run("import", "companycollect", "-dir", testdata.Path("companycollect"))
+	code, out, errb := c.run("import", "custom", "-dir", testdata.Path("custom"))
 	if code != 0 || !strings.HasSuffix(out, "made version 1\ntarget dead: not pushed: opening its bucket failed\ntarget good: pushed version 1\n") {
 		t.Fatalf("exit %d: %q %q", code, out, errb)
 	}
@@ -478,7 +478,7 @@ func TestTheCommandsCheckTheTargetsBeforeTheMake(t *testing.T) {
 		Endpoint: "https://s3.example", Bucket: "b", AccessKey: "a", SecretKey: "s", Enabled: true}, "owner"); err != nil {
 		t.Fatal(err)
 	}
-	code, o, errb := c.run("import", "companycollect", "-dir", testdata.Path("companycollect"))
+	code, o, errb := c.run("import", "custom", "-dir", testdata.Path("custom"))
 	if code != 0 || !strings.HasSuffix(o, "made version 8\ntarget r2: pushed version 8\n") {
 		t.Fatalf("exit %d: %q %q", code, o, errb)
 	}

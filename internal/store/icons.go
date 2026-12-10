@@ -20,7 +20,7 @@ import (
 // iconSources are the sources whose imports bring icon files: an import of one replaces that
 // source's icon refs (an import that brings none leaves it none). The other sources' imports
 // leave the icons alone.
-var iconSources = map[string]bool{source.Wappalyzer: true, source.CompanyCollect: true}
+var iconSources = map[string]bool{source.Wappalyzer: true, source.Custom: true}
 
 // preparedIcon is an icon of a batch with its content's hash, size and type.
 type preparedIcon struct {

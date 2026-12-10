@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/custom"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
@@ -136,35 +136,35 @@ func buildDetections(in detectionInput) ([]Detection, []string, []string, map[st
 		}
 	}
 
-	for _, r := range sortedRecords(in.records[source.CompanyCollect]) {
+	for _, r := range sortedRecords(in.records[source.Custom]) {
 		switch r.Kind {
-		case companycollect.KindTechnology:
-			t, err := companycollect.DecodeTechnology(r.Document)
+		case custom.KindTechnology:
+			t, err := custom.DecodeTechnology(r.Document)
 			if err != nil {
-				return nil, nil, nil, nil, fail(source.CompanyCollect, r, err)
+				return nil, nil, nil, nil, fail(source.Custom, r, err)
 			}
 			if len(t.DNS) == 0 {
 				continue
 			}
-			pk, ok := productOf(source.CompanyCollect, r, r.Key)
+			pk, ok := productOf(source.Custom, r, r.Key)
 			if !ok {
 				continue
 			}
 			for _, recordType := range sortedKeys(t.DNS) {
 				for _, pattern := range t.DNS[recordType] {
 					rows = append(rows, Detection{
-						ProductKey: pk, Source: source.CompanyCollect, Method: methodDNS, Subject: recordType, Pattern: pattern,
+						ProductKey: pk, Source: source.Custom, Method: methodDNS, Subject: recordType, Pattern: pattern,
 						Constraints: object(nil), Attributes: object(nil), Raw: encode(map[string]string{recordType: pattern}),
 						Evaluated: false, RecordKind: r.Kind, RecordKey: r.Key,
 					})
 				}
 			}
-		case companycollect.KindDNSSignal:
-			s, err := companycollect.DecodeSignal(r.Document)
+		case custom.KindDNSSignal:
+			s, err := custom.DecodeSignal(r.Document)
 			if err != nil {
-				return nil, nil, nil, nil, fail(source.CompanyCollect, r, err)
+				return nil, nil, nil, nil, fail(source.Custom, r, err)
 			}
-			pk, ok := productOf(source.CompanyCollect, r, s.Technology)
+			pk, ok := productOf(source.Custom, r, s.Technology)
 			if !ok {
 				continue
 			}
@@ -180,14 +180,14 @@ func buildDetections(in detectionInput) ([]Detection, []string, []string, map[st
 			}
 			conf := s.Confidence // the source struct cannot tell an absent confidence from 0, so 0 stays 0
 			if len(s.Labels) == 0 {
-				without = append(without, fmt.Sprintf("%s %s %q", source.CompanyCollect, r.Kind, r.Key))
+				without = append(without, fmt.Sprintf("%s %s %q", source.Custom, r.Kind, r.Key))
 			}
 			types := slices.Clone(s.RecordTypes)
 			slices.Sort(types)
 			types = slices.Compact(types)
 			for _, label := range s.Labels {
 				rows = append(rows, Detection{
-					ProductKey: pk, Source: source.CompanyCollect, Method: methodDNSLabel, Subject: strings.Join(types, ","), Pattern: label,
+					ProductKey: pk, Source: source.Custom, Method: methodDNSLabel, Subject: strings.Join(types, ","), Pattern: label,
 					Constraints: object(cons), Attributes: object(attrs), Confidence: &conf, Raw: string(compactJSON(r.Document)),
 					Evaluated: true, RecordKind: r.Kind, RecordKey: r.Key,
 				})

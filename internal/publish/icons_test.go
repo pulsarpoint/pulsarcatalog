@@ -12,7 +12,7 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/custom"
 	"github.com/pulsarpoint/pulsarcatalog/testdata"
 )
 
@@ -40,7 +40,7 @@ func TestTheSnapshotListsTheIconsSortedAndComplete(t *testing.T) {
 		{"product", testdata.Path("fork-mini", "src", "images", "icons", "Acme.svg"), "image/svg+xml"},
 		{"product", testdata.Path("fork-mini", "src", "images", "icons", "Beta.png"), "image/png"},
 		{"product", testdata.Path("fork-mini", "src", "images", "icons", "Cobalt.svg"), "image/svg+xml"},
-		{"vendor", testdata.Path("companycollect", companycollect.LogosDir, "microsoft.svg"), "image/svg+xml"},
+		{"vendor", testdata.Path("custom", custom.LogosDir, "microsoft.svg"), "image/svg+xml"},
 	} {
 		b, err := os.ReadFile(f.path)
 		if err != nil {
@@ -102,11 +102,11 @@ func TestTheIconListIsTheLastFieldAndNeverNull(t *testing.T) {
 	}
 }
 
-// When two sources bring the same kind and name, companycollect's wins (the order of the
+// When two sources bring the same kind and name, custom's wins (the order of the
 // fields); an icon no product or vendor names is not listed.
-func TestCompanyCollectsIconWinsAClashAndAnUnnamedIconIsNotListed(t *testing.T) {
+func TestCustomsIconWinsAClashAndAnUnnamedIconIsNotListed(t *testing.T) {
 	e := newEnv(t)
-	cc, _, err := companycollect.Read(os.DirFS(testdata.Path("companycollect")))
+	cc, _, err := custom.Read(os.DirFS(testdata.Path("custom")))
 	if err != nil {
 		t.Fatal(err)
 	}

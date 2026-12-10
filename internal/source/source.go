@@ -4,15 +4,15 @@ package source
 import "encoding/json"
 
 const (
-	Wappalyzer     = "wappalyzer"
-	Registry       = "registry"
-	CompanyCollect = "companycollect"
-	Local          = "local"
-	Nmap           = "nmap"
+	Wappalyzer = "wappalyzer"
+	Registry   = "registry"
+	Custom     = "custom"
+	Local      = "local"
+	Nmap       = "nmap"
 )
 
-var FieldOrder = []string{Local, CompanyCollect, Wappalyzer}          // a product's fields
-var NameOrder = []string{Local, CompanyCollect, Wappalyzer, Registry} // the spelling a joined product carries
+var FieldOrder = []string{Local, Custom, Wappalyzer}          // a product's fields
+var NameOrder = []string{Local, Custom, Wappalyzer, Registry} // the spelling a joined product carries
 
 type Record struct {
 	Kind, Key string
@@ -20,7 +20,7 @@ type Record struct {
 }
 
 // Batch is one import of a source. Icons are the icon files it brings (Wappalyzer's and
-// companycollect's imports; nil for the others, whose imports leave the icons alone).
+// custom's imports; nil for the others, whose imports leave the icons alone).
 type Batch struct {
 	Source, Version string
 	Records         []Record

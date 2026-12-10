@@ -12,7 +12,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/cpe"
 	namerules "github.com/pulsarpoint/pulsarcatalog/internal/names"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/custom"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/nmap"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
@@ -480,19 +480,19 @@ func unreadable(src string, r source.Record, dec *decoded) string {
 			Priority int    `json:"priority"`
 		}
 		err = json.Unmarshal(r.Document, &d)
-	case source.CompanyCollect + "/" + companycollect.KindTechnology:
-		_, err = companycollect.DecodeTechnology(r.Document)
-	case source.CompanyCollect + "/" + companycollect.KindDNSSignal:
-		_, err = companycollect.DecodeSignal(r.Document)
-	case source.CompanyCollect + "/" + companycollect.KindTechnologyVendor:
-		_, err = companycollect.DecodeTechnologyVendor(r.Document)
-	case source.CompanyCollect + "/" + companycollect.KindVendor:
-		_, err = companycollect.DecodeVendor(r.Document)
-	case source.CompanyCollect + "/" + companycollect.KindCategory:
+	case source.Custom + "/" + custom.KindTechnology:
+		_, err = custom.DecodeTechnology(r.Document)
+	case source.Custom + "/" + custom.KindDNSSignal:
+		_, err = custom.DecodeSignal(r.Document)
+	case source.Custom + "/" + custom.KindTechnologyVendor:
+		_, err = custom.DecodeTechnologyVendor(r.Document)
+	case source.Custom + "/" + custom.KindVendor:
+		_, err = custom.DecodeVendor(r.Document)
+	case source.Custom + "/" + custom.KindCategory:
 		if !numeric() {
 			return reasonKeyNotANumber
 		}
-		_, _, err = companycollect.DecodeCategory(r.Document)
+		_, _, err = custom.DecodeCategory(r.Document)
 	case source.Local + "/" + local.KindProduct:
 		_, err = local.DecodeProduct(r.Document)
 	case source.Local + "/" + local.KindNetworkService:
@@ -548,19 +548,19 @@ func readNames(records map[string][]source.Record, dec *decoded) ([]declared, []
 		}
 	}
 
-	for _, r := range records[source.CompanyCollect] {
+	for _, r := range records[source.Custom] {
 		switch r.Kind {
-		case companycollect.KindTechnology:
-			if _, err := companycollect.DecodeTechnology(r.Document); err != nil {
-				return nil, nil, nil, fail(source.CompanyCollect, r, err)
+		case custom.KindTechnology:
+			if _, err := custom.DecodeTechnology(r.Document); err != nil {
+				return nil, nil, nil, fail(source.Custom, r, err)
 			}
-			declare(source.CompanyCollect, r, r.Key)
-		case companycollect.KindDNSSignal:
-			s, err := companycollect.DecodeSignal(r.Document)
+			declare(source.Custom, r, r.Key)
+		case custom.KindDNSSignal:
+			s, err := custom.DecodeSignal(r.Document)
 			if err != nil {
-				return nil, nil, nil, fail(source.CompanyCollect, r, err)
+				return nil, nil, nil, fail(source.Custom, r, err)
 			}
-			declare(source.CompanyCollect, r, s.Technology)
+			declare(source.Custom, r, s.Technology)
 		}
 	}
 

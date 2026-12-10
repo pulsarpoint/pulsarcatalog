@@ -288,9 +288,9 @@ func TestUnmergedImportsAreTheNewestOfEachSource(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// CompanyCollect: stored and unmerged.
+	// Custom: stored and unmerged.
 	cc, err := st.Import(ctx, source.Batch{
-		Source:  source.CompanyCollect,
+		Source:  source.Custom,
 		Version: "c1",
 		Records: []source.Record{rec("technology", "Nginx", `{}`)},
 	}, nil, "test", at.Add(4*time.Minute))

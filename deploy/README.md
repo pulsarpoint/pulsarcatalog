@@ -95,7 +95,7 @@ and by its Push now button.
 ## First deploy, in this order
 
 1. `make deploy`. At its end it prints the admin's address and what is left. On its start the
-   service imports the definitions and the companycollect files built into it.
+   service applies the internal definitions built into it.
 2. Make the first user and the keys; each key is printed once:
 
         ssh -t root@pulsarcatalog 'cd /opt/pulsarcatalog && docker compose exec pulsarcatalog pulsarcatalog user-add NAME'
@@ -134,8 +134,8 @@ does not have. Pull it, commit, and deploy again:
     git add definitions && git commit
 
 On start the service applies `definitions/` and merges, so what was pulled and committed comes
-back unchanged. It also imports the companycollect files of `definitions/companycollect/`
-when they differ from the last import of them, so a change to them is a commit and a deploy. `PROD=user@host` overrides the machine `pull-prod` and `guard-prod` ask
+back unchanged. The same holds for `definitions/custom/` (the technologies and vendors),
+so a change to them is a commit and a deploy. `PROD=user@host` overrides the machine `pull-prod` and `guard-prod` ask
 (default `root@pulsarcatalog`); the machine the deploy itself goes to is the inventory's.
 `make deploy` is the way in: it runs `guard-committed` first and refuses a `vault.yml` that is
 not encrypted, which a bare `ansible-playbook` does not.

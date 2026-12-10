@@ -5,11 +5,11 @@ package catalog_test
 // The measurement of one real version with its icons (docs/superpowers/specs/
 // 2026-12-08-icons-published-design.md, "Measured (2026-12-08, with icons)"): a throwaway
 // database of the tests' Postgres imports and merges a real Wappalyzer archive, a real
-// companycollect checkout (its six files and the logos) and definitions/, as serve does, and
+// custom folder (its six files and the logos) and definitions/, as serve does, and
 // makes one version. Run it with
 //
 //	PC_MEASURE_FORK_SRC=<the archive's src/, unpacked> PC_MEASURE_FORK_COMMIT=<its commit> \
-//	PC_MEASURE_COMPANYCOLLECT=<a companycollect checkout> [PC_MEASURE_REGISTRY=<a registry file>] \
+//	PC_MEASURE_CUSTOM=<a custom folder> [PC_MEASURE_REGISTRY=<a registry file>] \
 //	go test -count=1 -tags fixtures,measure -run '^TestMeasureARealVersionWithIcons$' -v ./internal/catalog/
 //
 // It reads the inputs only and writes nothing outside the throwaway database.
@@ -27,15 +27,15 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/custom"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
 )
 
 func TestMeasureARealVersionWithIcons(t *testing.T) {
-	src, commit, cc := os.Getenv("PC_MEASURE_FORK_SRC"), os.Getenv("PC_MEASURE_FORK_COMMIT"), os.Getenv("PC_MEASURE_COMPANYCOLLECT")
+	src, commit, cc := os.Getenv("PC_MEASURE_FORK_SRC"), os.Getenv("PC_MEASURE_FORK_COMMIT"), os.Getenv("PC_MEASURE_CUSTOM")
 	if src == "" || commit == "" || cc == "" {
-		t.Fatal("PC_MEASURE_FORK_SRC, PC_MEASURE_FORK_COMMIT and PC_MEASURE_COMPANYCOLLECT are required")
+		t.Fatal("PC_MEASURE_FORK_SRC, PC_MEASURE_FORK_COMMIT and PC_MEASURE_CUSTOM are required")
 	}
 	f := newFixture(t)
 	ctx := t.Context()
@@ -79,11 +79,11 @@ func TestMeasureARealVersionWithIcons(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("wappalyzer imported and merged in %v", time.Since(start).Round(time.Millisecond))
-	ccb, warnings, err := companycollect.Read(os.DirFS(cc))
+	ccb, warnings, err := custom.Read(os.DirFS(cc))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("companycollect: %d records, %d logos, %d warnings %q", len(ccb.Records), len(ccb.Icons), len(warnings), warnings)
+	t.Logf("custom: %d records, %d logos, %d warnings %q", len(ccb.Records), len(ccb.Icons), len(warnings), warnings)
 	f.importBatch(ccb)
 	if reg := os.Getenv("PC_MEASURE_REGISTRY"); reg != "" {
 		rb, err := registry.ReadFile(reg)

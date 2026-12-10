@@ -25,7 +25,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/secret"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/companycollect"
+	"github.com/pulsarpoint/pulsarcatalog/internal/sources/custom"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/registry"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
@@ -74,7 +74,7 @@ func TestBuildPublishedFixtures(t *testing.T) {
 			t.Fatal(err)
 		}
 		b.importBatch(reg)
-		b.companyCollect()
+		b.custom()
 		b.definitions()
 		retired, target := b.key(`SELECT key FROM products WHERE name = $1 AND retired_at IS NOT NULL`, legacyTech),
 			b.key(`SELECT key FROM products WHERE name = 'Acme' AND retired_at IS NULL`)
@@ -90,7 +90,7 @@ func TestBuildPublishedFixtures(t *testing.T) {
 			t.Fatal(err)
 		}
 		b.importBatch(reg)
-		b.companyCollect()
+		b.custom()
 		b.definitions()
 		b.publish("baseline")
 	})
@@ -134,9 +134,9 @@ func (f *fixture) importBatch(b source.Batch) {
 	}
 }
 
-func (f *fixture) companyCollect() {
+func (f *fixture) custom() {
 	f.t.Helper()
-	b, warnings, err := companycollect.Read(os.DirFS(testdata.Path("companycollect")))
+	b, warnings, err := custom.Read(os.DirFS(testdata.Path("custom")))
 	if err != nil || len(warnings) != 0 {
 		f.t.Fatal(err, warnings)
 	}
