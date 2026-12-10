@@ -5,7 +5,7 @@
 	import { Card } from '#lib/components/ui/card';
 	import { Input } from '#lib/components/ui/input';
 	import * as Table from '#lib/components/ui/table';
-	import { eolHref, type EolFilters } from '#lib/security.js';
+	import { emptyNote, eolHref, type EolFilters } from '#lib/security.js';
 
 	let { data } = $props();
 
@@ -52,14 +52,11 @@
 
 	<Card class="p-0">
 		{#if list.items.length === 0}
+			{@const note = emptyNote('eol', list.total, filtered, eolHref(f, 1), eolHref({ q: '', linked: '' }, 1))}
 			<div class="p-6 text-sm">
-				{#if filtered}
-					<p>No product matches.</p>
-				{:else}
-					<p class="text-muted-foreground">
-						The end-of-life list has not been imported yet. <a class="text-primary underline underline-offset-2" href="/imports">Go to Imports</a>
-					</p>
-				{/if}
+				<p class="text-muted-foreground">
+					{note.text} <a class="text-primary underline underline-offset-2" href={note.href}>{note.label}</a>
+				</p>
 			</div>
 		{:else}
 			<Table.Root>

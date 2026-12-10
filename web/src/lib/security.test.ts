@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	SECURITY_SCHEDULE, affectedRange, cveHref, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, pageParam, partLabel, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, affectedRange, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, pageParam, partLabel, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
 import type { AffectedName, BackupRun, CpeMatch, EolRelease, ImportList, SecurityFeed, SecurityFeedName } from './types';
 
@@ -192,6 +192,30 @@ describe('the End of life filters', () => {
 		expect(eolHref({ q: '', linked: '' }, 1)).toBe('/end-of-life');
 		expect(eolHref({ q: '', linked: 'no' }, 1)).toBe('/end-of-life?linked=no');
 		expect(eolFiltersFromURL(new URL('http://x/?linked=maybe')).linked).toBe('');
+	});
+});
+
+describe('the note of a list page with no rows', () => {
+	it('says "not imported yet" only when the unfiltered list is empty on the server', () => {
+		expect(emptyNote('cve', 0, false, '/vulnerabilities', '/vulnerabilities')).toEqual({
+			text: 'The CVE list has not been imported yet.', href: '/imports', label: 'Go to Imports'
+		});
+		expect(emptyNote('eol', 0, false, '/end-of-life', '/end-of-life')).toEqual({
+			text: 'The end-of-life list has not been imported yet.', href: '/imports', label: 'Go to Imports'
+		});
+	});
+	it('offers to clear the filters of a filtered empty list, on both pages', () => {
+		expect(emptyNote('cve', 0, true, '/vulnerabilities?kev=1', '/vulnerabilities')).toEqual({
+			text: 'No CVE matches.', href: '/vulnerabilities', label: 'Clear the filters'
+		});
+		expect(emptyNote('eol', 0, true, '/end-of-life?q=zz', '/end-of-life')).toEqual({
+			text: 'No product matches.', href: '/end-of-life', label: 'Clear the filters'
+		});
+	});
+	it('says a page past the last one is so and links to the first page, filtered or not', () => {
+		const past = { text: 'This page is past the last one.', label: 'Go to the first page' };
+		expect(emptyNote('eol', 490, false, '/end-of-life', '/end-of-life')).toEqual({ ...past, href: '/end-of-life' });
+		expect(emptyNote('cve', 12, true, '/vulnerabilities?kev=1', '/vulnerabilities')).toEqual({ ...past, href: '/vulnerabilities?kev=1' });
 	});
 });
 

@@ -147,6 +147,27 @@ export function partLabel(p: string): string {
 	return p === 'a' ? 'Application' : p === 'o' ? 'Operating system' : p === 'h' ? 'Device' : p;
 }
 
+/** What a list page says when its page has no rows: a sentence and one link. */
+export type EmptyNote = { text: string; href: string; label: string };
+
+const NOT_IMPORTED: Record<'cve' | 'eol', string> = {
+	cve: 'The CVE list has not been imported yet.',
+	eol: 'The end-of-life list has not been imported yet.'
+};
+const NO_MATCH: Record<'cve' | 'eol', string> = { cve: 'No CVE matches.', eol: 'No product matches.' };
+
+/**
+ * The note of the Vulnerabilities or End of life page when its page has no rows. total is the
+ * server's count of what matches; filtered says a filter is set; firstPage is the address of the
+ * first page with the same filters, cleared the page with none. "Not imported yet" only when
+ * the unfiltered list is empty on the server.
+ */
+export function emptyNote(list: 'cve' | 'eol', total: number, filtered: boolean, firstPage: string, cleared: string): EmptyNote {
+	if (total > 0) return { text: 'This page is past the last one.', href: firstPage, label: 'Go to the first page' };
+	if (filtered) return { text: NO_MATCH[list], href: cleared, label: 'Clear the filters' };
+	return { text: NOT_IMPORTED[list], href: '/imports', label: 'Go to Imports' };
+}
+
 /** The filters of the End of life list, as the address and the API carry them. */
 export type EolFilters = { q: string; linked: '' | 'yes' | 'no' };
 

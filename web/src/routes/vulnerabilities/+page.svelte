@@ -9,7 +9,7 @@
 	import { Input } from '#lib/components/ui/input';
 	import { Label } from '#lib/components/ui/label';
 	import * as Table from '#lib/components/ui/table';
-	import { emptyVulnFilters, vulnsHref, type VulnFilters } from '#lib/security.js';
+	import { emptyNote, emptyVulnFilters, vulnsHref, type VulnFilters } from '#lib/security.js';
 
 	let { data } = $props();
 
@@ -40,7 +40,8 @@
 	function go(next: Partial<VulnFilters>, page = 1) {
 		void goto(vulnsHref({ ...f, ...next }, page));
 	}
-	const filtered = $derived(vulnsHref(f, 1) !== '/vulnerabilities');
+	// the sort is no filter
+	const filtered = $derived(vulnsHref({ ...f, sort: '' }, 1) !== '/vulnerabilities');
 	const cpeChip = $derived(f.cpe_vendor ? `${f.cpe_vendor} ${f.cpe_product}` : '');
 </script>
 
@@ -114,15 +115,11 @@
 
 	<Card class="p-0">
 		{#if list.items.length === 0}
-			<div class="space-y-2 p-6 text-sm">
-				<p>No CVE matches.</p>
-				{#if sum.published === 0}
-					<p class="text-muted-foreground">
-						The CVE list has not been imported yet. <a class="text-primary underline underline-offset-2" href="/imports">Go to Imports</a>
-					</p>
-				{:else if filtered}
-					<a class="text-primary underline underline-offset-2" href={vulnsHref(emptyVulnFilters, 1)}>Clear the filters</a>
-				{/if}
+			{@const note = emptyNote('cve', list.total, filtered, vulnsHref(f, 1), vulnsHref(emptyVulnFilters, 1))}
+			<div class="p-6 text-sm">
+				<p class="text-muted-foreground">
+					{note.text} <a class="text-primary underline underline-offset-2" href={note.href}>{note.label}</a>
+				</p>
 			</div>
 		{:else}
 			<Table.Root>
