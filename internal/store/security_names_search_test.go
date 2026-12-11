@@ -195,3 +195,27 @@ func TestSuggestionsAreTen(t *testing.T) {
 		t.Errorf("%d vendors, %d products, want 10 and 10", len(v), len(n))
 	}
 }
+
+// A typed word and a name's word longer than levenshtein's 255 characters reach the edit
+// distance and give no error: left(..., 64) on both sides. The typed "acme <long>" matches the
+// name by LIKE; "acme" is no prefix of <long> (the name's word is measured) and <long> no prefix
+// of "acme" (the typed word is measured). The limit counts characters: 300 four-byte letters are
+// 300 characters, 1,200 bytes.
+func TestLongWordsReachTheEditDistance(t *testing.T) {
+	st, d := newStoreDB(t)
+	r := secRows{t, d}
+	for name, long := range map[string]string{"one byte": strings.Repeat("x", 300), "four bytes": strings.Repeat("𠀀", 300)} {
+		t.Run(name, func(t *testing.T) {
+			r.exec(`DELETE FROM sec_names`)
+			r.exec(`INSERT INTO sec_names (vendor_key, product_key, vendor, product, search, cves, has_cpe, has_publisher)
+				VALUES ('acme', $1, 'Acme', $1, 'acme ' || $1, 1, TRUE, FALSE)`, long)
+			_, n, err := st.SearchSecNames(t.Context(), "acme "+long)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := nameKeys(n); !reflect.DeepEqual(got, []string{"acme|" + long}) {
+				t.Errorf("%d names, want the acme row", len(got))
+			}
+		})
+	}
+}
