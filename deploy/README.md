@@ -172,7 +172,8 @@ run off: the list keeps what it had written and runs again an hour after the cut
 or at once with "Import now" on the Imports page.
 
 Every database a restore keeps (`pc_before_<stamp>`, see below) is now about 1.5 GB larger: it
-holds the lists' rows, which the restored database does not.
+holds the lists' rows, which the restored database does not. With the names for search (below) it
+holds another 339 to 568 MB (measured 2026-12-11).
 
 Backups leave these rows out (`pg_dump --exclude-table-data=sec_*`: the `sec_` prefix is reserved
 for public feed data that can be imported again), so a dump stays at the size it was (41 MB
@@ -185,19 +186,23 @@ of either list, and at a tick when the lists' versions are not those of the last
 first tick after this deploy, on a machine that has the lists); "Build now" builds them by hand.
 The build reads only the lists already in the database: it downloads nothing and needs no
 network. Measured on 2026-12-11 on a copy with the lists of that day (the development Postgres,
-which runs with fsync off, so production may take longer): a build took 32 to 40 s and wrote
-1,479,990 pairs, 206,163 names and 55,719 vendors. The five tables (`sec_cve_names`, `sec_names`,
+which runs with fsync off, so production may take longer): three builds took 32.3, 40.5 and
+36.2 s and wrote 1,479,990 pairs, 206,163 names and 55,719 vendors. A build spills to temporary
+files on the database's disk (at work_mem 4 MB: 267 MB for the pairs, sorts of 160 MB and 63 MB
+for the vendors); the write-ahead log a build writes and the service's memory during a build were
+not measured. The five tables (`sec_cve_names`, `sec_names`,
 `sec_vendors`, `sec_vendor_spellings`, `sec_product_spellings`) took 339 MB after the first
-build, 564 MB after the second and 568 MB after the third: each rebuild writes the new rows
-beside the old ones and the vacuum after it frees the old ones for the next build, so they stay
-at about twice their first size. They are `sec_` tables: backups leave their rows out, and after
+build, 564 MB after the second (about 1.7 times) and 568 MB after the third: each rebuild writes
+the new rows beside the old ones and the vacuum after it frees the old ones for the next build.
+The names' trigram index still grew in the third build (40 to 44 MB); more builds were not
+measured. They are `sec_` tables: backups leave their rows out, and after
 a restore they are built again once the lists are imported again.
 
 The deploy that brings the names runs migration 0025, which switches on two extensions,
 `pg_trgm` and `fuzzystrmatch` (`CREATE EXTENSION`). The service's role must be allowed to create
 them. Both are marked trusted in the `postgres:18` image, so a role with the CREATE right on the
 database may create them; the role `pc` of `compose.yml` is the image's superuser
-(`POSTGRES_USER`). On the measuring copy the role `pc` was a superuser, but both extensions had
+(`POSTGRES_USER`), as read from `compose.yml`, not checked on the production machine. On the measuring copy the role `pc` was a superuser, but both extensions had
 been created there by hand before the migration ran, so the copy did not show the migration
 creating them.
 

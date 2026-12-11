@@ -45,13 +45,13 @@ smaller than these figures.
 | Published CVEs with a vendor or product name from either source | 421,579 | |
 | ... of them with a vendor name | 418,174 | |
 | CVEs whose only vendor is "n/a", "Unknown" or empty (findable by product only) | 23,942 | |
-| Vendor spellings, both sources, exact | 64,677 | 64,663 (unaffected rows left out); 202,457 product spellings |
+| Vendor spellings, both sources, exact | 64,677 | 64,663; 202,457 product spellings |
 | Vendors after the grouping rule below | 55,879 | 55,719 |
 | (vendor, product) names | 209,738: 119,162 only as CPE, 76,414 only from publishers, 14,162 both | 206,163 |
 | (name, CVE) pairs | 1,501,825 (from 3,277,127 CPE rows and 1,354,542 publisher rows) | 1,479,990 |
 | Publisher rows marked unaffected | 191,439 rows; 19,531 (name, CVE) pairs exist only through such rows, on 5,168 CVEs (11,827 of the pairs are Red Hat's) | |
 | Trial tables on disk | pairs with their key 210 MB, names 35 MB, vendors 6 MB | after the first build: pairs 231 MB, names 64 MB, vendors 11 MB, the two spelling tables 33 MB (339 MB); after the second: 373, 115, 18 and 59 MB (564 MB); after the third 568 MB |
-| Building the pairs in SQL | 14.4 s; its key 0.65 s; names 0.3 s; the search indexes 0.6 s | the whole build (keys in Go, analyses, vacuum) 32 s, then 40 s and 36 s: the pairs 10 to 16 s, the vendors 6 to 7 s, the names 10 to 11 s, the vacuum 1.0 to 2.3 s |
+| Building the pairs in SQL | 14.4 s; its key 0.65 s; names 0.3 s; the search indexes 0.6 s | the whole build (keys in Go, analyses, vacuum) 32.3 s, then 40.5 s and 36.2 s: the pairs 10 to 16 s, the vendors 6 to 7 s, the names 10 to 11 s, the vacuum 1.0 to 2.3 s |
 | Vendor search (fuzzy) | "microsft" 0.4 ms, "fortin" 0.4 ms, "soft" 1.2 ms, one letter "a" 27 ms | generic plan: "microsft" 0.6 ms, "fortin" 0.5 ms, "soft" 1.2 ms, "a" 16.5 ms |
 | Product search over vendor and product text (fuzzy) | "fortinet fortios" 4 ms, "exchange" 1 ms, "server" 10 ms, "openshh" 6 ms | ranked by edit distance at 0.45, generic plan: "fortinet fortios" 7.8 ms, "server" 44.5 ms, "openshh" 20.7 ms, "windws server" 60.7 ms |
 | Product search, one or two letters | substring only: "a" 141 ms, "ne" 130 ms; with the similarity test as well: "ne" 500 ms | generic plan: "a" 150 ms, "ne" 144 ms (custom plan 21 and 15 ms) |
@@ -66,11 +66,14 @@ smaller than these figures.
 
 The third column was measured on the tables the service built in the same copy (Task 7; its
 report holds the commands): the build three times, then each statement prepared and run five
-times warm, median, custom plan (`plan_cache_mode` auto) / generic plan. The development Postgres
+times (no run before them), median, custom plan (`plan_cache_mode` auto) / generic plan. The development Postgres
 runs with fsync off and shared_buffers 128 MB, and the laptop was busy. The list figures held one
 made-up EPSS score per published CVE in a transaction rolled back after (the copy has no EPSS). The
-generic plans of the vendor statements are estimated past `jit_above_cost`: 150 to 380 ms of each
-is JIT compiling, most of the difference between the custom and the generic figures.
+generic plans of the vendor statements are estimated past `jit_above_cost`: 144 to 385 ms of each
+is JIT compiling. For one vendor without "of catalogue products" that is most of the difference
+between the custom and the generic figures (linux: list 135 / 339 ms with 198 ms of JIT, count
+46 / 222 ms with 146 ms); it is not for the three largest vendors together (severity=critical:
+list 511 / 1,623 ms with 385 ms of JIT, count 1,043 ms custom against 574 ms generic).
 
 Findings from the run:
 

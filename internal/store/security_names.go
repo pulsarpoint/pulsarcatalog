@@ -50,9 +50,9 @@ func (s *Store) SecNamesBuild(ctx context.Context) (SecNamesBuild, bool, error) 
 //
 // Measured on 2026-12-11 on the copy database (the CVE list and NVD of that day; a laptop's
 // Docker Postgres 18 with fsync off): 1,479,990 pairs, 206,163 names, 55,719 vendors from 64,663
-// vendor and 202,457 product spellings. Three builds took 32, 40 and 36 s: reading the spellings
-// 2.5 to 3 s, the pairs 10 to 16 s, the vendors 6 to 7 s, the names 10 to 11 s, the vacuum 1.0
-// to 2.3 s. The five tables took 339 MB after the first build, 564 MB after the second and 568 MB
+// vendor and 202,457 product spellings. Three builds took 32.3, 40.5 and 36.2 s: reading the
+// spellings 2.5 to 3 s, the pairs 10 to 16 s, the vendors 6 to 7 s, the names 10 to 11 s, the
+// vacuum 1.0 to 2.3 s. The five tables took 339 MB after the first build, 564 MB after the second and 568 MB
 // after the third: a rebuild writes its rows beside the old ones, which are dead only after the
 // commit, and the vacuum leaves their pages for the next build.
 func (s *Store) BuildSecNames(ctx context.Context, now time.Time, step func(string)) (SecNamesBuild, error) {

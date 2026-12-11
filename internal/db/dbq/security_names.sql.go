@@ -428,11 +428,11 @@ type ListCVEsOfVendorsRow struct {
 //
 // Measured on 2026-12-11 on the built tables (the copy database: the CVE list and NVD of that day,
 // 425,524 published CVEs, 1,479,990 pairs; a laptop's Docker Postgres 18 with fsync off and
-// shared_buffers 128 MB, the laptop busy), each statement PREPAREd and EXECUTEd five times warm,
-// median ms: the custom plan (plan_cache_mode auto, the first runs of a prepared statement) / the
+// shared_buffers 128 MB, the laptop busy), each statement PREPAREd and EXECUTEd five times (no
+// run before them), median ms: the custom plan (plan_cache_mode auto, the first runs of a prepared statement) / the
 // generic plan (force_generic_plan); list, then count. The copy holds no EPSS: the runs held one
 // made-up score per published CVE in sec_epss, in a transaction rolled back after. The generic
-// plans of the vendor statements are estimated past jit_above_cost: 150 to 380 ms of each is JIT.
+// plans of the vendor statements are estimated past jit_above_cost: 144 to 385 ms of each is JIT.
 //
 //	linux (24,553 CVEs) 135 / 339, 46 / 222; microsoft (20,499) 193 / 386, 104 / 323; linux +
 //	  microsoft + google (63,012) 660 / 847, 83 / 605, their last page (OFFSET 63,000) 679 / 933
@@ -452,9 +452,11 @@ type ListCVEsOfVendorsRow struct {
 //	  every combination above under 15 ms in both plans
 //
 // The generic plans check a catalogue product through a hashed sub-plan, run once, and "of
-// catalogue products" through a sub-plan per CVE of the set. Over a second: the three largest
-// vendors together with linked, with severity=critical, and sorted by EPSS (slowest run 2,165 ms);
-// through the API (one page: summary, list and count) the three with linked took 2.1 to 3.4 s and
+// catalogue products" through a sub-plan per CVE of the set. Over a second, all with the three
+// largest vendors together: with linked and with severity=critical (the medians above), sorted by
+// EPSS (slowest runs 2,165 / 1,215 ms), the plain list (slowest generic run 1,090 ms) and its last
+// page (1,155 ms). Through the API (one page: summary, list and count; sec_epss without rows) the
+// three with linked took 2.1 to 3.4 s, the three with severity=critical 1.1 to 1.7 s, and
 // microsoft with linked 0.9 to 2.2 s.
 func (q *Queries) ListCVEsOfVendors(ctx context.Context, arg ListCVEsOfVendorsParams) ([]ListCVEsOfVendorsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listCVEsOfVendors,
@@ -642,7 +644,7 @@ LIMIT 10
 //
 // Measured on 2026-12-11 on the built tables (55,719 vendors, 206,163 names; the machine and the
 // way as for the list statements below), in a transaction with the store's thresholds, median of
-// five warm runs in ms, custom plan / generic plan. Under the generic plan every statement reads
+// five runs in ms (no run before them), custom plan / generic plan. Under the generic plan every statement reads
 // its trigram index (Bitmap Index Scan on sec_vendors_key_trgm, on sec_names_search_trgm):
 //
 //	SearchSecVendors: microsft 0.8 / 0.6, fortin 0.7 / 0.5, soft 1.3 / 1.2, server 1.4 / 2.3,
