@@ -155,9 +155,10 @@ export function panelBox(fieldLeft: number, boundLeft: number, boundRight: numbe
 
 /**
  * The suggestions panel's columns for its width: Vendors and Products side by side from 640 px
- * (40rem) up, else stacked. A layout choice from the browser look of 2026-12-11: at 640 px the
- * products column (two thirds) holds "Microsoft · Windows Server 2012 R2"; at 440 px (a 768 px
- * window beside the sidebar) it cut every "Microsoft · Windows Server 2…" at the same place.
+ * (40rem) up, else stacked. A layout choice from the browser look of 2026-12-11: in a 440 px
+ * panel (a 768 px window beside the sidebar) two columns cut every "Microsoft · Windows Server 2…"
+ * at the same place; in a 680 px panel (a 1024 px window) two columns were seen to work. 640 is a
+ * value chosen between the two, not a measured point.
  */
 export function panelColumns(width: number): 1 | 2 {
 	return width >= 640 ? 2 : 1;

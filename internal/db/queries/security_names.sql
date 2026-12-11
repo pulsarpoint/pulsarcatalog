@@ -231,8 +231,8 @@ LIMIT 10;
 -- costs more (custom: count 14,150, list 21,069 to 22,393; with linked 858,575 and 859,830 to
 -- 860,560; generic: 933,336 to 933,352). So the custom figures are the ones the page sees for
 -- them; a custom plan is JIT-compiled only with linked (71 to 198 ms in those tenth runs). The
--- name statements turn generic from the sixth run, costed as their custom plans (count 333, list
--- 346 to 349) and never JIT-compiled; their two figures above are alike.
+-- name statements were on a generic plan at that tenth run, costed as their custom plans (count
+-- 333, list 346 to 349) and never JIT-compiled; their two figures above are alike.
 --   linux (24,553 CVEs) 135 / 339, 46 / 222; microsoft (20,499) 193 / 386, 104 / 323; linux +
 --     microsoft + google (63,012) 660 / 847, 83 / 605, their last page (OFFSET 63,000) 679 / 933
 --   with kev: linux 52 / 249, 55 / 214; microsoft 85 / 271, 76 / 227; the three 308 / 509, 289 / 476

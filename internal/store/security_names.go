@@ -51,7 +51,9 @@ func (s *Store) SecNamesBuild(ctx context.Context) (SecNamesBuild, bool, error) 
 // sec_cve_names, sec_names (vendor_key, product_key) and sec_vendors (vendor_key). 28 bytes is the
 // longest id the CVE schema's pattern allows; 512 is its longest vendor (characters: bytes in
 // ASCII), and the product takes the rest. secNameKeyMaxBytes keeps a pair of a longer id out
-// (InsertSecCVENames). The lists of that day: longest product spelling 2,048 bytes (the schema's
+// (InsertSecCVENames); such a pair is NOT counted in skipped, and the sum leaves out the entry's
+// alignment padding, so an id over 28 bytes beside names at both limits could still be refused
+// (the longest id that day: 16 bytes). The lists of that day: longest product spelling 2,048 bytes (the schema's
 // 2,048 characters, in ASCII; 12 over 1,000), longest vendor spelling 232 bytes, vendor key 197,
 // the three keys of a pair together 2,061: all kept. The trigram indexes (GIN) hold one entry per
 // trigram, not the text: 8,500-byte texts went into one the same day.
