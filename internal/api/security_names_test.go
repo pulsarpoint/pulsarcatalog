@@ -90,8 +90,8 @@ func TestNameSuggestions(t *testing.T) {
 	e.exec(`INSERT INTO sec_vendors (vendor_key, vendor, cves) VALUES ('fortinet', 'Fortinet', 1288)`)
 	e.exec(`INSERT INTO sec_names (vendor_key, product_key, vendor, product, search, cves, has_cpe, has_publisher)
 		VALUES ('fortinet', 'fortios', 'Fortinet', 'FortiOS', 'fortinet fortios', 295, TRUE, TRUE)`)
-	// before a build: built false (the tables are read all the same)
-	w := e.do("GET", "/api/vulnerabilities/names?q=nothing", "", "", c)
+	// before a build: built false and nothing suggested, though the tables hold a match
+	w := e.do("GET", "/api/vulnerabilities/names?q=fortin", "", "", c)
 	if w.Code != http.StatusOK || w.Body.String() != `{"built":false,"vendors":[],"products":[]}`+"\n" {
 		t.Errorf("not built: %d %s", w.Code, w.Body)
 	}

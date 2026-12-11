@@ -304,33 +304,47 @@ type NameHit struct {
 // same, so the escaper is right for any text.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
+// NameSuggestions is what SearchSecNames answers: whether the names were ever built (false: the
+// page says so instead of "no match", and both groups are empty), and the suggestions. The
+// slices are never nil.
+type NameSuggestions struct {
+	Built    bool        `json:"built"`
+	Vendors  []VendorHit `json:"vendors"`
+	Products []NameHit   `json:"products"`
+}
+
 // SearchSecNames suggests up to 10 vendors and up to 10 products for a typed text (spec, "API"):
 // vendors by VendorKey of the text, contained in or similar to their key, the exact key first;
 // products by ProductKey of the text, contained in or similar to a word of their search text,
 // nearest by edit distance first. A key of fewer than three characters matches by containing
-// only, ordered by CVE count; an empty key gives its group empty. Both read in one read-only
-// transaction that sets the two similarity thresholds. A text with a NUL character finds
-// nothing. The slices are never nil.
-func (s *Store) SearchSecNames(ctx context.Context, text string) ([]VendorHit, []NameHit, error) {
-	vendors, names := []VendorHit{}, []NameHit{}
-	if strings.ContainsRune(text, 0) { // no name holds a NUL, and Postgres refuses it in a text
-		return vendors, names, nil
+// only, ordered by CVE count; an empty key gives its group empty. Whether the names are built and
+// the suggestions are read in one read-only repeatable-read transaction (one snapshot: a build
+// that commits meanwhile is seen by both or by neither), which sets the two similarity
+// thresholds; when nothing is built nothing is searched. A text with a NUL character finds
+// nothing.
+func (s *Store) SearchSecNames(ctx context.Context, text string) (NameSuggestions, error) {
+	out := NameSuggestions{Vendors: []VendorHit{}, Products: []NameHit{}}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return NameSuggestions{}, db.CleanError(err)
+	}
+	defer tx.Rollback()
+	q := s.q.WithTx(tx)
+	if out.Built, err = q.SecNamesBuilt(ctx); err != nil {
+		return NameSuggestions{}, db.CleanError(err)
+	}
+	if !out.Built || strings.ContainsRune(text, 0) { // no name holds a NUL, and Postgres refuses it in a text
+		return out, nil
 	}
 	k, p := namekey.VendorKey(text), namekey.ProductKey(text)
 	if k == "" && p == "" {
-		return vendors, names, nil
+		return out, nil
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, nil, db.CleanError(err)
-	}
-	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `SELECT set_config('pg_trgm.similarity_threshold', $1, true),
 		set_config('pg_trgm.word_similarity_threshold', $2, true)`,
 		secNamesSimilarityThreshold, secNamesWordSimilarityThreshold); err != nil {
-		return nil, nil, db.CleanError(err)
+		return NameSuggestions{}, db.CleanError(err)
 	}
-	q := s.q.WithTx(tx)
 
 	if k != "" {
 		var rows []dbq.SecVendor
@@ -340,10 +354,10 @@ func (s *Store) SearchSecNames(ctx context.Context, text string) ([]VendorHit, [
 			rows, err = q.SearchSecVendors(ctx, k)
 		}
 		if err != nil {
-			return nil, nil, db.CleanError(err)
+			return NameSuggestions{}, db.CleanError(err)
 		}
 		for _, r := range rows {
-			vendors = append(vendors, VendorHit{Key: r.VendorKey, Name: r.Vendor, CVEs: int64(r.Cves)})
+			out.Vendors = append(out.Vendors, VendorHit{Key: r.VendorKey, Name: r.Vendor, CVEs: int64(r.Cves)})
 		}
 	}
 	if p != "" {
@@ -351,23 +365,23 @@ func (s *Store) SearchSecNames(ctx context.Context, text string) ([]VendorHit, [
 		if utf8.RuneCountInString(p) < 3 {
 			rows, err := q.SearchSecProductsShort(ctx, pattern)
 			if err != nil {
-				return nil, nil, db.CleanError(err)
+				return NameSuggestions{}, db.CleanError(err)
 			}
 			for _, r := range rows {
-				names = append(names, NameHit{VendorKey: r.VendorKey, Vendor: r.Vendor, ProductKey: r.ProductKey, Product: r.Product, CVEs: int64(r.Cves)})
+				out.Products = append(out.Products, NameHit{VendorKey: r.VendorKey, Vendor: r.Vendor, ProductKey: r.ProductKey, Product: r.Product, CVEs: int64(r.Cves)})
 			}
 		} else {
 			rows, err := q.SearchSecProducts(ctx, dbq.SearchSecProductsParams{Pattern: pattern, Q: rankWords(p)})
 			if err != nil {
-				return nil, nil, db.CleanError(err)
+				return NameSuggestions{}, db.CleanError(err)
 			}
 			for _, r := range rows {
-				names = append(names, NameHit{VendorKey: r.VendorKey, Vendor: r.Vendor, ProductKey: r.ProductKey, Product: r.Product, CVEs: int64(r.Cves)})
+				out.Products = append(out.Products, NameHit{VendorKey: r.VendorKey, Vendor: r.Vendor, ProductKey: r.ProductKey, Product: r.Product, CVEs: int64(r.Cves)})
 			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, nil, db.CleanError(err)
+		return NameSuggestions{}, db.CleanError(err)
 	}
-	return vendors, names, nil
+	return out, nil
 }

@@ -9,7 +9,6 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
 	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
-	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
 // securityNamesView is the "Names for search" card on the Imports page: the job's last run (null
@@ -57,23 +56,15 @@ func (s *Server) startSecurityNames(w http.ResponseWriter, r *http.Request) {
 }
 
 // securityNameSuggestions answers GET /api/vulnerabilities/names?q=: whether the names were ever
-// built (false: the page says so instead of "no match"), and up to 10 vendors and up to 10
-// products for the typed text of the "Vendor or product" field; without q both are empty.
+// built (false: the page says so instead of "no match", and both groups are empty), and up to 10
+// vendors and up to 10 products for the typed text of the "Vendor or product" field; without q
+// both are empty. One read (store.SearchSecNames).
 func (s *Server) securityNameSuggestions(w http.ResponseWriter, r *http.Request) {
-	built, err := s.st.SecNamesBuilt(r.Context())
-	var vendors []store.VendorHit
-	var products []store.NameHit
-	if err == nil {
-		vendors, products, err = s.st.SearchSecNames(r.Context(), r.URL.Query().Get("q"))
-	}
+	found, err := s.st.SearchSecNames(r.Context(), r.URL.Query().Get("q"))
 	if err != nil {
 		slog.Error("name suggestions failed", "err", err)
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the suggestions")
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, struct {
-		Built    bool              `json:"built"`
-		Vendors  []store.VendorHit `json:"vendors"`
-		Products []store.NameHit   `json:"products"`
-	}{built, vendors, products})
+	httpx.WriteJSON(w, http.StatusOK, found)
 }

@@ -223,7 +223,9 @@ own advisory lock and its own card on the Imports page with "Build now".
 ### API
 
 - `GET /api/vulnerabilities/names?q=`: up to 10 vendors and up to 10 products for the typed
-  text, each with its key, shown spelling and CVE count.
+  text, each with its key, shown spelling and CVE count, and whether the names were ever built
+  (`built`). Before a build both groups are empty and nothing is searched; whether they are built
+  and the suggestions are one read (one snapshot).
   - Vendors: the text goes through `VendorKey`; a vendor matches when its key contains it or is
     similar to it (`%`). Order: the exact key first, then by CVE count. Measured: "microsft" →
     microsoft, "aple" → apple, "cisko" → cisco, "fortin" → fortinet, "redhat" and "red hat" →

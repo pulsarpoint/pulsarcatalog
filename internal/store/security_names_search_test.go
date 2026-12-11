@@ -30,11 +30,11 @@ var searchNames = [][4]any{
 	{"acme", `back\slash`, `acme back\slash`, 1}, {"acme", "backxslash", "acme backxslash", 1},
 }
 
-// searchFixture writes the two fixtures straight into sec_vendors and sec_names (no build).
+// searchFixture writes the two fixtures straight into sec_vendors and sec_names, and a build's
+// row (no build ran).
 func searchFixture(t *testing.T) (*store.Store, secRows) {
 	t.Helper()
-	st, d := newStoreDB(t)
-	r := secRows{t, d}
+	st, r := builtStoreDB(t)
 	for _, v := range searchVendors {
 		r.vendor(v[0].(string), v[1].(string), v[2].(int))
 	}
@@ -45,6 +45,15 @@ func searchFixture(t *testing.T) (*store.Store, secRows) {
 	return st, r
 }
 
+// builtStoreDB is a store whose names count as built (a row in sec_names_build), with no names.
+func builtStoreDB(t *testing.T) (*store.Store, secRows) {
+	t.Helper()
+	st, d := newStoreDB(t)
+	r := secRows{t, d}
+	r.exec(`INSERT INTO sec_names_build (cvelist_version, nvd_version, built_at, rule) VALUES ('a', 'b', now(), 1)`)
+	return st, r
+}
+
 func (r secRows) vendor(key, name string, cves int) {
 	r.t.Helper()
 	r.exec(`INSERT INTO sec_vendors (vendor_key, vendor, cves) VALUES ($1, $2, $3)`, key, name, cves)
@@ -52,14 +61,52 @@ func (r secRows) vendor(key, name string, cves int) {
 
 func search(t *testing.T, st *store.Store, text string) ([]store.VendorHit, []store.NameHit) {
 	t.Helper()
-	v, n, err := st.SearchSecNames(t.Context(), text)
+	got, err := st.SearchSecNames(t.Context(), text)
 	if err != nil {
 		t.Fatalf("%q: %v", text, err)
 	}
-	if v == nil || n == nil {
-		t.Fatalf("%q: nil slice (vendors %v, products %v)", text, v == nil, n == nil)
+	if !got.Built {
+		t.Fatalf("%q: not built", text)
 	}
-	return v, n
+	if got.Vendors == nil || got.Products == nil {
+		t.Fatalf("%q: nil slice (vendors %v, products %v)", text, got.Vendors == nil, got.Products == nil)
+	}
+	return got.Vendors, got.Products
+}
+
+// Before the first build (no row in sec_names_build) the answer says so and holds no
+// suggestion, though the tables hold rows: whether the names are built and what they hold are
+// read in one transaction.
+func TestSuggestionsBeforeABuild(t *testing.T) {
+	st, d := newStoreDB(t)
+	r := secRows{t, d}
+	r.vendor("fortinet", "Fortinet", 1288)
+	r.exec(`INSERT INTO sec_names (vendor_key, product_key, vendor, product, search, cves, has_cpe, has_publisher)
+		VALUES ('fortinet', 'fortios', 'Fortinet', 'FortiOS', 'fortinet fortios', 295, TRUE, TRUE)`)
+	for _, typed := range []string{"fortin", "fo", "", "\x00"} {
+		got, err := st.SearchSecNames(t.Context(), typed)
+		if err != nil {
+			t.Fatalf("%q: %v", typed, err)
+		}
+		if want := (store.NameSuggestions{Vendors: []store.VendorHit{}, Products: []store.NameHit{}}); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: %+v, want %+v", typed, got, want)
+		}
+	}
+	r.exec(`INSERT INTO sec_names_build (cvelist_version, nvd_version, built_at, rule) VALUES ('a', 'b', now(), 1)`)
+	got, err := st.SearchSecNames(t.Context(), "fortin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Built || len(got.Vendors) != 1 || len(got.Products) != 1 {
+		t.Errorf("built: %+v", got)
+	}
+	got, err = st.SearchSecNames(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (store.NameSuggestions{Built: true, Vendors: []store.VendorHit{}, Products: []store.NameHit{}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("built, no text: %+v, want %+v", got, want)
+	}
 }
 
 func vendorKeys(hits []store.VendorHit) []string {
@@ -200,8 +247,7 @@ func TestANULFindsNothing(t *testing.T) {
 }
 
 func TestSuggestionsAreTen(t *testing.T) {
-	st, d := newStoreDB(t)
-	r := secRows{t, d}
+	st, r := builtStoreDB(t)
 	for i := range 15 {
 		r.vendor(fmt.Sprintf("test%02d", i), fmt.Sprintf("Test %02d", i), i+1)
 		r.exec(`INSERT INTO sec_names (vendor_key, product_key, vendor, product, search, cves, has_cpe, has_publisher)
@@ -219,18 +265,17 @@ func TestSuggestionsAreTen(t *testing.T) {
 // of "acme" (the typed word is measured). The limit counts characters: 300 four-byte letters are
 // 300 characters, 1,200 bytes.
 func TestLongWordsReachTheEditDistance(t *testing.T) {
-	st, d := newStoreDB(t)
-	r := secRows{t, d}
+	st, r := builtStoreDB(t)
 	for name, long := range map[string]string{"one byte": strings.Repeat("x", 300), "four bytes": strings.Repeat("𠀀", 300)} {
 		t.Run(name, func(t *testing.T) {
 			r.exec(`DELETE FROM sec_names`)
 			r.exec(`INSERT INTO sec_names (vendor_key, product_key, vendor, product, search, cves, has_cpe, has_publisher)
 				VALUES ('acme', $1, 'Acme', $1, 'acme ' || $1, 1, TRUE, FALSE)`, long)
-			_, n, err := st.SearchSecNames(t.Context(), "acme "+long)
+			got, err := st.SearchSecNames(t.Context(), "acme "+long)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := nameKeys(n); !reflect.DeepEqual(got, []string{"acme|" + long}) {
+			if got := nameKeys(got.Products); !reflect.DeepEqual(got, []string{"acme|" + long}) {
 				t.Errorf("%d names, want the acme row", len(got))
 			}
 		})
@@ -241,8 +286,7 @@ func TestLongWordsReachTheEditDistance(t *testing.T) {
 // "zeta gamma" does. Counted once per copy, gamma's distance 2 to "zeta gamxx" would push that
 // name below "zetxxx gamma" (zeta's distance 3).
 func TestARepeatedWordCountsOnce(t *testing.T) {
-	st, d := newStoreDB(t)
-	r := secRows{t, d}
+	st, r := builtStoreDB(t)
 	for _, search := range []string{"zeta gamxx", "zetxxx gamma"} {
 		r.exec(`INSERT INTO sec_names (vendor_key, product_key, vendor, product, search, cves, has_cpe, has_publisher)
 			VALUES ('acme', $1, 'Acme', $1, $1, 1, TRUE, FALSE)`, search)
@@ -262,8 +306,7 @@ func TestARepeatedWordCountsOnce(t *testing.T) {
 // name holds the first SecNamesRankWords words; 400 more typed words would otherwise make it
 // too little like the text, and the text is contained in no name.
 func TestTheWordsPastTheBoundAreLeftOut(t *testing.T) {
-	st, d := newStoreDB(t)
-	r := secRows{t, d}
+	st, r := builtStoreDB(t)
 	words := make([]string, store.SecNamesRankWords+400)
 	for i := range words {
 		words[i] = fmt.Sprintf("w%c%c%c", 'a'+i/676, 'a'+i/26%26, 'a'+i%26)
