@@ -48,7 +48,7 @@ type usageError string
 func (u usageError) Error() string { return string(u) }
 
 // reader reads one source's batch; the warnings are printed, the batch is imported.
-type reader func(ctx context.Context, cfg *config.Config) (source.Batch, []string, error)
+type reader func(ctx context.Context, cfg *config.Config, svc *catalog.Service) (source.Batch, []string, error)
 
 // runImport is `import <source> [flags]`: read the source, store its records, merge, make the
 // version, push it to every target that is on and print each target's result.
@@ -63,7 +63,17 @@ func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	defer closeDB()
 	svc := openCatalog(cfg, st)
-	b, warnings, err := read(ctx, cfg)
+	if args[0] == source.Wappalyzer {
+		lock, taken, err := st.TryLockSchedule(ctx, source.Wappalyzer)
+		if err != nil {
+			return fail(stderr, err)
+		}
+		if !taken {
+			return fail(stderr, store.ErrImportRunning)
+		}
+		defer lock.Release()
+	}
+	b, warnings, err := read(ctx, cfg, svc)
 	if err != nil {
 		return fail(stderr, err)
 	}
@@ -196,14 +206,22 @@ func importReader(args []string) (reader, error) {
 		codeload := fs.String("codeload", wappalyzer.CodeloadBase, "")
 		api := fs.String("api", wappalyzer.GitHubAPI, "")
 		valid = func() bool { return true }
-		r = func(ctx context.Context, _ *config.Config) (source.Batch, []string, error) {
-			return wappalyzer.Download(ctx, *ref, *codeload, *api)
+		r = func(ctx context.Context, _ *config.Config, svc *catalog.Service) (source.Batch, []string, error) {
+			remote, err := svc.WappalyzerRemote(ctx)
+			if err != nil {
+				return source.Batch{}, nil, err
+			}
+			remote, err = remote.WithEndpoints(*api, *codeload)
+			if err != nil {
+				return source.Batch{}, nil, err
+			}
+			return remote.Download(ctx, *ref)
 		}
 	case source.Registry:
 		bucket := fs.Bool("bucket", false, "")
 		file := fs.String("file", "", "")
 		valid = func() bool { return *bucket != (*file != "") }
-		r = func(ctx context.Context, cfg *config.Config) (source.Batch, []string, error) {
+		r = func(ctx context.Context, cfg *config.Config, _ *catalog.Service) (source.Batch, []string, error) {
 			if *file != "" {
 				b, err := registry.ReadFile(*file)
 				return b, nil, err
@@ -219,7 +237,7 @@ func importReader(args []string) (reader, error) {
 	case source.Custom:
 		dir := fs.String("dir", "", "")
 		valid = func() bool { return *dir != "" }
-		r = func(context.Context, *config.Config) (source.Batch, []string, error) {
+		r = func(context.Context, *config.Config, *catalog.Service) (source.Batch, []string, error) {
 			return custom.Read(os.DirFS(*dir))
 		}
 	case source.Nmap:
@@ -228,7 +246,7 @@ func importReader(args []string) (reader, error) {
 		rawBase := fs.String("raw", nmap.RawBase, "")
 		apiBase := fs.String("api", nmap.GitHubAPI, "")
 		valid = func() bool { return *ref == "" || *file == "" }
-		r = func(ctx context.Context, _ *config.Config) (source.Batch, []string, error) {
+		r = func(ctx context.Context, _ *config.Config, _ *catalog.Service) (source.Batch, []string, error) {
 			if *file != "" {
 				b, err := nmap.ReadFile(*file)
 				return b, nil, err

@@ -1,9 +1,6 @@
 {
   "name": "Apache Tomcat",
   "upstream_fallback": true,
-  "html_patterns": [
-    "<title>\\s*Apache Tomcat(?:[/ ](\\d+\\.\\d+\\.\\d+(?:-[\\w.-]+)?))?\\s*</title>[\\s\\S]{0,500}<link\\b[^>]*\\shref\\s*=\\s*[\"']/?tomcat\\.css[\"']\\;version:\\1"
-  ],
   "cpe_vendor": "apache",
   "cpe_product": "tomcat",
   "nmap_aliases": [

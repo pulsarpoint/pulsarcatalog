@@ -14,7 +14,6 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/nmap"
-	"github.com/pulsarpoint/pulsarcatalog/internal/sources/wappalyzer"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -199,11 +198,6 @@ func (s *Server) importByID(w http.ResponseWriter, r *http.Request) {
 	}{historyItem{view(row), row.Source}, orEmptyObject(row.Report), warnings})
 }
 
-// downloadWappalyzer reads the fork at ref (the newest commit when empty).
-func downloadWappalyzer(ctx context.Context, ref string) (source.Batch, []string, error) {
-	return wappalyzer.Download(ctx, ref, wappalyzer.CodeloadBase, wappalyzer.GitHubAPI)
-}
-
 // startWappalyzer answers POST /api/imports/wappalyzer {"ref": ""}: it inserts the running
 // import row, starts the download and the import in the background and answers 202 with the
 // row's id. A second one while the source's import runs is a 409. The background work ends
@@ -218,7 +212,19 @@ func (s *Server) startWappalyzer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	by := Username(r.Context())
+	lock, taken, err := s.st.TryLockSchedule(r.Context(), source.Wappalyzer)
+	if err != nil {
+		httpx.WriteErr(w, 500, "internal", "could not lock the import")
+		return
+	}
+	if !taken {
+		httpx.WriteErr(w, 409, "conflict", "a Wappalyzer import is running")
+		return
+	}
 	id, err := s.st.StartImport(r.Context(), source.Wappalyzer, by, s.clock())
+	if err != nil {
+		lock.Release()
+	}
 	if errors.Is(err, store.ErrImportRunning) {
 		httpx.WriteErr(w, http.StatusConflict, "conflict", "a Wappalyzer import is running")
 		return
@@ -231,6 +237,7 @@ func (s *Server) startWappalyzer(w http.ResponseWriter, r *http.Request) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
+		defer lock.Release()
 		s.runWappalyzer(id, body.Ref, by)
 	}()
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]int64{"id": id})

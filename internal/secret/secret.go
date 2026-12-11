@@ -1,5 +1,5 @@
 // Package secret seals the values PulsarCatalog keeps in its database but must never show
-// (a publish target's access key and secret key) with the machine's key, PC_SECRET_KEY.
+// (publish credentials and the Wappalyzer GitHub token) with the machine's key, PC_SECRET_KEY.
 //
 // A value is sealed with AES-256-GCM and a random 12-byte nonce of its own; the purpose (the
 // column it is stored in) is the additional data, so a value moved to another column does not

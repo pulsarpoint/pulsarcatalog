@@ -81,7 +81,7 @@ func TestFetchUnpacksSrc(t *testing.T) {
 	var path string
 	s := serve(t, makeTarGz(t, goodEnts()), &path)
 	dir := t.TempDir()
-	fsys, err := Fetch(context.Background(), s.Client(), s.URL, goodRef, dir)
+	fsys, err := testRemote(s.URL).Fetch(context.Background(), goodRef, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestFetchRefusesRef(t *testing.T) {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true }))
 	defer s.Close()
 	for _, ref := range []string{"main", strings.Repeat("a", 39), strings.Repeat("g", 40), ""} {
-		if _, err := Fetch(context.Background(), s.Client(), s.URL, ref, t.TempDir()); err == nil {
+		if _, err := testRemote(s.URL).Fetch(context.Background(), ref, t.TempDir()); err == nil {
 			t.Errorf("ref %q accepted", ref)
 		}
 	}
@@ -124,7 +124,7 @@ func TestFetchRefusesUnsafeEntries(t *testing.T) {
 			parent := t.TempDir()
 			dir := filepath.Join(parent, "out")
 			s := serve(t, makeTarGz(t, []ent{e}), nil)
-			if _, err := Fetch(context.Background(), s.Client(), s.URL, goodRef, dir); err == nil {
+			if _, err := testRemote(s.URL).Fetch(context.Background(), goodRef, dir); err == nil {
 				t.Fatal("unsafe entry accepted")
 			}
 			if _, err := os.Stat(filepath.Join(parent, "x")); err == nil {
@@ -139,7 +139,7 @@ func TestFetchSizeCap(t *testing.T) {
 	maxUnpacked = 10
 	defer func() { maxUnpacked = old }()
 	s := serve(t, makeTarGz(t, goodEnts()), nil)
-	if _, err := Fetch(context.Background(), s.Client(), s.URL, goodRef, t.TempDir()); err == nil {
+	if _, err := testRemote(s.URL).Fetch(context.Background(), goodRef, t.TempDir()); err == nil {
 		t.Fatal("size cap not enforced")
 	}
 }
@@ -167,7 +167,7 @@ func TestFetchSizeCapWithAHeaderThatOverflows(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := serve(t, raw.Bytes(), nil)
-	_, err := Fetch(context.Background(), s.Client(), s.URL, goodRef, t.TempDir())
+	_, err := testRemote(s.URL).Fetch(context.Background(), goodRef, t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "unpacked size is over") {
 		t.Fatalf("%v, want the error of the size cap", err)
 	}
@@ -176,7 +176,7 @@ func TestFetchSizeCapWithAHeaderThatOverflows(t *testing.T) {
 func TestFetchHTTPError(t *testing.T) {
 	s := httptest.NewServer(http.NotFoundHandler())
 	defer s.Close()
-	if _, err := Fetch(context.Background(), s.Client(), s.URL, goodRef, t.TempDir()); err == nil {
+	if _, err := testRemote(s.URL).Fetch(context.Background(), goodRef, t.TempDir()); err == nil {
 		t.Fatal("404 accepted")
 	}
 }
@@ -184,7 +184,7 @@ func TestFetchHTTPError(t *testing.T) {
 func TestFetchTruncatedGzip(t *testing.T) {
 	data := makeTarGz(t, goodEnts())
 	s := serve(t, data[:len(data)-8], nil) // the CRC and length trailer is cut off
-	if _, err := Fetch(context.Background(), s.Client(), s.URL, goodRef, t.TempDir()); err == nil {
+	if _, err := testRemote(s.URL).Fetch(context.Background(), goodRef, t.TempDir()); err == nil {
 		t.Fatal("truncated gzip accepted")
 	}
 }
@@ -220,7 +220,7 @@ func githubServer(t *testing.T, wantPath string, wantQuery url.Values, body stri
 func TestNewest(t *testing.T) {
 	srv := githubServer(t, newestPath, newestQuery,
 		`[{"sha":"7dba000000000000000000000000000000000000","commit":{"message":"Update x\n\nbody","committer":{"date":"2026-11-24T10:00:00Z"}}}]`, 200)
-	got, err := Newest(context.Background(), srv.Client(), srv.URL)
+	got, err := testRemote(srv.URL).Newest(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,15 +236,19 @@ func TestNewest(t *testing.T) {
 
 func TestNewestEmptyList(t *testing.T) {
 	srv := githubServer(t, newestPath, newestQuery, `[]`, 200)
-	if _, err := Newest(context.Background(), srv.Client(), srv.URL); err == nil {
+	if _, err := testRemote(srv.URL).Newest(context.Background()); err == nil {
 		t.Fatal("err = nil, want one for an empty commit list")
 	}
 }
 
 func TestNewestStatus(t *testing.T) {
 	srv := githubServer(t, newestPath, newestQuery, `{}`, 403)
-	_, err := Newest(context.Background(), srv.Client(), srv.URL)
+	_, err := testRemote(srv.URL).Newest(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "403") {
 		t.Fatalf("err = %v, want one naming 403", err)
 	}
+}
+
+func testRemote(base string) Remote {
+	return Remote{Repository: ForkRepo, Branch: ForkBranch, api: base, codeload: base}
 }

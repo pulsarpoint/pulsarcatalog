@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // maxUnpacked caps the total size of unpacked files (a variable for tests); only the files
@@ -31,25 +32,49 @@ var maxUnpacked int64 = 300 << 20
 
 var refRE = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// Fetch downloads the tarball of ref (a full commit sha) from baseURL
-// (production: https://codeload.github.com), unpacks the */src/ part into dir
-// and returns it as a file system rooted at src/.
-func Fetch(ctx context.Context, client *http.Client, baseURL, ref, dir string) (fs.FS, error) {
+// Check verifies access to the selected branch and the start of its archive.
+// A connection test does not unpack the repository or import anything.
+func (r Remote) Check(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
+	defer cancel()
+	commit, err := r.Newest(ctx)
+	if err != nil {
+		return "", err
+	}
+	resp, err := r.archive(ctx, commit.SHA)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	gz, err := gzip.NewReader(resp.Body)
+	if err != nil {
+		return "", errors.New("wappalyzer: invalid archive")
+	}
+	defer gz.Close()
+	if _, err := tar.NewReader(gz).Next(); err != nil {
+		return "", errors.New("wappalyzer: invalid tar header")
+	}
+	return commit.SHA, nil
+}
+
+func (r Remote) archive(ctx context.Context, ref string) (*http.Response, error) {
 	if !refRE.MatchString(ref) {
 		return nil, fmt.Errorf("wappalyzer: ref %q is not a 40-character commit sha", ref)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/"+ForkRepo+"/tar.gz/"+ref, nil)
-	if err != nil {
-		return nil, err
+	address := r.codeload + "/" + r.Repository + "/tar.gz/" + ref
+	if r.token != "" {
+		address = r.api + "/repos/" + r.Repository + "/tarball/" + ref
 	}
-	resp, err := client.Do(req)
+	return r.get(ctx, address)
+}
+
+// Fetch unpacks only src/ from the selected commit.
+func (r Remote) Fetch(ctx context.Context, ref, dir string) (fs.FS, error) {
+	resp, err := r.archive(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("wappalyzer: fetching %s: %s", ref, resp.Status)
-	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}

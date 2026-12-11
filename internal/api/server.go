@@ -57,7 +57,7 @@ type Server struct {
 // New returns the API on the store; cat makes the version of what a request changed (its
 // pushes run in the background) and holds the publish targets.
 func New(st *store.Store, cat *catalog.Service, clock func() time.Time) *Server {
-	return &Server{st: st, cat: cat, clock: clock, userByName: st.UserByName, bg: context.Background(), wappalyzer: downloadWappalyzer, nmap: downloadNmap,
+	return &Server{st: st, cat: cat, clock: clock, userByName: st.UserByName, bg: context.Background(), wappalyzer: cat.DownloadWappalyzer, nmap: downloadNmap,
 		mcp:   mcp.Handler(mcp.Deps{Store: st, KeyName: KeyName}),
 		sched: schedule.New(schedule.Config{Store: st, Clock: clock, Logf: logf})}
 }
@@ -101,6 +101,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/network-services/{key}", s.authed(s.updateNetworkService))
 	mux.Handle("GET /api/imports", s.authed(s.imports))
 	mux.Handle("GET /api/imports/{id}", s.authed(s.importByID))
+	mux.Handle("GET /api/imports/wappalyzer/settings", s.authed(s.wappalyzerSettings))
+	mux.Handle("PUT /api/imports/wappalyzer/settings", s.authed(s.editWappalyzer))
+	mux.Handle("POST /api/imports/wappalyzer/test", s.authed(s.editWappalyzer))
 	mux.Handle("POST /api/imports/wappalyzer", s.authed(s.startWappalyzer))
 	mux.Handle("POST /api/imports/nmap", s.authed(s.startNmap))
 	mux.Handle("POST /api/imports/registry", s.authed(s.startRegistry))

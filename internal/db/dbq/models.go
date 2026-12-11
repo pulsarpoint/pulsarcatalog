@@ -608,3 +608,14 @@ type Vendor struct {
 	Sources      []string
 	RetiredAt    sql.NullTime
 }
+
+type WappalyzerSetting struct {
+	ID                  int32
+	Repository          string
+	Branch              string
+	GithubToken         []byte
+	AutoSyncEnabled     bool
+	SyncIntervalMinutes int32
+	UpdatedAt           time.Time
+	UpdatedBy           string
+}

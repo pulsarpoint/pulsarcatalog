@@ -89,7 +89,12 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	// (each daily, one after another), and after them the build of the names for search when the
 	// CVE list or NVD changed: a long import never holds back publishing.
 	var jobs sync.WaitGroup
-	jobs.Add(3)
+	jobs.Add(4)
+	go func() {
+		defer jobs.Done()
+		sched.Wappalyzer(ctx)
+		periodic(ctx, periodicEvery, sched.Wappalyzer)
+	}()
 	go func() {
 		defer jobs.Done()
 		sched.Registry(ctx)

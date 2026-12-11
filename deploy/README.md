@@ -52,10 +52,35 @@ still runs.
 
 The deploy makes `/opt/pulsarcatalog/secret.key` once (64 hex characters, mode 600, written
 whole or not at all, as `postgres.password`) and writes it into `.env` as `PC_SECRET_KEY`. It
-seals the access and secret keys of the publish targets in the database (AES-256-GCM). It is
+seals publish credentials and the Wappalyzer GitHub token in the database (AES-256-GCM). It is
 never in git, the vault or a database dump: keep it with the machine. A deploy that finds the
 file cut short stops and says so; look at it before anything else, the stored keys are sealed
 with the key it had.
+
+### Private web technology source
+
+Migration 0027 keeps the public repository and manual imports as the defaults. Configure
+the private source before the first Wappalyzer import to include OpenVidu Server and the
+custom Tomcat rule. Use an HTTPS admin connection.
+
+1. Create a fine-grained GitHub token for `pulsarpoint/webappanalyzer` only, with read-only
+   access to Contents. Keep `PC_SECRET_KEY` available to both the server and any import CLI.
+2. Open **Imports → Wappalyzer → Settings**. Set the repository to `pulsarpoint/webappanalyzer`
+   and the branch to `main`. Enter the token and leave automatic synchronization off.
+3. Use **Test connection** to check branch and archive access without saving or importing.
+   Save, start a manual import, and verify the commit, warnings and icon counts. Check the
+   resulting version on Publishing and confirm the reader can load the OpenVidu icon.
+4. Enable **Automatic synchronization**, choose **5 minutes** and save. Checks run at startup
+   and on five-minute ticks when due. Unchanged commits skip the archive download. Manual
+   imports remain available. Check the Wappalyzer card for the last check and any failure.
+   If the reader would drop a definition or icon, automatic import stops before writing.
+   Fix the warning in GitHub or review it before importing manually.
+
+Leave the token field empty to keep the saved token. To rotate it, test and save a replacement
+before revoking the old token. After restoring on a host with a different machine key, replace
+the unreadable token or explicitly remove it for public access. To pause updates, turn off
+automatic synchronization. To roll back a definition, revert it on `main` and import again.
+A CLI import pinned with `-ref` lasts only until the next synchronization with the branch.
 
 ### Publish targets (the buckets the catalogue is pushed to)
 
@@ -109,7 +134,8 @@ and by its Push now button.
 3. Fill in the vault (above) and `make deploy` again: the registry import and the backup are on.
 4. On the Publishing page add the targets (R2 for PulsarProtect, RustFS for companycollect's
    services) with their keys. The newest version is pushed to each at once.
-5. On the Imports page, press the Wappalyzer and the Nmap imports. Then wait for the schedule's first registry
+5. [Configure and import Wappalyzer](#private-web-technology-source) and run the Nmap import
+   on the Imports page. Then wait for the schedule's first registry
    import; the Publishing page shows the newest version and that each target holds it
    (`v1/latest.json` in each bucket).
 6. On the Backups page press "Back up now", then try a restore once (below).

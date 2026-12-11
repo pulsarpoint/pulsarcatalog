@@ -19,9 +19,8 @@ of this stage is next to it in `docs/superpowers/plans/`.
     bin/pulsarcatalog serve              # admin and API on PC_LISTEN (default 127.0.0.1:9020)
 
 On start `serve` applies its internal definitions, which are built into it (below).
-Everything else is started on the admin's Imports page: the Wappalyzer and Nmap imports (the
-newest commit, downloaded from GitHub), the registry check (the same as the 5-minute poll) and a
-merge. For development the same imports run from the command line too; each import is one
+The admin's Imports page can start Wappalyzer and Nmap imports, a registry check or a
+merge. Wappalyzer can also check for new commits automatically. For development the same imports run from the command line too; each import is one
 transaction and is followed by one merge (also one transaction), and run again, an unchanged
 source says `+0 ~0 -0`:
 
@@ -33,6 +32,20 @@ source says `+0 ~0 -0`:
 
 The folder and the files are only read. `import registry -bucket` reads the registry's newest
 published run from the object store; it needs the `PC_REGISTRY_S3_*` settings in `.env`.
+
+## Web technology definitions and icons
+
+Use **Imports → Wappalyzer → Settings** to select a GitHub repository and branch. The admin,
+scheduler and CLI read the same database settings. The initial source is `enthec/webappanalyzer`
+on `main` with manual imports. See [deployment](deploy/README.md#private-web-technology-source)
+to switch to `pulsarpoint/webappanalyzer` and enable five-minute checks.
+
+For new technologies, follow [the private repository guide](https://github.com/pulsarpoint/webappanalyzer/blob/main/PULSAR.md).
+Add definitions to `src/technologies/pulsar.json` and icons to `src/images/icons/`. Edit existing
+technologies in their original files. Keep product mappings, CPEs, Nmap and DNS rules in
+PulsarCatalog. A single Git commit supplies the definitions and icons for each import.
+The usual merge and publish jobs deliver the page rules in the versioned snapshot and the
+icons under `v1/icons/`. Downstream readers only need their existing bucket access.
 
 ## The internal definitions
 
@@ -83,8 +96,9 @@ no scanner evaluates.
 Settings come from the environment: `PC_DATABASE_URL` (a `postgres://` or `postgresql://`
 URL; a key/value setting is refused), `PC_LISTEN` (default `127.0.0.1:9020`),
 `PC_TEST_DATABASE_URL` (tests only), `PC_REGISTRY_S3_*` and `PC_SECRET_KEY` (64 hex
-characters, the machine's key that seals the publish targets' keys in the database; not set: no
-target can be saved, and `serve` says so once at start). Every merge that changed something
+characters, the machine key that encrypts publish credentials and the optional GitHub token
+in the database). Without this key, only public GitHub imports are available and publish
+credentials cannot be saved. Every merge that changed something
 makes a new version in the database (the snapshot's gzip file is kept there), which is pushed to
 every publish target that is on, each on its own, as `v1/versions/<n>.json.gz` plus
 `v1/latest.json` (under the target's prefix). The targets (S3 buckets: R2, RustFS, …) are set up

@@ -36,7 +36,7 @@ type Config struct {
 	RegistryS3  RegistryS3
 	BackupS3    BackupS3
 
-	// SecretKey is PC_SECRET_KEY, the machine's key the publish targets' keys are sealed with
+	// SecretKey is PC_SECRET_KEY, the machine key for publish credentials and the GitHub token
 	// (internal/secret); nil when it is not set: no target can be saved, none is pushed.
 	SecretKey *secret.Key
 

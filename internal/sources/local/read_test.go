@@ -69,7 +69,7 @@ func TestReadTheDefinitions(t *testing.T) {
 	if got := product(t, b, "exim"); len(got.BannerPatterns) == 0 || !slices.Equal(got.BannerPatterns, want.BannerPatterns) {
 		t.Errorf("exim banner patterns %v, file has %v", got.BannerPatterns, want.BannerPatterns)
 	}
-	if got := product(t, b, "apache-tomcat"); len(got.HTMLPatterns) != 1 || got.Name != "Apache Tomcat" {
+	if got := product(t, b, "apache-tomcat"); len(got.HTMLPatterns) != 0 || got.Name != "Apache Tomcat" || got.CPEProduct == nil || *got.CPEProduct != "tomcat" {
 		t.Errorf("apache-tomcat %+v", got)
 	}
 	for i := 1; i < len(b.Records); i++ {

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -28,11 +28,11 @@ type Commit struct {
 	Message string // first line only
 }
 
-// Newest returns the newest commit on the fork's main branch. It asks the
+// Newest returns the newest commit on the configured branch. It asks the
 // commit list (one entry, no files) rather than the single-commit answer,
 // which carries every file's patch and can pass any sane size cap. The
 // timeout belongs to the client the caller passes.
-func Newest(ctx context.Context, client *http.Client, apiBase string) (Commit, error) {
+func (r Remote) Newest(ctx context.Context) (Commit, error) {
 	var list []struct {
 		SHA    string `json:"sha"`
 		Commit struct {
@@ -42,36 +42,19 @@ func Newest(ctx context.Context, client *http.Client, apiBase string) (Commit, e
 			} `json:"committer"`
 		} `json:"commit"`
 	}
-	u := apiBase + "/repos/" + ForkRepo + "/commits?sha=" + ForkBranch + "&per_page=1"
-	if err := getJSON(ctx, client, u, maxAPIAnswer, &list); err != nil {
+	u := r.api + "/repos/" + r.Repository + "/commits?sha=" + url.QueryEscape(r.Branch) + "&per_page=1"
+	resp, err := r.get(ctx, u)
+	if err != nil {
 		return Commit{}, err
 	}
-	if len(list) == 0 {
-		return Commit{}, fmt.Errorf("wappalyzer: github: no commits on main")
+	defer resp.Body.Close()
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAPIAnswer)).Decode(&list); err != nil {
+		return Commit{}, fmt.Errorf("wappalyzer: invalid GitHub response")
+	}
+	if len(list) == 0 || !refRE.MatchString(list[0].SHA) {
+		return Commit{}, fmt.Errorf("wappalyzer: no valid branch commit")
 	}
 	a := list[0]
 	msg, _, _ := strings.Cut(a.Commit.Message, "\n")
 	return Commit{SHA: a.SHA, Date: a.Commit.Committer.Date, Message: msg}, nil
-}
-
-// getJSON decodes the answer at url into v, reading at most limit bytes.
-func getJSON(ctx context.Context, client *http.Client, url string, limit int64, v any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("User-Agent", "pulsarcatalog")
-	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("wappalyzer: github: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("wappalyzer: github: %s", resp.Status)
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, limit)).Decode(v); err != nil {
-		return fmt.Errorf("wappalyzer: github: %w", err)
-	}
-	return nil
 }

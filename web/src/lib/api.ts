@@ -1,3 +1,4 @@
+import type { WappalyzerForm, WappalyzerSettings } from './types';
 import type { AcceptResult, BackupsView, CPEOptions, CveDetail, CveList, NameSuggestions, EolDetail, EolList, EntrySecurity, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, SecurityFeedName, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
 import type { ProviderDetail, ProviderList, ProviderRangeList, ProviderServiceList, RangeSearchList } from './providers';
 import type { NetworkServiceDetail, NetworkServiceForm, NetworkServiceList, NetworkServiceSaveResult } from './networkServices';
@@ -135,6 +136,9 @@ export const api = {
 		return request<ImportList>('GET', '/api/imports' + (q ? '?' + q : ''));
 	},
 	importById: (id: string) => request<ImportDetail>('GET', '/api/imports/' + encodeURIComponent(id)),
+	wappalyzerSettings: () => request<WappalyzerSettings>('GET', '/api/imports/wappalyzer/settings'),
+	saveWappalyzerSettings: (body: WappalyzerForm) => request<{ ok: boolean }>('PUT', '/api/imports/wappalyzer/settings', body),
+	testWappalyzer: (body: WappalyzerForm) => request<{ commit: string }>('POST', '/api/imports/wappalyzer/test', body),
 	/** Starts the Wappalyzer import in the background; ref "" is the newest commit. 409 when one runs. */
 	startWappalyzer: (ref: string) => request<{ id: number }>('POST', '/api/imports/wappalyzer', { ref }),
 	publishedVersions: (params: URLSearchParams) => {

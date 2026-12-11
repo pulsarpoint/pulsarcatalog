@@ -509,3 +509,20 @@ export type EolProduct = {
 export type EolList = { items: EolProduct[]; page: number; page_size: number; has_more: boolean; total: number };
 /** One end-of-life product's page. */
 export type EolDetail = { product: EolProduct; releases: EolRelease[] };
+
+type WappalyzerSource = {
+	repository: string;
+	branch: string;
+	auto_sync_enabled: boolean;
+	sync_interval_minutes: number;
+};
+
+export type WappalyzerForm = WappalyzerSource & { github_token: string; remove_token: boolean };
+
+export type WappalyzerSettings = WappalyzerSource & {
+	token_configured: boolean;
+	token_unreadable: boolean;
+	can_save_token: boolean;
+	commit: string;
+	check: BackupRun | null;
+};

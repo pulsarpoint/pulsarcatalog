@@ -14,6 +14,7 @@ import (
 // migration lock.
 var scheduleLocks = map[string]int64{
 	"registry":         7050211,
+	"wappalyzer":       7050214,
 	"backup":           7050213,
 	"security-cvelist": 7050231,
 	"security-nvd":     7050232,

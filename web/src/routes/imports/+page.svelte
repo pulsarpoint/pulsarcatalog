@@ -1,4 +1,5 @@
 <script lang="ts">
+	import WappalyzerSettings from '#lib/components/WappalyzerSettings.svelte';
 	import { Badge } from '#lib/components/ui/badge';
 	import { Button } from '#lib/components/ui/button';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
@@ -16,7 +17,7 @@
 	let { data } = $props();
 	const list = $derived(data.list);
 	const versions = $derived(data.versions);
-	const looking = $derived(anyRunning(list));
+	const looking = $derived(anyRunning(list) || data.wappalyzer.check?.running);
 	const cards = $derived(importCards(list));
 	const feeds = $derived(feedCards(list, when));
 	const names = $derived(namesCard(list, when));
@@ -60,7 +61,7 @@
 	function when(t: string | null): string {
 		return t ? new Date(t).toLocaleString() : '—';
 	}
-	const wappalyzer = $derived(list.sources.find((s) => s.source === 'wappalyzer')?.import ?? null);
+	const wappalyzer = $derived(data.wappalyzer.commit);
 	// the history and the published versions page on their own, each keeping the other's place
 	function href(page: number, vpage: number): string {
 		const q = new URLSearchParams();
@@ -79,7 +80,7 @@
 			<h1 class="text-xl font-semibold">Imports</h1>
 			<p class="mt-1 text-sm text-muted-foreground">
 				Each source is imported from its card. The Wappalyzer rules shown are those of the imported commit{#if wappalyzer}:
-					<code class="font-mono">{wappalyzer.version}</code>{:else}; none is imported yet{/if}.
+					<code class="font-mono">{wappalyzer}</code>{:else}; none is imported yet{/if}.
 			</p>
 		</div>
 		<div class="max-w-sm space-y-1 text-sm">
@@ -99,6 +100,9 @@
 			<Card>
 				<CardHeader><CardTitle>{c.title}</CardTitle></CardHeader>
 				<CardContent class="space-y-2 text-sm">
+					{#if c.source === 'wappalyzer'}
+						<WappalyzerSettings settings={data.wappalyzer} />
+					{/if}
 					{#if c.import}
 						<div class="flex flex-wrap items-center gap-2">
 							<Badge variant={importFailed(c.import.status) ? 'destructive' : 'secondary'}>{importStatusLabel(c.import.status)}</Badge>
@@ -114,7 +118,7 @@
 						<p class="text-muted-foreground">{registryCheckLine(list.registry.check, when)} {REGISTRY_POLL}</p>
 					{/if}
 					<div class="border-t pt-3">
-						<Button size="sm" variant="secondary" onclick={() => start(c.action.action)} disabled={starting !== '' || c.action.disabled !== ''}>
+						<Button size="sm" variant="secondary" onclick={() => start(c.action.action)} disabled={starting !== '' || c.action.disabled !== '' || (c.source === 'wappalyzer' && !!data.wappalyzer.check?.running)}>
 							{starting === c.action.action ? 'Starting...' : c.action.label}
 						</Button>
 						{#if c.action.disabled}<p class="mt-2 text-muted-foreground">{c.action.disabled}</p>{/if}
