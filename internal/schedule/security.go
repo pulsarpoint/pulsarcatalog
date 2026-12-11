@@ -292,7 +292,10 @@ func securityDue(prev store.ScheduleRun, imported bool, now time.Time) bool {
 
 // StartSecurity is "Import now" of one list: it takes the list's lock (ErrSecurityBusy when it
 // runs, here or on another server), records the start and returns the work, which the caller
-// runs in the background; the work records the end and releases the lock. by is logged.
+// runs in the background; the work records the end and releases the lock. by is logged. After
+// the CVE list or NVD, the work then builds the names when due (SecurityNames): the list's card
+// says done and its lock is free before the build begins. The tick's runs (runSecurity) do not:
+// the tick builds once, after all five lists.
 func (s *Schedules) StartSecurity(ctx context.Context, feed security.Feed, by string) (func(), error) {
 	if s.c.Security == nil {
 		return nil, ErrSecurityOff
@@ -311,9 +314,14 @@ func (s *Schedules) StartSecurity(ctx context.Context, feed security.Feed, by st
 	}
 	s.c.Logf("schedule %s: import started by %s", name, by)
 	return func() {
-		defer l.Release()
-		result, err := s.importSecurity(ctx, feed)
-		s.finished(ctx, name, result, err)
+		func() {
+			defer l.Release()
+			result, err := s.importSecurity(ctx, feed)
+			s.finished(ctx, name, result, err)
+		}()
+		if feed == security.CVEList || feed == security.NVD {
+			s.SecurityNames(ctx)
+		}
 	}, nil
 }
 

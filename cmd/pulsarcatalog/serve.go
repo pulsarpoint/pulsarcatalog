@@ -86,7 +86,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	// the targets behind. A make touches no bucket; the pushes run in the background, each
 	// target on its own. The registry poll runs with it (an import makes a version). The backup has a
 	// goroutine of its own: a long pg_dump never holds back a make. So do the security lists' imports
-	// (each daily, one after another): a long import never holds back publishing.
+	// (each daily, one after another), and after them the build of the names for search when the
+	// CVE list or NVD changed: a long import never holds back publishing.
 	var jobs sync.WaitGroup
 	jobs.Add(3)
 	go func() {
@@ -102,7 +103,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	go func() {
 		defer jobs.Done()
 		sched.Security(ctx)
-		periodic(ctx, periodicEvery, sched.Security)
+		sched.SecurityNames(ctx)
+		periodic(ctx, periodicEvery, sched.Security, sched.SecurityNames)
 	}()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()

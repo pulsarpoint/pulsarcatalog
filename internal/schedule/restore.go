@@ -345,6 +345,9 @@ func (r *restoreRun) record(ctx context.Context, workDSN string) error {
 			return err
 		}
 	}
+	if err := ws.DeleteScheduleRun(ctx, securityNamesName); err != nil { // nor the names: built once the lists are back
+		return err
+	}
 	if err := ws.SaveBackupSettings(ctx, liveSettings); err != nil {
 		return err
 	}

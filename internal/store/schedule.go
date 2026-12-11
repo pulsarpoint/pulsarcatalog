@@ -20,6 +20,7 @@ var scheduleLocks = map[string]int64{
 	"security-kev":     7050233,
 	"security-epss":    7050234,
 	"security-eol":     7050235,
+	"security-names":   7050236,
 }
 
 // ErrUnknownSchedule is returned for a schedule name the store has no lock for.

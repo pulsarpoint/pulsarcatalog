@@ -11,3 +11,14 @@ func SetSecBatch(records, rows int) (restore func()) {
 
 // GuardBase is the transport a security client's stall guard sends through.
 func GuardBase(c *http.Client) http.RoundTripper { return c.Transport.(*stallGuard).base }
+
+// NamesDue is namesDue.
+var NamesDue = namesDue
+
+// SetNamesStep has fn told every step of a names build, after the step is recorded, and returns
+// what takes it away.
+func SetNamesStep(fn func(step string)) (restore func()) {
+	old := namesStepHook
+	namesStepHook = fn
+	return func() { namesStepHook = old }
+}
