@@ -11,10 +11,19 @@
 
 <!--
 	A column header that orders the list: a link, so the order is in the address. The list is
-	loaded on a press, not on hover (a hover over the header row would load a whole list per column).
+	loaded on a press, not on hover (a hover over the header row would load a whole list per
+	column); after a press the focus stays on the header and the page is not scrolled
+	(data-sveltekit-reset="false", SvelteKit 3's keepfocus and noscroll). Only the
+	column the list is ordered by says so (aria-sort); the tooltip says what a press does.
 -->
-<Table.Head aria-sort={head.order}>
-	<a class="-mx-1 inline-flex items-center gap-1 rounded px-1 hover:underline" href={head.href} title={head.hint} data-sveltekit-preload-data="tap">
+<Table.Head aria-sort={head.order === 'none' ? undefined : head.order}>
+	<a
+		class="-mx-1 inline-flex items-center gap-1 rounded px-1 hover:underline"
+		href={head.href}
+		title={head.hint}
+		data-sveltekit-preload-data="tap"
+		data-sveltekit-reset="false"
+	>
 		{label}
 		{#if head.order === 'descending'}
 			<ArrowDown class="size-3.5" aria-hidden="true" />
@@ -23,6 +32,5 @@
 		{:else}
 			<ArrowUpDown class="size-3.5 text-muted-foreground/60" aria-hidden="true" />
 		{/if}
-		<span class="sr-only">: order by this column. {head.hint}</span>
 	</a>
 </Table.Head>

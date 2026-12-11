@@ -243,11 +243,11 @@ export type SortOrder = 'ascending' | 'descending' | 'none';
 const SORT_FIRST: Record<SortColumn, { desc: string; asc: string }> = {
 	published: { desc: 'Newest first', asc: 'Oldest first' },
 	severity: { desc: 'Highest score first', asc: 'Lowest score first' },
-	epss: { desc: 'Highest first', asc: 'Lowest first' },
+	epss: { desc: 'Highest EPSS first', asc: 'Lowest EPSS first' },
 	cve: { desc: 'Highest id first', asc: 'Lowest id first' }
 };
 /** The CVEs that have no value in a column come last in both of its orders. */
-const SORT_LAST: Partial<Record<SortColumn, string>> = { severity: 'CVEs without a score come last', epss: 'CVEs without a score come last' };
+const SORT_LAST: Partial<Record<SortColumn, string>> = { severity: 'CVEs without a score come last', epss: 'CVEs without an EPSS score come last' };
 
 /**
  * A sortable column's header: how the list is ordered by it now (order, for aria-sort and the

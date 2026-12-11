@@ -238,6 +238,13 @@ FROM jsonb_to_recordset(@rows::jsonb) AS u (cve_id text, source text, ord int, p
 --     the date turned round 255; q=CVE-2 (nearly every id) 246 / severity 843 (slowest run
 --     1,729), epss 623 (slowest run 3,100): a sort of a set sorts whole rows, and here the set is
 --     nearly the whole list. linked 335 / severity 778.
+--   The figures of the driven statements above, and those of security_names.sql, were measured
+--     with the ORDER BY of before (the date, or EPSS). Two were timed again with this one on
+--     2026-12-11, in the review of the change (16 runs each, plan_cache_mode auto):
+--     ListCVEsOfVendors of linux + microsoft + google 550 to 700, every run a custom plan (660
+--     before); ListCVEsOfName of (linux, linux kernel) 80 to 200, generic after five runs (79
+--     before). The review's own runs of ListCVEsSorted on the same copy, the laptop busier:
+--     severity 133 to 156, cve 51 to 73, page 2,000 310 to 772, the last page 469 to 477.
 
 -- name: ListCVEsOfProduct :many
 SELECT c.id, c.published_at, c.title, c.summary,
@@ -388,10 +395,10 @@ LIMIT @page_limit::int OFFSET @page_offset::int;
 -- The whole list by score ('severity') or by id ('cve'): no index holds either order (the score is
 -- the NVD's or the record's; the id's order is its year and number, not its text), so every
 -- published CVE is read and sorted. The inner statement sorts only ids and keys and keeps one
--- page (a top-N sort); the page's columns are read after. Sorting the whole rows instead took 5
--- to 10 times as long (the figures are above ListCVEsOfProduct). @sign is -1 for the highest
--- first and 1 for the lowest; CVEs without a score come last either way; equal scores are newest
--- first.
+-- page (a top-N sort); the page's columns are read after. Sorting the whole rows instead took 4
+-- to 13 times as long for severity and 7 to 10 times for cve (the figures are above
+-- ListCVEsOfProduct). @sign is -1 for the highest first and 1 for the lowest; CVEs without a
+-- score come last either way; equal scores are newest first.
 -- name: ListCVEsSorted :many
 SELECT c.id, c.published_at, c.title, c.summary,
     COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity)::text AS severity,

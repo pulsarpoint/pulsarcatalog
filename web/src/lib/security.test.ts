@@ -166,8 +166,8 @@ describe('a sortable column’s header', () => {
 		expect(sortHead(f({ sort: 'cve' }), 'published')).toEqual({ order: 'none', href: '/vulnerabilities', hint: 'Newest first' });
 	});
 	it('turns the order round on a press of the column the list is ordered by', () => {
-		expect(sortHead(f({ sort: 'epss' }), 'epss')).toEqual({ order: 'descending', href: '/vulnerabilities?sort=epss&dir=asc', hint: 'Lowest first; CVEs without a score come last' });
-		expect(sortHead(f({ sort: 'epss', dir: 'asc' }), 'epss')).toEqual({ order: 'ascending', href: '/vulnerabilities?sort=epss', hint: 'Highest first; CVEs without a score come last' });
+		expect(sortHead(f({ sort: 'epss' }), 'epss')).toEqual({ order: 'descending', href: '/vulnerabilities?sort=epss&dir=asc', hint: 'Lowest EPSS first; CVEs without an EPSS score come last' });
+		expect(sortHead(f({ sort: 'epss', dir: 'asc' }), 'epss')).toEqual({ order: 'ascending', href: '/vulnerabilities?sort=epss', hint: 'Highest EPSS first; CVEs without an EPSS score come last' });
 		expect(sortHead(f({}), 'published')).toEqual({ order: 'descending', href: '/vulnerabilities?dir=asc', hint: 'Oldest first' });
 		expect(sortHead(f({ dir: 'asc' }), 'published')).toEqual({ order: 'ascending', href: '/vulnerabilities', hint: 'Newest first' });
 	});

@@ -10,20 +10,24 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/security"
 )
 
-// orderFixture writes six published CVEs that every driving filter of the list matches (each
+// orderFixture writes eight published CVEs that every driving filter of the list matches (each
 // has the application CPE acme:gadget of a catalogue product, the name Acme Gadget, and is in
 // KEV), so one table of orders can be read through every list statement:
 //
-//	a CVE-2024-6387   published 2024-07-01; the record's score 8.1, NVD's 9.1; EPSS 0.61234
+//	a CVE-2024-6387   published 2024-07-01; the record's score 4.0, NVD's 9.1; EPSS 0.61234
 //	b CVE-2025-1000   published 2025-03-01; score 9.8; EPSS 0.00100
-//	c CVE-2025-2000   published 2025-06-01; no score; no EPSS
+//	c CVE-2025-2000   published 2025-06-01; no score; EPSS 0.70000
 //	d CVE-2025-10000  published 2025-02-01; score 5.0; EPSS 0.50000
 //	e CVE-2025-9999   published 2025-02-01; score 9.8; EPSS 0.50000
 //	f CVE-2025-5000   published 2025-05-01; score 5.0; EPSS 0.50000
+//	g CVE-2023-0500   published 2023-01-01; no score; no EPSS
+//	h CVE-2023-0400   published 2023-06-01; score 7.0; no EPSS
 //
-// d and e are published at the same moment; d, e and f have the same EPSS score, and neither
-// order of their ids is the order of their dates; b and e have the same score, and so have d
-// and f; d's id is after e's by its number and before it as a text.
+// The record's score of a is below every other score and NVD's is among them. d and e are
+// published at the same moment; d, e and f have the same EPSS score, and neither order of their
+// ids is the order of their dates; b and e have the same score, and so have d and f; d's id is
+// after e's by its number and before it as a text. c and g have no score, g and h no EPSS score,
+// and neither pair's dates are in the order of its ids.
 func orderFixture(t *testing.T, st *Store) ProductRef {
 	t.Helper()
 	ctx := t.Context()
@@ -44,9 +48,10 @@ func orderFixture(t *testing.T, st *Store) ProductRef {
 		return c
 	}
 	if err := st.WriteCVEs(ctx, []security.CVE{
-		cve("CVE-2024-6387", "2024-07-01", 8.1, "high"), cve("CVE-2025-1000", "2025-03-01", 9.8, "critical"),
+		cve("CVE-2024-6387", "2024-07-01", 4.0, "medium"), cve("CVE-2025-1000", "2025-03-01", 9.8, "critical"),
 		cve("CVE-2025-2000", "2025-06-01", 0, ""), cve("CVE-2025-10000", "2025-02-01", 5.0, "medium"),
 		cve("CVE-2025-9999", "2025-02-01", 9.8, "critical"), cve("CVE-2025-5000", "2025-05-01", 5.0, "medium"),
+		cve("CVE-2023-0500", "2023-01-01", 0, ""), cve("CVE-2023-0400", "2023-06-01", 7.0, "high"),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -55,14 +60,15 @@ func orderFixture(t *testing.T, st *Store) ProductRef {
 		t.Fatal(err)
 	}
 	var kev []security.KEVEntry
-	for _, id := range []string{"CVE-2024-6387", "CVE-2025-1000", "CVE-2025-2000", "CVE-2025-10000", "CVE-2025-9999", "CVE-2025-5000"} {
+	for _, id := range []string{"CVE-2024-6387", "CVE-2025-1000", "CVE-2025-2000", "CVE-2025-10000", "CVE-2025-9999", "CVE-2025-5000",
+		"CVE-2023-0500", "CVE-2023-0400"} {
 		kev = append(kev, security.KEVEntry{CVE: id, VendorProject: "Acme", Product: "Gadget", Name: id, DateAdded: "2025-07-01", DueDate: "2025-07-22"})
 	}
 	if err := st.ReplaceKEV(ctx, "v", kev, 0, at); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.ReplaceEPSS(ctx, "v", []security.EPSSScore{{CVE: "CVE-2024-6387", Score: "0.61234", Percentile: "0.9"},
-		{CVE: "CVE-2025-1000", Score: "0.00100", Percentile: "0.2"}, {CVE: "CVE-2025-10000", Score: "0.50000", Percentile: "0.8"},
+		{CVE: "CVE-2025-1000", Score: "0.00100", Percentile: "0.2"}, {CVE: "CVE-2025-2000", Score: "0.70000", Percentile: "0.95"}, {CVE: "CVE-2025-10000", Score: "0.50000", Percentile: "0.8"},
 		{CVE: "CVE-2025-9999", Score: "0.50000", Percentile: "0.8"}, {CVE: "CVE-2025-5000", Score: "0.50000", Percentile: "0.8"}}, at); err != nil {
 		t.Fatal(err)
 	}
@@ -73,12 +79,14 @@ func orderFixture(t *testing.T, st *Store) ProductRef {
 }
 
 // Every order, read through the whole list's statements and through each driven statement: the
-// same CVEs come in the same order whatever filter drives the list. Lowest first is highest
-// first turned round, but for the CVEs without a score: they are last either way.
+// same CVEs come in the same order whatever filter drives the list. The CVEs without a score
+// are last in both directions, newest first, and equal severity scores are newest first in
+// both; everything else of lowest first is highest first turned round.
 func TestCVEsAreOrderedByAColumn(t *testing.T) {
 	st := catalogue(t)
 	p := orderFixture(t, st)
 	const a, b, c, d, e, f = "CVE-2024-6387", "CVE-2025-1000", "CVE-2025-2000", "CVE-2025-10000", "CVE-2025-9999", "CVE-2025-5000"
+	const g, h = "CVE-2023-0500", "CVE-2023-0400"
 	driving := []struct {
 		name string
 		f    CVEFilter
@@ -94,17 +102,19 @@ func TestCVEsAreOrderedByAColumn(t *testing.T) {
 		sort, dir string
 		want      []string
 	}{
-		{"", "", []string{c, f, b, e, d, a}}, // newest first; d and e, published together, by id as a text
-		{"published", "desc", []string{c, f, b, e, d, a}},
-		{"", "asc", []string{a, d, e, b, f, c}},
-		{"published", "asc", []string{a, d, e, b, f, c}},
-		{"severity", "", []string{b, e, a, f, d, c}}, // NVD's 9.1 counts for a, not the record's 8.1; equal scores newest first; no score last
-		{"severity", "desc", []string{b, e, a, f, d, c}},
-		{"severity", "asc", []string{f, d, a, b, e, c}},
-		{"epss", "", []string{a, d, f, e, b, c}}, // equal scores by id as a text (the index's order); no score last
-		{"epss", "asc", []string{b, e, f, d, a, c}},
-		{"cve", "", []string{d, e, f, c, b, a}}, // by year and number: 10000 is after 9999
-		{"cve", "asc", []string{a, b, c, f, e, d}},
+		{"", "", []string{c, f, b, e, d, a, h, g}}, // newest first; d and e, published together, by id as a text
+		{"published", "desc", []string{c, f, b, e, d, a, h, g}},
+		{"", "asc", []string{g, h, a, d, e, b, f, c}},
+		{"published", "asc", []string{g, h, a, d, e, b, f, c}},
+		// NVD's 9.1 counts for a, not the record's 4.0; equal scores newest first; no score last, newest first
+		{"severity", "", []string{b, e, a, h, f, d, c, g}},
+		{"severity", "desc", []string{b, e, a, h, f, d, c, g}},
+		{"severity", "asc", []string{f, d, h, a, b, e, c, g}},
+		// equal scores by id as a text (the index's order); no EPSS score last, newest first
+		{"epss", "", []string{c, a, d, f, e, b, h, g}},
+		{"epss", "asc", []string{b, e, f, d, a, c, h, g}},
+		{"cve", "", []string{d, e, f, c, b, a, g, h}}, // by year and number: 10000 is after 9999
+		{"cve", "asc", []string{h, g, a, b, c, f, e, d}},
 	} {
 		for _, dr := range driving {
 			fl := dr.f
@@ -120,7 +130,7 @@ func TestCVEsAreOrderedByAColumn(t *testing.T) {
 func TestAnOrderKeepsTheFilters(t *testing.T) {
 	st := catalogue(t)
 	orderFixture(t, st)
-	const a, b, c, e = "CVE-2024-6387", "CVE-2025-1000", "CVE-2025-2000", "CVE-2025-9999"
+	const a, b, c, e, g = "CVE-2024-6387", "CVE-2025-1000", "CVE-2025-2000", "CVE-2025-9999", "CVE-2023-0500"
 	for _, tc := range []struct {
 		f    CVEFilter
 		want []string
@@ -129,7 +139,8 @@ func TestAnOrderKeepsTheFilters(t *testing.T) {
 		{CVEFilter{Severity: "critical", Sort: "cve"}, []string{e, b, a}},
 		{CVEFilter{Severity: "critical", Sort: "epss", Dir: "asc"}, []string{b, e, a}},
 		{CVEFilter{Severity: "critical", Dir: "asc"}, []string{a, e, b}},
-		{CVEFilter{Severity: "unscored", Sort: "severity"}, []string{c}},
+		{CVEFilter{Severity: "unscored", Sort: "severity"}, []string{c, g}},
+		{CVEFilter{Severity: "unscored", Sort: "epss", Dir: "asc"}, []string{c, g}},
 		{CVEFilter{Linked: true, Severity: "critical", Sort: "severity"}, []string{b, e, a}},
 		{CVEFilter{Vendors: []string{"acme"}, KEV: true, Severity: "critical", Query: "CVE-2025", Sort: "cve", Dir: "asc"}, []string{b, e}},
 	} {
@@ -151,9 +162,10 @@ func TestAnUnknownOrderIsABadFilter(t *testing.T) {
 	}
 }
 
-// Every order pages the whole list without losing or repeating a CVE: one more CVE than a page
-// holds, half of them with equal scores, one without an EPSS score.
-func TestEveryOrderPagesTheWholeList(t *testing.T) {
+// Every order pages the list without losing or repeating a CVE, the whole list and a driven one
+// (an id prefix that every CVE has): one more CVE than a page holds, half of them with equal
+// scores, one without an EPSS score.
+func TestEveryOrderPagesTheList(t *testing.T) {
 	st := newStore(t)
 	ctx := t.Context()
 	var cves []security.CVE
@@ -175,26 +187,28 @@ func TestEveryOrderPagesTheWholeList(t *testing.T) {
 	if err := st.ReplaceEPSS(ctx, "v", scores, at); err != nil {
 		t.Fatal(err)
 	}
-	for _, sort := range []string{"", "severity", "epss", "cve"} {
-		for _, dir := range []string{"", "asc"} {
-			f := CVEFilter{Sort: sort, Dir: dir}
-			one, more, err := st.CVEs(ctx, f, 1)
-			if err != nil || len(one) != PageSize || !more {
-				t.Fatalf("sort %q dir %q page 1: %d rows, more %v (%v)", sort, dir, len(one), more, err)
-			}
-			two, more, err := st.CVEs(ctx, f, 2)
-			if err != nil || len(two) != 1 || more {
-				t.Fatalf("sort %q dir %q page 2: %d rows, more %v (%v)", sort, dir, len(two), more, err)
-			}
-			seen := map[string]bool{}
-			for _, r := range append(one, two...) {
-				seen[r.ID] = true
-			}
-			if len(seen) != PageSize+1 {
-				t.Errorf("sort %q dir %q: the two pages hold %d different CVEs, want %d", sort, dir, len(seen), PageSize+1)
-			}
-			if three, _, err := st.CVEs(ctx, f, 3); err != nil || len(three) != 0 {
-				t.Errorf("sort %q dir %q page 3: %d rows (%v)", sort, dir, len(three), err)
+	for _, q := range []string{"", "CVE-2025"} {
+		for _, sort := range []string{"", "severity", "epss", "cve"} {
+			for _, dir := range []string{"", "asc"} {
+				f := CVEFilter{Query: q, Sort: sort, Dir: dir}
+				one, more, err := st.CVEs(ctx, f, 1)
+				if err != nil || len(one) != PageSize || !more {
+					t.Fatalf("%+v page 1: %d rows, more %v (%v)", f, len(one), more, err)
+				}
+				two, more, err := st.CVEs(ctx, f, 2)
+				if err != nil || len(two) != 1 || more {
+					t.Fatalf("%+v page 2: %d rows, more %v (%v)", f, len(two), more, err)
+				}
+				seen := map[string]bool{}
+				for _, r := range append(one, two...) {
+					seen[r.ID] = true
+				}
+				if len(seen) != PageSize+1 {
+					t.Errorf("%+v: the two pages hold %d different CVEs, want %d", f, len(seen), PageSize+1)
+				}
+				if three, _, err := st.CVEs(ctx, f, 3); err != nil || len(three) != 0 {
+					t.Errorf("%+v page 3: %d rows (%v)", f, len(three), err)
+				}
 			}
 		}
 	}
