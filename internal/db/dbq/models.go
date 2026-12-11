@@ -428,6 +428,12 @@ type SecCpeMatch struct {
 	Rest           string
 }
 
+type SecCveName struct {
+	VendorKey  string
+	ProductKey string
+	CveID      string
+}
+
 type SecEolCpe struct {
 	Name    string
 	Part    string
@@ -483,6 +489,25 @@ type SecKev struct {
 	Notes            string
 }
 
+type SecName struct {
+	VendorKey    string
+	ProductKey   string
+	Vendor       string
+	Product      string
+	Search       string
+	Cves         int32
+	HasCpe       bool
+	HasPublisher bool
+}
+
+type SecNamesBuild struct {
+	One            bool
+	CvelistVersion string
+	NvdVersion     string
+	BuiltAt        time.Time
+	Counts         json.RawMessage
+}
+
 type SecNvd struct {
 	CveID        string
 	Status       string
@@ -508,6 +533,23 @@ type SecProductCfe struct {
 type SecProductEol struct {
 	ProductKey string
 	Name       string
+}
+
+type SecProductSpelling struct {
+	Product    string
+	ProductKey string
+}
+
+type SecVendor struct {
+	VendorKey string
+	Vendor    string
+	Cves      int32
+}
+
+type SecVendorSpelling struct {
+	Vendor      string
+	VendorKey   string
+	VendorWords string
 }
 
 type Session struct {
