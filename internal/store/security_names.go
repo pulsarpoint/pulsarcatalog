@@ -18,11 +18,13 @@ import (
 
 // SecNamesBuild is the last build of the names for search: the CVE-list and NVD versions it
 // read, when it ran, and what it counted ({"vendors":N,"names":N,"pairs":N,"skipped":N}; skipped:
-// the spellings too long for the tables' indexes, left out).
+// the spellings too long for the tables' indexes, left out), and the rule of the keys it used
+// (namekey.Version).
 type SecNamesBuild struct {
 	CVEListVersion, NVDVersion string
 	BuiltAt                    time.Time
 	Counts                     json.RawMessage
+	Rule                       int
 }
 
 // SecNamesBuild reads the last build; ok is false when the names were never built.
@@ -34,7 +36,7 @@ func (s *Store) SecNamesBuild(ctx context.Context) (SecNamesBuild, bool, error) 
 	if err != nil {
 		return SecNamesBuild{}, false, db.CleanError(err)
 	}
-	return SecNamesBuild{CVEListVersion: r.CvelistVersion, NVDVersion: r.NvdVersion, BuiltAt: r.BuiltAt.UTC(), Counts: r.Counts}, true, nil
+	return SecNamesBuild{CVEListVersion: r.CvelistVersion, NVDVersion: r.NvdVersion, BuiltAt: r.BuiltAt.UTC(), Counts: r.Counts, Rule: int(r.Rule)}, true, nil
 }
 
 // The longest vendor and product, spelling or key, in bytes, the build writes. Longer ones are
@@ -68,7 +70,8 @@ func (s *Store) SecNamesBuilt(ctx context.Context) (bool, error) {
 
 // BuildSecNames rebuilds the names for search (sec_vendor_spellings, sec_product_spellings,
 // sec_cve_names, sec_vendors, sec_names) from sec_cna_affected and sec_cpe_matches, and records
-// the build with the versions of the CVE list and NVD in sec_feeds and now as built_at. It all
+// the build with the versions of the CVE list and NVD in sec_feeds, now as built_at and the rule
+// of the keys (namekey.Version). It all
 // happens in one repeatable-read transaction, so the versions recorded are those of the rows it
 // read; readers keep the old rows until the commit (the tables are emptied by DELETE). step,
 // when set, is told each stage as it begins.
@@ -205,9 +208,10 @@ func (s *Store) BuildSecNames(ctx context.Context, now time.Time, step func(stri
 	if err != nil {
 		return SecNamesBuild{}, err
 	}
-	b := SecNamesBuild{CVEListVersion: cvelist, NVDVersion: nvdVersion, BuiltAt: now.UTC().Truncate(time.Millisecond), Counts: counts}
+	b := SecNamesBuild{CVEListVersion: cvelist, NVDVersion: nvdVersion, BuiltAt: now.UTC().Truncate(time.Millisecond), Counts: counts,
+		Rule: namekey.Version}
 	if err := q.SaveSecNamesBuild(ctx, dbq.SaveSecNamesBuildParams{CvelistVersion: b.CVEListVersion, NvdVersion: b.NVDVersion,
-		BuiltAt: b.BuiltAt, Counts: b.Counts}); err != nil {
+		BuiltAt: b.BuiltAt, Counts: b.Counts, Rule: int32(b.Rule)}); err != nil {
 		return SecNamesBuild{}, db.CleanError(err)
 	}
 	if err := tx.Commit(); err != nil {

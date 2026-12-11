@@ -64,20 +64,22 @@ func countBuilds(t *testing.T) *atomic.Int32 {
 }
 
 func TestNamesDue(t *testing.T) {
-	built := store.SecNamesBuild{CVEListVersion: "a", NVDVersion: "b"}
+	built := store.SecNamesBuild{CVEListVersion: "a", NVDVersion: "b", Rule: 1, BuiltAt: time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)}
 	for _, c := range []struct {
 		name         string
 		built        store.SecNamesBuild
 		cvelist, nvd string
+		rule         int
 		want         bool
 	}{
-		{"never built, both versions empty", store.SecNamesBuild{}, "", "", false},
-		{"never built, the CVE list imported", store.SecNamesBuild{}, "a", "", true},
-		{"built from the versions of the lists", built, "a", "b", false},
-		{"NVD moved", built, "a", "c", true},
-		{"the CVE list moved", built, "z", "b", true},
+		{"never built, both versions empty", store.SecNamesBuild{}, "", "", 1, false},
+		{"never built, the CVE list imported", store.SecNamesBuild{}, "a", "", 1, true},
+		{"built from the versions of the lists", built, "a", "b", 1, false},
+		{"NVD moved", built, "a", "c", 1, true},
+		{"the CVE list moved", built, "z", "b", 1, true},
+		{"built with rule 1, the code's rule 2", built, "a", "b", 2, true},
 	} {
-		if got := schedule.NamesDue(c.built, c.cvelist, c.nvd); got != c.want {
+		if got := schedule.NamesDue(c.built, c.cvelist, c.nvd, c.rule); got != c.want {
 			t.Errorf("%s: due %v, want %v", c.name, got, c.want)
 		}
 	}
@@ -118,6 +120,21 @@ func TestTheLastRunDoesNotDelayABuild(t *testing.T) {
 				t.Errorf("%d builds, want %d", n, c.want)
 			}
 		})
+	}
+}
+
+// Names built under an older rule of the keys are built again, the versions unchanged.
+func TestAChangedRuleBuildsAgain(t *testing.T) {
+	r := newRig(t)
+	s := schedule.New(r.config(r.st))
+	saveFeed(t, r.st, security.CVEList, "a")
+	s.SecurityNames(t.Context())
+	r.exec(`UPDATE sec_names_build SET rule = rule - 1`)
+	builds := countBuilds(t)
+	s.SecurityNames(t.Context())
+	s.SecurityNames(t.Context())
+	if n := builds.Load(); n != 1 {
+		t.Errorf("%d builds, want 1", n)
 	}
 }
 

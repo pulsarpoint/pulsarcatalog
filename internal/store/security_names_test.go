@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/namekey"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -292,10 +293,10 @@ func TestTheBuildRecordsTheVersionsItRead(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("after a build: ok=%v err=%v", ok, err)
 	}
-	if b.CVEListVersion != "a" || b.NVDVersion != "" || !b.BuiltAt.Equal(namesBuiltAt) || b.BuiltAt.Location() != time.UTC {
+	if b.CVEListVersion != "a" || b.NVDVersion != "" || !b.BuiltAt.Equal(namesBuiltAt) || b.BuiltAt.Location() != time.UTC || b.Rule != namekey.Version {
 		t.Errorf("build %+v", b)
 	}
-	if built.CVEListVersion != b.CVEListVersion || built.NVDVersion != b.NVDVersion || !built.BuiltAt.Equal(b.BuiltAt) ||
+	if built.CVEListVersion != b.CVEListVersion || built.NVDVersion != b.NVDVersion || !built.BuiltAt.Equal(b.BuiltAt) || built.Rule != b.Rule ||
 		!reflect.DeepEqual(namesCounts(t, built.Counts), namesCounts(t, b.Counts)) {
 		t.Errorf("returned %+v, stored %+v", built, b)
 	}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/security"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/namekey"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -45,7 +46,7 @@ func (s *Schedules) SecurityNames(ctx context.Context) {
 		s.c.Logf("schedule %s: reading the lists' versions: %v", name, err)
 		return
 	}
-	if !namesDue(built, cvelist, nvd) {
+	if !namesDue(built, cvelist, nvd, namekey.Version) {
 		return
 	}
 	if err := st.ScheduleStarted(ctx, name, s.c.Clock()); err != nil {
@@ -58,12 +59,14 @@ func (s *Schedules) SecurityNames(ctx context.Context) {
 
 // namesDue says whether the names are built now: when the versions the last build read are not
 // the CVE list's and NVD's (a missing row on either side is "": a database where neither list
-// was imported and nothing was built is not due), and for no other reason. The last run does not
+// was imported and nothing was built is not due), or when the last build used another rule of
+// the keys than the code's (rule, namekey.Version), and for no other reason. The last run does not
 // count: unlike the lists' imports (securityRetry), a build downloads nothing, so a build that
 // failed is tried again at the next tick, and one cut off by a stop at the next start. A build
 // that was recorded but whose clean-up failed is not due again: its tables are right.
-func namesDue(built store.SecNamesBuild, cvelist, nvd string) bool {
-	return built.CVEListVersion != cvelist || built.NVDVersion != nvd
+func namesDue(built store.SecNamesBuild, cvelist, nvd string, rule int) bool {
+	ruleMoved := !built.BuiltAt.IsZero() && built.Rule != rule // never built: no rule to compare
+	return built.CVEListVersion != cvelist || built.NVDVersion != nvd || ruleMoved
 }
 
 // namesVersions is the versions of the CVE list's and NVD's last imports ("" when never imported).

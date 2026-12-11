@@ -505,10 +505,10 @@ func (q *Queries) ListCVEsOfVendors(ctx context.Context, arg ListCVEsOfVendorsPa
 }
 
 const saveSecNamesBuild = `-- name: SaveSecNamesBuild :exec
-INSERT INTO sec_names_build (one, cvelist_version, nvd_version, built_at, counts)
-VALUES (TRUE, $1, $2, $3, $4)
+INSERT INTO sec_names_build (one, cvelist_version, nvd_version, built_at, counts, rule)
+VALUES (TRUE, $1, $2, $3, $4, $5)
 ON CONFLICT (one) DO UPDATE SET cvelist_version = EXCLUDED.cvelist_version, nvd_version = EXCLUDED.nvd_version,
-    built_at = EXCLUDED.built_at, counts = EXCLUDED.counts
+    built_at = EXCLUDED.built_at, counts = EXCLUDED.counts, rule = EXCLUDED.rule
 `
 
 type SaveSecNamesBuildParams struct {
@@ -516,15 +516,17 @@ type SaveSecNamesBuildParams struct {
 	NvdVersion     string
 	BuiltAt        time.Time
 	Counts         json.RawMessage
+	Rule           int32
 }
 
-// The one row of the last build, replaced by the next.
+// The one row of the last build, replaced by the next; rule is the namekey.Version it used.
 func (q *Queries) SaveSecNamesBuild(ctx context.Context, arg SaveSecNamesBuildParams) error {
 	_, err := q.db.ExecContext(ctx, saveSecNamesBuild,
 		arg.CvelistVersion,
 		arg.NvdVersion,
 		arg.BuiltAt,
 		arg.Counts,
+		arg.Rule,
 	)
 	return err
 }
@@ -737,7 +739,7 @@ func (q *Queries) SecNameLabel(ctx context.Context, arg SecNameLabelParams) (Sec
 }
 
 const secNamesBuild = `-- name: SecNamesBuild :one
-SELECT cvelist_version, nvd_version, built_at, counts FROM sec_names_build
+SELECT cvelist_version, nvd_version, built_at, counts, rule FROM sec_names_build
 `
 
 type SecNamesBuildRow struct {
@@ -745,6 +747,7 @@ type SecNamesBuildRow struct {
 	NvdVersion     string
 	BuiltAt        time.Time
 	Counts         json.RawMessage
+	Rule           int32
 }
 
 func (q *Queries) SecNamesBuild(ctx context.Context) (SecNamesBuildRow, error) {
@@ -755,6 +758,7 @@ func (q *Queries) SecNamesBuild(ctx context.Context) (SecNamesBuildRow, error) {
 		&i.NvdVersion,
 		&i.BuiltAt,
 		&i.Counts,
+		&i.Rule,
 	)
 	return i, err
 }

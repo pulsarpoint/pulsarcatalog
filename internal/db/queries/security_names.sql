@@ -133,15 +133,15 @@ JOIN sources src ON src.vendor_key = n.vendor_key AND src.product_key = n.produc
 LEFT JOIN sec_vendors v ON v.vendor_key = n.vendor_key
 LEFT JOIN sec_vendor_spellings vs ON vs.vendor = v.vendor;
 
--- The one row of the last build, replaced by the next.
+-- The one row of the last build, replaced by the next; rule is the namekey.Version it used.
 -- name: SaveSecNamesBuild :exec
-INSERT INTO sec_names_build (one, cvelist_version, nvd_version, built_at, counts)
-VALUES (TRUE, @cvelist_version, @nvd_version, @built_at, @counts)
+INSERT INTO sec_names_build (one, cvelist_version, nvd_version, built_at, counts, rule)
+VALUES (TRUE, @cvelist_version, @nvd_version, @built_at, @counts, @rule)
 ON CONFLICT (one) DO UPDATE SET cvelist_version = EXCLUDED.cvelist_version, nvd_version = EXCLUDED.nvd_version,
-    built_at = EXCLUDED.built_at, counts = EXCLUDED.counts;
+    built_at = EXCLUDED.built_at, counts = EXCLUDED.counts, rule = EXCLUDED.rule;
 
 -- name: SecNamesBuild :one
-SELECT cvelist_version, nvd_version, built_at, counts FROM sec_names_build;
+SELECT cvelist_version, nvd_version, built_at, counts, rule FROM sec_names_build;
 
 -- Whether the names were ever built (since the last restore): the pages say so when not.
 -- name: SecNamesBuilt :one

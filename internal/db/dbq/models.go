@@ -505,6 +505,7 @@ type SecNamesBuild struct {
 	CvelistVersion string
 	NvdVersion     string
 	BuiltAt        time.Time
+	Rule           int32
 	Counts         json.RawMessage
 }
 

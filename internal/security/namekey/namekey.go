@@ -15,6 +15,11 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+// Version is the version of the rule. The names tables hold the keys of the rule they were built
+// with, and the CVE page makes its keys with the rule of the running code: raise Version with any
+// change of the rule (the words, the folding, the lists below), so the names are built again.
+const Version = 1
+
 // vendorSuffixes are company forms dropped from the end of a vendor name.
 var vendorSuffixes = map[string]bool{
 	"inc": true, "incorporated": true, "corp": true, "corporation": true,

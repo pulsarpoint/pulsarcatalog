@@ -91,7 +91,7 @@ func TestNameSuggestions(t *testing.T) {
 	if w.Code != http.StatusOK || w.Body.String() != `{"built":false,"vendors":[],"products":[]}`+"\n" {
 		t.Errorf("not built: %d %s", w.Code, w.Body)
 	}
-	e.exec(`INSERT INTO sec_names_build (cvelist_version, nvd_version, built_at) VALUES ('a', 'b', now())`)
+	e.exec(`INSERT INTO sec_names_build (cvelist_version, nvd_version, built_at, rule) VALUES ('a', 'b', now(), 1)`)
 	w = e.do("GET", "/api/vulnerabilities/names?q=fortin", "", "", c)
 	want := `{"built":true,"vendors":[{"key":"fortinet","name":"Fortinet","cves":1288}],` +
 		`"products":[{"vendor_key":"fortinet","vendor":"Fortinet","product_key":"fortios","product":"FortiOS","cves":295}]}` + "\n"

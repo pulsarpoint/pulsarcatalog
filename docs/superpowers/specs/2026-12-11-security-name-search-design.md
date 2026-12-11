@@ -156,7 +156,8 @@ like the others.
 - `sec_vendors (vendor_key, vendor, cves)`: one row per vendor with its number of distinct CVEs.
   A GIN trigram index on `vendor_key`.
 - `sec_names_build`: one row saying which CVE-list and NVD versions the tables were built from,
-  when, and what it counted.
+  when, what it counted, and the rule of the keys it used (`rule`, `namekey.Version`: raised with
+  any change of the rule).
 - `sec_vendor_spellings` and `sec_product_spellings`: every spelling the lists use with its key,
   written by the build from the Go functions and read by its SQL.
 
@@ -170,7 +171,9 @@ A sixth job, "Names for search", beside the five lists, with its own row in `sch
 own advisory lock and its own card on the Imports page with "Build now".
 
 - It is due when the versions in `sec_names_build` differ from the versions the CVE list and NVD
-  have in `sec_feeds`; a missing row counts as an empty version on either side. So it runs after
+  have in `sec_feeds`, or when its `rule` is not the code's `namekey.Version` (the CVE page makes
+  its keys with the running code's rule, so after a deploy that changes the rule the tables are
+  built again); a missing row counts as an empty version on either side. So it runs after
   an import that changed something, after a restore once the lists are back, and on the first
   start after this migration. On a database where neither list was ever imported and nothing
   was built, both sides are empty: it is not due and the card says "Not built yet".

@@ -40,5 +40,6 @@ CREATE TABLE sec_names_build (
     cvelist_version TEXT NOT NULL,
     nvd_version     TEXT NOT NULL,
     built_at        TIMESTAMPTZ(3) NOT NULL,
+    rule            INT NOT NULL, -- namekey.Version of the build
     counts          JSONB NOT NULL DEFAULT '{}'
 );
