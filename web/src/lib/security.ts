@@ -131,6 +131,16 @@ export function plainClick(e: { button: number; metaKey: boolean; ctrlKey: boole
 	return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 }
 
+/**
+ * The suggestions panel's maximum height: the room between its top and the bottom of the window,
+ * less margin, so it scrolls inside itself and stays in view. With less room than min it keeps
+ * min, and intoView says the page should scroll to bring it in. All in CSS pixels.
+ */
+export function panelFit(top: number, innerHeight: number, margin: number, min: number): { maxHeight: number; intoView: boolean } {
+	const room = innerHeight - top - margin;
+	return room >= min ? { maxHeight: room, intoView: false } : { maxHeight: min, intoView: true };
+}
+
 /** A chip of an active name filter: its label and the filters without it. */
 export type NameChip = { label: string; remove: VulnFilters };
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	SECURITY_SCHEDULE, affectedRange, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, nameChips, nameHrefs, namesCard, pageParam, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, affectedRange, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, nameChips, nameHrefs, namesCard, pageParam, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
 import type { AffectedName, BackupRun, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeed, SecurityFeedName, SecurityNames } from './types';
 
@@ -233,6 +233,19 @@ describe('a click on a suggestion', () => {
 	it('is no pick when it opens the address elsewhere', () => {
 		expect(plainClick({ ...click, button: 1 })).toBe(false);
 		for (const k of ['metaKey', 'ctrlKey', 'shiftKey', 'altKey']) expect(plainClick({ ...click, [k]: true })).toBe(false);
+	});
+});
+
+describe('the height of the suggestions panel', () => {
+	it('is the room between its top and the bottom of the window, less the margin', () => {
+		expect(panelFit(380, 800, 16, 160)).toEqual({ maxHeight: 404, intoView: false });
+	});
+	it('keeps the minimum when there is less room, and asks to be brought into view', () => {
+		expect(panelFit(700, 800, 16, 160)).toEqual({ maxHeight: 160, intoView: true });
+		expect(panelFit(900, 800, 16, 160)).toEqual({ maxHeight: 160, intoView: true });
+	});
+	it('fits exactly at the minimum without scrolling the page', () => {
+		expect(panelFit(624, 800, 16, 160)).toEqual({ maxHeight: 160, intoView: false });
 	});
 });
 

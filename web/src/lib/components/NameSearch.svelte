@@ -3,7 +3,8 @@
 	// whose names match; each row is a link to the list with that name filter added.
 	import { api } from '#lib/api.js';
 	import { Input } from '#lib/components/ui/input';
-	import { pickProduct, pickVendor, plainClick, productLabel, vulnsHref, type VulnFilters } from '#lib/security.js';
+	import { panelFit, pickProduct, pickVendor, plainClick, productLabel, vulnsHref, type VulnFilters } from '#lib/security.js';
+	import { tick } from 'svelte';
 	import type { NameSuggestions } from '#lib/types.js';
 
 	let { filters }: { filters: VulnFilters } = $props();
@@ -17,6 +18,8 @@
 	let found = $state<NameSuggestions | null>(null);
 	let root = $state<HTMLElement | null>(null);
 	let input = $state<HTMLInputElement | null>(null);
+	let panel = $state<HTMLElement | null>(null);
+	let maxHeight = $state(0);
 
 	// only the newest request's answer is shown
 	let seq = 0;
@@ -77,10 +80,39 @@
 		});
 	}
 
-	function onkeydown(e: KeyboardEvent) {
+	// Layout choices, not limits: 16 px is the page's side gutter; 160 px shows a group's title
+	// and about four rows (a row is 32 px).
+	const PANEL_MARGIN = 16;
+	const PANEL_MIN = 160;
+
+	// the panel ends at the bottom of the window and scrolls inside; recomputed when it opens,
+	// when its content changes and on a resize while it is open
+	function fit() {
+		if (!panel) return;
+		const f = panelFit(panel.getBoundingClientRect().top, window.innerHeight, PANEL_MARGIN, PANEL_MIN);
+		maxHeight = f.maxHeight;
+		if (f.intoView) panel.scrollIntoView({ block: 'nearest' });
+	}
+	$effect(() => {
+		void [found, failed, searching];
+		fit();
+	});
+
+	// with text in the field, a click on it or ArrowDown opens the panel again (after Escape);
+	// ArrowDown also moves to the first row
+	function reopen() {
+		if (text.trim()) open = true;
+	}
+
+	async function onkeydown(e: KeyboardEvent) {
 		if (e.key === 'Escape' && open) {
 			open = false;
 			input?.focus();
+		} else if (e.key === 'ArrowDown' && e.target === input && text.trim()) {
+			e.preventDefault();
+			open = true;
+			await tick();
+			panel?.querySelector('a')?.focus();
 		}
 	}
 
@@ -95,7 +127,12 @@
 	}
 </script>
 
-<svelte:window {onpointerdown} />
+<svelte:window
+	{onpointerdown}
+	onresize={() => {
+		if (open) fit();
+	}}
+/>
 
 <!-- Escape in the field or on a row closes the panel, and so does focus leaving both -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -108,18 +145,20 @@
 			placeholder="Vendor or product"
 			autocomplete="off"
 			{oninput}
-			onfocus={() => {
-				if (text.trim()) open = true;
-			}}
+			onfocus={reopen}
+			onclick={reopen}
 		/>
 	</label>
 	{#if open}
 		<!-- A mouse press in the panel keeps the focus in the field: a browser that does not focus a
 		     link on a press (Safari) would otherwise move focus out, close the panel and drop the click.
-		     As wide as the field (never wider than the page); 20 rows scroll inside it. -->
+		     As wide as the field (never wider than the page); its rows scroll inside it (fit).
+		     z-[5]: above the results below it, under the sticky header (z-10). -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
-			class="absolute top-full left-0 z-20 mt-1 max-h-[60vh] w-full space-y-3 overflow-y-auto rounded-md border bg-popover p-2 text-sm text-popover-foreground shadow-md"
+			bind:this={panel}
+			class="absolute top-full left-0 z-[5] mt-1 w-full space-y-3 overflow-y-auto rounded-md border bg-popover p-2 text-sm text-popover-foreground shadow-md"
+			style:max-height={maxHeight ? maxHeight + 'px' : undefined}
 			onmousedown={(e) => e.preventDefault()}
 		>
 			{#if failed}
