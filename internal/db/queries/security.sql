@@ -148,8 +148,9 @@ FROM jsonb_to_recordset(@rows::jsonb) AS u (cve_id text, source text, ord int, p
 -- sorted and paged. A statement the driver keeps prepared falls to a generic plan, which is
 -- chosen without the parameters' values, so a selective filter never sits in an optional
 -- "(@x = '' OR ...)" form on a walk of all of sec_cves: each driving filter has a statement of
--- its own that starts from its table, and the store picks one in a fixed order (a product, a
--- CPE, a CVE id prefix, KEV, else the whole table by date or by EPSS score). Inside a driven
+-- its own that starts from its table, and the store picks one in a fixed order (vendors or a
+-- vendor's product, by the names of sec_cve_names (security_names.sql); a catalogue product; a
+-- CVE id prefix; KEV; else the whole table by date or by EPSS score). Inside a driven
 -- statement the other filters, and both sorts, are plain conditions over its small set. A CVE
 -- id prefix is a range of the text_pattern_ops index (~>=~ @id_from AND ~<~ @id_to): LIKE with a
 -- parameter cannot use the index in a generic plan (measured on PG 18; the pattern must be a
@@ -162,8 +163,8 @@ FROM jsonb_to_recordset(@rows::jsonb) AS u (cve_id text, source text, ord int, p
 -- "epss" sort is the score, highest first, then the id; CVEs without a score come last, newest
 -- first. Without a sort: newest first, then the id.
 --
--- KEEP IN STEP: the SELECT list of every list statement, and the WHERE clauses of each list
--- and its count.
+-- KEEP IN STEP: the SELECT list of every list statement (these and the four of
+-- security_names.sql), and the WHERE clauses of each list and its count.
 --
 -- Measured on 2026-12-10 on the full import (424,661 published CVEs, 3,275,996 CPE rows, a
 -- laptop's Docker Postgres 18), each statement PREPAREd and EXECUTEd warm, in ms: the custom
@@ -186,8 +187,8 @@ FROM jsonb_to_recordset(@rows::jsonb) AS u (cve_id text, source text, ord int, p
 --   q=CVE- (every id; since then no condition, read as the default page): ListCVEsByPrefix
 --     1 / 1,552 (the generic plan reads all 424,661 rows and sorts them), its count 24 / 681
 --   product=arc (2 CVEs of 2005): ListCVEsOfProduct 1.4 / 1.2, CountCVEsOfProduct 0.4 / 0.6
---   cpe_vendor=07fly, cpe_product=07fly-cms (2 CVEs): ListCVEsOfCPE 0.5 / 0.8, its count 0.2 / 0.6
---   cpe_vendor=linux, cpe_product=linux_kernel: ListCVEsOfCPE 92 / 164, its count 57 / 111
+--   (removed: the exact CPE filter and its statements ListCVEsOfCPE and CountCVEsOfCPE; the name
+--   filters of security_names.sql took their place, and their figures come from the built tables)
 --   CVESummary 174 / 171
 --   EntrySecurity of gitlab (1,587 CVEs, the most): CountCVEsOfProduct 11 / 18, with kev 11 / 12,
 --     ListCVEsOfProduct 24 / 20, EntryEOLProducts 0.5 / 0.4
@@ -207,8 +208,6 @@ JOIN sec_cves c ON c.id = pv.cve_id
 LEFT JOIN sec_nvd n ON n.cve_id = c.id
 LEFT JOIN sec_epss e ON e.cve_id = c.id
 WHERE pv.product_key = @product::text
-  AND (@cpe_vendor::text = '' OR EXISTS (SELECT 1 FROM sec_cpe_matches m WHERE m.cve_id = c.id
-      AND m.vendor = @cpe_vendor::text AND m.product = @cpe_product::text AND (@cpe_part::text = '' OR m.part = @cpe_part::text)))
   AND (@q::text = '' OR c.id LIKE @q::text || '%')
   AND (NOT @kev::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
   AND (@severity::text = '' OR (@severity::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
@@ -223,49 +222,10 @@ FROM sec_product_cves pv
 JOIN sec_cves c ON c.id = pv.cve_id
 LEFT JOIN sec_nvd n ON n.cve_id = c.id
 WHERE pv.product_key = @product::text
-  AND (@cpe_vendor::text = '' OR EXISTS (SELECT 1 FROM sec_cpe_matches m WHERE m.cve_id = c.id
-      AND m.vendor = @cpe_vendor::text AND m.product = @cpe_product::text AND (@cpe_part::text = '' OR m.part = @cpe_part::text)))
   AND (@q::text = '' OR c.id LIKE @q::text || '%')
   AND (NOT @kev::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
   AND (@severity::text = '' OR (@severity::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text);
-
--- name: ListCVEsOfCPE :many
-SELECT c.id, c.published_at, c.title, c.summary,
-    COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity)::text AS severity,
-    COALESCE(n.cvss_score, c.cvss_score) AS score,
-    (CASE WHEN n.cvss_score IS NOT NULL THEN 'nvd' ELSE c.cvss_source END)::text AS score_source,
-    EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id) AS kev,
-    e.score AS epss
-FROM (SELECT DISTINCT m.cve_id FROM sec_cpe_matches m
-      WHERE m.vendor = @cpe_vendor::text AND m.product = @cpe_product::text AND (@cpe_part::text = '' OR m.part = @cpe_part::text)) d
-JOIN sec_cves c ON c.id = d.cve_id
-LEFT JOIN sec_nvd n ON n.cve_id = c.id
-LEFT JOIN sec_epss e ON e.cve_id = c.id
-WHERE c.state = 'published'
-  AND (@q::text = '' OR c.id LIKE @q::text || '%')
-  AND (NOT @kev::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
-  AND (@severity::text = '' OR (@severity::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
-      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
-  AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
-      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
-ORDER BY CASE WHEN @sort::text = 'epss' THEN e.score END DESC NULLS LAST,
-    CASE WHEN @sort::text = 'epss' THEN e.cve_id END, c.published_at DESC, c.id DESC
-LIMIT @page_limit::int OFFSET @page_offset::int;
-
--- name: CountCVEsOfCPE :one
-SELECT count(*)
-FROM (SELECT DISTINCT m.cve_id FROM sec_cpe_matches m
-      WHERE m.vendor = @cpe_vendor::text AND m.product = @cpe_product::text AND (@cpe_part::text = '' OR m.part = @cpe_part::text)) d
-JOIN sec_cves c ON c.id = d.cve_id
-LEFT JOIN sec_nvd n ON n.cve_id = c.id
-WHERE c.state = 'published'
-  AND (@q::text = '' OR c.id LIKE @q::text || '%')
-  AND (NOT @kev::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
-  AND (@severity::text = '' OR (@severity::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
-      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
-  AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
-      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'));
 
 -- name: ListCVEsByPrefix :many
 SELECT c.id, c.published_at, c.title, c.summary,

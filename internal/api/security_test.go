@@ -257,7 +257,6 @@ func TestVulnerabilitiesAPI(t *testing.T) {
 		t.Errorf("%+v", all)
 	}
 	errCode(t, e.do("GET", "/api/vulnerabilities?severity=urgent", "", "", c), 400, "bad_request")
-	errCode(t, e.do("GET", "/api/vulnerabilities?cpe_vendor=acme", "", "", c), 400, "bad_request")
 	errCode(t, e.do("GET", "/api/vulnerabilities", "", "", nil), 401, "unauthorized")
 }
 
@@ -292,6 +291,13 @@ func TestVulnerabilityAPI(t *testing.T) {
 	}
 	if d.Matches.Items[0]["owner"] == nil || d.Matches.Items[1]["owner"] != nil || d.Matches.Items[0]["end_excluding"] != "9.8" {
 		t.Errorf("matches %+v", d.Matches.Items)
+	}
+	// each row carries the keys of its names, so the page links without knowing the rule
+	if m := d.Matches.Items[1]; m["vendor_key"] != "redhat" || m["product_key"] != "enterprise linux" {
+		t.Errorf("a match's keys: %+v", m)
+	}
+	if a := d.Affected.Items[1]; a["vendor_key"] != "redhat" || a["product_key"] != "enterprise linux" {
+		t.Errorf("an affected row's keys: %+v", a)
 	}
 	if !strings.Contains(string(d.NVD), `"score":9.1`) || !strings.Contains(string(d.Record), `"score":8.1`) ||
 		!strings.Contains(string(d.KEVEntry), `"date_added":"2024-07-02"`) {
@@ -384,4 +390,85 @@ func TestEndOfLifeAPI(t *testing.T) {
 	}
 	errCode(t, e.do("GET", "/api/end-of-life/nope", "", "", c), 404, "not_found")
 	errCode(t, e.do("GET", "/api/end-of-life", "", "", nil), 401, "unauthorized")
+}
+
+// withNames adds CVE-2026-0001 (the publisher's "Fortinet, Inc." FortiOS) and CVE-2026-0002
+// (the publisher's "Fortra, LLC" "GoAnywhere MFT") to withVulnerabilities and builds the names.
+func (e *env) withNames() *http.Cookie {
+	e.t.Helper()
+	c := e.withVulnerabilities()
+	if err := e.st.WriteCVEs(e.t.Context(), []security.CVE{
+		{ID: "CVE-2026-0001", State: "published", Published: time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC), Hash: "f1",
+			Affected: []security.NameAffected{{Vendor: "Fortinet, Inc.", Product: "FortiOS", Status: "affected"}}},
+		{ID: "CVE-2026-0002", State: "published", Published: time.Date(2026, 2, 10, 0, 0, 0, 0, time.UTC), Hash: "f2",
+			Affected: []security.NameAffected{{Vendor: "Fortra, LLC", Product: "GoAnywhere MFT", Status: "affected"}}},
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.st.BuildSecNames(e.t.Context(), e.clk.now(), nil); err != nil {
+		e.t.Fatal(err)
+	}
+	return c
+}
+
+func TestVulnerabilitiesByName(t *testing.T) {
+	e := newEnv(t)
+	c := e.withNames()
+	type label struct {
+		Key  string `json:"key"`
+		Name string `json:"name"`
+	}
+	type answer struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+		Total int `json:"total"`
+		Names struct {
+			Vendors []label `json:"vendors"`
+			Product *struct {
+				VendorKey  string `json:"vendor_key"`
+				Vendor     string `json:"vendor"`
+				ProductKey string `json:"product_key"`
+				Product    string `json:"product"`
+			} `json:"product"`
+		} `json:"names"`
+	}
+	ids := func(a answer) []string {
+		out := []string{}
+		for _, it := range a.Items {
+			out = append(out, it.ID)
+		}
+		return out
+	}
+	var a answer
+	get(t, e, c, "/api/vulnerabilities?vendor=fortinet&vendor=fortra", &a)
+	if got := ids(a); !reflect.DeepEqual(got, []string{"CVE-2026-0002", "CVE-2026-0001"}) || a.Total != 2 {
+		t.Errorf("two vendors: %v, total %d", got, a.Total)
+	}
+	if want := []label{{"fortinet", "Fortinet, Inc."}, {"fortra", "Fortra, LLC"}}; !reflect.DeepEqual(a.Names.Vendors, want) || a.Names.Product != nil {
+		t.Errorf("two vendors' names: %+v, want %+v", a.Names, want)
+	}
+
+	var n answer
+	get(t, e, c, "/api/vulnerabilities?vproduct=fortios&vendor=fortinet", &n)
+	if got := ids(n); !reflect.DeepEqual(got, []string{"CVE-2026-0001"}) || n.Total != 1 {
+		t.Errorf("a name: %v, total %d", got, n.Total)
+	}
+	if p := n.Names.Product; p == nil || p.VendorKey != "fortinet" || p.Vendor != "Fortinet, Inc." || p.ProductKey != "fortios" || p.Product != "FortiOS" {
+		t.Errorf("a name's names: %+v", n.Names.Product)
+	}
+
+	// no name filter: an empty list of vendors and no product
+	if body := e.do("GET", "/api/vulnerabilities?kev=1", "", "", c).Body.String(); !strings.Contains(body, `"names":{"vendors":[],"product":null}`) {
+		t.Errorf("no name filter: %s", body)
+	}
+	// the exact CPE filter is gone: its parameters are not read
+	var all, cpe answer
+	get(t, e, c, "/api/vulnerabilities", &all)
+	get(t, e, c, "/api/vulnerabilities?cpe_vendor=x&cpe_product=y&cpe_part=a", &cpe)
+	if all.Total != 4 || cpe.Total != all.Total || !reflect.DeepEqual(ids(cpe), ids(all)) {
+		t.Errorf("cpe_*: %v (%d), unfiltered %v (%d)", ids(cpe), cpe.Total, ids(all), all.Total)
+	}
+	errCode(t, e.do("GET", "/api/vulnerabilities?vendor=", "", "", c), 400, "bad_request")
+	errCode(t, e.do("GET", "/api/vulnerabilities?vendor=a&vendor=b&vproduct=x", "", "", c), 400, "bad_request")
 }

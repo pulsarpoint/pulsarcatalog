@@ -181,3 +181,101 @@ SELECT n.vendor_key, n.vendor, n.product_key, n.product, n.cves FROM sec_names n
 WHERE n.search LIKE '%' || @pattern::text || '%' ESCAPE '\'
 ORDER BY n.cves DESC, n.vendor_key, n.product_key
 LIMIT 10;
+
+-- The vulnerabilities list filtered by names (store.CVEs; the header of security.sql says why
+-- each driving filter has statements of its own): the CVEs of one or more vendors, or of one
+-- vendor's product, read from sec_cve_names by its key and then joined to sec_cves by id. The
+-- other filters and both sorts are plain conditions over that set, as in ListCVEsOfProduct.
+-- c.state = 'published' stays: between an import that rejects a CVE and the end of the next
+-- build, the pairs still hold it. KEEP IN STEP with the list statements of security.sql.
+--
+-- The vendors come as a JSON array of keys: a text[] parameter would make sqlc use lib/pq,
+-- which this module does not use. Measured on the copy database under a generic plan,
+-- 2026-12-11: "= ANY(ARRAY(SELECT ...))" read the pairs' key for microsoft in 49 ms and for the
+-- three largest vendors in 71 ms; "IN (SELECT ...)" took 52 ms and 116 ms.
+
+-- name: ListCVEsOfVendors :many
+SELECT c.id, c.published_at, c.title, c.summary,
+    COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity)::text AS severity,
+    COALESCE(n.cvss_score, c.cvss_score) AS score,
+    (CASE WHEN n.cvss_score IS NOT NULL THEN 'nvd' ELSE c.cvss_source END)::text AS score_source,
+    EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id) AS kev,
+    e.score AS epss
+FROM (SELECT DISTINCT cn.cve_id FROM sec_cve_names cn
+      WHERE cn.vendor_key = ANY(ARRAY(SELECT jsonb_array_elements_text(@vendors::jsonb)))) d
+JOIN sec_cves c ON c.id = d.cve_id
+LEFT JOIN sec_nvd n ON n.cve_id = c.id
+LEFT JOIN sec_epss e ON e.cve_id = c.id
+WHERE c.state = 'published'
+  AND (@product::text = '' OR EXISTS (SELECT 1 FROM sec_product_cves pv WHERE pv.product_key = @product::text AND pv.cve_id = c.id))
+  AND (@q::text = '' OR c.id LIKE @q::text || '%')
+  AND (NOT @kev::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
+  AND (@severity::text = '' OR (@severity::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
+      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
+  AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
+      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+ORDER BY CASE WHEN @sort::text = 'epss' THEN e.score END DESC NULLS LAST,
+    CASE WHEN @sort::text = 'epss' THEN e.cve_id END, c.published_at DESC, c.id DESC
+LIMIT @page_limit::int OFFSET @page_offset::int;
+
+-- name: CountCVEsOfVendors :one
+SELECT count(*)
+FROM (SELECT DISTINCT cn.cve_id FROM sec_cve_names cn
+      WHERE cn.vendor_key = ANY(ARRAY(SELECT jsonb_array_elements_text(@vendors::jsonb)))) d
+JOIN sec_cves c ON c.id = d.cve_id
+LEFT JOIN sec_nvd n ON n.cve_id = c.id
+WHERE c.state = 'published'
+  AND (@product::text = '' OR EXISTS (SELECT 1 FROM sec_product_cves pv WHERE pv.product_key = @product::text AND pv.cve_id = c.id))
+  AND (@q::text = '' OR c.id LIKE @q::text || '%')
+  AND (NOT @kev::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
+  AND (@severity::text = '' OR (@severity::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
+      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
+  AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
+      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'));
+
+-- A vendor's product; the empty vendor key is the names without a vendor. The key holds each CVE of a
+-- (vendor, product) once, so no DISTINCT is needed.
+-- name: ListCVEsOfName :many
+SELECT c.id, c.published_at, c.title, c.summary,
+    COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity)::text AS severity,
+    COALESCE(n.cvss_score, c.cvss_score) AS score,
+    (CASE WHEN n.cvss_score IS NOT NULL THEN 'nvd' ELSE c.cvss_source END)::text AS score_source,
+    EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id) AS kev,
+    e.score AS epss
+FROM sec_cve_names cn
+JOIN sec_cves c ON c.id = cn.cve_id
+LEFT JOIN sec_nvd n ON n.cve_id = c.id
+LEFT JOIN sec_epss e ON e.cve_id = c.id
+WHERE cn.vendor_key = @vendor::text AND cn.product_key = @vproduct::text AND c.state = 'published'
+  AND (@product::text = '' OR EXISTS (SELECT 1 FROM sec_product_cves pv WHERE pv.product_key = @product::text AND pv.cve_id = c.id))
+  AND (@q::text = '' OR c.id LIKE @q::text || '%')
+  AND (NOT @kev::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
+  AND (@severity::text = '' OR (@severity::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
+      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
+  AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
+      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+ORDER BY CASE WHEN @sort::text = 'epss' THEN e.score END DESC NULLS LAST,
+    CASE WHEN @sort::text = 'epss' THEN e.cve_id END, c.published_at DESC, c.id DESC
+LIMIT @page_limit::int OFFSET @page_offset::int;
+
+-- name: CountCVEsOfName :one
+SELECT count(*)
+FROM sec_cve_names cn
+JOIN sec_cves c ON c.id = cn.cve_id
+LEFT JOIN sec_nvd n ON n.cve_id = c.id
+WHERE cn.vendor_key = @vendor::text AND cn.product_key = @vproduct::text AND c.state = 'published'
+  AND (@product::text = '' OR EXISTS (SELECT 1 FROM sec_product_cves pv WHERE pv.product_key = @product::text AND pv.cve_id = c.id))
+  AND (@q::text = '' OR c.id LIKE @q::text || '%')
+  AND (NOT @kev::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
+  AND (@severity::text = '' OR (@severity::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
+      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
+  AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
+      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'));
+
+-- The shown spellings of the list's name filters (store.FilterNames): the vendors of a JSON
+-- array of keys, and one name. A key with no row has none.
+-- name: SecVendorLabels :many
+SELECT vendor_key, vendor FROM sec_vendors WHERE vendor_key IN (SELECT jsonb_array_elements_text(@keys::jsonb));
+
+-- name: SecNameLabel :one
+SELECT vendor, product FROM sec_names WHERE vendor_key = @vendor_key::text AND product_key = @product_key::text;

@@ -13,6 +13,7 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/namekey"
 )
 
 // secDay is midnight UTC of a YYYY-MM-DD day.
@@ -191,16 +192,9 @@ func TestCVEFilters(t *testing.T) {
 		{CVEFilter{Linked: true}, []string{a}},
 		{CVEFilter{Product: p.Key}, []string{a}},
 		{CVEFilter{Product: "no-such"}, []string{}},
-		{CVEFilter{CPEVendor: "redhat", CPEProduct: "enterprise_linux"}, []string{a}},
-		{CVEFilter{CPEVendor: "redhat", CPEProduct: "enterprise_linux", CPEPart: "o"}, []string{a}},
-		{CVEFilter{CPEVendor: "redhat", CPEProduct: "enterprise_linux", CPEPart: "a"}, []string{}},
-		{CVEFilter{CPEVendor: "acme", CPEProduct: "widget"}, []string{b}},
 		{CVEFilter{Sort: "epss"}, []string{a, b, c}},
 		// several filters: the first in the dispatch order drives, the others are conditions
 		{CVEFilter{Product: p.Key, KEV: true, Severity: "critical", Query: "2024", Sort: "epss"}, []string{a}},
-		{CVEFilter{Product: p.Key, CPEVendor: "acme", CPEProduct: "widget"}, []string{}},
-		{CVEFilter{CPEVendor: "acme", CPEProduct: "widget", Query: "CVE-2024"}, []string{}},
-		{CVEFilter{CPEVendor: "openbsd", CPEProduct: "openssh", Linked: true, KEV: true}, []string{a}},
 		{CVEFilter{Query: "CVE-2025", KEV: true}, []string{}},
 		{CVEFilter{Query: "CVE-2025", Severity: "unscored"}, []string{c}},
 		{CVEFilter{Query: "CVE-2025", Sort: "epss"}, []string{b, c}},
@@ -213,10 +207,7 @@ func TestCVEFilters(t *testing.T) {
 			t.Errorf("%+v: %v, want %v", tc.f, got, tc.want)
 		}
 	}
-	for _, f := range []CVEFilter{
-		{CPEVendor: "acme"}, {CPEProduct: "widget"}, {CPEPart: "a"}, {CPEPart: "x", CPEVendor: "acme", CPEProduct: "widget"},
-		{Severity: "urgent"}, {Sort: "name"},
-	} {
+	for _, f := range []CVEFilter{{Severity: "urgent"}, {Sort: "name"}} {
 		if _, _, err := st.CVEs(t.Context(), f, 1); !errors.Is(err, ErrBadFilter) {
 			t.Errorf("%+v: list %v, want ErrBadFilter", f, err)
 		}
@@ -288,8 +279,8 @@ func (p *genericPlans) QueryRowContext(ctx context.Context, q string, a ...any) 
 // Each list statement, and its count, reaches its rows through the intended index or driving
 // table in the generic plan (sequential scans off, so a plan that can use an index does): the
 // two whole-table lists walk their index in order with no sort, a CVE id prefix is a range of
-// the text_pattern_ops index, and KEV, a product and a CPE start from their own table and reach
-// sec_cves by its key.
+// the text_pattern_ops index, KEV and a product start from their own table and reach sec_cves by
+// its key, and vendors and a name start from sec_cve_names' key, with every other filter too.
 func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 	st := catalogue(t)
 	p := securityFixture(t, st)
@@ -319,13 +310,17 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 	if err := st.ReplaceEPSS(ctx, "v", scores, at); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := st.BuildSecNames(ctx, at, nil); err != nil {
+		t.Fatal(err)
+	}
 	c, err := st.db.Conn(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close()
 	for _, q := range []string{`SET plan_cache_mode = force_generic_plan`, `SET enable_seqscan = off`,
-		`ANALYZE sec_cves`, `ANALYZE sec_nvd`, `ANALYZE sec_cpe_matches`, `ANALYZE sec_kev`, `ANALYZE sec_epss`, `ANALYZE product_cpes`} {
+		`ANALYZE sec_cves`, `ANALYZE sec_nvd`, `ANALYZE sec_cpe_matches`, `ANALYZE sec_kev`, `ANALYZE sec_epss`, `ANALYZE product_cpes`,
+		`ANALYZE sec_cve_names`} {
 		if _, err := c.ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
 		}
@@ -345,8 +340,19 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 		{"kev", CVEFilter{KEV: true}, []string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"}, []string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"}, driven},
 		{"product", CVEFilter{Product: p.Key}, []string{"Index Cond: (product_key = $1)", "Index Cond: (id = m.cve_id)"},
 			[]string{"Index Cond: (product_key = $1)", "Index Cond: (id = m.cve_id)"}, driven},
-		{"cpe", CVEFilter{CPEVendor: "openbsd", CPEProduct: "openssh"}, []string{"sec_cpe_matches_product", "Index Cond: ((vendor = $1) AND (product = $2))", "Index Cond: (id = m.cve_id)"},
-			[]string{"sec_cpe_matches_product", "Index Cond: ((vendor = $1) AND (product = $2))", "Index Cond: (id = m.cve_id)"}, driven},
+		{"vendors", CVEFilter{Vendors: []string{"vendor", "openbsd"}}, []string{"sec_cve_names_pkey on sec_cve_names cn", "Index Cond: (vendor_key = ANY ("},
+			[]string{"sec_cve_names_pkey on sec_cve_names cn", "Index Cond: (vendor_key = ANY ("}, append(driven, "Seq Scan on sec_cve_names")},
+		{"vendors with the other filters", CVEFilter{Vendors: []string{"vendor"}, Product: p.Key, Query: "CVE-2023", KEV: true, Severity: "high", Linked: true, Sort: "epss"},
+			[]string{"sec_cve_names_pkey on sec_cve_names cn", "Index Cond: (vendor_key = ANY ("},
+			[]string{"sec_cve_names_pkey on sec_cve_names cn", "Index Cond: (vendor_key = ANY ("}, append(driven, "Seq Scan on sec_cve_names")},
+		{"name", CVEFilter{Vendors: []string{"vendor"}, VProduct: "product1"},
+			[]string{"sec_cve_names_pkey on sec_cve_names cn", "Index Cond: ((vendor_key = $1) AND (product_key = $2))", "Index Cond: (id = cn.cve_id)"},
+			[]string{"sec_cve_names_pkey on sec_cve_names cn", "Index Cond: ((vendor_key = $1) AND (product_key = $2))", "Index Cond: (id = cn.cve_id)"},
+			append(driven, "Seq Scan on sec_cve_names")},
+		{"name with the other filters", CVEFilter{VProduct: "product1", Product: p.Key, Query: "CVE-2023", KEV: true, Severity: "high", Linked: true, Sort: "epss"},
+			[]string{"sec_cve_names_pkey on sec_cve_names cn", "Index Cond: ((vendor_key = $1) AND (product_key = $2))"},
+			[]string{"sec_cve_names_pkey on sec_cve_names cn", "Index Cond: ((vendor_key = $1) AND (product_key = $2))"},
+			append(driven, "Seq Scan on sec_cve_names")},
 	} {
 		check := func(what, plan string, want, absent []string) {
 			for _, w := range want {
@@ -369,7 +375,7 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 		if _, err := ps.CountCVEs(ctx, tc.f); err != nil || len(pl.plans) != 1 {
 			t.Fatalf("%s count: %v, %d plans", tc.name, err, len(pl.plans))
 		}
-		check("count", pl.plans[0], tc.count, nil)
+		check("count", pl.plans[0], tc.count, []string{"Seq Scan on sec_cve_names"})
 	}
 }
 
@@ -494,16 +500,19 @@ func TestCVEDetail(t *testing.T) {
 		t.Fatalf("matches %+v more %v total %d (%v)", ms, more, total, err)
 	}
 	want := []CPEMatchRow{
-		{Source: "nvd", Part: "a", Vendor: "openbsd", Product: "openssh", StartIncluding: "8.5", EndExcluding: "9.8", Owner: &p},
-		{Source: "nvd", Part: "o", Vendor: "redhat", Product: "enterprise_linux", Version: "9.0"},
+		{Source: "nvd", Part: "a", Vendor: "openbsd", Product: "openssh", StartIncluding: "8.5", EndExcluding: "9.8", Owner: &p,
+			VendorKey: "openbsd", ProductKey: "openssh"},
+		{Source: "nvd", Part: "o", Vendor: "redhat", Product: "enterprise_linux", Version: "9.0", VendorKey: "redhat", ProductKey: "enterprise linux"},
 	}
 	if !reflect.DeepEqual(ms, want) {
 		t.Errorf("matches %+v", ms)
 	}
 	as, more, total, err := st.CVEAffected(ctx, "CVE-2024-6387", 1)
 	if err != nil || more || total != 2 || !reflect.DeepEqual(as, []AffectedRow{
-		{Vendor: "OpenBSD", Product: "OpenSSH", DefaultStatus: "unaffected", Version: "8.5p1", LessThan: "9.8p1", VersionType: "custom", Status: "affected"},
-		{Vendor: "Red Hat", Product: "Red Hat Enterprise Linux 9", DefaultStatus: "affected", Version: "0", LessThanOrEqual: "9.4", VersionType: "rpm", Status: "affected"},
+		{Vendor: "OpenBSD", Product: "OpenSSH", DefaultStatus: "unaffected", Version: "8.5p1", LessThan: "9.8p1", VersionType: "custom", Status: "affected",
+			VendorKey: "openbsd", ProductKey: "openssh"},
+		{Vendor: "Red Hat", Product: "Red Hat Enterprise Linux 9", DefaultStatus: "affected", Version: "0", LessThanOrEqual: "9.4", VersionType: "rpm", Status: "affected",
+			VendorKey: "redhat", ProductKey: "red hat enterprise linux 9"},
 	}) {
 		t.Errorf("affected %+v more %v total %d (%v)", as, more, total, err)
 	}
@@ -531,7 +540,8 @@ func TestCVEDetail(t *testing.T) {
 func TestVulnerabilitiesOnAnEmptyDatabase(t *testing.T) {
 	st := newStore(t)
 	ctx := t.Context()
-	for _, f := range []CVEFilter{{}, {Sort: "epss"}, {KEV: true}, {Query: "CVE-2024"}, {Product: "x"}, {CPEVendor: "a", CPEProduct: "b"}} {
+	for _, f := range []CVEFilter{{}, {Sort: "epss"}, {KEV: true}, {Query: "CVE-2024"}, {Product: "x"}, {Vendors: []string{"a"}},
+		{Vendors: []string{"a"}, VProduct: "b"}, {VProduct: "b"}} {
 		rows, more, err := st.CVEs(ctx, f, 1)
 		if err != nil || rows == nil || len(rows) != 0 || more {
 			t.Errorf("%+v: %v more %v (%v)", f, rows, more, err)
@@ -710,5 +720,266 @@ func TestEOLProduct(t *testing.T) {
 	}
 	if _, _, err := st.EOLProduct(t.Context(), "nope"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("%v", err)
+	}
+}
+
+// namesFixture writes the CVEs the name filter tests read, on top of the catalogue of
+// catalogue(t), and builds the names: a catalogue product (returned) gets the application CPE
+// fortra:goanywhere_mft, and
+//
+//	CVE-2026-0001  published 2026-01-10; the publisher's "Fortinet, Inc." FortiOS; NVD's match
+//	               a fortinet:fortios and score 9.8 critical; in KEV; EPSS 0.10000
+//	CVE-2026-0002  published 2026-02-10; the publisher's Fortinet FortiManager and n/a Widget (no
+//	               CPE row); the record's score 7.5 high; EPSS 0.90000
+//	CVE-2026-0003  published 2026-03-10; the publisher's "Fortra, LLC" "GoAnywhere MFT" and
+//	               Fortinet FortiOS; NVD's match a fortra:goanywhere_mft (linked) and score 9.1
+//	               critical; no EPSS
+//	CVE-2026-0009  rejected; the publisher's Fortinet FortiOS
+func namesFixture(t *testing.T, st *Store) ProductRef {
+	t.Helper()
+	ctx := t.Context()
+	var p ProductRef
+	if err := st.db.QueryRowContext(ctx, `SELECT key, name FROM products WHERE retired_at IS NULL ORDER BY key LIMIT 1`).Scan(&p.Key, &p.Name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx, `INSERT INTO product_cpes (cpe_vendor, cpe_product, product_key, source) VALUES ('fortra', 'goanywhere_mft', $1, 'test')`, p.Key); err != nil {
+		t.Fatal(err)
+	}
+	affected := func(vendor, product string) security.NameAffected {
+		return security.NameAffected{Vendor: vendor, Product: product, Version: "1.0", Status: "affected"}
+	}
+	if err := st.WriteCVEs(ctx, []security.CVE{
+		{ID: "CVE-2026-0001", State: "published", Published: secDay(t, "2026-01-10"), Affected: []security.NameAffected{affected("Fortinet, Inc.", "FortiOS")}, Hash: "n1"},
+		{ID: "CVE-2026-0002", State: "published", Published: secDay(t, "2026-02-10"),
+			CVSS: security.CVSS{Version: "3.1", Score: 7.5, Severity: "high"}, CVSSSource: "cna",
+			Affected: []security.NameAffected{affected("Fortinet", "FortiManager"), affected("n/a", "Widget")}, Hash: "n2"},
+		{ID: "CVE-2026-0003", State: "published", Published: secDay(t, "2026-03-10"),
+			Affected: []security.NameAffected{affected("Fortra, LLC", "GoAnywhere MFT"), affected("Fortinet", "FortiOS")}, Hash: "n3"},
+		{ID: "CVE-2026-0009", State: "rejected", Published: secDay(t, "2026-01-01"), Affected: []security.NameAffected{affected("Fortinet", "FortiOS")}, Hash: "n9"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.WriteNVD(ctx, []security.NVDItem{
+		{ID: "CVE-2026-0001", Status: "Analyzed", CVSS: security.CVSS{Version: "3.1", Score: 9.8, Severity: "critical"},
+			Matches: []security.CPEMatch{{Source: "nvd", Part: "a", Vendor: "fortinet", Product: "fortios"}}, Hash: "v1"},
+		{ID: "CVE-2026-0003", Status: "Analyzed", CVSS: security.CVSS{Version: "3.1", Score: 9.1, Severity: "critical"},
+			Matches: []security.CPEMatch{{Source: "nvd", Part: "a", Vendor: "fortra", Product: "goanywhere_mft"}}, Hash: "v3"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceKEV(ctx, "v", []security.KEVEntry{{CVE: "CVE-2026-0001", DateAdded: "2026-01-11"}}, 0, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceEPSS(ctx, "v", []security.EPSSScore{{CVE: "CVE-2026-0001", Score: "0.10000", Percentile: "0.5"},
+		{CVE: "CVE-2026-0002", Score: "0.90000", Percentile: "0.9"}}, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.BuildSecNames(ctx, at, nil); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+const (
+	nameA = "CVE-2026-0001"
+	nameB = "CVE-2026-0002"
+	nameC = "CVE-2026-0003"
+)
+
+func TestCVEsOfAVendor(t *testing.T) {
+	st := catalogue(t)
+	namesFixture(t, st)
+	for _, tc := range []struct {
+		f    CVEFilter
+		want []string
+	}{
+		// CVE-2026-0002 is named by its publisher only
+		{CVEFilter{Vendors: []string{"fortinet"}}, []string{nameC, nameB, nameA}},
+		{CVEFilter{Vendors: []string{"fortra"}}, []string{nameC}},
+		// CVE-2026-0003 is of both: once
+		{CVEFilter{Vendors: []string{"fortinet", "fortra"}}, []string{nameC, nameB, nameA}},
+		{CVEFilter{Vendors: []string{"fortra", "nosuchvendor"}}, []string{nameC}},
+	} {
+		if got := cveIDs(t, st, tc.f); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%+v: %v, want %v", tc.f, got, tc.want)
+		}
+	}
+}
+
+func TestCVEsOfAName(t *testing.T) {
+	st := catalogue(t)
+	namesFixture(t, st)
+	for _, tc := range []struct {
+		f    CVEFilter
+		want []string
+	}{
+		{CVEFilter{Vendors: []string{"fortinet"}, VProduct: "fortios"}, []string{nameC, nameA}},
+		{CVEFilter{Vendors: []string{"fortinet"}, VProduct: "fortimanager"}, []string{nameB}},
+		{CVEFilter{Vendors: []string{"fortra"}, VProduct: "goanywhere mft"}, []string{nameC}},
+		// no vendor: the names without one ("n/a")
+		{CVEFilter{VProduct: "widget"}, []string{nameB}},
+		{CVEFilter{VProduct: "fortios"}, []string{}},
+		{CVEFilter{Vendors: []string{"fortra"}, VProduct: "fortios"}, []string{}},
+	} {
+		if got := cveIDs(t, st, tc.f); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%+v: %v, want %v", tc.f, got, tc.want)
+		}
+	}
+}
+
+// Every other filter is a condition over a name filter's set; each list below is the vendor's
+// (C, B, A) or the name's (C, A) narrowed by hand.
+func TestNameFiltersCombine(t *testing.T) {
+	st := catalogue(t)
+	p := namesFixture(t, st)
+	fortinet := []string{"fortinet"}
+	for _, tc := range []struct {
+		f    CVEFilter
+		want []string
+	}{
+		{CVEFilter{Vendors: fortinet, KEV: true}, []string{nameA}},
+		{CVEFilter{Vendors: fortinet, Severity: "critical"}, []string{nameC, nameA}},
+		{CVEFilter{Vendors: fortinet, Severity: "high"}, []string{nameB}},
+		{CVEFilter{Vendors: fortinet, Severity: "unscored"}, []string{}},
+		{CVEFilter{Vendors: fortinet, Linked: true}, []string{nameC}},
+		{CVEFilter{Vendors: fortinet, Product: p.Key}, []string{nameC}},
+		{CVEFilter{Vendors: fortinet, Product: "no-such"}, []string{}},
+		{CVEFilter{Vendors: fortinet, Query: "CVE-2026"}, []string{nameC, nameB, nameA}},
+		{CVEFilter{Vendors: fortinet, Query: "2026-0002"}, []string{nameB}},
+		{CVEFilter{Vendors: fortinet, Query: "CVE-2025"}, []string{}},
+		{CVEFilter{Vendors: fortinet, Query: "openssh"}, []string{}},
+		// the scored CVEs by score, then those without one, newest first
+		{CVEFilter{Vendors: fortinet, Sort: "epss"}, []string{nameB, nameA, nameC}},
+		{CVEFilter{Vendors: fortinet, Severity: "critical", Sort: "epss"}, []string{nameA, nameC}},
+		{CVEFilter{Vendors: []string{"fortinet"}, VProduct: "fortios", KEV: true}, []string{nameA}},
+		{CVEFilter{Vendors: []string{"fortinet"}, VProduct: "fortios", Linked: true}, []string{nameC}},
+		{CVEFilter{Vendors: []string{"fortinet"}, VProduct: "fortios", Severity: "critical", Query: "2026-0003"}, []string{nameC}},
+		{CVEFilter{Vendors: []string{"fortinet"}, VProduct: "fortios", Sort: "epss"}, []string{nameA, nameC}},
+		{CVEFilter{Vendors: []string{"fortra"}, VProduct: "goanywhere mft", Product: p.Key, Linked: true}, []string{nameC}},
+	} {
+		if got := cveIDs(t, st, tc.f); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%+v: %v, want %v", tc.f, got, tc.want)
+		}
+	}
+}
+
+// Between an import that rejects a CVE and the next names build, the pairs still hold it: the
+// list and its count leave it out all the same.
+func TestARejectedCVEWithOldPairsIsNotListed(t *testing.T) {
+	st := catalogue(t)
+	namesFixture(t, st)
+	if _, err := st.db.ExecContext(t.Context(), `UPDATE sec_cves SET state = 'rejected' WHERE id = $1`, nameA); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		f    CVEFilter
+		want []string
+	}{
+		{CVEFilter{Vendors: []string{"fortinet"}}, []string{nameC, nameB}},
+		{CVEFilter{Vendors: []string{"fortinet"}, Sort: "epss"}, []string{nameB, nameC}},
+		{CVEFilter{Vendors: []string{"fortinet"}, VProduct: "fortios"}, []string{nameC}},
+	} {
+		if got := cveIDs(t, st, tc.f); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%+v: %v, want %v", tc.f, got, tc.want)
+		}
+	}
+}
+
+func TestBadNameFilters(t *testing.T) {
+	st := catalogue(t)
+	namesFixture(t, st)
+	ctx := t.Context()
+	for _, f := range []CVEFilter{
+		{Vendors: []string{""}}, {Vendors: []string{"fortinet", ""}}, {Vendors: []string{"a", "b"}, VProduct: "x"},
+	} {
+		if _, _, err := st.CVEs(ctx, f, 1); !errors.Is(err, ErrBadFilter) {
+			t.Errorf("%+v: list %v, want ErrBadFilter", f, err)
+		}
+		if _, err := st.CountCVEs(ctx, f); !errors.Is(err, ErrBadFilter) {
+			t.Errorf("%+v: count %v, want ErrBadFilter", f, err)
+		}
+		if _, err := st.FilterNames(ctx, f); !errors.Is(err, ErrBadFilter) {
+			t.Errorf("%+v: names %v, want ErrBadFilter", f, err)
+		}
+	}
+	if got := cveIDs(t, st, CVEFilter{Vendors: []string{"nosuchvendor"}}); len(got) != 0 {
+		t.Errorf("an unknown vendor: %v", got)
+	}
+	// the same key twice counts once, for a vendor and for a name's vendor
+	if got, want := cveIDs(t, st, CVEFilter{Vendors: []string{"fortinet", "fortinet"}}), cveIDs(t, st, CVEFilter{Vendors: []string{"fortinet"}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("twice: %v, once: %v", got, want)
+	}
+	if got := cveIDs(t, st, CVEFilter{Vendors: []string{"fortinet", "fortinet"}, VProduct: "fortios"}); !reflect.DeepEqual(got, []string{nameC, nameA}) {
+		t.Errorf("a name's vendor twice: %v", got)
+	}
+}
+
+func TestFilterNames(t *testing.T) {
+	st := catalogue(t)
+	namesFixture(t, st)
+	for _, tc := range []struct {
+		f    CVEFilter
+		want FilterNames
+	}{
+		{CVEFilter{}, FilterNames{Vendors: []VendorLabel{}}},
+		{CVEFilter{KEV: true, Product: "x"}, FilterNames{Vendors: []VendorLabel{}}},
+		// the publisher's spelling most CVEs use
+		{CVEFilter{Vendors: []string{"fortinet"}}, FilterNames{Vendors: []VendorLabel{{Key: "fortinet", Name: "Fortinet"}}}},
+		// in the filter's order, each once; a key the tables do not hold is shown as itself
+		{CVEFilter{Vendors: []string{"fortra", "nosuchvendor", "fortinet", "fortra"}}, FilterNames{Vendors: []VendorLabel{
+			{Key: "fortra", Name: "Fortra, LLC"}, {Key: "nosuchvendor", Name: "nosuchvendor"}, {Key: "fortinet", Name: "Fortinet"}}}},
+		{CVEFilter{Vendors: []string{"fortinet"}, VProduct: "fortios"}, FilterNames{Vendors: []VendorLabel{{Key: "fortinet", Name: "Fortinet"}},
+			Product: &NameLabel{VendorKey: "fortinet", Vendor: "Fortinet", ProductKey: "fortios", Product: "FortiOS"}}},
+		{CVEFilter{Vendors: []string{"fortra"}, VProduct: "goanywhere mft"}, FilterNames{Vendors: []VendorLabel{{Key: "fortra", Name: "Fortra, LLC"}},
+			Product: &NameLabel{VendorKey: "fortra", Vendor: "Fortra, LLC", ProductKey: "goanywhere mft", Product: "GoAnywhere MFT"}}},
+		{CVEFilter{VProduct: "widget"}, FilterNames{Vendors: []VendorLabel{},
+			Product: &NameLabel{VendorKey: "", Vendor: "", ProductKey: "widget", Product: "Widget"}}},
+		{CVEFilter{Vendors: []string{"fortinet"}, VProduct: "nosuchproduct"}, FilterNames{Vendors: []VendorLabel{{Key: "fortinet", Name: "Fortinet"}},
+			Product: &NameLabel{VendorKey: "fortinet", Vendor: "Fortinet", ProductKey: "nosuchproduct", Product: "nosuchproduct"}}},
+		{CVEFilter{Vendors: []string{"nosuchvendor"}, VProduct: "nosuchproduct"}, FilterNames{Vendors: []VendorLabel{{Key: "nosuchvendor", Name: "nosuchvendor"}},
+			Product: &NameLabel{VendorKey: "nosuchvendor", Vendor: "nosuchvendor", ProductKey: "nosuchproduct", Product: "nosuchproduct"}}},
+	} {
+		got, err := st.FilterNames(t.Context(), tc.f)
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%+v: %+v (%v), want %+v", tc.f, got, err, tc.want)
+			if got.Product != nil {
+				t.Logf("product %+v", *got.Product)
+			}
+		}
+	}
+}
+
+func TestACVEsRowsCarryTheirKeys(t *testing.T) {
+	st := catalogue(t)
+	namesFixture(t, st)
+	ctx := t.Context()
+	for _, id := range []string{nameA, nameB, nameC} {
+		ms, _, _, err := st.CVEMatches(ctx, id, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range ms {
+			if m.VendorKey != namekey.VendorKey(m.Vendor) || m.ProductKey != namekey.ProductKey(m.Product) {
+				t.Errorf("%s match %+v", id, m)
+			}
+		}
+		as, _, _, err := st.CVEAffected(ctx, id, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range as {
+			if a.VendorKey != namekey.VendorKey(a.Vendor) || a.ProductKey != namekey.ProductKey(a.Product) {
+				t.Errorf("%s affected %+v", id, a)
+			}
+		}
+	}
+	ms, _, _, err := st.CVEMatches(ctx, nameC, 1)
+	if err != nil || len(ms) != 1 || ms[0].VendorKey != "fortra" || ms[0].ProductKey != "goanywhere mft" {
+		t.Errorf("C's match %+v (%v)", ms, err)
+	}
+	as, _, _, err := st.CVEAffected(ctx, nameB, 1)
+	if err != nil || len(as) != 2 || as[0].VendorKey != "fortinet" || as[0].ProductKey != "fortimanager" ||
+		as[1].Vendor != "n/a" || as[1].VendorKey != "" || as[1].ProductKey != "widget" {
+		t.Errorf("B's affected %+v (%v)", as, err)
 	}
 }

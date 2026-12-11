@@ -454,76 +454,28 @@ func (q *Queries) CountCVEsInKEV(ctx context.Context, arg CountCVEsInKEVParams) 
 	return count, err
 }
 
-const countCVEsOfCPE = `-- name: CountCVEsOfCPE :one
-SELECT count(*)
-FROM (SELECT DISTINCT m.cve_id FROM sec_cpe_matches m
-      WHERE m.vendor = $1::text AND m.product = $2::text AND ($3::text = '' OR m.part = $3::text)) d
-JOIN sec_cves c ON c.id = d.cve_id
-LEFT JOIN sec_nvd n ON n.cve_id = c.id
-WHERE c.state = 'published'
-  AND ($4::text = '' OR c.id LIKE $4::text || '%')
-  AND (NOT $5::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
-  AND ($6::text = '' OR ($6::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
-      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $6::text)
-  AND (NOT $7::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
-      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
-`
-
-type CountCVEsOfCPEParams struct {
-	CpeVendor  string
-	CpeProduct string
-	CpePart    string
-	Q          string
-	Kev        bool
-	Severity   string
-	Linked     bool
-}
-
-func (q *Queries) CountCVEsOfCPE(ctx context.Context, arg CountCVEsOfCPEParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countCVEsOfCPE,
-		arg.CpeVendor,
-		arg.CpeProduct,
-		arg.CpePart,
-		arg.Q,
-		arg.Kev,
-		arg.Severity,
-		arg.Linked,
-	)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const countCVEsOfProduct = `-- name: CountCVEsOfProduct :one
 SELECT count(*)
 FROM sec_product_cves pv
 JOIN sec_cves c ON c.id = pv.cve_id
 LEFT JOIN sec_nvd n ON n.cve_id = c.id
 WHERE pv.product_key = $1::text
-  AND ($2::text = '' OR EXISTS (SELECT 1 FROM sec_cpe_matches m WHERE m.cve_id = c.id
-      AND m.vendor = $2::text AND m.product = $3::text AND ($4::text = '' OR m.part = $4::text)))
-  AND ($5::text = '' OR c.id LIKE $5::text || '%')
-  AND (NOT $6::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
-  AND ($7::text = '' OR ($7::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
-      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $7::text)
+  AND ($2::text = '' OR c.id LIKE $2::text || '%')
+  AND (NOT $3::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
+  AND ($4::text = '' OR ($4::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
+      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $4::text)
 `
 
 type CountCVEsOfProductParams struct {
-	Product    string
-	CpeVendor  string
-	CpeProduct string
-	CpePart    string
-	Q          string
-	Kev        bool
-	Severity   string
+	Product  string
+	Q        string
+	Kev      bool
+	Severity string
 }
 
 func (q *Queries) CountCVEsOfProduct(ctx context.Context, arg CountCVEsOfProductParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countCVEsOfProduct,
 		arg.Product,
-		arg.CpeVendor,
-		arg.CpeProduct,
-		arg.CpePart,
 		arg.Q,
 		arg.Kev,
 		arg.Severity,
@@ -1228,99 +1180,6 @@ func (q *Queries) ListCVEsInKEV(ctx context.Context, arg ListCVEsInKEVParams) ([
 	return items, nil
 }
 
-const listCVEsOfCPE = `-- name: ListCVEsOfCPE :many
-SELECT c.id, c.published_at, c.title, c.summary,
-    COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity)::text AS severity,
-    COALESCE(n.cvss_score, c.cvss_score) AS score,
-    (CASE WHEN n.cvss_score IS NOT NULL THEN 'nvd' ELSE c.cvss_source END)::text AS score_source,
-    EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id) AS kev,
-    e.score AS epss
-FROM (SELECT DISTINCT m.cve_id FROM sec_cpe_matches m
-      WHERE m.vendor = $1::text AND m.product = $2::text AND ($3::text = '' OR m.part = $3::text)) d
-JOIN sec_cves c ON c.id = d.cve_id
-LEFT JOIN sec_nvd n ON n.cve_id = c.id
-LEFT JOIN sec_epss e ON e.cve_id = c.id
-WHERE c.state = 'published'
-  AND ($4::text = '' OR c.id LIKE $4::text || '%')
-  AND (NOT $5::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
-  AND ($6::text = '' OR ($6::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
-      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $6::text)
-  AND (NOT $7::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
-      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
-ORDER BY CASE WHEN $8::text = 'epss' THEN e.score END DESC NULLS LAST,
-    CASE WHEN $8::text = 'epss' THEN e.cve_id END, c.published_at DESC, c.id DESC
-LIMIT $10::int OFFSET $9::int
-`
-
-type ListCVEsOfCPEParams struct {
-	CpeVendor  string
-	CpeProduct string
-	CpePart    string
-	Q          string
-	Kev        bool
-	Severity   string
-	Linked     bool
-	Sort       string
-	PageOffset int32
-	PageLimit  int32
-}
-
-type ListCVEsOfCPERow struct {
-	ID          string
-	PublishedAt sql.NullTime
-	Title       string
-	Summary     string
-	Severity    string
-	Score       sql.NullString
-	ScoreSource string
-	Kev         bool
-	Epss        sql.NullString
-}
-
-func (q *Queries) ListCVEsOfCPE(ctx context.Context, arg ListCVEsOfCPEParams) ([]ListCVEsOfCPERow, error) {
-	rows, err := q.db.QueryContext(ctx, listCVEsOfCPE,
-		arg.CpeVendor,
-		arg.CpeProduct,
-		arg.CpePart,
-		arg.Q,
-		arg.Kev,
-		arg.Severity,
-		arg.Linked,
-		arg.Sort,
-		arg.PageOffset,
-		arg.PageLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListCVEsOfCPERow{}
-	for rows.Next() {
-		var i ListCVEsOfCPERow
-		if err := rows.Scan(
-			&i.ID,
-			&i.PublishedAt,
-			&i.Title,
-			&i.Summary,
-			&i.Severity,
-			&i.Score,
-			&i.ScoreSource,
-			&i.Kev,
-			&i.Epss,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listCVEsOfProduct = `-- name: ListCVEsOfProduct :many
 
 SELECT c.id, c.published_at, c.title, c.summary,
@@ -1334,22 +1193,17 @@ JOIN sec_cves c ON c.id = pv.cve_id
 LEFT JOIN sec_nvd n ON n.cve_id = c.id
 LEFT JOIN sec_epss e ON e.cve_id = c.id
 WHERE pv.product_key = $1::text
-  AND ($2::text = '' OR EXISTS (SELECT 1 FROM sec_cpe_matches m WHERE m.cve_id = c.id
-      AND m.vendor = $2::text AND m.product = $3::text AND ($4::text = '' OR m.part = $4::text)))
-  AND ($5::text = '' OR c.id LIKE $5::text || '%')
-  AND (NOT $6::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
-  AND ($7::text = '' OR ($7::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
-      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $7::text)
-ORDER BY CASE WHEN $8::text = 'epss' THEN e.score END DESC NULLS LAST,
-    CASE WHEN $8::text = 'epss' THEN e.cve_id END, c.published_at DESC, c.id DESC
-LIMIT $10::int OFFSET $9::int
+  AND ($2::text = '' OR c.id LIKE $2::text || '%')
+  AND (NOT $3::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
+  AND ($4::text = '' OR ($4::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
+      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $4::text)
+ORDER BY CASE WHEN $5::text = 'epss' THEN e.score END DESC NULLS LAST,
+    CASE WHEN $5::text = 'epss' THEN e.cve_id END, c.published_at DESC, c.id DESC
+LIMIT $7::int OFFSET $6::int
 `
 
 type ListCVEsOfProductParams struct {
 	Product    string
-	CpeVendor  string
-	CpeProduct string
-	CpePart    string
 	Q          string
 	Kev        bool
 	Severity   string
@@ -1374,8 +1228,9 @@ type ListCVEsOfProductRow struct {
 // sorted and paged. A statement the driver keeps prepared falls to a generic plan, which is
 // chosen without the parameters' values, so a selective filter never sits in an optional
 // "(@x = ” OR ...)" form on a walk of all of sec_cves: each driving filter has a statement of
-// its own that starts from its table, and the store picks one in a fixed order (a product, a
-// CPE, a CVE id prefix, KEV, else the whole table by date or by EPSS score). Inside a driven
+// its own that starts from its table, and the store picks one in a fixed order (vendors or a
+// vendor's product, by the names of sec_cve_names (security_names.sql); a catalogue product; a
+// CVE id prefix; KEV; else the whole table by date or by EPSS score). Inside a driven
 // statement the other filters, and both sorts, are plain conditions over its small set. A CVE
 // id prefix is a range of the text_pattern_ops index (~>=~ @id_from AND ~<~ @id_to): LIKE with a
 // parameter cannot use the index in a generic plan (measured on PG 18; the pattern must be a
@@ -1388,8 +1243,8 @@ type ListCVEsOfProductRow struct {
 // "epss" sort is the score, highest first, then the id; CVEs without a score come last, newest
 // first. Without a sort: newest first, then the id.
 //
-// KEEP IN STEP: the SELECT list of every list statement, and the WHERE clauses of each list
-// and its count.
+// KEEP IN STEP: the SELECT list of every list statement (these and the four of
+// security_names.sql), and the WHERE clauses of each list and its count.
 //
 // Measured on 2026-12-10 on the full import (424,661 published CVEs, 3,275,996 CPE rows, a
 // laptop's Docker Postgres 18), each statement PREPAREd and EXECUTEd warm, in ms: the custom
@@ -1413,8 +1268,8 @@ type ListCVEsOfProductRow struct {
 //	q=CVE- (every id; since then no condition, read as the default page): ListCVEsByPrefix
 //	  1 / 1,552 (the generic plan reads all 424,661 rows and sorts them), its count 24 / 681
 //	product=arc (2 CVEs of 2005): ListCVEsOfProduct 1.4 / 1.2, CountCVEsOfProduct 0.4 / 0.6
-//	cpe_vendor=07fly, cpe_product=07fly-cms (2 CVEs): ListCVEsOfCPE 0.5 / 0.8, its count 0.2 / 0.6
-//	cpe_vendor=linux, cpe_product=linux_kernel: ListCVEsOfCPE 92 / 164, its count 57 / 111
+//	(removed: the exact CPE filter and its statements ListCVEsOfCPE and CountCVEsOfCPE; the name
+//	filters of security_names.sql took their place, and their figures come from the built tables)
 //	CVESummary 174 / 171
 //	EntrySecurity of gitlab (1,587 CVEs, the most): CountCVEsOfProduct 11 / 18, with kev 11 / 12,
 //	  ListCVEsOfProduct 24 / 20, EntryEOLProducts 0.5 / 0.4
@@ -1425,9 +1280,6 @@ type ListCVEsOfProductRow struct {
 func (q *Queries) ListCVEsOfProduct(ctx context.Context, arg ListCVEsOfProductParams) ([]ListCVEsOfProductRow, error) {
 	rows, err := q.db.QueryContext(ctx, listCVEsOfProduct,
 		arg.Product,
-		arg.CpeVendor,
-		arg.CpeProduct,
-		arg.CpePart,
 		arg.Q,
 		arg.Kev,
 		arg.Severity,

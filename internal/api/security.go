@@ -72,21 +72,26 @@ func (s *Server) startSecurity(w http.ResponseWriter, r *http.Request) {
 }
 
 // vulnerabilities answers GET /api/vulnerabilities: one page of the published CVEs that match
-// the filter, the number that match, and the page's summary. A flag is on only for the value 1.
+// the filter, the number that match, the page's summary and the shown spellings of the name
+// filters (names). A flag is on only for the value 1; vendor may repeat (vendor keys), vproduct
+// is a product key of the one vendor or of none.
 func (s *Server) vulnerabilities(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f := store.CVEFilter{Query: q.Get("q"), Severity: q.Get("severity"), KEV: q.Get("kev") == "1", Linked: q.Get("linked") == "1",
-		Product: q.Get("product"), CPEPart: q.Get("cpe_part"), CPEVendor: q.Get("cpe_vendor"), CPEProduct: q.Get("cpe_product"),
-		Sort: q.Get("sort")}
+		Product: q.Get("product"), Vendors: q["vendor"], VProduct: q.Get("vproduct"), Sort: q.Get("sort")}
 	page := pageParam(r)
 	rows, more, err := s.st.CVEs(r.Context(), f, page)
 	var total int64
 	var sum store.CVESummary
+	var names store.FilterNames
 	if err == nil {
 		total, err = s.st.CountCVEs(r.Context(), f)
 	}
 	if err == nil {
 		sum, err = s.st.CVESummary(r.Context())
+	}
+	if err == nil {
+		names, err = s.st.FilterNames(r.Context(), f)
 	}
 	if errors.Is(err, store.ErrBadFilter) {
 		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "a filter is not valid")
@@ -99,6 +104,7 @@ func (s *Server) vulnerabilities(w http.ResponseWriter, r *http.Request) {
 	}
 	body := listFrame(rows, page, more, total)
 	body["summary"] = map[string]int64{"published": sum.Published, "with_cpe": sum.WithCPE, "in_kev": sum.InKEV, "linked": sum.Linked}
+	body["names"] = names
 	httpx.WriteJSON(w, http.StatusOK, body)
 }
 

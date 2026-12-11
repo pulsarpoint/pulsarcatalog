@@ -6,30 +6,31 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/namekey"
 )
 
 // The vulnerabilities pages: the list of published CVEs and a CVE's page. The statements and
 // why the list is split into one statement per driving filter are in
 // internal/db/queries/security.sql.
 
-// CVEFilter is the vulnerabilities list's search, filters and sort. An empty text and a false
-// flag are off.
+// CVEFilter is the vulnerabilities list's search, filters and sort. An empty text, an empty
+// list and a false flag are off.
 type CVEFilter struct {
-	Query      string // a CVE id or its beginning ("CVE-2024-63" or "2024-63", auto-prefixed with "CVE-"); any other text matches nothing
-	Severity   string // "", "critical", "high", "medium", "low", "none" (CVSS 0.0), "unscored" (no score)
-	KEV        bool
-	Linked     bool   // only CVEs of a catalogue product
-	Product    string // a product key
-	CPEPart    string // "", "a", "o", "h"; only allowed when both CPEVendor and CPEProduct are set
-	CPEVendor  string // decoded lowercase literal; CPEVendor and CPEProduct must be both set or both empty (else ErrBadFilter)
-	CPEProduct string // decoded lowercase literal
-	Sort       string // "" (published, newest first) or "epss" (highest first, CVEs without a score last)
+	Query    string // a CVE id or its beginning ("CVE-2024-63" or "2024-63", auto-prefixed with "CVE-"); any other text matches nothing
+	Severity string // "", "critical", "high", "medium", "low", "none" (CVSS 0.0), "unscored" (no score)
+	KEV      bool
+	Linked   bool     // only CVEs of a catalogue product
+	Product  string   // a catalogue product key
+	Vendors  []string // vendor keys (namekey.VendorKey), none empty; the same key twice counts once
+	VProduct string   // a product key (namekey.ProductKey) of the one vendor of Vendors, or of no vendor (the key "") when Vendors is empty
+	Sort     string   // "" (published, newest first) or "epss" (highest first, CVEs without a score last)
 }
 
 // CVERow is one item of the vulnerabilities list.
@@ -97,7 +98,8 @@ type CVEDetail struct {
 }
 
 // CPEMatchRow is one CPE match row of a CVE; Owner is the catalogue product that owns its
-// application CPE, nil when none does.
+// application CPE, nil when none does. VendorKey and ProductKey are the keys of its vendor and
+// product (namekey; "" for a placeholder), the values of the list's name filters.
 type CPEMatchRow struct {
 	Source         string      `json:"source"`
 	Part           string      `json:"part"`
@@ -111,9 +113,12 @@ type CPEMatchRow struct {
 	EndExcluding   string      `json:"end_excluding"`
 	Rest           string      `json:"rest"`
 	Owner          *ProductRef `json:"owner"`
+	VendorKey      string      `json:"vendor_key"`
+	ProductKey     string      `json:"product_key"`
 }
 
-// AffectedRow is one "affected" statement of a CVE record by name.
+// AffectedRow is one "affected" statement of a CVE record by name, with the keys of its vendor
+// and product as CPEMatchRow has them.
 type AffectedRow struct {
 	Vendor          string `json:"vendor"`
 	Product         string `json:"product"`
@@ -123,6 +128,8 @@ type AffectedRow struct {
 	LessThanOrEqual string `json:"less_than_or_equal"`
 	VersionType     string `json:"version_type"`
 	Status          string `json:"status"`
+	VendorKey       string `json:"vendor_key"`
+	ProductKey      string `json:"product_key"`
 }
 
 var (
@@ -151,16 +158,8 @@ func (f CVEFilter) check() (cveQuery, error) {
 	default:
 		return cveQuery{}, ErrBadFilter
 	}
-	if (f.CPEVendor == "") != (f.CPEProduct == "") {
-		return cveQuery{}, ErrBadFilter
-	}
-	switch f.CPEPart {
-	case "":
-	case "a", "o", "h":
-		if f.CPEVendor == "" {
-			return cveQuery{}, ErrBadFilter
-		}
-	default:
+	vendors := f.vendorKeys()
+	if slices.Contains(vendors, "") || (f.VProduct != "" && len(vendors) > 1) {
 		return cveQuery{}, ErrBadFilter
 	}
 	q := strings.ToUpper(strings.TrimSpace(f.Query))
@@ -176,6 +175,26 @@ func (f CVEFilter) check() (cveQuery, error) {
 	return cveQuery{prefix: q}, nil
 }
 
+// vendorKeys is the filter's vendor keys, each once, in their first order.
+func (f CVEFilter) vendorKeys() []string {
+	out := make([]string, 0, len(f.Vendors))
+	for _, v := range f.Vendors {
+		if !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// nameVendor is the vendor key of a VProduct filter: the one vendor, or "" (no vendor). Only
+// for a checked filter.
+func (f CVEFilter) nameVendor() string {
+	if len(f.Vendors) == 0 {
+		return ""
+	}
+	return f.Vendors[0]
+}
+
 // prefixEnd is the first text after every text that starts with prefix (its last byte, an
 // ASCII letter, digit or "-", plus one): the end of the id range a prefix searches.
 func prefixEnd(prefix string) string {
@@ -184,8 +203,9 @@ func prefixEnd(prefix string) string {
 
 // CVEs lists one page of the published CVEs that match the filter; the bool says whether more
 // pages follow. ErrBadFilter for a value outside the lists. One statement drives the list, by
-// the first filter set of: a product, a CPE, a CVE id prefix, KEV; else the whole list by date
-// or, for the "epss" sort, by score (then the CVEs without one).
+// the first filter set of: a vendor's product, vendors, a catalogue product, a CVE id prefix,
+// KEV; else the whole list by date or, for the "epss" sort, by score (then the CVEs without
+// one).
 func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, bool, error) {
 	cq, err := f.check()
 	if err != nil {
@@ -197,9 +217,9 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 	limit, offset := int32(PageSize+1), int32((Page(pageNo)-1)*PageSize)
 	var rows []dbq.ListCVEsRow
 	switch {
-	case f.Product != "": // a product's CVEs are all linked: Linked is no condition here
-		got, err := s.q.ListCVEsOfProduct(ctx, dbq.ListCVEsOfProductParams{Product: f.Product, CpeVendor: f.CPEVendor,
-			CpeProduct: f.CPEProduct, CpePart: f.CPEPart, Q: cq.prefix, Kev: f.KEV, Severity: f.Severity, Sort: f.Sort,
+	case f.VProduct != "":
+		got, err := s.q.ListCVEsOfName(ctx, dbq.ListCVEsOfNameParams{Vendor: f.nameVendor(), Vproduct: f.VProduct,
+			Product: f.Product, Q: cq.prefix, Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Sort: f.Sort,
 			PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
@@ -207,10 +227,22 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 		for _, r := range got {
 			rows = append(rows, dbq.ListCVEsRow(r))
 		}
-	case f.CPEVendor != "":
-		got, err := s.q.ListCVEsOfCPE(ctx, dbq.ListCVEsOfCPEParams{CpeVendor: f.CPEVendor, CpeProduct: f.CPEProduct,
-			CpePart: f.CPEPart, Q: cq.prefix, Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Sort: f.Sort,
-			PageLimit: limit, PageOffset: offset})
+	case len(f.Vendors) > 0:
+		vendors, err := json.Marshal(f.vendorKeys())
+		if err != nil {
+			return nil, false, err
+		}
+		got, err := s.q.ListCVEsOfVendors(ctx, dbq.ListCVEsOfVendorsParams{Vendors: vendors, Product: f.Product, Q: cq.prefix,
+			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Sort: f.Sort, PageLimit: limit, PageOffset: offset})
+		if err != nil {
+			return nil, false, db.CleanError(err)
+		}
+		for _, r := range got {
+			rows = append(rows, dbq.ListCVEsRow(r))
+		}
+	case f.Product != "": // a product's CVEs are all linked: Linked is no condition here
+		got, err := s.q.ListCVEsOfProduct(ctx, dbq.ListCVEsOfProductParams{Product: f.Product, Q: cq.prefix, Kev: f.KEV,
+			Severity: f.Severity, Sort: f.Sort, PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
 		}
@@ -296,12 +328,19 @@ func (s *Store) CountCVEs(ctx context.Context, f CVEFilter) (int64, error) {
 	}
 	var n int64
 	switch {
+	case f.VProduct != "":
+		n, err = s.q.CountCVEsOfName(ctx, dbq.CountCVEsOfNameParams{Vendor: f.nameVendor(), Vproduct: f.VProduct,
+			Product: f.Product, Q: cq.prefix, Kev: f.KEV, Severity: f.Severity, Linked: f.Linked})
+	case len(f.Vendors) > 0:
+		var vendors []byte
+		if vendors, err = json.Marshal(f.vendorKeys()); err != nil {
+			return 0, err
+		}
+		n, err = s.q.CountCVEsOfVendors(ctx, dbq.CountCVEsOfVendorsParams{Vendors: vendors, Product: f.Product, Q: cq.prefix,
+			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked})
 	case f.Product != "":
-		n, err = s.q.CountCVEsOfProduct(ctx, dbq.CountCVEsOfProductParams{Product: f.Product, CpeVendor: f.CPEVendor,
-			CpeProduct: f.CPEProduct, CpePart: f.CPEPart, Q: cq.prefix, Kev: f.KEV, Severity: f.Severity})
-	case f.CPEVendor != "":
-		n, err = s.q.CountCVEsOfCPE(ctx, dbq.CountCVEsOfCPEParams{CpeVendor: f.CPEVendor, CpeProduct: f.CPEProduct,
-			CpePart: f.CPEPart, Q: cq.prefix, Kev: f.KEV, Severity: f.Severity, Linked: f.Linked})
+		n, err = s.q.CountCVEsOfProduct(ctx, dbq.CountCVEsOfProductParams{Product: f.Product, Q: cq.prefix, Kev: f.KEV,
+			Severity: f.Severity})
 	case cq.prefix != "":
 		n, err = s.q.CountCVEsByPrefix(ctx, dbq.CountCVEsByPrefixParams{IDFrom: cq.prefix, IDTo: prefixEnd(cq.prefix),
 			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked})
@@ -311,6 +350,74 @@ func (s *Store) CountCVEs(ctx context.Context, f CVEFilter) (int64, error) {
 		n, err = s.q.CountCVEs(ctx, dbq.CountCVEsParams{Severity: f.Severity, Linked: f.Linked})
 	}
 	return n, db.CleanError(err)
+}
+
+// VendorLabel is a vendor filter's key and shown spelling.
+type VendorLabel struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
+// NameLabel is a product filter's keys and shown spellings; Vendor is "" for no vendor.
+type NameLabel struct {
+	VendorKey  string `json:"vendor_key"`
+	Vendor     string `json:"vendor"`
+	ProductKey string `json:"product_key"`
+	Product    string `json:"product"`
+}
+
+// FilterNames is the shown spelling of each active name filter, so a page shows names and not
+// keys: Vendors in the filter's order, each once (never nil), and Product when VProduct is set.
+type FilterNames struct {
+	Vendors []VendorLabel `json:"vendors"`
+	Product *NameLabel    `json:"product"`
+}
+
+// FilterNames reads the shown spellings of the filter's vendors and product from the names
+// tables; a key they do not hold is shown as itself. ErrBadFilter as for CVEs.
+func (s *Store) FilterNames(ctx context.Context, f CVEFilter) (FilterNames, error) {
+	if _, err := f.check(); err != nil {
+		return FilterNames{}, err
+	}
+	keys := f.vendorKeys()
+	out := FilterNames{Vendors: make([]VendorLabel, len(keys))}
+	shown := map[string]string{"": ""}
+	if len(keys) > 0 {
+		data, err := json.Marshal(keys)
+		if err != nil {
+			return FilterNames{}, err
+		}
+		rows, err := s.q.SecVendorLabels(ctx, data)
+		if err != nil {
+			return FilterNames{}, db.CleanError(err)
+		}
+		for _, r := range rows {
+			shown[r.VendorKey] = r.Vendor
+		}
+	}
+	name := func(key string) string {
+		if n, ok := shown[key]; ok {
+			return n
+		}
+		return key
+	}
+	for i, k := range keys {
+		out.Vendors[i] = VendorLabel{Key: k, Name: name(k)}
+	}
+	if f.VProduct == "" {
+		return out, nil
+	}
+	vk := f.nameVendor()
+	p := NameLabel{VendorKey: vk, Vendor: name(vk), ProductKey: f.VProduct, Product: f.VProduct}
+	r, err := s.q.SecNameLabel(ctx, dbq.SecNameLabelParams{VendorKey: vk, ProductKey: f.VProduct})
+	switch {
+	case err == nil:
+		p.Vendor, p.Product = r.Vendor, r.Product
+	case !errors.Is(err, sql.ErrNoRows):
+		return FilterNames{}, db.CleanError(err)
+	}
+	out.Product = &p
+	return out, nil
 }
 
 // decimal reads a NUMERIC column read as text; nil when it is NULL.
@@ -456,7 +563,7 @@ func (s *Store) CVEMatches(ctx context.Context, id string, pageNo int64) (rows [
 	for i, m := range got {
 		rows[i] = CPEMatchRow{Source: m.Source, Part: m.Part, Vendor: m.Vendor, Product: m.Product, Version: m.Version,
 			Update: m.Update, StartIncluding: m.StartIncluding, StartExcluding: m.StartExcluding, EndIncluding: m.EndIncluding,
-			EndExcluding: m.EndExcluding, Rest: m.Rest}
+			EndExcluding: m.EndExcluding, Rest: m.Rest, VendorKey: namekey.VendorKey(m.Vendor), ProductKey: namekey.ProductKey(m.Product)}
 		if m.OwnerKey != "" {
 			rows[i].Owner = &ProductRef{Key: m.OwnerKey, Name: m.OwnerName}
 		}
@@ -475,7 +582,9 @@ func (s *Store) CVEAffected(ctx context.Context, id string, pageNo int64) (rows 
 	got, more = page(got)
 	rows = make([]AffectedRow, len(got))
 	for i, a := range got {
-		rows[i] = AffectedRow(a)
+		rows[i] = AffectedRow{Vendor: a.Vendor, Product: a.Product, DefaultStatus: a.DefaultStatus, Version: a.Version,
+			LessThan: a.LessThan, LessThanOrEqual: a.LessThanOrEqual, VersionType: a.VersionType, Status: a.Status,
+			VendorKey: namekey.VendorKey(a.Vendor), ProductKey: namekey.ProductKey(a.Product)}
 	}
 	total, err = s.q.CountCVEAffected(ctx, id)
 	return rows, more, total, db.CleanError(err)

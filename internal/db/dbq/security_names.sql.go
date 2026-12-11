@@ -7,9 +7,89 @@ package dbq
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"time"
 )
+
+const countCVEsOfName = `-- name: CountCVEsOfName :one
+SELECT count(*)
+FROM sec_cve_names cn
+JOIN sec_cves c ON c.id = cn.cve_id
+LEFT JOIN sec_nvd n ON n.cve_id = c.id
+WHERE cn.vendor_key = $1::text AND cn.product_key = $2::text AND c.state = 'published'
+  AND ($3::text = '' OR EXISTS (SELECT 1 FROM sec_product_cves pv WHERE pv.product_key = $3::text AND pv.cve_id = c.id))
+  AND ($4::text = '' OR c.id LIKE $4::text || '%')
+  AND (NOT $5::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
+  AND ($6::text = '' OR ($6::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
+      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $6::text)
+  AND (NOT $7::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
+      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+`
+
+type CountCVEsOfNameParams struct {
+	Vendor   string
+	Vproduct string
+	Product  string
+	Q        string
+	Kev      bool
+	Severity string
+	Linked   bool
+}
+
+func (q *Queries) CountCVEsOfName(ctx context.Context, arg CountCVEsOfNameParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countCVEsOfName,
+		arg.Vendor,
+		arg.Vproduct,
+		arg.Product,
+		arg.Q,
+		arg.Kev,
+		arg.Severity,
+		arg.Linked,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countCVEsOfVendors = `-- name: CountCVEsOfVendors :one
+SELECT count(*)
+FROM (SELECT DISTINCT cn.cve_id FROM sec_cve_names cn
+      WHERE cn.vendor_key = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))) d
+JOIN sec_cves c ON c.id = d.cve_id
+LEFT JOIN sec_nvd n ON n.cve_id = c.id
+WHERE c.state = 'published'
+  AND ($2::text = '' OR EXISTS (SELECT 1 FROM sec_product_cves pv WHERE pv.product_key = $2::text AND pv.cve_id = c.id))
+  AND ($3::text = '' OR c.id LIKE $3::text || '%')
+  AND (NOT $4::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
+  AND ($5::text = '' OR ($5::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
+      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $5::text)
+  AND (NOT $6::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
+      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+`
+
+type CountCVEsOfVendorsParams struct {
+	Vendors  json.RawMessage
+	Product  string
+	Q        string
+	Kev      bool
+	Severity string
+	Linked   bool
+}
+
+func (q *Queries) CountCVEsOfVendors(ctx context.Context, arg CountCVEsOfVendorsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countCVEsOfVendors,
+		arg.Vendors,
+		arg.Product,
+		arg.Q,
+		arg.Kev,
+		arg.Severity,
+		arg.Linked,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
 
 const deleteSecCVENames = `-- name: DeleteSecCVENames :exec
 DELETE FROM sec_cve_names
@@ -187,6 +267,205 @@ func (q *Queries) InsertSecVendors(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const listCVEsOfName = `-- name: ListCVEsOfName :many
+SELECT c.id, c.published_at, c.title, c.summary,
+    COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity)::text AS severity,
+    COALESCE(n.cvss_score, c.cvss_score) AS score,
+    (CASE WHEN n.cvss_score IS NOT NULL THEN 'nvd' ELSE c.cvss_source END)::text AS score_source,
+    EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id) AS kev,
+    e.score AS epss
+FROM sec_cve_names cn
+JOIN sec_cves c ON c.id = cn.cve_id
+LEFT JOIN sec_nvd n ON n.cve_id = c.id
+LEFT JOIN sec_epss e ON e.cve_id = c.id
+WHERE cn.vendor_key = $1::text AND cn.product_key = $2::text AND c.state = 'published'
+  AND ($3::text = '' OR EXISTS (SELECT 1 FROM sec_product_cves pv WHERE pv.product_key = $3::text AND pv.cve_id = c.id))
+  AND ($4::text = '' OR c.id LIKE $4::text || '%')
+  AND (NOT $5::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
+  AND ($6::text = '' OR ($6::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
+      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $6::text)
+  AND (NOT $7::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
+      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+ORDER BY CASE WHEN $8::text = 'epss' THEN e.score END DESC NULLS LAST,
+    CASE WHEN $8::text = 'epss' THEN e.cve_id END, c.published_at DESC, c.id DESC
+LIMIT $10::int OFFSET $9::int
+`
+
+type ListCVEsOfNameParams struct {
+	Vendor     string
+	Vproduct   string
+	Product    string
+	Q          string
+	Kev        bool
+	Severity   string
+	Linked     bool
+	Sort       string
+	PageOffset int32
+	PageLimit  int32
+}
+
+type ListCVEsOfNameRow struct {
+	ID          string
+	PublishedAt sql.NullTime
+	Title       string
+	Summary     string
+	Severity    string
+	Score       sql.NullString
+	ScoreSource string
+	Kev         bool
+	Epss        sql.NullString
+}
+
+// A vendor's product; the empty vendor key is the names without a vendor. The key holds each CVE of a
+// (vendor, product) once, so no DISTINCT is needed.
+func (q *Queries) ListCVEsOfName(ctx context.Context, arg ListCVEsOfNameParams) ([]ListCVEsOfNameRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCVEsOfName,
+		arg.Vendor,
+		arg.Vproduct,
+		arg.Product,
+		arg.Q,
+		arg.Kev,
+		arg.Severity,
+		arg.Linked,
+		arg.Sort,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCVEsOfNameRow{}
+	for rows.Next() {
+		var i ListCVEsOfNameRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PublishedAt,
+			&i.Title,
+			&i.Summary,
+			&i.Severity,
+			&i.Score,
+			&i.ScoreSource,
+			&i.Kev,
+			&i.Epss,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCVEsOfVendors = `-- name: ListCVEsOfVendors :many
+
+SELECT c.id, c.published_at, c.title, c.summary,
+    COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity)::text AS severity,
+    COALESCE(n.cvss_score, c.cvss_score) AS score,
+    (CASE WHEN n.cvss_score IS NOT NULL THEN 'nvd' ELSE c.cvss_source END)::text AS score_source,
+    EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id) AS kev,
+    e.score AS epss
+FROM (SELECT DISTINCT cn.cve_id FROM sec_cve_names cn
+      WHERE cn.vendor_key = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))) d
+JOIN sec_cves c ON c.id = d.cve_id
+LEFT JOIN sec_nvd n ON n.cve_id = c.id
+LEFT JOIN sec_epss e ON e.cve_id = c.id
+WHERE c.state = 'published'
+  AND ($2::text = '' OR EXISTS (SELECT 1 FROM sec_product_cves pv WHERE pv.product_key = $2::text AND pv.cve_id = c.id))
+  AND ($3::text = '' OR c.id LIKE $3::text || '%')
+  AND (NOT $4::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
+  AND ($5::text = '' OR ($5::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
+      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $5::text)
+  AND (NOT $6::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
+      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+ORDER BY CASE WHEN $7::text = 'epss' THEN e.score END DESC NULLS LAST,
+    CASE WHEN $7::text = 'epss' THEN e.cve_id END, c.published_at DESC, c.id DESC
+LIMIT $9::int OFFSET $8::int
+`
+
+type ListCVEsOfVendorsParams struct {
+	Vendors    json.RawMessage
+	Product    string
+	Q          string
+	Kev        bool
+	Severity   string
+	Linked     bool
+	Sort       string
+	PageOffset int32
+	PageLimit  int32
+}
+
+type ListCVEsOfVendorsRow struct {
+	ID          string
+	PublishedAt sql.NullTime
+	Title       string
+	Summary     string
+	Severity    string
+	Score       sql.NullString
+	ScoreSource string
+	Kev         bool
+	Epss        sql.NullString
+}
+
+// The vulnerabilities list filtered by names (store.CVEs; the header of security.sql says why
+// each driving filter has statements of its own): the CVEs of one or more vendors, or of one
+// vendor's product, read from sec_cve_names by its key and then joined to sec_cves by id. The
+// other filters and both sorts are plain conditions over that set, as in ListCVEsOfProduct.
+// c.state = 'published' stays: between an import that rejects a CVE and the end of the next
+// build, the pairs still hold it. KEEP IN STEP with the list statements of security.sql.
+//
+// The vendors come as a JSON array of keys: a text[] parameter would make sqlc use lib/pq,
+// which this module does not use. Measured on the copy database under a generic plan,
+// 2026-12-11: "= ANY(ARRAY(SELECT ...))" read the pairs' key for microsoft in 49 ms and for the
+// three largest vendors in 71 ms; "IN (SELECT ...)" took 52 ms and 116 ms.
+func (q *Queries) ListCVEsOfVendors(ctx context.Context, arg ListCVEsOfVendorsParams) ([]ListCVEsOfVendorsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCVEsOfVendors,
+		arg.Vendors,
+		arg.Product,
+		arg.Q,
+		arg.Kev,
+		arg.Severity,
+		arg.Linked,
+		arg.Sort,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCVEsOfVendorsRow{}
+	for rows.Next() {
+		var i ListCVEsOfVendorsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PublishedAt,
+			&i.Title,
+			&i.Summary,
+			&i.Severity,
+			&i.Score,
+			&i.ScoreSource,
+			&i.Kev,
+			&i.Epss,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const saveSecNamesBuild = `-- name: SaveSecNamesBuild :exec
@@ -385,6 +664,27 @@ func (q *Queries) SearchSecVendorsShort(ctx context.Context, k string) ([]SecVen
 	return items, nil
 }
 
+const secNameLabel = `-- name: SecNameLabel :one
+SELECT vendor, product FROM sec_names WHERE vendor_key = $1::text AND product_key = $2::text
+`
+
+type SecNameLabelParams struct {
+	VendorKey  string
+	ProductKey string
+}
+
+type SecNameLabelRow struct {
+	Vendor  string
+	Product string
+}
+
+func (q *Queries) SecNameLabel(ctx context.Context, arg SecNameLabelParams) (SecNameLabelRow, error) {
+	row := q.db.QueryRowContext(ctx, secNameLabel, arg.VendorKey, arg.ProductKey)
+	var i SecNameLabelRow
+	err := row.Scan(&i.Vendor, &i.Product)
+	return i, err
+}
+
 const secNamesBuild = `-- name: SecNamesBuild :one
 SELECT cvelist_version, nvd_version, built_at, counts FROM sec_names_build
 `
@@ -428,6 +728,40 @@ func (q *Queries) SecProductSpellingsInUse(ctx context.Context) ([]string, error
 			return nil, err
 		}
 		items = append(items, product)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const secVendorLabels = `-- name: SecVendorLabels :many
+SELECT vendor_key, vendor FROM sec_vendors WHERE vendor_key IN (SELECT jsonb_array_elements_text($1::jsonb))
+`
+
+type SecVendorLabelsRow struct {
+	VendorKey string
+	Vendor    string
+}
+
+// The shown spellings of the list's name filters (store.FilterNames): the vendors of a JSON
+// array of keys, and one name. A key with no row has none.
+func (q *Queries) SecVendorLabels(ctx context.Context, keys json.RawMessage) ([]SecVendorLabelsRow, error) {
+	rows, err := q.db.QueryContext(ctx, secVendorLabels, keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SecVendorLabelsRow{}
+	for rows.Next() {
+		var i SecVendorLabelsRow
+		if err := rows.Scan(&i.VendorKey, &i.Vendor); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
