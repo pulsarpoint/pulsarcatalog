@@ -250,6 +250,38 @@ const (
 	secNamesWordSimilarityThreshold = "0.45"
 )
 
+// secNamesRankWords is how many distinct words of a typed text the products' similarity test
+// and ranking use, the first ones (the containing test uses the whole text). Measured on
+// 2026-12-11 on the copy database (206,163 names): the search text of a name holds at most 268
+// words, 157 of them distinct (99.9th percentile 42 words, 38 distinct; the longest 2,048
+// characters), so a text with more distinct words is the name of nothing. The cost with it,
+// measured the same day on the copy (the statement PREPAREd, three runs, median): "server" and
+// 1,000 times one token 61 ms custom / 57 ms generic plan (without the bound and DISTINCT 5.4 s /
+// 5.3 s); "server" and 1,000 distinct two-letter tokens 3.3 s custom / 46 ms generic (19.4 s /
+// 0.7 s), and with 200 tokens 2.7 s / 34 ms (3.5 s / 54 ms). The custom plan's seconds are a
+// sequential scan: the long containing pattern makes the trigram index look dear, and the
+// similarity test of the 157 words then runs on every name. Alone, the containing test takes
+// 11 ms (a sequential scan too: LIKE is cheap) and the similarity test 34 ms (by the index).
+const secNamesRankWords = 157
+
+// rankWords is the first secNamesRankWords distinct words of a product key, in their order,
+// joined by one space (a product key's words are separated by one space).
+func rankWords(p string) string {
+	seen := map[string]bool{}
+	var words []string
+	for _, w := range strings.Split(p, " ") {
+		if seen[w] {
+			continue
+		}
+		seen[w] = true
+		words = append(words, w)
+		if len(words) == secNamesRankWords {
+			break
+		}
+	}
+	return strings.Join(words, " ")
+}
+
 // VendorHit is a vendor suggested for a typed text: its key, shown spelling and CVE count.
 type VendorHit struct {
 	Key  string `json:"key"`
@@ -325,7 +357,7 @@ func (s *Store) SearchSecNames(ctx context.Context, text string) ([]VendorHit, [
 				names = append(names, NameHit{VendorKey: r.VendorKey, Vendor: r.Vendor, ProductKey: r.ProductKey, Product: r.Product, CVEs: int64(r.Cves)})
 			}
 		} else {
-			rows, err := q.SearchSecProducts(ctx, dbq.SearchSecProductsParams{Pattern: pattern, Q: p})
+			rows, err := q.SearchSecProducts(ctx, dbq.SearchSecProductsParams{Pattern: pattern, Q: rankWords(p)})
 			if err != nil {
 				return nil, nil, db.CleanError(err)
 			}

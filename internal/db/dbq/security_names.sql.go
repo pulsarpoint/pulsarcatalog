@@ -549,7 +549,7 @@ ORDER BY (SELECT sum(d) FROM (
             SELECT (SELECT min(CASE WHEN left(sw, length(qw)) = qw THEN 0
                                ELSE levenshtein(left(qw, 64), left(sw, 64)) END)
                     FROM unnest(string_to_array(n.search, ' ')) AS sw) AS d
-            FROM unnest(string_to_array($2::text, ' ')) AS qw) x),
+            FROM (SELECT DISTINCT unnest(string_to_array($2::text, ' ')) AS qw) w) x),
          n.cves DESC, n.vendor_key, n.product_key
 LIMIT 10
 `
@@ -567,10 +567,11 @@ type SearchSecProductsRow struct {
 	Cves       int32
 }
 
-// A name whose search text contains the product key (pattern: the key with \, % and _ escaped)
-// or holds a word similar to it (q: the key). Ordered by the edit distance of the typed words:
-// for each the nearest word of the name, a word that begins with the typed word counting zero;
-// left(..., 64) keeps levenshtein inside its 255-character limit.
+// A name whose search text contains the product key (pattern: the whole key with \, % and _
+// escaped) or holds a word similar to it (q: the key's first words, store.secNamesRankWords).
+// Ordered by the edit distance of the typed words, each distinct word once: for each the nearest
+// word of the name, a word that begins with the typed word counting zero; left(..., 64) keeps
+// levenshtein inside its 255-character limit.
 func (q *Queries) SearchSecProducts(ctx context.Context, arg SearchSecProductsParams) ([]SearchSecProductsRow, error) {
 	rows, err := q.db.QueryContext(ctx, searchSecProducts, arg.Pattern, arg.Q)
 	if err != nil {

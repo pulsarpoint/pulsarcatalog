@@ -230,8 +230,11 @@ own advisory lock and its own card on the Imports page with "Build now".
     redhat.
   - Products: the text goes through `ProductKey`; a name matches when `search` contains it
     (`LIKE` with `\`, `%` and `_` escaped) or holds a similar word (`<%`). Order: by the edit
-    distance between the typed words and the name's words (for each typed word the nearest word
-    of the name; a word that begins with the typed word counts as zero), then by CVE count.
+    distance between the typed words and the name's words (for each distinct typed word the
+    nearest word of the name; a word that begins with the typed word counts as zero), then by CVE
+    count. The similarity test and the order take the first 157 distinct typed words, the most
+    distinct words one name's search text held on 2026-12-11; the containing test takes the
+    whole text.
     Measured: "openshh" → OpenSSH, "windws server" → Windows Server 2019, "exchnage server" →
     Exchange Server, "fortin" → FortiOS.
   - Fewer than three characters match by containing only and are ordered by CVE count (no

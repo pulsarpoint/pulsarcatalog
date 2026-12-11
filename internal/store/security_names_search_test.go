@@ -236,3 +236,47 @@ func TestLongWordsReachTheEditDistance(t *testing.T) {
 		})
 	}
 }
+
+// A typed word is compared once, however often it is typed: "zeta gamma gamma …" ranks as
+// "zeta gamma" does. Counted once per copy, gamma's distance 2 to "zeta gamxx" would push that
+// name below "zetxxx gamma" (zeta's distance 3).
+func TestARepeatedWordCountsOnce(t *testing.T) {
+	st, d := newStoreDB(t)
+	r := secRows{t, d}
+	for _, search := range []string{"zeta gamxx", "zetxxx gamma"} {
+		r.exec(`INSERT INTO sec_names (vendor_key, product_key, vendor, product, search, cves, has_cpe, has_publisher)
+			VALUES ('acme', $1, 'Acme', $1, $1, 1, TRUE, FALSE)`, search)
+	}
+	_, once := search(t, st, "zeta gamma")
+	if got := nameKeys(once); !reflect.DeepEqual(got, []string{"acme|zeta gamxx", "acme|zetxxx gamma"}) {
+		t.Fatalf("zeta gamma: %q", got)
+	}
+	_, repeated := search(t, st, "zeta"+strings.Repeat(" gamma", 500))
+	if got := nameKeys(repeated); !reflect.DeepEqual(got, nameKeys(once)) {
+		t.Errorf("zeta and 500 times gamma: %q, want %q", got, nameKeys(once))
+	}
+}
+
+// The ranking and the similarity test take the first SecNamesRankWords distinct words of the
+// text: a text with more words is no error and finds what the text of those words finds. The
+// name holds the first SecNamesRankWords words; 400 more typed words would otherwise make it
+// too little like the text, and the text is contained in no name.
+func TestTheWordsPastTheBoundAreLeftOut(t *testing.T) {
+	st, d := newStoreDB(t)
+	r := secRows{t, d}
+	words := make([]string, store.SecNamesRankWords+400)
+	for i := range words {
+		words[i] = fmt.Sprintf("w%c%c%c", 'a'+i/676, 'a'+i/26%26, 'a'+i%26)
+	}
+	bound := strings.Join(words[:store.SecNamesRankWords], " ")
+	r.exec(`INSERT INTO sec_names (vendor_key, product_key, vendor, product, search, cves, has_cpe, has_publisher)
+		VALUES ('acme', $1, 'Acme', $1, $1, 1, TRUE, FALSE)`, bound)
+	_, want := search(t, st, bound)
+	if len(want) != 1 {
+		t.Fatalf("the bound's words: %q", nameKeys(want))
+	}
+	_, got := search(t, st, strings.Join(words, " "))
+	if !reflect.DeepEqual(nameKeys(got), nameKeys(want)) {
+		t.Errorf("%d words: %q, want %q", len(words), nameKeys(got), nameKeys(want))
+	}
+}

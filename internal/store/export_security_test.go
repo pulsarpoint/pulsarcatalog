@@ -6,3 +6,6 @@ func SetBatchRows(n int) (restore func()) {
 	batchRows = n
 	return func() { batchRows = old }
 }
+
+// SecNamesRankWords is secNamesRankWords.
+const SecNamesRankWords = secNamesRankWords

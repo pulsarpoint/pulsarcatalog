@@ -181,10 +181,11 @@ WHERE vendor_key LIKE '%' || @k::text || '%'
 ORDER BY cves DESC, vendor_key
 LIMIT 10;
 
--- A name whose search text contains the product key (pattern: the key with \, % and _ escaped)
--- or holds a word similar to it (q: the key). Ordered by the edit distance of the typed words:
--- for each the nearest word of the name, a word that begins with the typed word counting zero;
--- left(..., 64) keeps levenshtein inside its 255-character limit.
+-- A name whose search text contains the product key (pattern: the whole key with \, % and _
+-- escaped) or holds a word similar to it (q: the key's first words, store.secNamesRankWords).
+-- Ordered by the edit distance of the typed words, each distinct word once: for each the nearest
+-- word of the name, a word that begins with the typed word counting zero; left(..., 64) keeps
+-- levenshtein inside its 255-character limit.
 -- name: SearchSecProducts :many
 SELECT n.vendor_key, n.vendor, n.product_key, n.product, n.cves FROM sec_names n
 WHERE n.search LIKE '%' || @pattern::text || '%' ESCAPE '\' OR @q::text <% n.search
@@ -192,7 +193,7 @@ ORDER BY (SELECT sum(d) FROM (
             SELECT (SELECT min(CASE WHEN left(sw, length(qw)) = qw THEN 0
                                ELSE levenshtein(left(qw, 64), left(sw, 64)) END)
                     FROM unnest(string_to_array(n.search, ' ')) AS sw) AS d
-            FROM unnest(string_to_array(@q::text, ' ')) AS qw) x),
+            FROM (SELECT DISTINCT unnest(string_to_array(@q::text, ' ')) AS qw) w) x),
          n.cves DESC, n.vendor_key, n.product_key
 LIMIT 10;
 
