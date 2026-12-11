@@ -39,30 +39,38 @@ the same day), Postgres 18 in Docker on the Mac, statements prepared under
 contain the publisher rows marked "unaffected" (see below), so the built tables will be a little
 smaller than these figures.
 
-| | |
-| --- | --- |
-| Published CVEs | 425,524 |
-| Published CVEs with a vendor or product name from either source | 421,579 |
-| ... of them with a vendor name | 418,174 |
-| CVEs whose only vendor is "n/a", "Unknown" or empty (findable by product only) | 23,942 |
-| Vendor spellings, both sources, exact | 64,677 |
-| Vendors after the grouping rule below | 55,879 |
-| (vendor, product) names | 209,738: 119,162 only as CPE, 76,414 only from publishers, 14,162 both |
-| (name, CVE) pairs | 1,501,825 (from 3,277,127 CPE rows and 1,354,542 publisher rows) |
-| Publisher rows marked unaffected | 191,439 rows; 19,531 (name, CVE) pairs exist only through such rows, on 5,168 CVEs (11,827 of the pairs are Red Hat's) |
-| Trial tables on disk | pairs with their key 210 MB, names 35 MB, vendors 6 MB |
-| Building the pairs in SQL | 14.4 s; its key 0.65 s; names 0.3 s; the search indexes 0.6 s |
-| Vendor search (fuzzy) | "microsft" 0.4 ms, "fortin" 0.4 ms, "soft" 1.2 ms, one letter "a" 27 ms |
-| Product search over vendor and product text (fuzzy) | "fortinet fortios" 4 ms, "exchange" 1 ms, "server" 10 ms, "openshh" 6 ms |
-| Product search, one or two letters | substring only: "a" 141 ms, "ne" 130 ms; with the similarity test as well: "ne" 500 ms |
-| First page of a vendor's CVEs, newest first | linux (24,553 CVEs) 45 ms, microsoft (20,499) 65 ms, the three largest together (63,012) 67 ms |
-| Count of a vendor's CVEs, through the pairs | linux 10 ms, microsoft 63 ms, the three largest together 80 ms |
-| Vendor and "in KEV" together | microsoft: 32 ms with the names first, 41 ms with KEV first |
-| First page of a product's CVEs | linux kernel 28 ms, fortios 2 ms |
-| Names with letters outside ASCII | 243 vendors (640 CVEs), 3,750 products |
-| Placeholders used as a product name ("unspecified", "na", "unknown", empty) | 7 names, 15 CVEs |
-| 25 example product searches, first suggestion right | by CVE count 16 of the first 20; by word edit distance 21 of 25 (similarity threshold 0.6), 23 of 25 (0.45), 22 of 25 (0.35) |
-| Product search ranked by word edit distance, threshold 0.35 | "openshh" 25 ms, "windws server" 80 ms, "server" (10,501 candidates) 79 ms, "win" 52 ms |
+| | Trial tables | Built tables (Task 7, 2026-12-11), where they differ |
+| --- | --- | --- |
+| Published CVEs | 425,524 | |
+| Published CVEs with a vendor or product name from either source | 421,579 | |
+| ... of them with a vendor name | 418,174 | |
+| CVEs whose only vendor is "n/a", "Unknown" or empty (findable by product only) | 23,942 | |
+| Vendor spellings, both sources, exact | 64,677 | 64,663 (unaffected rows left out); 202,457 product spellings |
+| Vendors after the grouping rule below | 55,879 | 55,719 |
+| (vendor, product) names | 209,738: 119,162 only as CPE, 76,414 only from publishers, 14,162 both | 206,163 |
+| (name, CVE) pairs | 1,501,825 (from 3,277,127 CPE rows and 1,354,542 publisher rows) | 1,479,990 |
+| Publisher rows marked unaffected | 191,439 rows; 19,531 (name, CVE) pairs exist only through such rows, on 5,168 CVEs (11,827 of the pairs are Red Hat's) | |
+| Trial tables on disk | pairs with their key 210 MB, names 35 MB, vendors 6 MB | after the first build: pairs 231 MB, names 64 MB, vendors 11 MB, the two spelling tables 33 MB (339 MB); after the second: 373, 115, 18 and 59 MB (564 MB); after the third 568 MB |
+| Building the pairs in SQL | 14.4 s; its key 0.65 s; names 0.3 s; the search indexes 0.6 s | the whole build (keys in Go, analyses, vacuum) 32 s, then 40 s and 36 s: the pairs 10 to 16 s, the vendors 6 to 7 s, the names 10 to 11 s, the vacuum 1.0 to 2.3 s |
+| Vendor search (fuzzy) | "microsft" 0.4 ms, "fortin" 0.4 ms, "soft" 1.2 ms, one letter "a" 27 ms | generic plan: "microsft" 0.6 ms, "fortin" 0.5 ms, "soft" 1.2 ms, "a" 16.5 ms |
+| Product search over vendor and product text (fuzzy) | "fortinet fortios" 4 ms, "exchange" 1 ms, "server" 10 ms, "openshh" 6 ms | ranked by edit distance at 0.45, generic plan: "fortinet fortios" 7.8 ms, "server" 44.5 ms, "openshh" 20.7 ms, "windws server" 60.7 ms |
+| Product search, one or two letters | substring only: "a" 141 ms, "ne" 130 ms; with the similarity test as well: "ne" 500 ms | generic plan: "a" 150 ms, "ne" 144 ms (custom plan 21 and 15 ms) |
+| First page of a vendor's CVEs, newest first | linux (24,553 CVEs) 45 ms, microsoft (20,499) 65 ms, the three largest together (63,012) 67 ms | custom / generic plan: linux 135 / 339 ms, microsoft 193 / 386 ms, the three 660 / 847 ms |
+| Count of a vendor's CVEs, through the pairs | linux 10 ms, microsoft 63 ms, the three largest together 80 ms | linux 46 / 222 ms, microsoft 104 / 323 ms, the three 83 / 605 ms |
+| Vendor and "in KEV" together | microsoft: 32 ms with the names first, 41 ms with KEV first | microsoft 85 / 271 ms (the names first) |
+| First page of a product's CVEs | linux kernel 28 ms, fortios 2 ms | linux kernel 79 / 78 ms, fortios 3 / 3 ms |
+| Names with letters outside ASCII | 243 vendors (640 CVEs), 3,750 products | |
+| Placeholders used as a product name ("unspecified", "na", "unknown", empty) | 7 names, 15 CVEs | |
+| 25 example product searches, first suggestion right | by CVE count 16 of the first 20; by word edit distance 21 of 25 (similarity threshold 0.6), 23 of 25 (0.45), 22 of 25 (0.35) | 23 of 25 at 0.45 through the API (chorme and ngnix wrong; tomcta right) |
+| Product search ranked by word edit distance, threshold 0.35 | "openshh" 25 ms, "windws server" 80 ms, "server" (10,501 candidates) 79 ms, "win" 52 ms | |
+
+The third column was measured on the tables the service built in the same copy (Task 7; its
+report holds the commands): the build three times, then each statement prepared and run five
+times warm, median, custom plan (`plan_cache_mode` auto) / generic plan. The development Postgres
+runs with fsync off and shared_buffers 128 MB, and the laptop was busy. The list figures held one
+made-up EPSS score per published CVE in a transaction rolled back after (the copy has no EPSS). The
+generic plans of the vendor statements are estimated past `jit_above_cost`: 150 to 380 ms of each
+is JIT compiling, most of the difference between the custom and the generic figures.
 
 Findings from the run:
 

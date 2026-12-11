@@ -179,6 +179,28 @@ for public feed data that can be imported again), so a dump stays at the size it
 instead of 188 MB). A restored database has the tables but no rows; the next tick imports the
 lists again by itself.
 
+The Vulnerabilities page searches vendor and product names in tables built from the CVE list and
+NVD ("Names for search" on the Imports page). The service builds them by itself after an import
+of either list, and at a tick when the lists' versions are not those of the last build (the
+first tick after this deploy, on a machine that has the lists); "Build now" builds them by hand.
+The build reads only the lists already in the database: it downloads nothing and needs no
+network. Measured on 2026-12-11 on a copy with the lists of that day (the development Postgres,
+which runs with fsync off, so production may take longer): a build took 32 to 40 s and wrote
+1,479,990 pairs, 206,163 names and 55,719 vendors. The five tables (`sec_cve_names`, `sec_names`,
+`sec_vendors`, `sec_vendor_spellings`, `sec_product_spellings`) took 339 MB after the first
+build, 564 MB after the second and 568 MB after the third: each rebuild writes the new rows
+beside the old ones and the vacuum after it frees the old ones for the next build, so they stay
+at about twice their first size. They are `sec_` tables: backups leave their rows out, and after
+a restore they are built again once the lists are imported again.
+
+The deploy that brings the names runs migration 0025, which switches on two extensions,
+`pg_trgm` and `fuzzystrmatch` (`CREATE EXTENSION`). The service's role must be allowed to create
+them. Both are marked trusted in the `postgres:18` image, so a role with the CREATE right on the
+database may create them; the role `pc` of `compose.yml` is the image's superuser
+(`POSTGRES_USER`). On the measuring copy the role `pc` was a superuser, but both extensions had
+been created there by hand before the migration ran, so the copy did not show the migration
+creating them.
+
 ## Backups and restore
 
 The Backups page of the admin sets the backup up: on or off, every how many hours, and how many

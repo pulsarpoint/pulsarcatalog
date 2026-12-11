@@ -188,7 +188,8 @@ FROM jsonb_to_recordset(@rows::jsonb) AS u (cve_id text, source text, ord int, p
 --     1 / 1,552 (the generic plan reads all 424,661 rows and sorts them), its count 24 / 681
 --   product=arc (2 CVEs of 2005): ListCVEsOfProduct 1.4 / 1.2, CountCVEsOfProduct 0.4 / 0.6
 --   (removed: the exact CPE filter and its statements ListCVEsOfCPE and CountCVEsOfCPE; the name
---   filters of security_names.sql took their place, and their figures come from the built tables)
+--   filters of security_names.sql took their place; their figures, measured on the built tables
+--   on 2026-12-11 on the same laptop, are in that file above ListCVEsOfVendors)
 --   CVESummary 174 / 171
 --   EntrySecurity of gitlab (1,587 CVEs, the most): CountCVEsOfProduct 11 / 18, with kev 11 / 12,
 --     ListCVEsOfProduct 24 / 20, EntryEOLProducts 0.5 / 0.4

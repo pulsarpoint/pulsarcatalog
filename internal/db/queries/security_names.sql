@@ -144,6 +144,19 @@ SELECT cvelist_version, nvd_version, built_at, counts FROM sec_names_build;
 -- statement the driver keeps prepared runs under a generic plan, so the similarity test a key
 -- under three characters must not run is left out by a statement of its own, never by a flag.
 -- The thresholds of % and <% are set by the caller's transaction (set_config).
+--
+-- Measured on 2026-12-11 on the built tables (55,719 vendors, 206,163 names; the machine and the
+-- way as for the list statements below), in a transaction with the store's thresholds, median of
+-- five warm runs in ms, custom plan / generic plan. Under the generic plan every statement reads
+-- its trigram index (Bitmap Index Scan on sec_vendors_key_trgm, on sec_names_search_trgm):
+--   SearchSecVendors: microsft 0.8 / 0.6, fortin 0.7 / 0.5, soft 1.3 / 1.2, server 1.4 / 2.3,
+--     openshh 1.2 / 0.9, windws server 1.1 / 1.0, a 300-character text 2.0 / 1.3
+--   SearchSecVendorsShort: a 4.0 / 16.5, ne 3.3 / 16.4
+--   SearchSecProducts: microsft 41.7 / 39.6, fortin 15.5 / 15.1, soft 26.0 / 25.2, server 47.8 / 44.5,
+--     openshh 19.4 / 20.7, windws server 61.0 / 60.7, fortinet fortios 8.1 / 7.8, 300 characters 27.3 / 25.0
+--   SearchSecProductsShort: a 21.4 / 150.2, ne 15.2 / 143.6, % 11.7 / 135.2
+-- Through GET /api/vulnerabilities/names (both groups, median of five): 12 to 71 ms; ne 165 ms
+-- and % 152 ms, once the driver's prepared statements had turned to generic plans.
 
 -- A vendor whose key contains k or is similar to it; the exact key first. A key holds letters and
 -- digits only, so k needs no LIKE escaping.
@@ -193,6 +206,35 @@ LIMIT 10;
 -- which this module does not use. Measured on the copy database under a generic plan,
 -- 2026-12-11: "= ANY(ARRAY(SELECT ...))" read the pairs' key for microsoft in 49 ms and for the
 -- three largest vendors in 71 ms; "IN (SELECT ...)" took 52 ms and 116 ms.
+--
+-- Measured on 2026-12-11 on the built tables (the copy database: the CVE list and NVD of that day,
+-- 425,524 published CVEs, 1,479,990 pairs; a laptop's Docker Postgres 18 with fsync off and
+-- shared_buffers 128 MB, the laptop busy), each statement PREPAREd and EXECUTEd five times warm,
+-- median ms: the custom plan (plan_cache_mode auto, the first runs of a prepared statement) / the
+-- generic plan (force_generic_plan); list, then count. The copy holds no EPSS: the runs held one
+-- made-up score per published CVE in sec_epss, in a transaction rolled back after. The generic
+-- plans of the vendor statements are estimated past jit_above_cost: 150 to 380 ms of each is JIT.
+--   linux (24,553 CVEs) 135 / 339, 46 / 222; microsoft (20,499) 193 / 386, 104 / 323; linux +
+--     microsoft + google (63,012) 660 / 847, 83 / 605, their last page (OFFSET 63,000) 679 / 933
+--   with kev: linux 52 / 249, 55 / 214; microsoft 85 / 271, 76 / 227; the three 308 / 509, 289 / 476
+--   severity=critical: linux 80 / 282, 76 / 235; microsoft 134 / 318, 109 / 266; the three
+--     511 / 1,623, 1,043 / 574
+--   linked: linux 335 / 355, 238 / 307; microsoft 473 / 471, 312 / 410; the three 1,228 / 1,675,
+--     984 / 1,100
+--   q=CVE-2026: linux 55 / 274, 36 / 237; microsoft 67 / 311, 57 / 256; the three 222 / 575, 92 / 454
+--   sort=epss: linux 153 / 339; microsoft 227 / 426; the three 940 / 995
+--   product=microsoft-sharepoint: linux 43 / 271, 43 / 208; microsoft 82 / 287, 75 / 280; the three
+--     237 / 463, 234 / 423
+--   the name (linux, linux kernel) (24,505): 79 / 78, 26 / 53; with kev 37 / 37, 39 / 37; critical
+--     52 / 54, 49 / 51; linked 119 / 128, 114 / 110; q=CVE-2026 40 / 51, 14 / 51; sort=epss 77 / 79;
+--     product=gitlab 36 / 36, 36 / 37
+--   the names (fortinet, fortios) (295), ('', android) (2,442), (microsoft, sharepoint server) (713):
+--     every combination above under 15 ms in both plans
+-- The generic plans check a catalogue product through a hashed sub-plan, run once, and "of
+-- catalogue products" through a sub-plan per CVE of the set. Over a second: the three largest
+-- vendors together with linked, with severity=critical, and sorted by EPSS (slowest run 2,165 ms);
+-- through the API (one page: summary, list and count) the three with linked took 2.1 to 3.4 s and
+-- microsoft with linked 0.9 to 2.2 s.
 
 -- name: ListCVEsOfVendors :many
 SELECT c.id, c.published_at, c.title, c.summary,

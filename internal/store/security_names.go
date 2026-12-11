@@ -47,6 +47,14 @@ func (s *Store) SecNamesBuild(ctx context.Context) (SecNamesBuild, bool, error) 
 // a statement on a freshly filled table without statistics ran over 10 minutes against 0.5 s
 // with them. After the commit a VACUUM (ANALYZE) frees the rows the rebuild left dead; when it
 // fails, the build stays recorded and is returned with the error.
+//
+// Measured on 2026-12-11 on the copy database (the CVE list and NVD of that day; a laptop's
+// Docker Postgres 18 with fsync off): 1,479,990 pairs, 206,163 names, 55,719 vendors from 64,663
+// vendor and 202,457 product spellings. Three builds took 32, 40 and 36 s: reading the spellings
+// 2.5 to 3 s, the pairs 10 to 16 s, the vendors 6 to 7 s, the names 10 to 11 s, the vacuum 1.0
+// to 2.3 s. The five tables took 339 MB after the first build, 564 MB after the second and 568 MB
+// after the third: a rebuild writes its rows beside the old ones, which are dead only after the
+// commit, and the vacuum leaves their pages for the next build.
 func (s *Store) BuildSecNames(ctx context.Context, now time.Time, step func(string)) (SecNamesBuild, error) {
 	if step == nil {
 		step = func(string) {}
@@ -188,7 +196,8 @@ func feedVersion(ctx context.Context, q *dbq.Queries, feed security.Feed) (strin
 // The thresholds of pg_trgm's % (vendors) and <% (products) in the suggestions. Measured on
 // 2026-12-11 on the copy database: 25 example product searches gave the right first suggestion 21
 // times at 0.6, 23 at 0.45 and 22 at 0.35; 0.3 is the extension's default, with which the vendor
-// examples of the spec were measured.
+// examples of the spec were measured. On the built tables, through the API, the same 25 at 0.45
+// gave 23 (chorme and ngnix wrong), 2026-12-11.
 const (
 	secNamesSimilarityThreshold     = "0.3"
 	secNamesWordSimilarityThreshold = "0.45"
