@@ -238,7 +238,7 @@ own advisory lock and its own card on the Imports page with "Build now".
 
 An outside review of the first version, checked point by point on 2026-12-11.
 
-Taken as written: unaffected publisher rows are left out (confirmed: 5,168 CVEs were shown under
+Taken as written: unaffected publisher rows are left out (confirmed: 5,168 CVEs would be found under
 names their publisher marked unaffected); the build's one snapshot, the version check after the
 commit, and the import ending before the build starts; the restore and the page refresh for the
 sixth job; Latin letters with marks folded, other scripts an accepted limit (confirmed with
