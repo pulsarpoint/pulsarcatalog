@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
@@ -181,4 +183,97 @@ func feedVersion(ctx context.Context, q *dbq.Queries, feed security.Feed) (strin
 		return "", db.CleanError(err)
 	}
 	return r.Version, nil
+}
+
+// The thresholds of pg_trgm's % (vendors) and <% (products) in the suggestions. Measured on
+// 2026-12-11 on the copy database: 25 example product searches gave the right first suggestion 21
+// times at 0.6, 23 at 0.45 and 22 at 0.35; 0.3 is the extension's default, with which the vendor
+// examples of the spec were measured.
+const (
+	secNamesSimilarityThreshold     = "0.3"
+	secNamesWordSimilarityThreshold = "0.45"
+)
+
+// VendorHit is a vendor suggested for a typed text: its key, shown spelling and CVE count.
+type VendorHit struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+	CVEs int64  `json:"cves"`
+}
+
+// NameHit is a product suggested for a typed text: its vendor's and its own key and shown
+// spelling, and its CVE count.
+type NameHit struct {
+	VendorKey  string `json:"vendor_key"`
+	Vendor     string `json:"vendor"`
+	ProductKey string `json:"product_key"`
+	Product    string `json:"product"`
+	CVEs       int64  `json:"cves"`
+}
+
+// likeEscaper escapes the characters LIKE treats specially (the statements say ESCAPE '\').
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// SearchSecNames suggests up to 10 vendors and up to 10 products for a typed text (spec, "API"):
+// vendors by VendorKey of the text, contained in or similar to their key, the exact key first;
+// products by ProductKey of the text, contained in or similar to a word of their search text,
+// nearest by edit distance first. A key of fewer than three characters matches by containing
+// only, ordered by CVE count; an empty key gives its group empty. Both read in one read-only
+// transaction that sets the two similarity thresholds. The slices are never nil.
+func (s *Store) SearchSecNames(ctx context.Context, text string) ([]VendorHit, []NameHit, error) {
+	vendors, names := []VendorHit{}, []NameHit{}
+	k, p := namekey.VendorKey(text), namekey.ProductKey(text)
+	if k == "" && p == "" {
+		return vendors, names, nil
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, nil, db.CleanError(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('pg_trgm.similarity_threshold', $1, true),
+		set_config('pg_trgm.word_similarity_threshold', $2, true)`,
+		secNamesSimilarityThreshold, secNamesWordSimilarityThreshold); err != nil {
+		return nil, nil, db.CleanError(err)
+	}
+	q := s.q.WithTx(tx)
+
+	if k != "" {
+		var rows []dbq.SecVendor
+		if utf8.RuneCountInString(k) < 3 {
+			rows, err = q.SearchSecVendorsShort(ctx, k)
+		} else {
+			rows, err = q.SearchSecVendors(ctx, k)
+		}
+		if err != nil {
+			return nil, nil, db.CleanError(err)
+		}
+		for _, r := range rows {
+			vendors = append(vendors, VendorHit{Key: r.VendorKey, Name: r.Vendor, CVEs: int64(r.Cves)})
+		}
+	}
+	if p != "" {
+		pattern := likeEscaper.Replace(p)
+		if utf8.RuneCountInString(p) < 3 {
+			rows, err := q.SearchSecProductsShort(ctx, pattern)
+			if err != nil {
+				return nil, nil, db.CleanError(err)
+			}
+			for _, r := range rows {
+				names = append(names, NameHit{r.VendorKey, r.Vendor, r.ProductKey, r.Product, int64(r.Cves)})
+			}
+		} else {
+			rows, err := q.SearchSecProducts(ctx, dbq.SearchSecProductsParams{Pattern: pattern, Q: p})
+			if err != nil {
+				return nil, nil, db.CleanError(err)
+			}
+			for _, r := range rows {
+				names = append(names, NameHit{r.VendorKey, r.Vendor, r.ProductKey, r.Product, int64(r.Cves)})
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, nil, db.CleanError(err)
+	}
+	return vendors, names, nil
 }

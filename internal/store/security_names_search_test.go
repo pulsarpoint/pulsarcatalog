@@ -1,0 +1,195 @@
+package store_test
+
+import (
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
+)
+
+// searchVendors are the vendors' rows of the suggestions' tests: key, name, CVEs.
+var searchVendors = [][3]any{
+	{"microsoft", "Microsoft", 20499}, {"microfocus", "Micro Focus", 304}, {"apple", "Apple", 9558},
+	{"hongmaple", "hongmaple", 3}, {"cisco", "Cisco", 7072}, {"cisa", "CISA", 44}, {"redhat", "Red Hat", 8760},
+	{"apache", "Apache", 3623}, {"apachesoftwarefoundation", "Apache Software Foundation", 3288},
+	{"fortinet", "Fortinet", 1288}, {"fortra", "Fortra", 68}, {"mullertest", "Müller Test", 2},
+}
+
+// searchNames are the names' rows: vendor key, product key, search, CVEs.
+var searchNames = [][4]any{
+	{"redhat", "openshift", "red hat openshift", 875}, {"openbsd", "openssh", "openbsd openssh", 152},
+	{"opensuse", "leap", "opensuse leap", 1898},
+	{"microsoft", "windows server 2019", "microsoft windows server 2019", 7784},
+	{"microsoft", "windows server 2016", "microsoft windows server 2016", 7554},
+	{"microsoft", "exchange server", "microsoft exchange server", 263}, {"oracle", "exchange", "oracle exchange", 1},
+	{"fortinet", "fortios", "fortinet fortios", 295}, {"fortinet", "fortimanager", "fortinet fortimanager", 169},
+	{"google", "chrome", "google chrome", 8447}, {"", "100% widget", "100% widget", 4},
+	{"acme", "a b", "acme a b", 1}, {"acme", "axb", "acme axb", 1},
+}
+
+// searchFixture writes the two fixtures straight into sec_vendors and sec_names (no build).
+func searchFixture(t *testing.T) (*store.Store, secRows) {
+	t.Helper()
+	st, d := newStoreDB(t)
+	r := secRows{t, d}
+	for _, v := range searchVendors {
+		r.vendor(v[0].(string), v[1].(string), v[2].(int))
+	}
+	for _, n := range searchNames {
+		r.exec(`INSERT INTO sec_names (vendor_key, product_key, vendor, product, search, cves, has_cpe, has_publisher)
+			VALUES ($1, $2, $1, $2, $3, $4, TRUE, FALSE)`, n[0], n[1], n[2], n[3])
+	}
+	return st, r
+}
+
+func (r secRows) vendor(key, name string, cves int) {
+	r.t.Helper()
+	r.exec(`INSERT INTO sec_vendors (vendor_key, vendor, cves) VALUES ($1, $2, $3)`, key, name, cves)
+}
+
+func search(t *testing.T, st *store.Store, text string) ([]store.VendorHit, []store.NameHit) {
+	t.Helper()
+	v, n, err := st.SearchSecNames(t.Context(), text)
+	if err != nil {
+		t.Fatalf("%q: %v", text, err)
+	}
+	if v == nil || n == nil {
+		t.Fatalf("%q: nil slice (vendors %v, products %v)", text, v == nil, n == nil)
+	}
+	return v, n
+}
+
+func vendorKeys(hits []store.VendorHit) []string {
+	out := []string{}
+	for _, h := range hits {
+		out = append(out, h.Key)
+	}
+	return out
+}
+
+func nameKeys(hits []store.NameHit) []string {
+	out := []string{}
+	for _, h := range hits {
+		out = append(out, h.VendorKey+"|"+h.ProductKey)
+	}
+	return out
+}
+
+func TestVendorSuggestions(t *testing.T) {
+	st, _ := searchFixture(t)
+	for typed, want := range map[string]string{
+		"microsft": "microsoft", "aple": "apple", "cisko": "cisco", "red hat": "redhat", "RedHat": "redhat",
+		"fortin": "fortinet", "Muller": "mullertest", "Müller": "mullertest", "apache": "apache",
+	} {
+		v, _ := search(t, st, typed)
+		if len(v) == 0 || v[0].Key != want {
+			t.Errorf("%q: %q, want %q first", typed, vendorKeys(v), want)
+		}
+	}
+	v, _ := search(t, st, "apache")
+	if len(v) < 2 || v[1].Key != "apachesoftwarefoundation" {
+		t.Errorf("apache: %q, want apachesoftwarefoundation second", vendorKeys(v))
+	}
+	if want := (store.VendorHit{Key: "apache", Name: "Apache", CVEs: 3623}); len(v) == 0 || v[0] != want {
+		t.Errorf("apache: %+v, want %+v first", v, want)
+	}
+}
+
+func TestProductSuggestions(t *testing.T) {
+	st, _ := searchFixture(t)
+	for typed, want := range map[string]string{
+		"openshh": "openbsd|openssh", "windws server": "microsoft|windows server 2019", "exchange": "microsoft|exchange server",
+		"exchnage server": "microsoft|exchange server", "fortinet fortios": "fortinet|fortios", "fortin": "fortinet|fortios",
+		"chrome": "google|chrome",
+	} {
+		_, n := search(t, st, typed)
+		if len(n) == 0 || n[0].VendorKey+"|"+n[0].ProductKey != want {
+			t.Errorf("%q: %q, want %q first", typed, nameKeys(n), want)
+		}
+	}
+	_, n := search(t, st, "chrome")
+	if want := (store.NameHit{VendorKey: "google", Vendor: "google", ProductKey: "chrome", Product: "chrome", CVEs: 8447}); len(n) == 0 || n[0] != want {
+		t.Errorf("chrome: %+v, want %+v first", n, want)
+	}
+}
+
+func TestShortTexts(t *testing.T) {
+	st, r := searchFixture(t)
+	r.vendor("华为技术", "华为技术", 5)
+
+	v, _ := search(t, st, "华为")
+	if got := vendorKeys(v); !reflect.DeepEqual(got, []string{"华为技术"}) {
+		t.Errorf("华为: %q", got)
+	}
+
+	v, n := search(t, st, "a")
+	if got := vendorKeys(v); len(got) < 2 || got[0] != "apple" || got[1] != "redhat" {
+		t.Errorf("a: vendors %q, want apple, redhat first", got)
+	}
+	for _, h := range v {
+		if !strings.Contains(h.Key, "a") {
+			t.Errorf("a: vendor %q has no a", h.Key)
+		}
+	}
+	if got := nameKeys(n); len(got) == 0 || got[0] != "opensuse|leap" {
+		t.Errorf("a: products %q, want opensuse|leap first", got)
+	}
+
+	_, n = search(t, st, "op")
+	got := nameKeys(n)
+	leap, openshift := -1, -1
+	for i, k := range got {
+		switch k {
+		case "opensuse|leap":
+			leap = i
+		case "redhat|openshift":
+			openshift = i
+		}
+	}
+	if leap < 0 || openshift < 0 || leap > openshift {
+		t.Errorf("op: %q, want opensuse|leap before redhat|openshift", got)
+	}
+}
+
+func TestAnEmptyKeyFindsNothing(t *testing.T) {
+	st, _ := searchFixture(t)
+	for _, typed := range []string{"", "  ", "n/a", "-", "*"} {
+		v, n := search(t, st, typed)
+		if len(v) != 0 || len(n) != 0 {
+			t.Errorf("%q: vendors %q, products %q", typed, vendorKeys(v), nameKeys(n))
+		}
+	}
+}
+
+func TestSearchTakesAnyText(t *testing.T) {
+	st, _ := searchFixture(t)
+	v, n := search(t, st, "%")
+	if got := nameKeys(n); len(v) != 0 || !reflect.DeepEqual(got, []string{"|100% widget"}) {
+		t.Errorf("%%: vendors %q, products %q", vendorKeys(v), got)
+	}
+	_, n = search(t, st, "a_b")
+	got := nameKeys(n)
+	if !reflect.DeepEqual(got, []string{"acme|a b"}) {
+		t.Errorf("a_b: products %q, want only acme|a b", got)
+	}
+	words := strings.TrimSpace(strings.Repeat("abcdefg ", 38))[:300]
+	for _, typed := range []string{`\`, `'`, "100%", strings.Repeat("x", 300), words, strings.Repeat("𠀀", 100)} {
+		search(t, st, typed)
+	}
+}
+
+func TestSuggestionsAreTen(t *testing.T) {
+	st, d := newStoreDB(t)
+	r := secRows{t, d}
+	for i := range 15 {
+		r.vendor(fmt.Sprintf("test%02d", i), fmt.Sprintf("Test %02d", i), i+1)
+		r.exec(`INSERT INTO sec_names (vendor_key, product_key, vendor, product, search, cves, has_cpe, has_publisher)
+			VALUES ('acme', $1, 'Acme', $1, 'acme ' || $1, $2, TRUE, FALSE)`, fmt.Sprintf("test %02d", i), i+1)
+	}
+	v, n := search(t, st, "test")
+	if len(v) != 10 || len(n) != 10 {
+		t.Errorf("%d vendors, %d products, want 10 and 10", len(v), len(n))
+	}
+}

@@ -76,3 +76,25 @@ func TestBuildNowRefusals(t *testing.T) {
 	l.Release()
 	errCode(t, e.do("POST", "/api/imports/security-names", "", "", nil), http.StatusUnauthorized, "unauthorized")
 }
+
+// The suggestions of the "Vendor or product" field, in snake case; without q two empty groups
+// (the literal path, not the CVE page: that would answer 404 for the id "names"); a session is
+// needed.
+func TestNameSuggestions(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	e.exec(`INSERT INTO sec_vendors (vendor_key, vendor, cves) VALUES ('fortinet', 'Fortinet', 1288)`)
+	e.exec(`INSERT INTO sec_names (vendor_key, product_key, vendor, product, search, cves, has_cpe, has_publisher)
+		VALUES ('fortinet', 'fortios', 'Fortinet', 'FortiOS', 'fortinet fortios', 295, TRUE, TRUE)`)
+	w := e.do("GET", "/api/vulnerabilities/names?q=fortin", "", "", c)
+	want := `{"vendors":[{"key":"fortinet","name":"Fortinet","cves":1288}],` +
+		`"products":[{"vendor_key":"fortinet","vendor":"Fortinet","product_key":"fortios","product":"FortiOS","cves":295}]}` + "\n"
+	if w.Code != http.StatusOK || w.Body.String() != want {
+		t.Errorf("q=fortin: %d %s", w.Code, w.Body)
+	}
+	w = e.do("GET", "/api/vulnerabilities/names", "", "", c)
+	if w.Code != http.StatusOK || w.Body.String() != `{"vendors":[],"products":[]}`+"\n" {
+		t.Errorf("no q: %d %s", w.Code, w.Body)
+	}
+	errCode(t, e.do("GET", "/api/vulnerabilities/names?q=fortin", "", "", nil), http.StatusUnauthorized, "unauthorized")
+}

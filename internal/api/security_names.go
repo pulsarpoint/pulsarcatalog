@@ -9,6 +9,7 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
 	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
 // securityNamesView is the "Names for search" card on the Imports page: the job's last run (null
@@ -53,4 +54,19 @@ func (s *Server) startSecurityNames(w http.ResponseWriter, r *http.Request) {
 	}
 	s.background(run)
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
+}
+
+// securityNameSuggestions answers GET /api/vulnerabilities/names?q=: up to 10 vendors and up to
+// 10 products for the typed text of the "Vendor or product" field; without q both are empty.
+func (s *Server) securityNameSuggestions(w http.ResponseWriter, r *http.Request) {
+	vendors, products, err := s.st.SearchSecNames(r.Context(), r.URL.Query().Get("q"))
+	if err != nil {
+		slog.Error("name suggestions failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the suggestions")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		Vendors  []store.VendorHit `json:"vendors"`
+		Products []store.NameHit   `json:"products"`
+	}{vendors, products})
 }

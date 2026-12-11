@@ -214,6 +214,176 @@ func (q *Queries) SaveSecNamesBuild(ctx context.Context, arg SaveSecNamesBuildPa
 	return err
 }
 
+const searchSecProducts = `-- name: SearchSecProducts :many
+SELECT n.vendor_key, n.vendor, n.product_key, n.product, n.cves FROM sec_names n
+WHERE n.search LIKE '%' || $1::text || '%' ESCAPE '\' OR $2::text <% n.search
+ORDER BY (SELECT sum(d) FROM (
+            SELECT (SELECT min(CASE WHEN left(sw, length(qw)) = qw THEN 0
+                               ELSE levenshtein(left(qw, 64), left(sw, 64)) END)
+                    FROM unnest(string_to_array(n.search, ' ')) AS sw) AS d
+            FROM unnest(string_to_array($2::text, ' ')) AS qw) x),
+         n.cves DESC, n.vendor_key, n.product_key
+LIMIT 10
+`
+
+type SearchSecProductsParams struct {
+	Pattern string
+	Q       string
+}
+
+type SearchSecProductsRow struct {
+	VendorKey  string
+	Vendor     string
+	ProductKey string
+	Product    string
+	Cves       int32
+}
+
+// A name whose search text contains the product key (pattern: the key with \, % and _ escaped)
+// or holds a word similar to it (q: the key). Ordered by the edit distance of the typed words:
+// for each the nearest word of the name, a word that begins with the typed word counting zero;
+// left(..., 64) keeps levenshtein inside its 255-character limit.
+func (q *Queries) SearchSecProducts(ctx context.Context, arg SearchSecProductsParams) ([]SearchSecProductsRow, error) {
+	rows, err := q.db.QueryContext(ctx, searchSecProducts, arg.Pattern, arg.Q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchSecProductsRow{}
+	for rows.Next() {
+		var i SearchSecProductsRow
+		if err := rows.Scan(
+			&i.VendorKey,
+			&i.Vendor,
+			&i.ProductKey,
+			&i.Product,
+			&i.Cves,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchSecProductsShort = `-- name: SearchSecProductsShort :many
+SELECT n.vendor_key, n.vendor, n.product_key, n.product, n.cves FROM sec_names n
+WHERE n.search LIKE '%' || $1::text || '%' ESCAPE '\'
+ORDER BY n.cves DESC, n.vendor_key, n.product_key
+LIMIT 10
+`
+
+type SearchSecProductsShortRow struct {
+	VendorKey  string
+	Vendor     string
+	ProductKey string
+	Product    string
+	Cves       int32
+}
+
+// A key of one or two characters: containing only.
+func (q *Queries) SearchSecProductsShort(ctx context.Context, pattern string) ([]SearchSecProductsShortRow, error) {
+	rows, err := q.db.QueryContext(ctx, searchSecProductsShort, pattern)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchSecProductsShortRow{}
+	for rows.Next() {
+		var i SearchSecProductsShortRow
+		if err := rows.Scan(
+			&i.VendorKey,
+			&i.Vendor,
+			&i.ProductKey,
+			&i.Product,
+			&i.Cves,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchSecVendors = `-- name: SearchSecVendors :many
+
+SELECT vendor_key, vendor, cves FROM sec_vendors
+WHERE vendor_key LIKE '%' || $1::text || '%' OR vendor_key % $1::text
+ORDER BY vendor_key = $1::text DESC, cves DESC, vendor_key
+LIMIT 10
+`
+
+// The suggestions of the "Vendor or product" field (store.SearchSecNames): four statements, as a
+// statement the driver keeps prepared runs under a generic plan, so the similarity test a key
+// under three characters must not run is left out by a statement of its own, never by a flag.
+// The thresholds of % and <% are set by the caller's transaction (set_config).
+// A vendor whose key contains k or is similar to it; the exact key first.
+func (q *Queries) SearchSecVendors(ctx context.Context, k string) ([]SecVendor, error) {
+	rows, err := q.db.QueryContext(ctx, searchSecVendors, k)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SecVendor{}
+	for rows.Next() {
+		var i SecVendor
+		if err := rows.Scan(&i.VendorKey, &i.Vendor, &i.Cves); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchSecVendorsShort = `-- name: SearchSecVendorsShort :many
+SELECT vendor_key, vendor, cves FROM sec_vendors
+WHERE vendor_key LIKE '%' || $1::text || '%'
+ORDER BY cves DESC, vendor_key
+LIMIT 10
+`
+
+// A key of one or two characters: containing only.
+func (q *Queries) SearchSecVendorsShort(ctx context.Context, k string) ([]SecVendor, error) {
+	rows, err := q.db.QueryContext(ctx, searchSecVendorsShort, k)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SecVendor{}
+	for rows.Next() {
+		var i SecVendor
+		if err := rows.Scan(&i.VendorKey, &i.Vendor, &i.Cves); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const secNamesBuild = `-- name: SecNamesBuild :one
 SELECT cvelist_version, nvd_version, built_at, counts FROM sec_names_build
 `

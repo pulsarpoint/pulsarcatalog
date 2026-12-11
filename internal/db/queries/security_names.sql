@@ -139,3 +139,44 @@ ON CONFLICT (one) DO UPDATE SET cvelist_version = EXCLUDED.cvelist_version, nvd_
 
 -- name: SecNamesBuild :one
 SELECT cvelist_version, nvd_version, built_at, counts FROM sec_names_build;
+
+-- The suggestions of the "Vendor or product" field (store.SearchSecNames): four statements, as a
+-- statement the driver keeps prepared runs under a generic plan, so the similarity test a key
+-- under three characters must not run is left out by a statement of its own, never by a flag.
+-- The thresholds of % and <% are set by the caller's transaction (set_config).
+
+-- A vendor whose key contains k or is similar to it; the exact key first.
+-- name: SearchSecVendors :many
+SELECT vendor_key, vendor, cves FROM sec_vendors
+WHERE vendor_key LIKE '%' || @k::text || '%' OR vendor_key % @k::text
+ORDER BY vendor_key = @k::text DESC, cves DESC, vendor_key
+LIMIT 10;
+
+-- A key of one or two characters: containing only.
+-- name: SearchSecVendorsShort :many
+SELECT vendor_key, vendor, cves FROM sec_vendors
+WHERE vendor_key LIKE '%' || @k::text || '%'
+ORDER BY cves DESC, vendor_key
+LIMIT 10;
+
+-- A name whose search text contains the product key (pattern: the key with \, % and _ escaped)
+-- or holds a word similar to it (q: the key). Ordered by the edit distance of the typed words:
+-- for each the nearest word of the name, a word that begins with the typed word counting zero;
+-- left(..., 64) keeps levenshtein inside its 255-character limit.
+-- name: SearchSecProducts :many
+SELECT n.vendor_key, n.vendor, n.product_key, n.product, n.cves FROM sec_names n
+WHERE n.search LIKE '%' || @pattern::text || '%' ESCAPE '\' OR @q::text <% n.search
+ORDER BY (SELECT sum(d) FROM (
+            SELECT (SELECT min(CASE WHEN left(sw, length(qw)) = qw THEN 0
+                               ELSE levenshtein(left(qw, 64), left(sw, 64)) END)
+                    FROM unnest(string_to_array(n.search, ' ')) AS sw) AS d
+            FROM unnest(string_to_array(@q::text, ' ')) AS qw) x),
+         n.cves DESC, n.vendor_key, n.product_key
+LIMIT 10;
+
+-- A key of one or two characters: containing only.
+-- name: SearchSecProductsShort :many
+SELECT n.vendor_key, n.vendor, n.product_key, n.product, n.cves FROM sec_names n
+WHERE n.search LIKE '%' || @pattern::text || '%' ESCAPE '\'
+ORDER BY n.cves DESC, n.vendor_key, n.product_key
+LIMIT 10;
