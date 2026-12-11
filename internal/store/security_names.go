@@ -294,14 +294,10 @@ const (
 // and ranking use, the first ones (the containing test uses the whole text). Measured on
 // 2026-12-11 on the copy database (206,163 names): the search text of a name holds at most 268
 // words, 157 of them distinct (99.9th percentile 42 words, 38 distinct; the longest 2,048
-// characters), so a text with more distinct words is the name of nothing. The cost with it,
-// measured the same day on the copy (the statement PREPAREd, three runs, median): "server" and
-// 1,000 times one token 61 ms custom / 57 ms generic plan (without the bound and DISTINCT 5.4 s /
-// 5.3 s); "server" and 1,000 distinct two-letter tokens 3.3 s custom / 46 ms generic (19.4 s /
-// 0.7 s), and with 200 tokens 2.7 s / 34 ms (3.5 s / 54 ms). The custom plan's seconds are a
-// sequential scan: the long containing pattern makes the trigram index look dear, and the
-// similarity test of the 157 words then runs on every name. Alone, the containing test takes
-// 11 ms (a sequential scan too: LIKE is cheap) and the similarity test 34 ms (by the index).
+// characters), so a text with more distinct words is the name of nothing. "server" and 1,000
+// times one token took 5.4 s before the bound and DISTINCT and 61 ms after (the statement
+// PREPAREd on the copy, three runs, median, custom plan); a text of many distinct words costs
+// what the statement's shape lets it (SearchSecNames: generic plans, each test from its index).
 const secNamesRankWords = 157
 
 // rankWords is the first secNamesRankWords distinct words of a product key, in their order,
@@ -362,6 +358,17 @@ type NameSuggestions struct {
 // that commits meanwhile is seen by both or by neither), which sets the two similarity
 // thresholds; when nothing is built nothing is searched. A text with a NUL character finds
 // nothing.
+//
+// The statements of three characters and more (SearchSecVendors, SearchSecProducts) run under
+// generic plans (plan_cache_mode, set for the transaction), the short ones under the plans
+// Postgres chooses. Measured on 2026-12-11 on the copy database (Docker Postgres 18 on the
+// laptop, Apple M3 Pro): a custom plan sees a long text, prices the trigram index of its
+// thousands of trigrams above a sequential scan, and then runs the similarity test, which makes
+// the typed text's trigrams again for every row, on the whole table: the vendor key of "server"
+// and 1,000 two-letter tokens (2,006 characters) took 4.7 s in a custom plan (in the OR form and
+// in the UNION form alike) and 11 ms in a generic one, which reads the index whatever the text.
+// The short statements' custom plans are the faster (the trigram index cannot narrow one or two
+// characters): their figures are in security_names.sql.
 func (s *Store) SearchSecNames(ctx context.Context, text string) (NameSuggestions, error) {
 	out := NameSuggestions{Vendors: []VendorHit{}, Products: []NameHit{}}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -386,38 +393,52 @@ func (s *Store) SearchSecNames(ctx context.Context, text string) (NameSuggestion
 		return NameSuggestions{}, db.CleanError(err)
 	}
 
-	if k != "" {
-		var rows []dbq.SecVendor
-		if utf8.RuneCountInString(k) < 3 {
-			rows, err = q.SearchSecVendorsShort(ctx, k)
-		} else {
-			rows, err = q.SearchSecVendors(ctx, k)
-		}
-		if err != nil {
-			return NameSuggestions{}, db.CleanError(err)
-		}
+	vendorRows := func(rows []dbq.SecVendor) {
 		for _, r := range rows {
 			out.Vendors = append(out.Vendors, VendorHit{Key: r.VendorKey, Name: r.Vendor, CVEs: int64(r.Cves)})
 		}
 	}
-	if p != "" {
-		pattern := likeEscaper.Replace(p)
-		if utf8.RuneCountInString(p) < 3 {
-			rows, err := q.SearchSecProductsShort(ctx, pattern)
-			if err != nil {
-				return NameSuggestions{}, db.CleanError(err)
-			}
-			for _, r := range rows {
-				out.Products = append(out.Products, NameHit{VendorKey: r.VendorKey, Vendor: r.Vendor, ProductKey: r.ProductKey, Product: r.Product, CVEs: int64(r.Cves)})
-			}
-		} else {
-			rows, err := q.SearchSecProducts(ctx, dbq.SearchSecProductsParams{Pattern: pattern, Q: rankWords(p)})
-			if err != nil {
-				return NameSuggestions{}, db.CleanError(err)
-			}
-			for _, r := range rows {
-				out.Products = append(out.Products, NameHit{VendorKey: r.VendorKey, Vendor: r.Vendor, ProductKey: r.ProductKey, Product: r.Product, CVEs: int64(r.Cves)})
-			}
+	shortVendor, shortProduct := k != "" && utf8.RuneCountInString(k) < 3, p != "" && utf8.RuneCountInString(p) < 3
+	longVendor, longProduct := k != "" && !shortVendor, p != "" && !shortProduct
+	pattern := likeEscaper.Replace(p)
+
+	// the short statements first, under the plans Postgres chooses
+	if shortVendor {
+		rows, err := q.SearchSecVendorsShort(ctx, k)
+		if err != nil {
+			return NameSuggestions{}, db.CleanError(err)
+		}
+		vendorRows(rows)
+	}
+	if shortProduct {
+		rows, err := q.SearchSecProductsShort(ctx, pattern)
+		if err != nil {
+			return NameSuggestions{}, db.CleanError(err)
+		}
+		for _, r := range rows {
+			out.Products = append(out.Products, NameHit{VendorKey: r.VendorKey, Vendor: r.Vendor, ProductKey: r.ProductKey, Product: r.Product, CVEs: int64(r.Cves)})
+		}
+	}
+	// then the long ones, under generic plans (see above)
+	if longVendor || longProduct {
+		if _, err := tx.ExecContext(ctx, `SELECT set_config('plan_cache_mode', 'force_generic_plan', true)`); err != nil {
+			return NameSuggestions{}, db.CleanError(err)
+		}
+	}
+	if longVendor {
+		rows, err := q.SearchSecVendors(ctx, k)
+		if err != nil {
+			return NameSuggestions{}, db.CleanError(err)
+		}
+		vendorRows(rows)
+	}
+	if longProduct {
+		rows, err := q.SearchSecProducts(ctx, dbq.SearchSecProductsParams{Pattern: pattern, Q: rankWords(p)})
+		if err != nil {
+			return NameSuggestions{}, db.CleanError(err)
+		}
+		for _, r := range rows {
+			out.Products = append(out.Products, NameHit{VendorKey: r.VendorKey, Vendor: r.Vendor, ProductKey: r.ProductKey, Product: r.Product, CVEs: int64(r.Cves)})
 		}
 	}
 	if err := tx.Commit(); err != nil {

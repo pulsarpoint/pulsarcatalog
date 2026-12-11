@@ -339,3 +339,16 @@ func TestTheWordsPastTheBoundAreLeftOut(t *testing.T) {
 		t.Errorf("%d words: %q, want %q", len(words), nameKeys(got), nameKeys(want))
 	}
 }
+
+// A vendor or a name that both tests find (it contains the text and is like it) comes once.
+func TestAMatchOfBothTestsComesOnce(t *testing.T) {
+	st, _ := searchFixture(t)
+	v, _ := search(t, st, "fortinet")
+	if got := vendorKeys(v); !reflect.DeepEqual(got, []string{"fortinet", "fortra"}) {
+		t.Errorf("fortinet: vendors %q, want fortinet (contained and like) once, then fortra (like)", got)
+	}
+	_, n := search(t, st, "fortinet fortios")
+	if got := nameKeys(n); !reflect.DeepEqual(got, []string{"fortinet|fortios", "fortinet|fortimanager"}) {
+		t.Errorf("fortinet fortios: products %q", got)
+	}
+}

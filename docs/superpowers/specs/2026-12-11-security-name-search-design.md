@@ -241,6 +241,10 @@ own advisory lock and its own card on the Imports page with "Build now".
     Exchange Server, "fortin" → FortiOS.
   - Fewer than three characters match by containing only and are ordered by CVE count, a
     vendor's exact key first ("hp", "f5", "ge"; no similarity test, no edit distance).
+  - From three characters on, the containing test and the similarity test are two sets, each
+    read from its trigram index, joined by `UNION`, and both statements run under generic
+    plans: a custom plan of a long text left the index and ran the similarity test on every
+    row (a vendor key of 2,006 characters: 4.7 s; under the generic plan 11 ms).
   - A text whose key is empty ("n/a", "-") gives that group empty.
 - `GET /api/vulnerabilities` takes two more filters:
   - `vendor`: a vendor key; may repeat (several vendors); the same key twice counts once.

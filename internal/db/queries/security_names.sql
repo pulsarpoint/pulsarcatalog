@@ -166,13 +166,37 @@ SELECT EXISTS (SELECT 1 FROM sec_names_build);
 --   SearchSecProductsShort: a 21.4 / 150.2, ne 15.2 / 143.6, % 11.7 / 135.2
 -- Through GET /api/vulnerabilities/names (both groups, median of five): 12 to 71 ms; ne 165 ms
 -- and % 152 ms, once the driver's prepared statements had turned to generic plans.
+--
+-- Since then SearchSecVendors and SearchSecProducts read each of their two tests as a set of
+-- its own (UNION) and run under generic plans (store.SearchSecNames). Measured on 2026-12-11 on
+-- the same copy and laptop (Docker Postgres 18, Apple M3 Pro, busy), each statement PREPAREd,
+-- three runs, median ms, custom / generic plan; every generic plan reads only the trigram
+-- indexes, one bitmap index scan per set:
+--   SearchSecVendors: server 1 / 1, microsft 1 / 1, fortin 1 / 1, openshh 1 / 1, windws server
+--     1 / 1; the key of "server" and 1,000 two-letter tokens (2,006 characters) 4,739 / 11, and
+--     of 200 tokens 856 / 2: the custom plan reads the whole table, and so did the OR form's
+--     (4,743 / 11)
+--   SearchSecProducts: server 60 / 68, microsft 33 / 28, soft 60 / 58, openshh 17 / 15, windws
+--     server 48 / 49, fortinet fortios 7 / 9, fortin 15 / 15; "server" and 1,000 tokens 43 / 34
+--     (the OR form 2,617 / 35), 1,000 times "ab" 48 / 45; a text without a trigram, 2,000
+--     times "%" 894 / 206 (the OR form 855 / 2,623) and "!!!" 150 / 158: no trigram to look up,
+--     the generic plan reads the whole index
+-- The rows were those of the OR form for all of them and for the 25 example searches.
+-- Through the API (5 runs, median): server 67, microsft 31, windws server 51, openshh 19, fortin
+-- 17, fortinet fortios 10, a 25, ne 119; "server" and 1,000 tokens 51, the vendor key of 2,006
+-- characters 35, 2,000 times "%" 218, "!!!" 164.
 
 -- A vendor whose key contains k or is similar to it; the exact key first. A key holds letters and
--- digits only, so k needs no LIKE escaping.
+-- digits only, so k needs no LIKE escaping. The two tests are two sets, each read from
+-- sec_vendors_key_trgm, joined by UNION (a vendor in both comes once); the caller runs it under a
+-- generic plan (store.SearchSecNames says why).
 -- name: SearchSecVendors :many
-SELECT vendor_key, vendor, cves FROM sec_vendors
-WHERE vendor_key LIKE '%' || @k::text || '%' OR vendor_key % @k::text
-ORDER BY vendor_key = @k::text DESC, cves DESC, vendor_key
+SELECT v.vendor_key, v.vendor, v.cves FROM (
+    SELECT vendor_key, vendor, cves FROM sec_vendors WHERE vendor_key LIKE '%' || @k::text || '%'
+    UNION
+    SELECT vendor_key, vendor, cves FROM sec_vendors WHERE vendor_key % @k::text
+) v
+ORDER BY v.vendor_key = @k::text DESC, v.cves DESC, v.vendor_key
 LIMIT 10;
 
 -- A key of one or two characters: containing only (at the threshold of 0.3 a text of three
@@ -186,13 +210,20 @@ ORDER BY vendor_key = @k::text DESC, cves DESC, vendor_key
 LIMIT 10;
 
 -- A name whose search text contains the product key (pattern: the whole key with \, % and _
--- escaped) or holds a word similar to it (q: the key's first words, store.secNamesRankWords).
--- Ordered by the edit distance of the typed words, each distinct word once: for each the nearest
--- word of the name, a word that begins with the typed word counting zero; left(..., 64) keeps
--- levenshtein inside its 255-character limit.
+-- escaped) or holds a word similar to it (q: the key's first words, store.secNamesRankWords): two
+-- sets, each read from sec_names_search_trgm, joined by UNION (a name in both comes once); the
+-- caller runs it under a generic plan (store.SearchSecNames says why). Ordered by the edit
+-- distance of the typed words, each distinct word once: for each the nearest word of the name, a
+-- word that begins with the typed word counting zero; left(..., 64) keeps levenshtein inside its
+-- 255-character limit.
 -- name: SearchSecProducts :many
-SELECT n.vendor_key, n.vendor, n.product_key, n.product, n.cves FROM sec_names n
-WHERE n.search LIKE '%' || @pattern::text || '%' ESCAPE '\' OR @q::text <% n.search
+SELECT n.vendor_key, n.vendor, n.product_key, n.product, n.cves FROM (
+    SELECT vendor_key, vendor, product_key, product, cves, search FROM sec_names
+    WHERE search LIKE '%' || @pattern::text || '%' ESCAPE '\'
+    UNION
+    SELECT vendor_key, vendor, product_key, product, cves, search FROM sec_names
+    WHERE @q::text <% search
+) n
 ORDER BY (SELECT sum(d) FROM (
             SELECT (SELECT min(CASE WHEN left(sw, length(qw)) = qw THEN 0
                                ELSE levenshtein(left(qw, 64), left(sw, 64)) END)
