@@ -260,6 +260,43 @@ func TestVulnerabilitiesAPI(t *testing.T) {
 	errCode(t, e.do("GET", "/api/vulnerabilities", "", "", nil), 401, "unauthorized")
 }
 
+// sort names the column the list is ordered by and dir the direction; the newest or highest
+// comes first without a dir.
+func TestVulnerabilitiesAPIOrder(t *testing.T) {
+	e := newEnv(t)
+	c := e.withVulnerabilities()
+	const old, recent = "CVE-2024-6387", "CVE-2025-1000" // old has a score and an EPSS score, recent has neither
+	for q, want := range map[string][]string{
+		"":                        {recent, old},
+		"sort=published&dir=desc": {recent, old},
+		"dir=asc":                 {old, recent},
+		"sort=published&dir=asc":  {old, recent},
+		"sort=severity":           {old, recent},
+		"sort=severity&dir=asc":   {old, recent}, // a CVE without a score is last either way
+		"sort=epss&dir=asc":       {old, recent},
+		"sort=cve":                {recent, old},
+		"sort=cve&dir=asc":        {old, recent},
+	} {
+		var l struct {
+			Items []struct {
+				ID string `json:"id"`
+			} `json:"items"`
+			Total int `json:"total"`
+		}
+		get(t, e, c, "/api/vulnerabilities?"+q, &l)
+		got := []string{}
+		for _, it := range l.Items {
+			got = append(got, it.ID)
+		}
+		if !reflect.DeepEqual(got, want) || l.Total != 2 {
+			t.Errorf("%q: %v (total %d), want %v", q, got, l.Total, want)
+		}
+	}
+	for _, q := range []string{"sort=title", "dir=up", "sort=epss&dir=ASC"} {
+		errCode(t, e.do("GET", "/api/vulnerabilities?"+q, "", "", c), 400, "bad_request")
+	}
+}
+
 func TestVulnerabilityAPI(t *testing.T) {
 	e := newEnv(t)
 	c := e.withVulnerabilities()

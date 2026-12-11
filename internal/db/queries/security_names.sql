@@ -313,8 +313,13 @@ WHERE c.state = 'published'
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
   AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
       JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
-ORDER BY CASE WHEN @sort::text = 'epss' THEN e.score END DESC NULLS LAST,
-    CASE WHEN @sort::text = 'epss' THEN e.cve_id END, c.published_at DESC, c.id DESC
+ORDER BY (CASE @sort::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+        WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
+        * @sign::int NULLS LAST,
+    CASE WHEN @sort::text = 'cve' THEN substr(c.id, 10)::numeric * @sign::int END,
+    CASE WHEN @sort::text = 'epss' AND @sign::int < 0 THEN e.cve_id WHEN @sort::text = 'published' AND @sign::int > 0 THEN c.id END,
+    CASE WHEN @sort::text = 'epss' AND @sign::int > 0 THEN e.cve_id END DESC,
+    c.published_at DESC, c.id DESC
 LIMIT @page_limit::int OFFSET @page_offset::int;
 
 -- name: CountCVEsOfVendors :one
@@ -353,8 +358,13 @@ WHERE cn.vendor_key = @vendor::text AND cn.product_key = @vproduct::text AND c.s
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
   AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
       JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
-ORDER BY CASE WHEN @sort::text = 'epss' THEN e.score END DESC NULLS LAST,
-    CASE WHEN @sort::text = 'epss' THEN e.cve_id END, c.published_at DESC, c.id DESC
+ORDER BY (CASE @sort::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+        WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
+        * @sign::int NULLS LAST,
+    CASE WHEN @sort::text = 'cve' THEN substr(c.id, 10)::numeric * @sign::int END,
+    CASE WHEN @sort::text = 'epss' AND @sign::int < 0 THEN e.cve_id WHEN @sort::text = 'published' AND @sign::int > 0 THEN c.id END,
+    CASE WHEN @sort::text = 'epss' AND @sign::int > 0 THEN e.cve_id END DESC,
+    c.published_at DESC, c.id DESC
 LIMIT @page_limit::int OFFSET @page_offset::int;
 
 -- name: CountCVEsOfName :one

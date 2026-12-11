@@ -3,6 +3,7 @@
 	import CveCells from '#lib/components/CveCells.svelte';
 	import FilterSelect from '#lib/components/FilterSelect.svelte';
 	import NameSearch from '#lib/components/NameSearch.svelte';
+	import SortHead from '#lib/components/SortHead.svelte';
 	import { Badge } from '#lib/components/ui/badge';
 	import { Button } from '#lib/components/ui/button';
 	import { Card } from '#lib/components/ui/card';
@@ -10,7 +11,7 @@
 	import { Input } from '#lib/components/ui/input';
 	import { Label } from '#lib/components/ui/label';
 	import * as Table from '#lib/components/ui/table';
-	import { NAMES_NOT_BUILT, emptyNote, emptyVulnFilters, nameChips, namesNotBuilt, vulnsHref, type VulnFilters } from '#lib/security.js';
+	import { NAMES_NOT_BUILT, emptyNote, emptyVulnFilters, nameChips, namesNotBuilt, sortHead, vulnsHref, type VulnFilters } from '#lib/security.js';
 
 	let { data } = $props();
 
@@ -34,16 +35,11 @@
 		{ value: 'none', label: 'None (0.0)' },
 		{ value: 'unscored', label: 'Not scored' }
 	];
-	const sorts = [
-		{ value: '', label: 'Newest' },
-		{ value: 'epss', label: 'Highest EPSS' }
-	];
-
 	function go(next: Partial<VulnFilters>, page = 1) {
 		void goto(vulnsHref({ ...f, ...next }, page));
 	}
-	// the sort is no filter
-	const filtered = $derived(vulnsHref({ ...f, sort: '' }, 1) !== '/vulnerabilities');
+	// the order is no filter
+	const filtered = $derived(vulnsHref({ ...f, sort: '', dir: '' }, 1) !== '/vulnerabilities');
 	const chips = $derived(nameChips(f, data.list.names));
 </script>
 
@@ -96,7 +92,6 @@
 		</div>
 		<div class="flex flex-wrap items-end gap-4">
 			<FilterSelect label="Severity" value={f.severity} options={severities} onchange={(v) => go({ severity: v })} />
-			<FilterSelect label="Sort by" value={f.sort} options={sorts} onchange={(v) => go({ sort: v })} />
 			<div class="flex items-center gap-2 pb-2">
 				<Checkbox id="flag-kev" checked={f.kev} onCheckedChange={(v) => go({ kev: v === true })} />
 				<Label for="flag-kev">In CISA KEV</Label>
@@ -143,11 +138,11 @@
 			<Table.Root>
 				<Table.Header>
 					<Table.Row>
-						<Table.Head>CVE</Table.Head>
-						<Table.Head>Published</Table.Head>
-						<Table.Head>Severity</Table.Head>
+						<SortHead label="CVE" head={sortHead(f, 'cve')} />
+						<SortHead label="Published" head={sortHead(f, 'published')} />
+						<SortHead label="Severity" head={sortHead(f, 'severity')} />
 						<Table.Head>KEV</Table.Head>
-						<Table.Head>EPSS</Table.Head>
+						<SortHead label="EPSS" head={sortHead(f, 'epss')} />
 						<Table.Head>Products</Table.Head>
 						<Table.Head>Title</Table.Head>
 					</Table.Row>

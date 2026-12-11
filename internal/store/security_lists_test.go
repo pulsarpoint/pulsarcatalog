@@ -335,6 +335,14 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 	}{
 		{"newest first", CVEFilter{}, []string{"Index Scan using sec_cves_published on sec_cves c"}, []string{"on sec_cves c"}, []string{"Sort Key"}},
 		{"epss", CVEFilter{Sort: "epss"}, []string{"sec_epss_score on sec_epss e", "Index Cond: (id = e.cve_id)"}, []string{"on sec_cves c"}, []string{"Sort Key"}},
+		{"oldest first", CVEFilter{Dir: "asc"}, []string{"Index Scan Backward using sec_cves_published on sec_cves c"}, []string{"on sec_cves c"}, []string{"Sort Key"}},
+		{"epss, lowest first", CVEFilter{Sort: "epss", Dir: "asc"}, []string{"Backward using sec_epss_score on sec_epss e", "Index Cond: (id = e.cve_id)"},
+			[]string{"on sec_cves c"}, []string{"Sort Key"}},
+		// a sort of every published CVE: only ids and keys are sorted, and the page's rows are read by their keys after the limit
+		{"severity", CVEFilter{Sort: "severity"}, []string{"Index Cond: (id = pc.id)", "sec_nvd_pkey on sec_nvd n", "Index Cond: (cve_id = c.id)"},
+			[]string{"on sec_cves c"}, []string{"sec_epss_score", "Hash Cond: (e.cve_id"}},
+		{"cve", CVEFilter{Sort: "cve", Dir: "asc"}, []string{"Index Cond: (id = pc.id)", "sec_nvd_pkey on sec_nvd n", "Index Cond: (cve_id = c.id)"},
+			[]string{"on sec_cves c"}, []string{"sec_epss_score", "Hash Cond: (e.cve_id"}},
 		{"id prefix", CVEFilter{Query: "CVE-2023-1"}, []string{"sec_cves_id_prefix", "Index Cond: ((id ~>=~ $1) AND (id ~<~ $2))"},
 			[]string{"sec_cves_id_prefix", "Index Cond: ((id ~>=~ $1) AND (id ~<~ $2))"}, []string{"sec_cves_published", "sec_epss_score"}},
 		{"kev", CVEFilter{KEV: true}, []string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"}, []string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"}, driven},

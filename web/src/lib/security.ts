@@ -65,33 +65,38 @@ export function namesCard(list: ImportList, when: (t: string) => string): NamesC
 }
 
 /**
- * The filters of the Vulnerabilities list, as the address and the API carry them. vendors are
- * vendor keys (the address repeats vendor); vproduct is a product key of the one vendor, or of
- * no vendor when vendors is empty.
+ * The filters and the order of the Vulnerabilities list, as the address and the API carry them.
+ * vendors are vendor keys (the address repeats vendor); vproduct is a product key of the one
+ * vendor, or of no vendor when vendors is empty. sort is a column ('' the publication date,
+ * 'severity' the score, 'epss', 'cve' the id); dir is '' (the highest or newest first) or 'asc'.
  */
-export type VulnFilters = { q: string; severity: string; kev: boolean; linked: boolean; product: string; vendors: string[]; vproduct: string; sort: string };
-export const emptyVulnFilters: VulnFilters = { q: '', severity: '', kev: false, linked: false, product: '', vendors: [], vproduct: '', sort: '' };
+export type VulnFilters = {
+	q: string; severity: string; kev: boolean; linked: boolean; product: string; vendors: string[]; vproduct: string; sort: string; dir: string;
+};
+export const emptyVulnFilters: VulnFilters = { q: '', severity: '', kev: false, linked: false, product: '', vendors: [], vproduct: '', sort: '', dir: '' };
 
 /** The address's filters, with what the API would refuse dropped (cleanVulnFilters). */
 export function vulnFiltersFromURL(url: URL): VulnFilters {
 	const g = (k: string) => url.searchParams.get(k) ?? '';
 	return cleanVulnFilters({
 		q: g('q'), severity: g('severity'), kev: g('kev') === '1', linked: g('linked') === '1', product: g('product'),
-		vendors: url.searchParams.getAll('vendor'), vproduct: g('vproduct'), sort: g('sort')
+		vendors: url.searchParams.getAll('vendor'), vproduct: g('vproduct'), sort: g('sort'), dir: g('dir')
 	});
 }
 
 const SEVERITY_FILTERS = ['', 'critical', 'high', 'medium', 'low', 'none', 'unscored'];
-const SORTS = ['', 'epss'];
+const SORTS = ['', 'severity', 'epss', 'cve'];
 
 /**
- * The filters without what the API refuses: an unknown severity or sort, an empty vendor (a
- * repeated one counts once), and a product named with two or more vendors.
+ * The filters without what the API refuses: an unknown severity, sort or direction, an empty
+ * vendor (a repeated one counts once), and a product named with two or more vendors. The API's
+ * own names of the defaults (sort=published, dir=desc) are written as no value.
  */
 export function cleanVulnFilters(f: VulnFilters): VulnFilters {
 	const out = { ...f, vendors: [...new Set(f.vendors.filter((v) => v !== ''))] };
 	if (!SEVERITY_FILTERS.includes(out.severity)) out.severity = '';
-	if (!SORTS.includes(out.sort)) out.sort = '';
+	if (out.sort === 'published' || !SORTS.includes(out.sort)) out.sort = '';
+	if (out.dir !== 'asc') out.dir = '';
 	if (out.vendors.length > 1) out.vproduct = '';
 	return out;
 }
@@ -220,6 +225,7 @@ export function vulnParams(f: VulnFilters, page: number): URLSearchParams {
 	for (const v of f.vendors) p.append('vendor', v);
 	if (f.vproduct) p.set('vproduct', f.vproduct);
 	if (f.sort) p.set('sort', f.sort);
+	if (f.dir) p.set('dir', f.dir);
 	if (page > 1) p.set('page', String(page));
 	return p;
 }
@@ -227,6 +233,35 @@ export function vulnParams(f: VulnFilters, page: number): URLSearchParams {
 export function vulnsHref(f: VulnFilters, page: number): string {
 	const q = vulnParams(f, page).toString();
 	return q ? '/vulnerabilities?' + q : '/vulnerabilities';
+}
+
+/** A column the Vulnerabilities list can be ordered by. */
+export type SortColumn = 'published' | 'severity' | 'epss' | 'cve';
+export type SortOrder = 'ascending' | 'descending' | 'none';
+
+// what each column's two orders put first, as its header's tooltip says it
+const SORT_FIRST: Record<SortColumn, { desc: string; asc: string }> = {
+	published: { desc: 'Newest first', asc: 'Oldest first' },
+	severity: { desc: 'Highest score first', asc: 'Lowest score first' },
+	epss: { desc: 'Highest first', asc: 'Lowest first' },
+	cve: { desc: 'Highest id first', asc: 'Lowest id first' }
+};
+/** The CVEs that have no value in a column come last in both of its orders. */
+const SORT_LAST: Partial<Record<SortColumn, string>> = { severity: 'CVEs without a score come last', epss: 'CVEs without a score come last' };
+
+/**
+ * A sortable column's header: how the list is ordered by it now (order, for aria-sort and the
+ * arrow), where a press goes (the first press orders by the column, highest or newest first; a
+ * press on the column the list is ordered by turns the order round; always page 1), and what
+ * that press does, in words (hint).
+ */
+export function sortHead(f: VulnFilters, col: SortColumn): { order: SortOrder; href: string; hint: string } {
+	const key = col === 'published' ? '' : col;
+	const order: SortOrder = f.sort !== key ? 'none' : f.dir === 'asc' ? 'ascending' : 'descending';
+	const dir = order === 'descending' ? 'asc' : '';
+	const first = SORT_FIRST[col][dir === 'asc' ? 'asc' : 'desc'];
+	const last = SORT_LAST[col];
+	return { order, href: vulnsHref({ ...f, sort: key, dir }, 1), hint: last ? first + '; ' + last : first };
 }
 
 const SEVERITIES: Record<string, string> = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', none: 'None' };

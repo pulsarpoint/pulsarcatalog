@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	SECURITY_SCHEDULE, affectedRange, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, focusReopens, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, affectedRange, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, focusReopens, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, sortHead, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
 import type { AffectedName, BackupRun, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeed, SecurityFeedName, SecurityNames } from './types';
 
@@ -132,9 +132,9 @@ describe('the vulnerabilities address', () => {
 		expect(vulnFiltersFromURL(new URL('http://x' + vulnsHref(f, 1)))).toEqual(f);
 	});
 	it('uses the API’s names for every filter', () => {
-		const f = { q: 'x', severity: 'high', kev: true, linked: true, product: 'nginx', vendors: ['f5'], vproduct: 'nginx', sort: 'epss' };
+		const f = { q: 'x', severity: 'high', kev: true, linked: true, product: 'nginx', vendors: ['f5'], vproduct: 'nginx', sort: 'epss', dir: 'asc' };
 		const p = vulnParams(f, 1);
-		expect(p.toString()).toBe('q=x&severity=high&kev=1&linked=1&product=nginx&vendor=f5&vproduct=nginx&sort=epss');
+		expect(p.toString()).toBe('q=x&severity=high&kev=1&linked=1&product=nginx&vendor=f5&vproduct=nginx&sort=epss&dir=asc');
 		expect(vulnFiltersFromURL(new URL('http://x/?' + p))).toEqual(f);
 	});
 	it('reads every vendor and the product, and no longer the CPE filter', () => {
@@ -154,6 +154,28 @@ describe('the vulnerabilities address', () => {
 	});
 });
 
+describe('a sortable column’s header', () => {
+	const f = (o: Partial<typeof emptyVulnFilters>) => ({ ...emptyVulnFilters, ...o });
+	it('shows the publication date, newest first, as the order of a plain list', () => {
+		expect(sortHead(f({}), 'published').order).toBe('descending');
+		for (const col of ['severity', 'epss', 'cve'] as const) expect(sortHead(f({}), col).order).toBe('none');
+	});
+	it('orders by a column, highest first, on the first press', () => {
+		expect(sortHead(f({}), 'severity')).toEqual({ order: 'none', href: '/vulnerabilities?sort=severity', hint: 'Highest score first; CVEs without a score come last' });
+		expect(sortHead(f({ sort: 'epss', dir: 'asc' }), 'cve')).toEqual({ order: 'none', href: '/vulnerabilities?sort=cve', hint: 'Highest id first' });
+		expect(sortHead(f({ sort: 'cve' }), 'published')).toEqual({ order: 'none', href: '/vulnerabilities', hint: 'Newest first' });
+	});
+	it('turns the order round on a press of the column the list is ordered by', () => {
+		expect(sortHead(f({ sort: 'epss' }), 'epss')).toEqual({ order: 'descending', href: '/vulnerabilities?sort=epss&dir=asc', hint: 'Lowest first; CVEs without a score come last' });
+		expect(sortHead(f({ sort: 'epss', dir: 'asc' }), 'epss')).toEqual({ order: 'ascending', href: '/vulnerabilities?sort=epss', hint: 'Highest first; CVEs without a score come last' });
+		expect(sortHead(f({}), 'published')).toEqual({ order: 'descending', href: '/vulnerabilities?dir=asc', hint: 'Oldest first' });
+		expect(sortHead(f({ dir: 'asc' }), 'published')).toEqual({ order: 'ascending', href: '/vulnerabilities', hint: 'Newest first' });
+	});
+	it('keeps the filters and goes to page 1', () => {
+		expect(sortHead(f({ q: 'CVE-2024', kev: true, vendors: ['f5'] }), 'severity').href).toBe('/vulnerabilities?q=CVE-2024&kev=1&vendor=f5&sort=severity');
+	});
+});
+
 describe('the vulnerabilities filters the API takes', () => {
 	const f = (o: Partial<typeof emptyVulnFilters>) => ({ ...emptyVulnFilters, ...o });
 	it('keep the known values and a product of one vendor', () => {
@@ -166,8 +188,17 @@ describe('the vulnerabilities filters the API takes', () => {
 	it('drop empty and repeated vendors', () => {
 		expect(cleanVulnFilters(f({ vendors: ['', 'a', 'a'] }))).toEqual(f({ vendors: ['a'] }));
 	});
-	it('drop an unknown severity or sort', () => {
-		expect(cleanVulnFilters(f({ severity: 'extreme', sort: 'random', q: 'CVE-2024' }))).toEqual(f({ q: 'CVE-2024' }));
+	it('drop an unknown severity, sort or direction', () => {
+		expect(cleanVulnFilters(f({ severity: 'extreme', sort: 'random', dir: 'up', q: 'CVE-2024' }))).toEqual(f({ q: 'CVE-2024' }));
+	});
+	it('keep every sort and the ascending direction', () => {
+		for (const sort of ['', 'severity', 'epss', 'cve']) {
+			expect(cleanVulnFilters(f({ sort, dir: 'asc' }))).toEqual(f({ sort, dir: 'asc' }));
+		}
+	});
+	it('write the defaults’ own names as no value', () => {
+		expect(vulnFiltersFromURL(new URL('http://x/vulnerabilities?sort=published&dir=desc'))).toEqual(f({}));
+		expect(vulnFiltersFromURL(new URL('http://x/vulnerabilities?sort=published&dir=asc'))).toEqual(f({ dir: 'asc' }));
 	});
 	it('are cleaned as the address is read', () => {
 		expect(vulnFiltersFromURL(new URL('http://x/vulnerabilities?vendor=&vendor=a&vendor=b&vproduct=x&kev=1'))).toEqual(f({ vendors: ['a', 'b'], kev: true }));

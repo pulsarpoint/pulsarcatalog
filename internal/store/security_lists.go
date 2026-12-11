@@ -19,7 +19,7 @@ import (
 // why the list is split into one statement per driving filter are in
 // internal/db/queries/security.sql.
 
-// CVEFilter is the vulnerabilities list's search, filters and sort. An empty text, an empty
+// CVEFilter is the vulnerabilities list's search, filters and order. An empty text, an empty
 // list and a false flag are off.
 type CVEFilter struct {
 	Query    string // a CVE id or its beginning ("CVE-2024-63" or "2024-63", auto-prefixed with "CVE-"); any other text matches nothing
@@ -29,7 +29,8 @@ type CVEFilter struct {
 	Product  string   // a catalogue product key
 	Vendors  []string // vendor keys (namekey.VendorKey), none empty; the same key twice counts once
 	VProduct string   // a product key (namekey.ProductKey) of the one vendor of Vendors, or of no vendor (the key "") when Vendors is empty
-	Sort     string   // "" (published, newest first) or "epss" (highest first, CVEs without a score last)
+	Sort     string   // the column the list is ordered by: "" or "published" (the publication date), "severity" (the score), "epss", "cve" (the id's year and number)
+	Dir      string   // "" or "desc" (the newest or highest first), "asc"; CVEs without a score are last either way
 }
 
 // CVERow is one item of the vulnerabilities list.
@@ -154,7 +155,12 @@ func (f CVEFilter) check() (cveQuery, error) {
 		return cveQuery{}, ErrBadFilter
 	}
 	switch f.Sort {
-	case "", "epss":
+	case "", "published", "severity", "epss", "cve":
+	default:
+		return cveQuery{}, ErrBadFilter
+	}
+	switch f.Dir {
+	case "", "desc", "asc":
 	default:
 		return cveQuery{}, ErrBadFilter
 	}
@@ -178,6 +184,23 @@ func (f CVEFilter) check() (cveQuery, error) {
 		return cveQuery{none: true}, nil
 	}
 	return cveQuery{prefix: q}, nil
+}
+
+// order is a checked filter's order as the list statements take it: the sort column ("" for the
+// publication date, newest first, which every statement ends on) and the sign its key is
+// multiplied by (-1 the highest first, 1 the lowest).
+func (f CVEFilter) order() (sort string, sign int32) {
+	sort, sign = f.Sort, -1
+	if f.Dir == "asc" {
+		sign = 1
+	}
+	if sort == "" && sign > 0 {
+		sort = "published"
+	}
+	if sort == "published" && sign < 0 {
+		sort = ""
+	}
+	return sort, sign
 }
 
 // vendorKeys is the filter's vendor keys, each once, in their first order.
@@ -209,8 +232,8 @@ func prefixEnd(prefix string) string {
 // CVEs lists one page of the published CVEs that match the filter; the bool says whether more
 // pages follow. ErrBadFilter for a value outside the lists. One statement drives the list, by
 // the first filter set of: a vendor's product, vendors, a catalogue product, a CVE id prefix,
-// KEV; else the whole list by date or, for the "epss" sort, by score (then the CVEs without
-// one).
+// KEV; else the whole list: by date and by EPSS score (then the CVEs without one) a walk of an
+// index, forward or backward; by severity and by id a sort of every published CVE.
 func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, bool, error) {
 	cq, err := f.check()
 	if err != nil {
@@ -220,11 +243,12 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 		return []CVERow{}, false, nil
 	}
 	limit, offset := int32(PageSize+1), int32((Page(pageNo)-1)*PageSize)
+	sort, sign := f.order()
 	var rows []dbq.ListCVEsRow
 	switch {
 	case f.VProduct != "":
 		got, err := s.q.ListCVEsOfName(ctx, dbq.ListCVEsOfNameParams{Vendor: f.nameVendor(), Vproduct: f.VProduct,
-			Product: f.Product, Q: cq.prefix, Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Sort: f.Sort,
+			Product: f.Product, Q: cq.prefix, Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Sort: sort, Sign: sign,
 			PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
@@ -238,7 +262,7 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 			return nil, false, err
 		}
 		got, err := s.q.ListCVEsOfVendors(ctx, dbq.ListCVEsOfVendorsParams{Vendors: vendors, Product: f.Product, Q: cq.prefix,
-			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Sort: f.Sort, PageLimit: limit, PageOffset: offset})
+			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Sort: sort, Sign: sign, PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
 		}
@@ -247,7 +271,7 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 		}
 	case f.Product != "": // a product's CVEs are all linked: Linked is no condition here
 		got, err := s.q.ListCVEsOfProduct(ctx, dbq.ListCVEsOfProductParams{Product: f.Product, Q: cq.prefix, Kev: f.KEV,
-			Severity: f.Severity, Sort: f.Sort, PageLimit: limit, PageOffset: offset})
+			Severity: f.Severity, Sort: sort, Sign: sign, PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
 		}
@@ -256,7 +280,7 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 		}
 	case cq.prefix != "":
 		got, err := s.q.ListCVEsByPrefix(ctx, dbq.ListCVEsByPrefixParams{IDFrom: cq.prefix, IDTo: prefixEnd(cq.prefix),
-			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Sort: f.Sort, PageLimit: limit, PageOffset: offset})
+			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Sort: sort, Sign: sign, PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
 		}
@@ -264,7 +288,7 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 			rows = append(rows, dbq.ListCVEsRow(r))
 		}
 	case f.KEV:
-		got, err := s.q.ListCVEsInKEV(ctx, dbq.ListCVEsInKEVParams{Severity: f.Severity, Linked: f.Linked, Sort: f.Sort,
+		got, err := s.q.ListCVEsInKEV(ctx, dbq.ListCVEsInKEVParams{Severity: f.Severity, Linked: f.Linked, Sort: sort, Sign: sign,
 			PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
@@ -272,9 +296,27 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 		for _, r := range got {
 			rows = append(rows, dbq.ListCVEsRow(r))
 		}
-	case f.Sort == "epss":
-		if rows, err = s.cvesByEPSS(ctx, f, limit, offset); err != nil {
+	case sort == "epss":
+		if rows, err = s.cvesByEPSS(ctx, f, sign > 0, limit, offset); err != nil {
 			return nil, false, err
+		}
+	case sort == "severity", sort == "cve":
+		got, err := s.q.ListCVEsSorted(ctx, dbq.ListCVEsSortedParams{Sort: sort, Sign: sign, Severity: f.Severity, Linked: f.Linked,
+			PageLimit: limit, PageOffset: offset})
+		if err != nil {
+			return nil, false, db.CleanError(err)
+		}
+		for _, r := range got {
+			rows = append(rows, dbq.ListCVEsRow(r))
+		}
+	case sort == "published": // oldest first
+		got, err := s.q.ListCVEsOldest(ctx, dbq.ListCVEsOldestParams{Severity: f.Severity, Linked: f.Linked,
+			PageLimit: limit, PageOffset: offset})
+		if err != nil {
+			return nil, false, db.CleanError(err)
+		}
+		for _, r := range got {
+			rows = append(rows, dbq.ListCVEsRow(r))
 		}
 	default:
 		if rows, err = s.q.ListCVEs(ctx, dbq.ListCVEsParams{Severity: f.Severity, Linked: f.Linked,
@@ -287,11 +329,23 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 	return out, more, err
 }
 
-// cvesByEPSS reads a page of the whole list by EPSS score: the CVEs with a score, and when the
-// page reaches past them, the CVEs without one, newest first.
-func (s *Store) cvesByEPSS(ctx context.Context, f CVEFilter, limit, offset int32) ([]dbq.ListCVEsRow, error) {
-	got, err := s.q.ListCVEsByEPSS(ctx, dbq.ListCVEsByEPSSParams{Severity: f.Severity, Linked: f.Linked,
-		PageLimit: limit, PageOffset: offset})
+// cvesByEPSS reads a page of the whole list by EPSS score, the highest first or (asc) the
+// lowest: the CVEs with a score, and when the page reaches past them, the CVEs without one,
+// newest first.
+func (s *Store) cvesByEPSS(ctx context.Context, f CVEFilter, asc bool, limit, offset int32) ([]dbq.ListCVEsRow, error) {
+	var got []dbq.ListCVEsByEPSSRow
+	var err error
+	if asc {
+		var up []dbq.ListCVEsByEPSSAscRow
+		up, err = s.q.ListCVEsByEPSSAsc(ctx, dbq.ListCVEsByEPSSAscParams{Severity: f.Severity, Linked: f.Linked,
+			PageLimit: limit, PageOffset: offset})
+		for _, r := range up {
+			got = append(got, dbq.ListCVEsByEPSSRow(r))
+		}
+	} else {
+		got, err = s.q.ListCVEsByEPSS(ctx, dbq.ListCVEsByEPSSParams{Severity: f.Severity, Linked: f.Linked,
+			PageLimit: limit, PageOffset: offset})
+	}
 	if err != nil {
 		return nil, db.CleanError(err)
 	}

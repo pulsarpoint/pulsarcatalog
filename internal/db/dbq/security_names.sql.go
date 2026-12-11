@@ -291,9 +291,14 @@ WHERE cn.vendor_key = $1::text AND cn.product_key = $2::text AND c.state = 'publ
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $6::text)
   AND (NOT $7::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
       JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
-ORDER BY CASE WHEN $8::text = 'epss' THEN e.score END DESC NULLS LAST,
-    CASE WHEN $8::text = 'epss' THEN e.cve_id END, c.published_at DESC, c.id DESC
-LIMIT $10::int OFFSET $9::int
+ORDER BY (CASE $8::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+        WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
+        * $9::int NULLS LAST,
+    CASE WHEN $8::text = 'cve' THEN substr(c.id, 10)::numeric * $9::int END,
+    CASE WHEN $8::text = 'epss' AND $9::int < 0 THEN e.cve_id WHEN $8::text = 'published' AND $9::int > 0 THEN c.id END,
+    CASE WHEN $8::text = 'epss' AND $9::int > 0 THEN e.cve_id END DESC,
+    c.published_at DESC, c.id DESC
+LIMIT $11::int OFFSET $10::int
 `
 
 type ListCVEsOfNameParams struct {
@@ -305,6 +310,7 @@ type ListCVEsOfNameParams struct {
 	Severity   string
 	Linked     bool
 	Sort       string
+	Sign       int32
 	PageOffset int32
 	PageLimit  int32
 }
@@ -333,6 +339,7 @@ func (q *Queries) ListCVEsOfName(ctx context.Context, arg ListCVEsOfNameParams) 
 		arg.Severity,
 		arg.Linked,
 		arg.Sort,
+		arg.Sign,
 		arg.PageOffset,
 		arg.PageLimit,
 	)
@@ -388,9 +395,14 @@ WHERE c.state = 'published'
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $5::text)
   AND (NOT $6::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
       JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
-ORDER BY CASE WHEN $7::text = 'epss' THEN e.score END DESC NULLS LAST,
-    CASE WHEN $7::text = 'epss' THEN e.cve_id END, c.published_at DESC, c.id DESC
-LIMIT $9::int OFFSET $8::int
+ORDER BY (CASE $7::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+        WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
+        * $8::int NULLS LAST,
+    CASE WHEN $7::text = 'cve' THEN substr(c.id, 10)::numeric * $8::int END,
+    CASE WHEN $7::text = 'epss' AND $8::int < 0 THEN e.cve_id WHEN $7::text = 'published' AND $8::int > 0 THEN c.id END,
+    CASE WHEN $7::text = 'epss' AND $8::int > 0 THEN e.cve_id END DESC,
+    c.published_at DESC, c.id DESC
+LIMIT $10::int OFFSET $9::int
 `
 
 type ListCVEsOfVendorsParams struct {
@@ -401,6 +413,7 @@ type ListCVEsOfVendorsParams struct {
 	Severity   string
 	Linked     bool
 	Sort       string
+	Sign       int32
 	PageOffset int32
 	PageLimit  int32
 }
@@ -481,6 +494,7 @@ func (q *Queries) ListCVEsOfVendors(ctx context.Context, arg ListCVEsOfVendorsPa
 		arg.Severity,
 		arg.Linked,
 		arg.Sort,
+		arg.Sign,
 		arg.PageOffset,
 		arg.PageLimit,
 	)

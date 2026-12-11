@@ -1018,6 +1018,86 @@ func (q *Queries) ListCVEsByEPSS(ctx context.Context, arg ListCVEsByEPSSParams) 
 	return items, nil
 }
 
+const listCVEsByEPSSAsc = `-- name: ListCVEsByEPSSAsc :many
+SELECT x.id, x.published_at, x.title, x.summary, x.severity, x.score, x.score_source,
+    EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = x.id) AS kev,
+    e.score AS epss
+FROM sec_epss e
+CROSS JOIN LATERAL (
+    SELECT c.id, c.published_at, c.title, c.summary,
+        COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity)::text AS severity,
+        COALESCE(n.cvss_score, c.cvss_score) AS score,
+        (CASE WHEN n.cvss_score IS NOT NULL THEN 'nvd' ELSE c.cvss_source END)::text AS score_source
+    FROM sec_cves c
+    LEFT JOIN sec_nvd n ON n.cve_id = c.id
+    WHERE c.id = e.cve_id AND c.state = 'published'
+      AND ($1::text = '' OR ($1::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
+          OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $1::text)
+      AND (NOT $2::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
+          JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+    OFFSET 0) x
+ORDER BY e.score, e.cve_id DESC
+LIMIT $4::int OFFSET $3::int
+`
+
+type ListCVEsByEPSSAscParams struct {
+	Severity   string
+	Linked     bool
+	PageOffset int32
+	PageLimit  int32
+}
+
+type ListCVEsByEPSSAscRow struct {
+	ID          string
+	PublishedAt sql.NullTime
+	Title       string
+	Summary     string
+	Severity    string
+	Score       sql.NullString
+	ScoreSource string
+	Kev         bool
+	Epss        string
+}
+
+// The same walk, backward: the lowest score first.
+func (q *Queries) ListCVEsByEPSSAsc(ctx context.Context, arg ListCVEsByEPSSAscParams) ([]ListCVEsByEPSSAscRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCVEsByEPSSAsc,
+		arg.Severity,
+		arg.Linked,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCVEsByEPSSAscRow{}
+	for rows.Next() {
+		var i ListCVEsByEPSSAscRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PublishedAt,
+			&i.Title,
+			&i.Summary,
+			&i.Severity,
+			&i.Score,
+			&i.ScoreSource,
+			&i.Kev,
+			&i.Epss,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCVEsByPrefix = `-- name: ListCVEsByPrefix :many
 SELECT c.id, c.published_at, c.title, c.summary,
     COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity)::text AS severity,
@@ -1034,9 +1114,14 @@ WHERE c.id ~>=~ $1::text AND c.id ~<~ $2::text AND c.state = 'published'
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $4::text)
   AND (NOT $5::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
       JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
-ORDER BY CASE WHEN $6::text = 'epss' THEN e.score END DESC NULLS LAST,
-    CASE WHEN $6::text = 'epss' THEN e.cve_id END, c.published_at DESC, c.id DESC
-LIMIT $8::int OFFSET $7::int
+ORDER BY (CASE $6::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+        WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
+        * $7::int NULLS LAST,
+    CASE WHEN $6::text = 'cve' THEN substr(c.id, 10)::numeric * $7::int END,
+    CASE WHEN $6::text = 'epss' AND $7::int < 0 THEN e.cve_id WHEN $6::text = 'published' AND $7::int > 0 THEN c.id END,
+    CASE WHEN $6::text = 'epss' AND $7::int > 0 THEN e.cve_id END DESC,
+    c.published_at DESC, c.id DESC
+LIMIT $9::int OFFSET $8::int
 `
 
 type ListCVEsByPrefixParams struct {
@@ -1046,6 +1131,7 @@ type ListCVEsByPrefixParams struct {
 	Severity   string
 	Linked     bool
 	Sort       string
+	Sign       int32
 	PageOffset int32
 	PageLimit  int32
 }
@@ -1070,6 +1156,7 @@ func (q *Queries) ListCVEsByPrefix(ctx context.Context, arg ListCVEsByPrefixPara
 		arg.Severity,
 		arg.Linked,
 		arg.Sort,
+		arg.Sign,
 		arg.PageOffset,
 		arg.PageLimit,
 	)
@@ -1120,15 +1207,21 @@ WHERE c.state = 'published'
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $1::text)
   AND (NOT $2::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
       JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
-ORDER BY CASE WHEN $3::text = 'epss' THEN e.score END DESC NULLS LAST,
-    CASE WHEN $3::text = 'epss' THEN e.cve_id END, c.published_at DESC, c.id DESC
-LIMIT $5::int OFFSET $4::int
+ORDER BY (CASE $3::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+        WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
+        * $4::int NULLS LAST,
+    CASE WHEN $3::text = 'cve' THEN substr(c.id, 10)::numeric * $4::int END,
+    CASE WHEN $3::text = 'epss' AND $4::int < 0 THEN e.cve_id WHEN $3::text = 'published' AND $4::int > 0 THEN c.id END,
+    CASE WHEN $3::text = 'epss' AND $4::int > 0 THEN e.cve_id END DESC,
+    c.published_at DESC, c.id DESC
+LIMIT $6::int OFFSET $5::int
 `
 
 type ListCVEsInKEVParams struct {
 	Severity   string
 	Linked     bool
 	Sort       string
+	Sign       int32
 	PageOffset int32
 	PageLimit  int32
 }
@@ -1150,6 +1243,7 @@ func (q *Queries) ListCVEsInKEV(ctx context.Context, arg ListCVEsInKEVParams) ([
 		arg.Severity,
 		arg.Linked,
 		arg.Sort,
+		arg.Sign,
 		arg.PageOffset,
 		arg.PageLimit,
 	)
@@ -1201,9 +1295,14 @@ WHERE pv.product_key = $1::text
   AND (NOT $3::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
   AND ($4::text = '' OR ($4::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $4::text)
-ORDER BY CASE WHEN $5::text = 'epss' THEN e.score END DESC NULLS LAST,
-    CASE WHEN $5::text = 'epss' THEN e.cve_id END, c.published_at DESC, c.id DESC
-LIMIT $7::int OFFSET $6::int
+ORDER BY (CASE $5::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+        WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
+        * $6::int NULLS LAST,
+    CASE WHEN $5::text = 'cve' THEN substr(c.id, 10)::numeric * $6::int END,
+    CASE WHEN $5::text = 'epss' AND $6::int < 0 THEN e.cve_id WHEN $5::text = 'published' AND $6::int > 0 THEN c.id END,
+    CASE WHEN $5::text = 'epss' AND $6::int > 0 THEN e.cve_id END DESC,
+    c.published_at DESC, c.id DESC
+LIMIT $8::int OFFSET $7::int
 `
 
 type ListCVEsOfProductParams struct {
@@ -1212,6 +1311,7 @@ type ListCVEsOfProductParams struct {
 	Kev        bool
 	Severity   string
 	Sort       string
+	Sign       int32
 	PageOffset int32
 	PageLimit  int32
 }
@@ -1234,8 +1334,8 @@ type ListCVEsOfProductRow struct {
 // "(@x = ” OR ...)" form on a walk of all of sec_cves: each driving filter has a statement of
 // its own that starts from its table, and the store picks one in a fixed order (vendors or a
 // vendor's product, by the names of sec_cve_names (security_names.sql); a catalogue product; a
-// CVE id prefix; KEV; else the whole table by date or by EPSS score). Inside a driven
-// statement the other filters, and both sorts, are plain conditions over its small set. A CVE
+// CVE id prefix; KEV; else the whole table). Inside a driven statement the other filters are
+// plain conditions over its small set, and every order is a sort of it. A CVE
 // id prefix is a range of the text_pattern_ops index (~>=~ @id_from AND ~<~ @id_to): LIKE with a
 // parameter cannot use the index in a generic plan (measured on PG 18; the pattern must be a
 // constant), the range can (internal/store/security_lists_test.go,
@@ -1243,12 +1343,28 @@ type ListCVEsOfProductRow struct {
 //
 // Every list returns the same row: the score and severity are NVD's when NVD has a score, else
 // the record's; score_source says whose. "Linked" is an application CPE of a catalogue product
-// (the view sec_product_cves, written out so the CVE's id reaches sec_cpe_matches' key). The
-// "epss" sort is the score, highest first, then the id; CVEs without a score come last, newest
-// first. Without a sort: newest first, then the id.
+// (the view sec_product_cves, written out so the CVE's id reaches sec_cpe_matches' key).
+//
+// The order is a column (@sort) and a direction (@sign: -1 the newest or highest first, 1 the
+// oldest or lowest), the same through every statement:
+//
+//	''          the publication date, newest first, then the id (as a text), last first
+//	'published' the same turned round (only with @sign 1)
+//	'severity'  the score (NVD's, else the record's); equal scores newest first
+//	'epss'      the EPSS score; equal scores by the id (as a text), first first for the highest
+//	            first and turned round for the lowest: sec_epss_score read forward and backward
+//	'cve'       the id by its year and its number (CVE-2025-10000 is after CVE-2025-9999)
+//
+// A CVE without a score comes last in both directions of 'severity' and 'epss', newest first.
+// The whole list is read in its order from an index where one holds it (the date: ListCVEs and
+// ListCVEsOldest; EPSS: ListCVEsByEPSS and ListCVEsByEPSSAsc, then ListCVEsWithoutEPSS) and is
+// sorted otherwise (ListCVEsSorted). A driven statement sorts its set by one ORDER BY: the key
+// of the column times @sign (so one clause serves both directions), the id's number for 'cve',
+// the ties of 'epss' and of the oldest first, and at the end the newest first.
 //
 // KEEP IN STEP: the SELECT list of every list statement (these and the four of
-// security_names.sql), and the WHERE clauses of each list and its count.
+// security_names.sql), the WHERE clauses of each list and its count, and the ORDER BY of the
+// five driven list statements (three here, two in security_names.sql).
 //
 // Measured on 2026-12-10 on the full import (424,661 published CVEs, 3,275,996 CPE rows, a
 // laptop's Docker Postgres 18), each statement PREPAREd and EXECUTEd warm, in ms: the custom
@@ -1282,6 +1398,35 @@ type ListCVEsOfProductRow struct {
 // Every one is far inside the server's 22 s write timeout; those over a second are a deep OFFSET
 // (reached only by typing the page into the address: the page has Previous and Next) and the
 // generic plans of a range of every id and of the scored CVEs' count.
+//
+// The orders (a column header of the page orders the list), measured on 2026-12-11 on a copy of
+// the development database with the NVD imported into it (425,524 published CVEs, 444,338 NVD
+// items, 424,895 EPSS scores; the same laptop's Docker Postgres 18, the laptop busy), in ms.
+//
+//	ListCVEsSorted, PREPAREd and EXECUTEd nine times under plan_cache_mode auto: severity 113 to
+//	  120 after a first run of 219, cve 48 to 61, severity with severity=critical 102 to 131,
+//	  with linked 506 to 630 (the linked check runs for every CVE before the sort; the date's
+//	  order stops at a full page), severity's page 2,000 221 to 279 and last page 280 to 327,
+//	  cve's last page 506 to 545. The tenth run of each, under EXPLAIN ANALYZE, was a custom
+//	  plan (for severity a parallel hash join of sec_cves and sec_nvd under a top-N sort; for
+//	  cve an index-only scan of sec_cves_published and no join). Its generic plan
+//	  (force_generic_plan; it reads sec_nvd by key for every CVE), five runs: severity 910 to
+//	  1,499, cve 1,016 to 1,046, severity=critical 849 to 999, linked 581 to 606, the last page
+//	  1,233 to 1,333.
+//	The forms it is written against, measured the same day: the sort over the whole rows (the
+//	  page's columns inside the sort; each parallel worker sorted about 63 MB on disk) took 502
+//	  to 1,503 for severity and 430 to 489 for cve; one inner statement for all four columns
+//	  (it joins sec_epss too) had a generic plan of 1,315 to 1,500.
+//	Through the API (one page: list, count, summary and names; 12 runs, min / median / max):
+//	  the date's order 159 / 169 / 503 and turned round 167 / 181 / 266; severity 291 / 412 /
+//	  613 and turned round 280 / 327 / 422; cve 249 / 307 / 520 and turned round 210 / 224 /
+//	  357; epss 172 / 178 / 273 and turned round 165 / 172 / 198.
+//	Driven statements through the API (9 runs, median, the date's order / an order): microsoft
+//	  466 / severity 505, cve 468, epss turned round 472; linux + microsoft + google 889 /
+//	  severity 842, cve 896; kev 203 / severity 174; q=CVE-2026 183 / severity 397, cve 312,
+//	  the date turned round 255; q=CVE-2 (nearly every id) 246 / severity 843 (slowest run
+//	  1,729), epss 623 (slowest run 3,100): a sort of a set sorts whole rows, and here the set is
+//	  nearly the whole list. linked 335 / severity 778.
 func (q *Queries) ListCVEsOfProduct(ctx context.Context, arg ListCVEsOfProductParams) ([]ListCVEsOfProductRow, error) {
 	rows, err := q.db.QueryContext(ctx, listCVEsOfProduct,
 		arg.Product,
@@ -1289,6 +1434,7 @@ func (q *Queries) ListCVEsOfProduct(ctx context.Context, arg ListCVEsOfProductPa
 		arg.Kev,
 		arg.Severity,
 		arg.Sort,
+		arg.Sign,
 		arg.PageOffset,
 		arg.PageLimit,
 	)
@@ -1299,6 +1445,177 @@ func (q *Queries) ListCVEsOfProduct(ctx context.Context, arg ListCVEsOfProductPa
 	items := []ListCVEsOfProductRow{}
 	for rows.Next() {
 		var i ListCVEsOfProductRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PublishedAt,
+			&i.Title,
+			&i.Summary,
+			&i.Severity,
+			&i.Score,
+			&i.ScoreSource,
+			&i.Kev,
+			&i.Epss,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCVEsOldest = `-- name: ListCVEsOldest :many
+SELECT c.id, c.published_at, c.title, c.summary,
+    COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity)::text AS severity,
+    COALESCE(n.cvss_score, c.cvss_score) AS score,
+    (CASE WHEN n.cvss_score IS NOT NULL THEN 'nvd' ELSE c.cvss_source END)::text AS score_source,
+    EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id) AS kev,
+    e.score AS epss
+FROM sec_cves c
+LEFT JOIN sec_nvd n ON n.cve_id = c.id
+LEFT JOIN sec_epss e ON e.cve_id = c.id
+WHERE c.state = 'published'
+  AND ($1::text = '' OR ($1::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
+      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $1::text)
+  AND (NOT $2::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
+      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+ORDER BY c.published_at, c.id
+LIMIT $4::int OFFSET $3::int
+`
+
+type ListCVEsOldestParams struct {
+	Severity   string
+	Linked     bool
+	PageOffset int32
+	PageLimit  int32
+}
+
+type ListCVEsOldestRow struct {
+	ID          string
+	PublishedAt sql.NullTime
+	Title       string
+	Summary     string
+	Severity    string
+	Score       sql.NullString
+	ScoreSource string
+	Kev         bool
+	Epss        sql.NullString
+}
+
+// The whole list, oldest first: the same walk, backward.
+func (q *Queries) ListCVEsOldest(ctx context.Context, arg ListCVEsOldestParams) ([]ListCVEsOldestRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCVEsOldest,
+		arg.Severity,
+		arg.Linked,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCVEsOldestRow{}
+	for rows.Next() {
+		var i ListCVEsOldestRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PublishedAt,
+			&i.Title,
+			&i.Summary,
+			&i.Severity,
+			&i.Score,
+			&i.ScoreSource,
+			&i.Kev,
+			&i.Epss,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCVEsSorted = `-- name: ListCVEsSorted :many
+SELECT c.id, c.published_at, c.title, c.summary,
+    COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity)::text AS severity,
+    COALESCE(n.cvss_score, c.cvss_score) AS score,
+    (CASE WHEN n.cvss_score IS NOT NULL THEN 'nvd' ELSE c.cvss_source END)::text AS score_source,
+    EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id) AS kev,
+    e.score AS epss
+FROM (
+    SELECT pc.id,
+        (CASE WHEN $1::text = 'cve' THEN substr(pc.id, 5, 4)::numeric ELSE COALESCE(pn.cvss_score, pc.cvss_score) END) * $2::int AS k1,
+        (CASE WHEN $1::text = 'cve' THEN substr(pc.id, 10)::numeric * $2::int END)::numeric AS k2
+    FROM sec_cves pc
+    LEFT JOIN sec_nvd pn ON pn.cve_id = pc.id
+    WHERE pc.state = 'published'
+      AND ($3::text = '' OR ($3::text = 'unscored' AND pn.cvss_score IS NULL AND pc.cvss_score IS NULL)
+          OR COALESCE(NULLIF(pn.cvss_severity, ''), pc.cvss_severity) = $3::text)
+      AND (NOT $4::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
+          JOIN product_cpes pc2 ON pc2.cpe_vendor = lm.vendor AND pc2.cpe_product = lm.product WHERE lm.cve_id = pc.id AND lm.part = 'a'))
+    ORDER BY k1 NULLS LAST, k2, pc.published_at DESC, pc.id DESC
+    LIMIT $6::int OFFSET $5::int) p
+JOIN sec_cves c ON c.id = p.id
+LEFT JOIN sec_nvd n ON n.cve_id = c.id
+LEFT JOIN sec_epss e ON e.cve_id = c.id
+ORDER BY p.k1 NULLS LAST, p.k2, c.published_at DESC, c.id DESC
+`
+
+type ListCVEsSortedParams struct {
+	Sort       string
+	Sign       int32
+	Severity   string
+	Linked     bool
+	PageOffset int32
+	PageLimit  int32
+}
+
+type ListCVEsSortedRow struct {
+	ID          string
+	PublishedAt sql.NullTime
+	Title       string
+	Summary     string
+	Severity    string
+	Score       sql.NullString
+	ScoreSource string
+	Kev         bool
+	Epss        sql.NullString
+}
+
+// The whole list by score ('severity') or by id ('cve'): no index holds either order (the score is
+// the NVD's or the record's; the id's order is its year and number, not its text), so every
+// published CVE is read and sorted. The inner statement sorts only ids and keys and keeps one
+// page (a top-N sort); the page's columns are read after. Sorting the whole rows instead took 5
+// to 10 times as long (the figures are above ListCVEsOfProduct). @sign is -1 for the highest
+// first and 1 for the lowest; CVEs without a score come last either way; equal scores are newest
+// first.
+func (q *Queries) ListCVEsSorted(ctx context.Context, arg ListCVEsSortedParams) ([]ListCVEsSortedRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCVEsSorted,
+		arg.Sort,
+		arg.Sign,
+		arg.Severity,
+		arg.Linked,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCVEsSortedRow{}
+	for rows.Next() {
+		var i ListCVEsSortedRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.PublishedAt,

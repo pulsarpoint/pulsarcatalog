@@ -74,11 +74,13 @@ func (s *Server) startSecurity(w http.ResponseWriter, r *http.Request) {
 // vulnerabilities answers GET /api/vulnerabilities: one page of the published CVEs that match
 // the filter, the number that match, the page's summary and the shown spellings of the name
 // filters (names). A flag is on only for the value 1; vendor may repeat (vendor keys), vproduct
-// is a product key of the one vendor or of none.
+// is a product key of the one vendor or of none. sort is the column the list is ordered by
+// (published, the default; severity; epss; cve) and dir its direction (desc, the default: the
+// newest or highest first; asc).
 func (s *Server) vulnerabilities(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f := store.CVEFilter{Query: q.Get("q"), Severity: q.Get("severity"), KEV: q.Get("kev") == "1", Linked: q.Get("linked") == "1",
-		Product: q.Get("product"), Vendors: q["vendor"], VProduct: q.Get("vproduct"), Sort: q.Get("sort")}
+		Product: q.Get("product"), Vendors: q["vendor"], VProduct: q.Get("vproduct"), Sort: q.Get("sort"), Dir: q.Get("dir")}
 	page := pageParam(r)
 	rows, more, err := s.st.CVEs(r.Context(), f, page)
 	var total int64
