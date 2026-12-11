@@ -73,7 +73,8 @@
 		</Card>
 	</div>
 
-	<Card class="space-y-4 p-4">
+	<!-- overflow-visible: the vendor-or-product suggestions hang below the card -->
+	<Card class="space-y-4 overflow-visible p-4">
 		<form
 			class="flex flex-wrap gap-2"
 			onsubmit={(e) => {

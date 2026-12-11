@@ -3,7 +3,7 @@
 	// whose names match; each row is a link to the list with that name filter added.
 	import { api } from '#lib/api.js';
 	import { Input } from '#lib/components/ui/input';
-	import { pickProduct, pickVendor, productLabel, vulnsHref, type VulnFilters } from '#lib/security.js';
+	import { pickProduct, pickVendor, plainClick, productLabel, vulnsHref, type VulnFilters } from '#lib/security.js';
 	import type { NameSuggestions } from '#lib/types.js';
 
 	let { filters }: { filters: VulnFilters } = $props();
@@ -63,8 +63,9 @@
 
 	// after a pick: the page component stays when only the address's query changes, so the field
 	// is emptied here. Deferred to the next task so the picked link is still in the page while the
-	// router reads the click.
-	function picked() {
+	// router reads the click. A click that opens the address in another tab or window keeps it.
+	function picked(e: MouseEvent) {
+		if (!plainClick(e)) return;
 		setTimeout(() => {
 			clearTimeout(timer);
 			seq++;
@@ -86,13 +87,19 @@
 	function onpointerdown(e: PointerEvent) {
 		if (open && root && !root.contains(e.target as Node)) open = false;
 	}
+
+	// Tab past the last row (or back before the field) closes the panel; moving between the field
+	// and the rows does not. relatedTarget is null when focus goes nowhere (the window loses it).
+	function onfocusout(e: FocusEvent) {
+		if (open && root && !root.contains(e.relatedTarget as Node | null)) open = false;
+	}
 </script>
 
 <svelte:window {onpointerdown} />
 
-<!-- Escape in the field or on a row closes the panel -->
+<!-- Escape in the field or on a row closes the panel, and so does focus leaving both -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="relative max-w-sm" bind:this={root} {onkeydown}>
+<div class="relative max-w-sm" bind:this={root} {onkeydown} {onfocusout}>
 	<label class="block space-y-1 text-sm">
 		<span class="block text-muted-foreground">Vendor or product</span>
 		<Input
@@ -107,7 +114,14 @@
 		/>
 	</label>
 	{#if open}
-		<div class="absolute top-full left-0 z-20 mt-1 w-full min-w-80 space-y-3 rounded-md border bg-popover p-2 text-sm text-popover-foreground shadow-md">
+		<!-- A mouse press in the panel keeps the focus in the field: a browser that does not focus a
+		     link on a press (Safari) would otherwise move focus out, close the panel and drop the click.
+		     As wide as the field (never wider than the page); 20 rows scroll inside it. -->
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div
+			class="absolute top-full left-0 z-20 mt-1 max-h-[60vh] w-full space-y-3 overflow-y-auto rounded-md border bg-popover p-2 text-sm text-popover-foreground shadow-md"
+			onmousedown={(e) => e.preventDefault()}
+		>
 			{#if failed}
 				<p class="px-2 py-1 text-destructive" role="alert">The names could not be searched.</p>
 			{:else if !found}

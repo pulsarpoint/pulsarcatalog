@@ -122,6 +122,15 @@ export function productLabel(p: { vendor: string; product: string }): string {
 	return p.vendor ? `${p.vendor} · ${p.product}` : p.product;
 }
 
+/**
+ * Whether a click on a suggestion picks it in this tab: a plain primary click (Enter on a focused
+ * link is one). With a modifier or another button the browser opens the address elsewhere, and
+ * the field keeps its text.
+ */
+export function plainClick(e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }): boolean {
+	return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+}
+
 /** A chip of an active name filter: its label and the filters without it. */
 export type NameChip = { label: string; remove: VulnFilters };
 

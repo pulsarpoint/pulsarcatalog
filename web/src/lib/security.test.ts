@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	SECURITY_SCHEDULE, affectedRange, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, nameChips, nameHrefs, namesCard, pageParam, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, affectedRange, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, nameChips, nameHrefs, namesCard, pageParam, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
 import type { AffectedName, BackupRun, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeed, SecurityFeedName, SecurityNames } from './types';
 
@@ -222,6 +222,17 @@ describe('the chips of the name filters', () => {
 	it('show a product of no vendor alone, and the keys without spellings', () => {
 		expect(nameChips(f({ vproduct: 'widget' }), names({})).map((c) => c.label)).toEqual(['widget']);
 		expect(nameChips(f({ vendors: ['f5'], vproduct: 'nginx' }), names({})).map((c) => c.label)).toEqual(['f5 · nginx']);
+	});
+});
+
+describe('a click on a suggestion', () => {
+	const click = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false };
+	it('is a pick when it is a plain primary click (Enter on a focused row is one)', () => {
+		expect(plainClick(click)).toBe(true);
+	});
+	it('is no pick when it opens the address elsewhere', () => {
+		expect(plainClick({ ...click, button: 1 })).toBe(false);
+		for (const k of ['metaKey', 'ctrlKey', 'shiftKey', 'altKey']) expect(plainClick({ ...click, [k]: true })).toBe(false);
 	});
 });
 
