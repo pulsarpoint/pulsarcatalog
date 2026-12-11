@@ -145,7 +145,9 @@ like the others.
 - `sec_vendors (vendor_key, vendor, cves)`: one row per vendor with its number of distinct CVEs.
   A GIN trigram index on `vendor_key`.
 - `sec_names_build`: one row saying which CVE-list and NVD versions the tables were built from,
-  when, and how long it took.
+  when, and what it counted.
+- `sec_vendor_spellings` and `sec_product_spellings`: every spelling the lists use with its key,
+  written by the build from the Go functions and read by its SQL.
 
 The spelling shown is the one most CVEs use (counted by distinct CVEs, not by rows: one CVE has
 up to 9,196 publisher rows). A publisher's spelling wins over a CPE's when there is one
@@ -195,7 +197,7 @@ own advisory lock and its own card on the Imports page with "Build now".
     Exchange Server, "fortin" → FortiOS.
   - Fewer than three characters match by containing only and are ordered by CVE count (no
     similarity test, no edit distance).
-  - A text whose key is empty ("the", "n/a", "-") gives that group empty.
+  - A text whose key is empty ("n/a", "-") gives that group empty.
 - `GET /api/vulnerabilities` takes two more filters:
   - `vendor`: a vendor key; may repeat (several vendors); the same key twice counts once.
   - `vproduct`: a product key, with one `vendor` or with none (none means the names without a
@@ -220,8 +222,7 @@ own advisory lock and its own card on the Imports page with "Build now".
   chip has "Remove". The filters are in the address, as the others are.
 - **A CVE:** in both tables the vendor links to the list filtered by that vendor and the product
   to the list filtered by that product. A name whose key is empty is plain text.
-- **Imports:** the "Names for search" card: last build, what it was built from, duration,
-  "Build now".
+- **Imports:** the "Names for search" card: its last build and what it counted, "Build now".
 
 ## Left to the plan
 
