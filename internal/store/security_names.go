@@ -17,7 +17,8 @@ import (
 )
 
 // SecNamesBuild is the last build of the names for search: the CVE-list and NVD versions it
-// read, when it ran, and what it counted ({"vendors":N,"names":N,"pairs":N}).
+// read, when it ran, and what it counted ({"vendors":N,"names":N,"pairs":N,"skipped":N}; skipped:
+// the spellings too long for the tables' indexes, left out).
 type SecNamesBuild struct {
 	CVEListVersion, NVDVersion string
 	BuiltAt                    time.Time
@@ -35,6 +36,28 @@ func (s *Store) SecNamesBuild(ctx context.Context) (SecNamesBuild, bool, error) 
 	}
 	return SecNamesBuild{CVEListVersion: r.CvelistVersion, NVDVersion: r.NvdVersion, BuiltAt: r.BuiltAt.UTC(), Counts: r.Counts}, true, nil
 }
+
+// The longest vendor and product, spelling or key, in bytes, the build writes. Longer ones are
+// left out and counted (the build's "skipped"), so no insert of the build can fail on an index
+// entry. Postgres refuses a btree entry over 2,704 bytes (a third of an 8 kB page, less its
+// headers). Measured on 2026-12-11 on the development Postgres 18.6 (temporary tables in the
+// copy database, text no compressor shrinks): one text column holds a value of up to 2,692 bytes;
+// a key of three text columns (vendor 512 bytes, product, CVE id 28 bytes), as sec_cve_names'
+// (vendor_key, product_key, cve_id), holds a product of up to 2,147 bytes, 2,687 together. So
+// with a vendor of at most 512 bytes and a product of at most 2,147, every key fits:
+// sec_vendor_spellings (vendor), sec_product_spellings (product), sec_cve_names, sec_names
+// (vendor_key, product_key) and sec_vendors (vendor_key). 28 bytes is the longest id the CVE
+// schema's pattern allows; 512 is its longest vendor (characters: bytes in ASCII), and the product
+// takes the rest. secNameKeyMaxBytes keeps a pair of a longer id out (InsertSecCVENames). The
+// lists of that day: longest product spelling 2,048 bytes (the schema's 2,048 characters, in
+// ASCII; 12 over 1,000), longest vendor spelling 232 bytes, vendor key 197, the three keys of a
+// pair together 2,061: all kept. The trigram indexes (GIN) hold one entry per trigram, not the
+// text: 8,500-byte texts went into one the same day.
+const (
+	secNameVendorMaxBytes  = 512
+	secNameProductMaxBytes = 2147
+	secNameKeyMaxBytes     = 2687
+)
 
 // SecNamesBuilt says whether the names were ever built: false before the first build, after a
 // first build that failed and after a restore (backups leave sec_names_build's row out).
@@ -104,13 +127,24 @@ func (s *Store) BuildSecNames(ctx context.Context, now time.Time, step func(stri
 		Product string `json:"product"`
 		Key     string `json:"product_key"`
 	}
-	vrows := make([]vendorRow, len(vendors))
-	for i, v := range vendors {
-		vrows[i] = vendorRow{v, namekey.VendorKey(v), namekey.VendorWords(v)}
+	var skipped int64 // spellings too long for an index entry (secNameVendorMaxBytes)
+	vrows := make([]vendorRow, 0, len(vendors))
+	for _, v := range vendors {
+		k := namekey.VendorKey(v)
+		if len(v) > secNameVendorMaxBytes || len(k) > secNameVendorMaxBytes {
+			skipped++
+			continue
+		}
+		vrows = append(vrows, vendorRow{v, k, namekey.VendorWords(v)})
 	}
-	prows := make([]productRow, len(products))
-	for i, p := range products {
-		prows[i] = productRow{p, namekey.ProductKey(p)}
+	prows := make([]productRow, 0, len(products))
+	for _, p := range products {
+		k := namekey.ProductKey(p)
+		if len(p) > secNameProductMaxBytes || len(k) > secNameProductMaxBytes {
+			skipped++
+			continue
+		}
+		prows = append(prows, productRow{p, k})
 	}
 	if err := q.DeleteSecVendorSpellings(ctx); err != nil {
 		return SecNamesBuild{}, db.CleanError(err)
@@ -132,7 +166,7 @@ func (s *Store) BuildSecNames(ctx context.Context, now time.Time, step func(stri
 	if err := q.DeleteSecCVENames(ctx); err != nil {
 		return SecNamesBuild{}, db.CleanError(err)
 	}
-	pairs, err := q.InsertSecCVENames(ctx)
+	pairs, err := q.InsertSecCVENames(ctx, secNameKeyMaxBytes)
 	if err != nil {
 		return SecNamesBuild{}, db.CleanError(err)
 	}
@@ -166,7 +200,8 @@ func (s *Store) BuildSecNames(ctx context.Context, now time.Time, step func(stri
 		Vendors int64 `json:"vendors"`
 		Names   int64 `json:"names"`
 		Pairs   int64 `json:"pairs"`
-	}{vendorCount, names, pairs})
+		Skipped int64 `json:"skipped"`
+	}{vendorCount, names, pairs, skipped})
 	if err != nil {
 		return SecNamesBuild{}, err
 	}

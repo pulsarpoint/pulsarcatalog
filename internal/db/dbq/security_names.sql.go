@@ -148,13 +148,16 @@ FROM (
 JOIN sec_cves c ON c.id = r.cve_id AND c.state = 'published'
 JOIN sec_vendor_spellings vs ON vs.vendor = r.vendor
 JOIN sec_product_spellings ps ON ps.product = r.product
-WHERE vs.vendor_key <> '' OR ps.product_key <> ''
+WHERE (vs.vendor_key <> '' OR ps.product_key <> '')
+  AND octet_length(vs.vendor_key) + octet_length(ps.product_key) + octet_length(r.cve_id) <= $1::int
 `
 
 // One row per distinct (vendor key, product key, CVE) of the rows that count; a row whose two
-// keys are both empty names nothing. A CPE row whose CVE is not in sec_cves gives no pair.
-func (q *Queries) InsertSecCVENames(ctx context.Context) (int64, error) {
-	result, err := q.db.ExecContext(ctx, insertSecCVENames)
+// keys are both empty names nothing. A CPE row whose CVE is not in sec_cves gives no pair. The
+// spellings too long for an index are not in the spelling tables; max_key_bytes (the store's
+// secNameKeyMaxBytes) also leaves out a pair of a CVE id longer than the CVE schema allows.
+func (q *Queries) InsertSecCVENames(ctx context.Context, maxKeyBytes int32) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertSecCVENames, maxKeyBytes)
 	if err != nil {
 		return 0, err
 	}

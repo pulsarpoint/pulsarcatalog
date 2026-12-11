@@ -186,6 +186,11 @@ own advisory lock and its own card on the Imports page with "Build now".
 - After the commit it runs `VACUUM (ANALYZE)` on the three tables, so the rows a rebuild leaves
   dead are freed at once, and it looks at `sec_feeds` again: versions that moved meanwhile mean
   one more build.
+- A spelling too long for an index entry (Postgres refuses a btree entry over 2,704 bytes) is
+  left out and counted: a vendor over 512 bytes, a product over 2,147 bytes (spelling or key;
+  measured 2026-12-11, see `secNameVendorMaxBytes` in `internal/store/security_names.go`). The
+  count is the build's `skipped` and is said on the card ("3 names too long, left out"). The
+  longest names of the lists of 2026-12-11 (a product of 2,048 bytes, a vendor of 232) are kept.
 - Readers see the old rows until the commit; nothing is locked against reading.
 - A failed build leaves the old tables and shows its error on the card. Whether a build is due
   depends on the versions only, never on the last run: it downloads nothing, so unlike the lists

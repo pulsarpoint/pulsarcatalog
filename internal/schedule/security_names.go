@@ -142,17 +142,23 @@ func (s *Schedules) buildNames(ctx context.Context) (string, error) {
 }
 
 // namesResult is a build's counts as a run's result ("1,501,825 pairs, 209,738 names, 55,879
-// vendors").
+// vendors"), with the spellings too long for the indexes when there are any ("…; 3 names too
+// long, left out").
 func namesResult(raw json.RawMessage) (string, error) {
 	var c struct {
 		Vendors int `json:"vendors"`
 		Names   int `json:"names"`
 		Pairs   int `json:"pairs"`
+		Skipped int `json:"skipped"`
 	}
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return "", fmt.Errorf("the build's counts: %w", err)
 	}
-	return count(c.Pairs, "pair", "pairs") + ", " + count(c.Names, "name", "names") + ", " + count(c.Vendors, "vendor", "vendors"), nil
+	out := count(c.Pairs, "pair", "pairs") + ", " + count(c.Names, "name", "names") + ", " + count(c.Vendors, "vendor", "vendors")
+	if c.Skipped > 0 {
+		out += "; " + count(c.Skipped, "name", "names") + " too long, left out"
+	}
+	return out, nil
 }
 
 // SecurityNamesRun is the names' last run and their last build.

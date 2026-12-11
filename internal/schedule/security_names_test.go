@@ -167,6 +167,20 @@ func TestTheTickBuildsTheNamesWithTheDailyImportOff(t *testing.T) {
 	}
 }
 
+// A name too long for the indexes is left out and said on the card.
+func TestALongNameIsCountedOnTheCard(t *testing.T) {
+	r := newRig(t)
+	s := schedule.New(r.config(r.st))
+	saveFeed(t, r.st, security.CVEList, "a")
+	r.oneCPEName()
+	r.exec(`INSERT INTO sec_cpe_matches (cve_id, source, ord, part, vendor, product) VALUES ('CVE-2026-0001', 'nvd', 1, 'a', 'acme', $1)`,
+		strings.Repeat("x", 3000))
+	s.SecurityNames(t.Context())
+	if n := namesRun(t, s); n.Run.Error != "" || n.Run.Result != "1 pair, 1 name, 1 vendor; 1 name too long, left out" {
+		t.Errorf("run %+v", n.Run)
+	}
+}
+
 // Neither list imported and nothing built: the job is not due and leaves no row.
 func TestAFreshDatabaseBuildsNothing(t *testing.T) {
 	r := newRig(t)

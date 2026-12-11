@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,7 +159,7 @@ func TestTheBuildWritesPairsNamesAndVendors(t *testing.T) {
 	if got, want := r.vendors(), []string{"fortinet|Fortinet|3"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("vendors %q, want %q", got, want)
 	}
-	if got, want := namesCounts(t, b.Counts), map[string]int{"vendors": 1, "names": 2, "pairs": 3}; !reflect.DeepEqual(got, want) {
+	if got, want := namesCounts(t, b.Counts), map[string]int{"vendors": 1, "names": 2, "pairs": 3, "skipped": 0}; !reflect.DeepEqual(got, want) {
 		t.Errorf("counts %v, want %v", got, want)
 	}
 	if want := []string{"reading the names", "writing the pairs", "writing the names", "cleaning up"}; !reflect.DeepEqual(steps, want) {
@@ -328,7 +329,7 @@ func TestASecondBuildReplacesTheFirst(t *testing.T) {
 	if got, want := r.vendors(), []string{"acme|Acme|1"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("vendors %q, want %q", got, want)
 	}
-	if got, want := namesCounts(t, b.Counts), map[string]int{"vendors": 1, "names": 1, "pairs": 1}; !reflect.DeepEqual(got, want) {
+	if got, want := namesCounts(t, b.Counts), map[string]int{"vendors": 1, "names": 1, "pairs": 1, "skipped": 0}; !reflect.DeepEqual(got, want) {
 		t.Errorf("counts %v, want %v", got, want)
 	}
 	var builds int
@@ -350,7 +351,46 @@ func TestTheBuildOnEmptyTablesWritesNothing(t *testing.T) {
 	if got := r.vendors(); len(got) != 0 {
 		t.Errorf("vendors %q", got)
 	}
-	if got, want := namesCounts(t, b.Counts), map[string]int{"vendors": 0, "names": 0, "pairs": 0}; !reflect.DeepEqual(got, want) {
+	if got, want := namesCounts(t, b.Counts), map[string]int{"vendors": 0, "names": 0, "pairs": 0, "skipped": 0}; !reflect.DeepEqual(got, want) {
+		t.Errorf("counts %v, want %v", got, want)
+	}
+}
+
+// randomText is n characters drawn from [lo, hi] by a fixed sequence: text a compressor cannot
+// shrink, so an index entry holds all its bytes.
+func randomText(n int, lo, hi rune) string {
+	var b strings.Builder
+	x := uint32(2026)
+	for range n {
+		x = x*1664525 + 1013904223
+		b.WriteRune(lo + rune(x>>8)%(hi-lo+1))
+	}
+	return b.String()
+}
+
+// A name too long for an index entry is left out and counted; it does not stop the build. The
+// longest name of the real lists (a product of 2,048 ASCII bytes) is kept.
+func TestALongNameDoesNotStopTheBuild(t *testing.T) {
+	st, d := newStoreDB(t)
+	r := secRows{t, d}
+	longProduct := randomText(2048, 0x20000, 0x2A6DF) // CJK extension B: four bytes each, 8,192 bytes
+	longVendor := randomText(512, 0x4E00, 0x9FFF)     // CJK: three bytes each, 1,536 bytes
+	asciiProduct := randomText(2048, 'a', 'z')
+	r.cve("CVE-2026-0001", "published")
+	r.publisher("CVE-2026-0001", "Acme", "Widget", "affected", "", "")
+	r.publisher("CVE-2026-0001", "Acme", longProduct, "affected", "", "")
+	r.publisher("CVE-2026-0001", longVendor, "Gadget", "affected", "", "")
+	r.cpe("CVE-2026-0001", "acme", asciiProduct)
+
+	b, _ := buildNames(t, st)
+
+	if got, want := r.pairs(), []string{"acme|" + asciiProduct + "|CVE-2026-0001", "acme|widget|CVE-2026-0001"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("pairs %d: %.80q", len(got), got)
+	}
+	if names := r.names(); len(names) != 2 || names["acme|widget"].Product != "Widget" || names["acme|"+asciiProduct].Product != asciiProduct {
+		t.Errorf("names %d", len(names))
+	}
+	if got, want := namesCounts(t, b.Counts), map[string]int{"vendors": 1, "names": 2, "pairs": 2, "skipped": 2}; !reflect.DeepEqual(got, want) {
 		t.Errorf("counts %v, want %v", got, want)
 	}
 }

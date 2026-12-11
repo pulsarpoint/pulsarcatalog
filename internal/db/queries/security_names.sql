@@ -42,7 +42,9 @@ FROM jsonb_to_recordset(@rows::jsonb) AS u (product text, product_key text);
 DELETE FROM sec_cve_names;
 
 -- One row per distinct (vendor key, product key, CVE) of the rows that count; a row whose two
--- keys are both empty names nothing. A CPE row whose CVE is not in sec_cves gives no pair.
+-- keys are both empty names nothing. A CPE row whose CVE is not in sec_cves gives no pair. The
+-- spellings too long for an index are not in the spelling tables; max_key_bytes (the store's
+-- secNameKeyMaxBytes) also leaves out a pair of a CVE id longer than the CVE schema allows.
 -- name: InsertSecCVENames :execrows
 INSERT INTO sec_cve_names (vendor_key, product_key, cve_id)
 SELECT DISTINCT vs.vendor_key, ps.product_key, r.cve_id
@@ -55,7 +57,8 @@ FROM (
 JOIN sec_cves c ON c.id = r.cve_id AND c.state = 'published'
 JOIN sec_vendor_spellings vs ON vs.vendor = r.vendor
 JOIN sec_product_spellings ps ON ps.product = r.product
-WHERE vs.vendor_key <> '' OR ps.product_key <> '';
+WHERE (vs.vendor_key <> '' OR ps.product_key <> '')
+  AND octet_length(vs.vendor_key) + octet_length(ps.product_key) + octet_length(r.cve_id) <= @max_key_bytes::int;
 
 -- name: DeleteSecVendors :exec
 DELETE FROM sec_vendors;
