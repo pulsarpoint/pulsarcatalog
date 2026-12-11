@@ -112,7 +112,7 @@ git commit -m "Security names: the keys of a vendor and a product spelling"
 - Produces:
   - `type SecNamesBuild struct { CVEListVersion, NVDVersion string; BuiltAt time.Time; Counts json.RawMessage }`
   - `func (s *Store) SecNamesBuild(ctx context.Context) (SecNamesBuild, bool, error)` (false when never built)
-  - `func (s *Store) BuildSecNames(ctx context.Context, step func(string)) (SecNamesBuild, error)`; `Counts` is `{"vendors":N,"names":N,"pairs":N}`.
+  - `func (s *Store) BuildSecNames(ctx context.Context, now time.Time, step func(string)) (SecNamesBuild, error)`; `now` becomes `built_at` (as `ReplaceKEV` takes its time, so the schedule's clock rules it); `Counts` is `{"vendors":N,"names":N,"pairs":N}`.
 
 The migration, exactly:
 
@@ -171,8 +171,8 @@ What `BuildSecNames` does, in this order, in ONE transaction opened with `sql.Tx
 2. Read the distinct vendor spellings and the distinct product spellings of the rows that count: `sec_cna_affected` rows except `status = 'unaffected' OR (status = '' AND default_status = 'unaffected')`, and every `sec_cpe_matches` row.
 3. Empty `sec_vendor_spellings` and `sec_product_spellings`, and write each spelling with its key(s) from `namekey` (in batches, by the pattern `InsertCVEMatches` uses). `ANALYZE` both.
 4. `step("writing the pairs")`. Empty `sec_cve_names` and fill it: one row per distinct (vendor_key, product_key, cve_id) of the rows that count, joined to their spellings' keys, for CVEs with `state = 'published'`, except rows whose two keys are both `""`. `ANALYZE sec_cve_names`.
-5. `step("writing the names")`. Empty and fill `sec_names` (pairs with `product_key <> ''`, grouped) and `sec_vendors` (pairs with `vendor_key <> ''`, `cves` = distinct CVEs). The spelling shown, for a vendor key and for the product of a (vendor key, product key): among the publisher's spellings with that key, the one most distinct CVEs use; when no publisher spelling has the key, among the CPE spellings; equal counts are settled by the spelling's byte order (`COLLATE "C"`, smallest first). `sec_names.vendor` is the vendor key's shown spelling, the same as in `sec_vendors` (`''` for the empty key). `sec_names.search` is `vendor_words` of that spelling, a space, and the product key, trimmed. `has_cpe` and `has_publisher` say which source has the name. `ANALYZE` both.
-6. Write `sec_names_build` (one row, replaced) with the versions read in step 1, `now()` and the counts. Commit.
+5. `step("writing the names")`. Empty and fill `sec_names` (pairs with `product_key <> ''`, grouped) and `sec_vendors` (pairs with `vendor_key <> ''`, `cves` = distinct CVEs). The spelling shown, for a vendor key and for the product of a (vendor key, product key): among the publisher's spellings with that key, the one most distinct CVEs use; when no publisher spelling has the key, among the CPE spellings; equal counts are settled by the spelling's byte order (`COLLATE "C"`, smallest first). `sec_names.vendor` is the vendor key's shown spelling, the same as in `sec_vendors` (`''` for the empty key). `sec_names.search` is `vendor_words` of that spelling, a space, and the product key, trimmed. The empty vendor key has no row in `sec_vendors` and no shown spelling (its spellings are "n/a", "Unknown" and the like): its names are written with `vendor = ''` and `search` = the product key, so the statement must not lose them through an inner join. `has_cpe` and `has_publisher` say which source has the name. `ANALYZE` both.
+6. Write `sec_names_build` (one row, replaced) with the versions read in step 1, `now` and the counts. Commit.
 7. After the commit, outside any transaction: `step("cleaning up")` and `VACUUM (ANALYZE) sec_cve_names, sec_names, sec_vendors, sec_vendor_spellings, sec_product_spellings`. A failed vacuum is returned as the build's error text but the build stays recorded.
 
 Emptying is `DELETE`, never `TRUNCATE`: readers keep the old rows until the commit (spec, "The build"). Each `ANALYZE` comes before the statement that reads the table: measured, a statement on a freshly filled table without statistics ran over 10 minutes against 0.5 s with them (spec, findings).
@@ -182,9 +182,9 @@ Emptying is `DELETE`, never `TRUNCATE`: readers keep the old rows until the comm
 - `TestTheBuildWritesPairsNamesAndVendors`: published `CVE-2026-0001` with publisher rows (`Fortinet, Inc.`, `FortiOS`, status `affected`) twice with different versions, and CPE row (`fortinet`, `fortios`); published `CVE-2026-0002` with CPE row (`fortinet`, `fortios`) only; published `CVE-2026-0003` with publisher row (`Fortinet`, `FortiManager`). After the build: `sec_cve_names` is exactly (`fortinet`, `fortios`, 0001), (`fortinet`, `fortios`, 0002), (`fortinet`, `fortimanager`, 0003); `sec_names` row (`fortinet`, `fortios`) has `cves = 2`, `has_cpe` and `has_publisher` true, `product = 'FortiOS'`, `search = 'fortinet fortios'`; `sec_vendors` row `fortinet` has `cves = 3`; counts are `{"vendors":1,"names":2,"pairs":3}`.
 - `TestTheShownSpellingIsThePublishersMostUsed`: vendor key `paloaltonetworks` from CPE rows on five CVEs (`paloaltonetworks`) and publisher rows `Palo Alto Networks` on two CVEs and `Palo Alto Networks, Inc.` on one: shown vendor is `Palo Alto Networks`. One CVE with 300 publisher rows of spelling `PALO ALTO NETWORKS` does not change it (rows are not counted, CVEs are). With equal CVE counts for `Acme` and `ACME`, `ACME` is shown (byte order). A key with CPE spellings only shows the CPE spelling.
 - `TestUnaffectedRowsAreNoNames`: a CVE whose only row for (`Red Hat`, `Red Hat Enterprise Linux 8`) has `status = 'unaffected'`, a second name with `status = ''` and `default_status = 'unaffected'`, a third with `status = 'affected'` and `default_status = 'unaffected'`, a fourth with `status = 'unknown'`: only the third and fourth are pairs.
-- `TestPlaceholdersAreNoNames`: rows (`n/a`, `n/a`), (`n/a`, `Widget`), (`Acme`, `unspecified`): pairs are (``, `widget`) and (`acme`, ``); `sec_names` has only (``, `widget`); `sec_vendors` has only `acme`.
+- `TestPlaceholdersAreNoNames`: rows (`n/a`, `n/a`), (`n/a`, `Widget`), (`Unknown`, `Gadget`), (`Acme`, `unspecified`), and no row whose vendor is the empty text: pairs are (``, `widget`), (``, `gadget`) and (`acme`, ``); `sec_names` has exactly (``, `widget`) and (``, `gadget`), each with `vendor = ''` and `search` equal to its product key; `sec_vendors` has only `acme`.
 - `TestRejectedCVEsHaveNoNames`: a CVE with `state = 'rejected'` and a CPE row gives no pair.
-- `TestTheBuildRecordsTheVersionsItRead`: `sec_feeds` has `cvelist` version `a` and no `nvd` row: `SecNamesBuild` returns (`a`, ``) and true; before any build it returns false.
+- `TestTheBuildRecordsTheVersionsItRead`: `sec_feeds` has `cvelist` version `a` and no `nvd` row: `SecNamesBuild` returns (`a`, ``), `BuiltAt` equal to the `now` passed in, and true; before any build it returns false.
 - `TestASecondBuildReplacesTheFirst`: build, delete one CVE's rows, build again: its pairs, and a name and a vendor only it had, are gone.
 - `TestTheBuildOnEmptyTablesWritesNothing`: no error, three empty tables, counts all zero.
 
@@ -216,7 +216,7 @@ git commit -m "Security names: the tables and the build from the two lists"
 **Files:**
 - Create: `internal/schedule/security_names.go`
 - Test: `internal/schedule/security_names_test.go`
-- Modify: `internal/schedule/security.go` (`StartSecurity`, `runSecurity`), `internal/schedule/restore.go` (the loop near line 343), `cmd/pulsarcatalog/serve.go` (lines 104-105), `internal/api/imports.go`, `internal/api/server.go`
+- Modify: `internal/schedule/security.go` (`StartSecurity`), `internal/schedule/restore.go` (the loop near line 343), `cmd/pulsarcatalog/serve.go` (lines 104-105), `internal/api/imports.go`, `internal/api/server.go`
 - Create: `internal/api/security_names.go`, test `internal/api/security_names_test.go`
 
 **Interfaces:**
@@ -233,9 +233,9 @@ Behaviour:
 - The lock's number: the next free one after the five lists' (7050231 to 7050235 in `internal/store/schedule.go`): 7050236.
 - Due (`namesDue(prev store.ScheduleRun, built store.SecNamesBuild, cvelist, nvd string, now time.Time) bool`): after a run that failed or was cut off, `securityRetry` after its start; otherwise when `built.CVEListVersion != cvelist || built.NVDVersion != nvd` (a missing row on either side is `""`).
 - `SecurityNames` needs no sources and ignores `SecurityScheduleOff`: it downloads nothing. Lock (return when taken elsewhere), due check, `ScheduleStarted`, build, `finished`.
-- The build's work, shared by the tick and "Build now": call `BuildSecNames` with a `step` that records the step under `securityNamesName`; then read the two versions again; while they differ from what the build recorded and the context lives, build again. The result text: `1,501,825 pairs, 209,738 names, 55,879 vendors` (the counts with thousands separators, by the helper the other results use).
+- The build's work, shared by the tick and "Build now": call `BuildSecNames` with the schedule's clock and a `step` that records the step under `securityNamesName`; then read the two versions again; while they differ from what the build recorded and the context lives, build again. The result text: `1,501,825 pairs, 209,738 names, 55,879 vendors` (the counts with thousands separators, by the helper the other results use).
 - `serve`'s security goroutine calls `sched.Security(ctx)` and then `sched.SecurityNames(ctx)`, at start and on every tick.
-- `StartSecurity`'s work and `runSecurity`: when the feed is `cvelist` or `nvd`, after `finished` and after the feed's lock is released, call `s.SecurityNames(ctx)`. The import's card says done before the build starts; a names lock held elsewhere means that build's own second look sees the new version.
+- `StartSecurity`'s work ("Import now") only: when the feed is `cvelist` or `nvd`, after `finished` and after the feed's lock is released, call `s.SecurityNames(ctx)`. The import's card says done before the build starts; a names lock held elsewhere means that build's own second look sees the new version. `runSecurity` (the tick's path) does NOT call it: the tick builds once, after all five lists, so a day on which both the CVE list and NVD changed costs one build and not two.
 - The restore clears the `security-names` row of `schedule_runs` with the five lists' rows.
 
 - [ ] **Step 1: Write the failing tests** (the patterns of `internal/schedule/security_test.go`: fake clock, the tests' database)
@@ -245,6 +245,7 @@ Behaviour:
 - `TestAFreshDatabaseBuildsNothing`: no `sec_feeds` row: after `SecurityNames`, no `schedule_runs` row for `security-names`.
 - `TestABuildRunsAgainWhenAVersionMovedMeanwhile`: the `step` hook of the test changes the `nvd` version in `sec_feeds` (through a second connection) during the first build: `sec_names_build` ends with the new version and the build ran twice.
 - `TestBuildNowWhileBuildingIsBusy`: hold the lock from a second session: `StartSecurityNames` returns `ErrSecurityBusy`.
+- `TestTheTickBuildsOnceAfterBothLists`: with `httptest` sources where the CVE list and NVD both have new data, run `Security` and then `SecurityNames` as `serve` does, with a counting `step` hook: the names were built exactly once, and `sec_names_build` holds both new versions. Running `Security` alone builds nothing.
 - `TestAnImportNowOfTheCVEListEndsWithTheNames`: with `httptest` sources (the helpers of `security_test.go`), run the work of `StartSecurity(cvelist)`: afterwards `sec_names_build` has the CVE list's version, and the list's own run finished without error before the names run started (compare the two rows' times with the fake clock).
 - `TestAFailedBuildLeavesTheImportDone`: make `BuildSecNames` fail (drop `sec_names` in the test database before the run): the CVE list's run has no error, the names run has one.
 - `TestARestoreClearsTheNamesRun`: in the restore test's pattern, a `security-names` row before, none after.
@@ -255,7 +256,7 @@ Behaviour:
 Run: `go test ./internal/schedule/ ./internal/api/ -run 'Names|RestoreClears' -count=1 -p 2`
 Expected: FAIL, undefined names.
 
-- [ ] **Step 3: Implement** the job, the two changes in `security.go`, the restore's line, `serve.go`'s two calls, the route and the view.
+- [ ] **Step 3: Implement** the job, the change in `StartSecurity`, the restore's line, `serve.go`'s two calls, the route and the view.
 
 - [ ] **Step 4: Run the packages' whole tests**
 
@@ -297,13 +298,15 @@ The product order for three or more characters (an algorithm the tests alone do 
 ```sql
 ORDER BY (SELECT sum(d) FROM (
             SELECT (SELECT min(CASE WHEN left(sw, length(qw)) = qw THEN 0
-                               ELSE levenshtein(qw, left(sw, 64)) END)
+                               ELSE levenshtein(left(qw, 64), left(sw, 64)) END)
                     FROM unnest(string_to_array(n.search, ' ')) AS sw) AS d
             FROM unnest(string_to_array(@q::text, ' ')) AS qw) x),
          n.cves DESC, n.vendor_key, n.product_key
 ```
 
-For each typed word the nearest word of the name counts; a word of the name that begins with the typed word counts as zero (so a name still being typed is found). `left(sw, 64)` keeps `levenshtein` inside its 255-byte limit for any word; the typed text is cut the same way in Go before the call.
+For each typed word the nearest word of the name counts; a word of the name that begins with the typed word counts as zero (so a name still being typed is found). `left(..., 64)` on both words, in the SQL, keeps `levenshtein` inside its 255-character limit for any word; Go never cuts the typed text (a cut in bytes could split a character, and the whole text is needed for the `LIKE`).
+
+"Characters" everywhere in this task are Unicode characters, not bytes: the three-character rule uses `utf8.RuneCountInString` of the key ("华为" is two characters).
 
 - [ ] **Step 1: Write the failing tests** (rows written straight into `sec_vendors` and `sec_names`)
 
@@ -313,9 +316,9 @@ Names fixture (vendor key, product key, search, cves): (`redhat`, `openshift`, `
 
 - `TestVendorSuggestions` (typed → first key): `microsft` → `microsoft`; `aple` → `apple`; `cisko` → `cisco`; `red hat` → `redhat`; `RedHat` → `redhat`; `fortin` → `fortinet`; `Muller` → `mullertest`; `Müller` → `mullertest`; `apache` → `apache`, then `apachesoftwarefoundation`.
 - `TestProductSuggestions` (typed → first (vendor key, product key)): `openshh` → (`openbsd`, `openssh`); `windws server` → (`microsoft`, `windows server 2019`); `exchange` → (`microsoft`, `exchange server`); `exchnage server` → (`microsoft`, `exchange server`); `fortinet fortios` → (`fortinet`, `fortios`); `fortin` → (`fortinet`, `fortios`); `chrome` → (`google`, `chrome`).
-- `TestShortTexts`: `a` gives the vendors whose key contains `a`, by `cves` (first `apple`, then `redhat`; `microsoft` is not among them), and the products whose `search` contains `a` (first (`opensuse`, `leap`)); `op` gives (`opensuse`, `leap`) before (`redhat`, `openshift`).
+- `TestShortTexts`: with one more vendor (`华为技术`, `华为技术`, 5) in the fixture, `华为` (two characters, six bytes) takes the short statement and finds it; `a` gives the vendors whose key contains `a`, by `cves` (first `apple`, then `redhat`; `microsoft` is not among them), and the products whose `search` contains `a` (first (`opensuse`, `leap`)); `op` gives (`opensuse`, `leap`) before (`redhat`, `openshift`).
 - `TestAnEmptyKeyFindsNothing`: for each of `""`, `"  "`, `"n/a"`, `"-"`, `"*"`: both groups are empty, non-nil slices.
-- `TestSearchTakesAnyText`: `%` finds exactly (``, `100% widget`) among products and no vendor; `a_b` finds (`acme`, `a b`) and not (`acme`, `axb`); `\`, `'`, `100%`, `华为` and a 300-character text give no error.
+- `TestSearchTakesAnyText`: `%` finds exactly (``, `100% widget`) among products and no vendor; `a_b` finds (`acme`, `a b`) and not (`acme`, `axb`); `\`, `'`, `100%`, a single word of 300 characters, a 300-character text of many words, and a word of 100 four-byte characters give no error.
 - `TestSuggestionsAreTen`: 15 vendors containing `test`: 10 returned.
 - API: `GET /api/vulnerabilities/names?q=fortin` → 200 with the two groups in snake case; without `q` → 200 with two empty arrays; without a session → 401.
 
@@ -358,8 +361,9 @@ Behaviour:
 
 - `CVEFilter.check`: duplicates in `Vendors` count once; `ErrBadFilter` when a vendor is `""` or when `VProduct != ""` with two or more vendors. `VProduct` with no vendor means the vendor key `""`.
 - Two new pairs of statements, each starting from `sec_cve_names`, tried before every other driving filter:
-  - `ListCVEsOfVendors` / `CountCVEsOfVendors`: `FROM (SELECT DISTINCT cn.cve_id FROM sec_cve_names cn WHERE cn.vendor_key = ANY(@vendors::text[])) d JOIN sec_cves c ...`.
-  - `ListCVEsOfName` / `CountCVEsOfName`: `... WHERE cn.vendor_key = @vendor::text AND cn.product_key = @vproduct::text`.
+  - `ListCVEsOfVendors` / `CountCVEsOfVendors`: `FROM (SELECT DISTINCT cn.cve_id FROM sec_cve_names cn WHERE cn.vendor_key = ANY(ARRAY(SELECT jsonb_array_elements_text(@vendors::jsonb)))) d JOIN sec_cves c ON c.id = d.cve_id ... WHERE c.state = 'published' AND ...`. The vendors travel as a JSON array, the repository's way for a list parameter (`icons.sql`, `merged.sql`): a `text[]` parameter would make sqlc generate `pq.Array` and bring in `lib/pq`, which this module does not use. Measured on the copy database under a generic plan, 2026-12-11: this form reads the pairs' key for microsoft in 49 ms and for the three largest vendors in 71 ms; `IN (SELECT jsonb_array_elements_text(...))` took 52 ms and 116 ms. If sqlc refuses the `ANY(ARRAY(...))` form, use the `IN` form and say so in the report.
+  - `ListCVEsOfName` / `CountCVEsOfName`: `... WHERE cn.vendor_key = @vendor::text AND cn.product_key = @vproduct::text`, the same join and `c.state = 'published'`.
+  - `c.state = 'published'` stays in all four: between an import that rejects a CVE and the end of the next names build, the pairs still hold it.
   - Inside both, as plain conditions over the set: the catalogue product (`EXISTS` on `sec_product_cves`), the CVE id prefix, KEV, severity, "of catalogue products"; both sorts. Same SELECT list as every list statement (the KEEP IN STEP note).
 - `ListCVEsOfCPE` and `CountCVEsOfCPE` are deleted, and the `@cpe_*` conditions leave `ListCVEsOfProduct` and its count. The header comment of `security.sql` is updated: the order of driving filters, and the CPE lines of the measured list marked as removed (Task 7 writes the new figures).
 
@@ -369,6 +373,7 @@ Store (fixture: three published CVEs and one rejected, pairs written by a `Build
 - `TestCVEsOfAVendor`: `Vendors: {"fortinet"}` lists the vendor's CVEs newest first, with the count; two vendors list the union once each; a CVE named only by its publisher (no CPE row) is in it.
 - `TestCVEsOfAName`: `Vendors: {"fortinet"}, VProduct: "fortios"`; and `VProduct: "widget"` with no vendor finds the CVE whose vendor is "n/a".
 - `TestNameFiltersCombine`: a vendor with `KEV`, with `Severity: "critical"`, with `Linked`, with `Product` (a catalogue product key), with `Query: "CVE-2026"`, with `Sort: "epss"`: each list equals the vendor's list narrowed by hand, and `CountCVEs` agrees.
+- `TestARejectedCVEWithOldPairsIsNotListed`: after the build, set one CVE's `state` to `rejected` without building again: it is in neither list nor count, for a vendor and for a name.
 - `TestBadNameFilters`: `Vendors: {""}` → `ErrBadFilter`; `Vendors: {"a","b"}, VProduct: "x"` → `ErrBadFilter`; `Vendors: {"nosuchvendor"}` → empty list, count 0, no error; `Vendors: {"fortinet","fortinet"}` equals `{"fortinet"}`.
 - `TestFilterNames`: for (`fortinet`) → `Fortinet`; for (`fortinet`, `fortios`) → the product's shown spelling; for an unknown key → the key.
 - `TestACVEsRowsCarryTheirKeys`: `CVEMatches` and `CVEAffected` rows have `VendorKey`/`ProductKey` equal to `namekey` of their spellings; a row with vendor `n/a` has `VendorKey == ""`.
@@ -413,19 +418,20 @@ git commit -m "Vulnerabilities: filter by vendor and product names; the exact CP
   - `cleanVulnFilters`: drops empty and repeated vendors; with `vproduct` and two or more vendors, drops `vproduct`.
   - `pickVendor(f, key)`: adds the key (once); when a product is set, the product goes and the picked vendor is the only one. `pickProduct(f, vendorKey, productKey)`: vendors become `[vendorKey]` (or `[]` for an empty vendor key) and `vproduct` the product. `removeVendor(f, key)`, `removeProduct(f)` (vendors and `vproduct` both go).
   - `type NameChip = { label: string; remove: VulnFilters }` and `nameChips(f, names)`: one chip "vendor · product" when `vproduct` is set (just the product for an empty vendor), else one chip per vendor, labels from `names`.
+  - `productLabel(hit)`: "vendor · product", or the product alone for an empty vendor; used by the suggestions and by the product chip.
   - `namesCard(list, when)`: the Imports card's title "Names for search", its line ("Not built yet", or the run's line like the feeds' cards), `failed`.
   - `api.vulnerabilityNames(q)`, `api.startSecurityNames()`.
   - `cpeChip` and `PARTS` go.
 
 Pages:
 
-- **Vulnerabilities:** `NameSearch` above the filters: an input labelled "Vendor or product"; typing asks `api.vulnerabilityNames` (the delay-and-sequence pattern of `CpeFilterSheet.svelte`: only the newest answer is shown); a panel with "Vendors" and "Products", each row the name and its CVE count (`num`), "No vendor matches." / "No product matches." for an empty group; a row is a link built with `vulnsHref(pickVendor(...))` / `vulnsHref(pickProduct(...))`, so picking is a navigation and works with the keyboard; Escape and a click outside close it. Chips from `nameChips` in the place of the CPE chip, each with "Remove".
+- **Vulnerabilities:** `NameSearch` above the filters: an input labelled "Vendor or product"; typing asks `api.vulnerabilityNames` (the delay-and-sequence pattern of `CpeFilterSheet.svelte`: only the newest answer is shown); a panel with "Vendors" and "Products", each row the name and its CVE count (`num`), "No vendor matches." / "No product matches." for an empty group; a product's row shows "vendor · product" (the product alone when the vendor is empty), so two products of one name from different vendors can be told apart; a row is a link built with `vulnsHref(pickVendor(...))` / `vulnsHref(pickProduct(...))`, so picking is a navigation and works with the keyboard; a click on a row also empties the input and closes the panel (the page component is reused when only the address's query changes, so its state does not reset by itself); Escape and a click outside close it. Chips from `nameChips` in the place of the CPE chip, each with "Remove".
 - **A CVE:** in the publisher's table and in the CPE table, the vendor is a link to `vulnsHref` with that vendor, the product a link with that vendor and product; a cell whose key is `""` is plain text. The old CPE link goes.
 - **Imports:** under the five cards, the "Names for search" card with "Build now" (`api.startSecurityNames`, errors shown as the feeds' are); the page keeps looking while `security_names.run` is running.
 
 - [ ] **Step 1: Write the failing tests** (`web/src/lib/security.test.ts`)
 
-`vulnFiltersFromURL` with `?vendor=a&vendor=b&vproduct=x&cpe_vendor=z` → `vendors: ['a','b']`, `vproduct: 'x'`, no `cpe_vendor` key; `cleanVulnFilters` of that → `vproduct: ''`; of `vendors: ['', 'a', 'a']` → `['a']`; `vulnParams` round trip for two vendors and for an empty-vendor product (`?vproduct=widget` only); `pickVendor` on a product filter replaces it; `pickVendor` twice with one key keeps one; `pickProduct` on two vendors leaves one; `removeProduct` clears both; `nameChips` labels from `names` and falls back to the key; the chip's `remove` filters keep the other filters; `namesCard` texts for never built, running (the step), failed, built. Update the existing tests that name `cpe_*`.
+`vulnFiltersFromURL` with `?vendor=a&vendor=b&vproduct=x&cpe_vendor=z` → `vendors: ['a','b']`, `vproduct: 'x'`, no `cpe_vendor` key; `cleanVulnFilters` of that → `vproduct: ''`; of `vendors: ['', 'a', 'a']` → `['a']`; `vulnParams` round trip for two vendors and for an empty-vendor product (`?vproduct=widget` only); `pickVendor` on a product filter replaces it; `pickVendor` twice with one key keeps one; `pickProduct` on two vendors leaves one; `removeProduct` clears both; `nameChips` labels from `names` and falls back to the key; `productLabel` with and without a vendor; the chip's `remove` filters keep the other filters; `namesCard` texts for never built, running (the step), failed, built. Update the existing tests that name `cpe_*`.
 
 - [ ] **Step 2: Run them and see them fail**
 
