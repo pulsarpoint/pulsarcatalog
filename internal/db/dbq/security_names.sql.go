@@ -666,7 +666,8 @@ LIMIT 10
 //
 //	SearchSecVendors: microsft 0.8 / 0.6, fortin 0.7 / 0.5, soft 1.3 / 1.2, server 1.4 / 2.3,
 //	  openshh 1.2 / 0.9, windws server 1.1 / 1.0, a 300-character text 2.0 / 1.3
-//	SearchSecVendorsShort: a 4.0 / 16.5, ne 3.3 / 16.4
+//	SearchSecVendorsShort: a 4.0 / 16.5, ne 3.3 / 16.4; with the exact key first (the same copy, a
+//	  later run, median of five): a 6.1 / 19.9, ne 3.4 / 17.0, hp 3.0 / 16.0, f5 2.8 / 15.8
 //	SearchSecProducts: microsft 41.7 / 39.6, fortin 15.5 / 15.1, soft 26.0 / 25.2, server 47.8 / 44.5,
 //	  openshh 19.4 / 20.7, windws server 61.0 / 60.7, fortinet fortios 8.1 / 7.8, 300 characters 27.3 / 25.0
 //	SearchSecProductsShort: a 21.4 / 150.2, ne 15.2 / 143.6, % 11.7 / 135.2
@@ -701,11 +702,14 @@ func (q *Queries) SearchSecVendors(ctx context.Context, k string) ([]SecVendor, 
 const searchSecVendorsShort = `-- name: SearchSecVendorsShort :many
 SELECT vendor_key, vendor, cves FROM sec_vendors
 WHERE vendor_key LIKE '%' || $1::text || '%'
-ORDER BY cves DESC, vendor_key
+ORDER BY vendor_key = $1::text DESC, cves DESC, vendor_key
 LIMIT 10
 `
 
-// A key of one or two characters: containing only.
+// A key of one or two characters: containing only (at the threshold of 0.3 a text of three
+// trigrams is similar to no key that does not contain it: they share at most one); the exact
+// key first, as above, so "hp", "f5" and "ge" are not buried under the bigger vendors that
+// contain them.
 func (q *Queries) SearchSecVendorsShort(ctx context.Context, k string) ([]SecVendor, error) {
 	rows, err := q.db.QueryContext(ctx, searchSecVendorsShort, k)
 	if err != nil {

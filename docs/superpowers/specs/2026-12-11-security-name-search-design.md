@@ -239,8 +239,8 @@ own advisory lock and its own card on the Imports page with "Build now".
     whole text.
     Measured: "openshh" → OpenSSH, "windws server" → Windows Server 2019, "exchnage server" →
     Exchange Server, "fortin" → FortiOS.
-  - Fewer than three characters match by containing only and are ordered by CVE count (no
-    similarity test, no edit distance).
+  - Fewer than three characters match by containing only and are ordered by CVE count, a
+    vendor's exact key first ("hp", "f5", "ge"; no similarity test, no edit distance).
   - A text whose key is empty ("n/a", "-") gives that group empty.
 - `GET /api/vulnerabilities` takes two more filters:
   - `vendor`: a vendor key; may repeat (several vendors); the same key twice counts once.

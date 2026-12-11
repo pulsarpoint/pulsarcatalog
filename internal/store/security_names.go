@@ -317,7 +317,7 @@ type NameSuggestions struct {
 // vendors by VendorKey of the text, contained in or similar to their key, the exact key first;
 // products by ProductKey of the text, contained in or similar to a word of their search text,
 // nearest by edit distance first. A key of fewer than three characters matches by containing
-// only, ordered by CVE count; an empty key gives its group empty. Whether the names are built and
+// only, ordered by CVE count (the vendors' exact key first); an empty key gives its group empty. Whether the names are built and
 // the suggestions are read in one read-only repeatable-read transaction (one snapshot: a build
 // that commits meanwhile is seen by both or by neither), which sets the two similarity
 // thresholds; when nothing is built nothing is searched. A text with a NUL character finds

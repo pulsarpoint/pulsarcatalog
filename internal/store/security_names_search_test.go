@@ -166,15 +166,31 @@ func TestProductSuggestions(t *testing.T) {
 func TestShortTexts(t *testing.T) {
 	st, r := searchFixture(t)
 	r.vendor("华为技术", "华为技术", 5)
-	// the exact key with fewer CVEs: first under the long statement, second under the short one
 	r.vendor("华为", "华为", 1)
-
-	v, _ := search(t, st, "华为")
-	if got := vendorKeys(v); !reflect.DeepEqual(got, []string{"华为技术", "华为"}) {
-		t.Errorf("华为: %q, want 华为技术 then 华为 (by CVEs: the short statement)", got)
+	r.vendor("php", "php", 815)
+	r.vendor("hp", "HP Inc.", 100)
+	// two characters, six bytes: the short statements, which count characters. The products tell
+	// the statements apart: the short one orders by CVEs (x华为 first), the long one by edit
+	// distance (华为y begins with the typed word: first).
+	for _, product := range [][2]any{{"x华为", 10}, {"华为y", 1}} {
+		r.exec(`INSERT INTO sec_names (vendor_key, product_key, vendor, product, search, cves, has_cpe, has_publisher)
+			VALUES ('acme', $1, 'Acme', $1, 'acme ' || $1, $2, TRUE, FALSE)`, product[0], product[1])
 	}
 
-	v, n := search(t, st, "a")
+	// the exact key first, then by CVEs, as for a longer text
+	v, n := search(t, st, "华为")
+	if got := vendorKeys(v); !reflect.DeepEqual(got, []string{"华为", "华为技术"}) {
+		t.Errorf("华为: vendors %q, want 华为 then 华为技术", got)
+	}
+	if got := nameKeys(n); !reflect.DeepEqual(got, []string{"acme|x华为", "acme|华为y"}) {
+		t.Errorf("华为: products %q, want x华为 then 华为y (by CVEs: the short statement)", got)
+	}
+	v, _ = search(t, st, "hp")
+	if got := vendorKeys(v); !reflect.DeepEqual(got, []string{"hp", "php"}) {
+		t.Errorf("hp: %q, want hp (100 CVEs) before php (815)", got)
+	}
+
+	v, n = search(t, st, "a")
 	if got := vendorKeys(v); len(got) < 2 || got[0] != "apple" || got[1] != "redhat" {
 		t.Errorf("a: vendors %q, want apple, redhat first", got)
 	}
