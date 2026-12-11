@@ -61,6 +61,8 @@ smaller than these figures.
 | First page of a product's CVEs | linux kernel 28 ms, fortios 2 ms |
 | Names with letters outside ASCII | 243 vendors (640 CVEs), 3,750 products |
 | Placeholders used as a product name ("unspecified", "na", "unknown", empty) | 7 names, 15 CVEs |
+| 25 example product searches, first suggestion right | by CVE count 16 of the first 20; by word edit distance 21 of 25 (similarity threshold 0.6), 23 of 25 (0.45), 22 of 25 (0.35) |
+| Product search ranked by word edit distance, threshold 0.35 | "openshh" 25 ms, "windws server" 80 ms, "server" (10,501 candidates) 79 ms, "win" 52 ms |
 
 Findings from the run:
 
@@ -112,6 +114,9 @@ plain letter ("Müller" → "muller"), so the trigram search works for them.
   "unspecified", "none", "not applicable", "-", "*" and the empty text give `""`.
   "Fortinet, Inc." and the CPE vendor `fortinet` give `fortinet`; "Red Hat" and `redhat` give
   `redhat`; "D-Link" and `dlink` give `dlink`.
+- `VendorWords(s)`: the same words before they are joined, with one space between them:
+  "Fortinet, Inc." gives `fortinet`, "Palo Alto Networks" gives `palo alto networks`.
+  `VendorKey` is `VendorWords` without the spaces.
 - `ProductKey(s)`: `_` to a space, runs of spaces to one, trimmed. The same placeholders give
   `""`. `internet_explorer` and "Internet Explorer" give `internet explorer`.
 
@@ -132,9 +137,11 @@ like the others.
   a published CVE has. A row whose two keys are both empty is not written; a row with a vendor
   and an empty product is (the CVE is still that vendor's).
 - `sec_names (vendor_key, product_key, vendor, product, search, cves, has_cpe, has_publisher)`:
-  one row per name with a product, with the spelling shown and its CVE count. `search` is the
-  vendor's shown spelling and the product key together, lowercase, so "fortinet fortios" typed
-  as one text is found; a GIN trigram index on it (`pg_trgm`, switched on by the migration).
+  one row per name with a product, with the spelling shown and its CVE count. `search` is
+  `VendorWords` of the vendor's shown spelling, a space, and the product key, so both halves are
+  folded the way the typed text is and "fortinet fortios" typed as one text is found even when
+  the vendor is shown as "Fortinet, Inc."; a GIN trigram index on it (`pg_trgm`, switched on by
+  the migration, as is `fuzzystrmatch` for the edit distance below).
 - `sec_vendors (vendor_key, vendor, cves)`: one row per vendor with its number of distinct CVEs.
   A GIN trigram index on `vendor_key`.
 - `sec_names_build`: one row saying which CVE-list and NVD versions the tables were built from,
@@ -150,8 +157,10 @@ A sixth job, "Names for search", beside the five lists, with its own row in `sch
 own advisory lock and its own card on the Imports page with "Build now".
 
 - It is due when the versions in `sec_names_build` differ from the versions the CVE list and NVD
-  have in `sec_feeds`. So it runs after an import that changed something, after a restore once
-  the lists are back, and on the first start after this migration.
+  have in `sec_feeds`; a missing row counts as an empty version on either side. So it runs after
+  an import that changed something, after a restore once the lists are back, and on the first
+  start after this migration. On a database where neither list was ever imported and nothing
+  was built, both sides are empty: it is not due and the card says "Not built yet".
 - It downloads nothing, so the tick checks it even when the daily import is switched off
   (`PC_SECURITY_SCHEDULE=off`). On the tick it comes after the five lists.
 - "Import now" of the CVE list or NVD starts it after the import has ended: the import's lock is
@@ -179,9 +188,13 @@ own advisory lock and its own card on the Imports page with "Build now".
     microsoft, "aple" → apple, "cisko" → cisco, "fortin" → fortinet, "redhat" and "red hat" →
     redhat.
   - Products: the text goes through `ProductKey`; a name matches when `search` contains it
-    (`LIKE` with `\`, `%` and `_` escaped) or holds a similar word (`<%`). Order: names that
-    contain the text first, by CVE count; then the similar ones.
-  - Fewer than three characters match by containing only (no similarity test).
+    (`LIKE` with `\`, `%` and `_` escaped) or holds a similar word (`<%`). Order: by the edit
+    distance between the typed words and the name's words (for each typed word the nearest word
+    of the name; a word that begins with the typed word counts as zero), then by CVE count.
+    Measured: "openshh" → OpenSSH, "windws server" → Windows Server 2019, "exchnage server" →
+    Exchange Server, "fortin" → FortiOS.
+  - Fewer than three characters match by containing only and are ordered by CVE count (no
+    similarity test, no edit distance).
   - A text whose key is empty ("the", "n/a", "-") gives that group empty.
 - `GET /api/vulnerabilities` takes two more filters:
   - `vendor`: a vendor key; may repeat (several vendors); the same key twice counts once.
@@ -215,12 +228,12 @@ own advisory lock and its own card on the Imports page with "Build now".
 - The statements for the list with the new filters, every combination measured under generic
   plans on the built tables, counts through `sec_cve_names` included.
 - The build with the keys computed in Go, measured: time, and table sizes after a second build.
-- The order of similar products. Two orders were tried on the copy and neither is right for
-  every typing mistake: by CVE count, "windws server" finds Windows Server 2019 but "openshh"
-  shows OpenShift first; by similarity, the reverse. The plan fixes a list of example searches
-  with the answer each must show and picks the order against it.
-- That the role the service uses in production may switch on `pg_trgm`, and that the restore
-  test passes with the extension in the dump.
+- The similarity threshold for product candidates, chosen against the list of 25 example
+  searches (which becomes a test on fixed rows) and timed on the built tables.
+- That the role the service uses in production may switch on `pg_trgm` and `fuzzystrmatch`, and
+  that the restore test passes with the extensions in the dump.
+- The existing schedule tests that run with the daily import off or without sources, now that
+  the tick checks the sixth job in both cases.
 
 ## My calls
 
@@ -233,6 +246,8 @@ own advisory lock and its own card on the Imports page with "Build now".
 - No limit on how many vendors one address may name beyond what the web server already accepts
   as an address; no measurement gives a number.
 - The exact CPE filter goes (above). It was built yesterday and has no other user.
+- Accepted limit of the product search: two letters swapped in a short word are not found
+  ("ngnix", "tomcta"), because trigrams bring no candidate to rank. Vendors have the same limit.
 
 ## The review
 
@@ -259,3 +274,7 @@ Different from what the review said:
 - The first build with the daily import off: solved by letting the tick check this job always,
   not by a note.
 - No cap on repeated vendors (see "My calls").
+
+The reviewer's reply to this revision added two points, both taken: the vendor half of `search`
+is folded like the typed text (`VendorWords`), and similar products are ranked by edit distance
+(the reply showed why trigrams alone prefer OpenShift to OpenSSH for "openshh"; measured above).
