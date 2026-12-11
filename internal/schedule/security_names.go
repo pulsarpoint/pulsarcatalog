@@ -35,11 +35,6 @@ func (s *Schedules) SecurityNames(ctx context.Context) {
 		return // a build runs, here or on another server; its second look sees a new version
 	}
 	defer l.Release()
-	prev, _, err := st.ScheduleRun(ctx, name)
-	if err != nil {
-		s.c.Logf("schedule %s: reading its last run: %v", name, err)
-		return
-	}
 	built, _, err := st.SecNamesBuild(ctx)
 	if err != nil {
 		s.c.Logf("schedule %s: reading the last build: %v", name, err)
@@ -50,7 +45,7 @@ func (s *Schedules) SecurityNames(ctx context.Context) {
 		s.c.Logf("schedule %s: reading the lists' versions: %v", name, err)
 		return
 	}
-	if !namesDue(prev, built, cvelist, nvd, s.c.Clock()) {
+	if !namesDue(built, cvelist, nvd) {
 		return
 	}
 	if err := st.ScheduleStarted(ctx, name, s.c.Clock()); err != nil {
@@ -61,15 +56,13 @@ func (s *Schedules) SecurityNames(ctx context.Context) {
 	s.finished(ctx, name, result, err)
 }
 
-// namesDue says whether the names are built now: after a run that failed or was cut off,
-// securityRetry after its start (a failed build is tried again even when the versions are
-// equal); otherwise when the versions the last build read are not the CVE list's and NVD's
-// (a missing row on either side is "": a database where neither list was imported and nothing
-// was built is not due).
-func namesDue(prev store.ScheduleRun, built store.SecNamesBuild, cvelist, nvd string, now time.Time) bool {
-	if prev.LastError != "" || prev.LastFinished.Before(prev.LastStarted) {
-		return now.Sub(prev.LastStarted) >= securityRetry
-	}
+// namesDue says whether the names are built now: when the versions the last build read are not
+// the CVE list's and NVD's (a missing row on either side is "": a database where neither list
+// was imported and nothing was built is not due), and for no other reason. The last run does not
+// count: unlike the lists' imports (securityRetry), a build downloads nothing, so a build that
+// failed is tried again at the next tick, and one cut off by a stop at the next start. A build
+// that was recorded but whose clean-up failed is not due again: its tables are right.
+func namesDue(built store.SecNamesBuild, cvelist, nvd string) bool {
 	return built.CVEListVersion != cvelist || built.NVDVersion != nvd
 }
 

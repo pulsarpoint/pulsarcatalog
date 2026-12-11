@@ -187,8 +187,12 @@ own advisory lock and its own card on the Imports page with "Build now".
   dead are freed at once, and it looks at `sec_feeds` again: versions that moved meanwhile mean
   one more build.
 - Readers see the old rows until the commit; nothing is locked against reading.
-- A failed build leaves the old tables, shows its error on the card, and is tried again after an
-  hour like the lists. The imports never wait for it and never fail because of it.
+- A failed build leaves the old tables and shows its error on the card. Whether a build is due
+  depends on the versions only, never on the last run: it downloads nothing, so unlike the lists
+  it does not wait an hour after a failure; a failed build is tried again at the next tick, and
+  one cut off by a stop at the next start. A build that was recorded but whose clean-up after the
+  commit failed is not built again (its tables are right). The imports never wait for it and
+  never fail because of it.
 - A restore clears this job's row in `schedule_runs` together with the five lists' rows, and the
   Imports page keeps refreshing while it runs, as it does for an import.
 

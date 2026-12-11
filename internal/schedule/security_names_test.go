@@ -64,35 +64,79 @@ func countBuilds(t *testing.T) *atomic.Int32 {
 }
 
 func TestNamesDue(t *testing.T) {
-	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
-	done := store.ScheduleRun{Name: namesJob, LastStarted: now.Add(-2 * time.Hour), LastFinished: now.Add(-2*time.Hour + time.Minute)}
-	failed := func(ago time.Duration) store.ScheduleRun {
-		return store.ScheduleRun{Name: namesJob, LastStarted: now.Add(-ago), LastFinished: now.Add(-ago + time.Second), LastError: "x"}
-	}
-	cutOff := func(ago time.Duration) store.ScheduleRun {
-		return store.ScheduleRun{Name: namesJob, LastStarted: now.Add(-ago), LastFinished: now.Add(-3 * time.Hour)}
-	}
 	built := store.SecNamesBuild{CVEListVersion: "a", NVDVersion: "b"}
 	for _, c := range []struct {
 		name         string
-		prev         store.ScheduleRun
 		built        store.SecNamesBuild
 		cvelist, nvd string
 		want         bool
 	}{
-		{"never built, both versions empty", store.ScheduleRun{}, store.SecNamesBuild{}, "", "", false},
-		{"never built, the CVE list imported", store.ScheduleRun{}, store.SecNamesBuild{}, "a", "", true},
-		{"built from the versions of the lists", done, built, "a", "b", false},
-		{"NVD moved", done, built, "a", "c", true},
-		{"failed 30 minutes ago, versions differ", failed(30 * time.Minute), built, "a", "c", false},
-		{"failed 61 minutes ago, versions differ", failed(61 * time.Minute), built, "a", "c", true},
-		{"failed 61 minutes ago, versions equal", failed(61 * time.Minute), built, "a", "b", true},
-		{"cut off 30 minutes ago", cutOff(30 * time.Minute), built, "a", "c", false},
-		{"cut off 61 minutes ago", cutOff(61 * time.Minute), built, "a", "b", true},
+		{"never built, both versions empty", store.SecNamesBuild{}, "", "", false},
+		{"never built, the CVE list imported", store.SecNamesBuild{}, "a", "", true},
+		{"built from the versions of the lists", built, "a", "b", false},
+		{"NVD moved", built, "a", "c", true},
+		{"the CVE list moved", built, "z", "b", true},
 	} {
-		if got := schedule.NamesDue(c.prev, c.built, c.cvelist, c.nvd, now); got != c.want {
+		if got := schedule.NamesDue(c.built, c.cvelist, c.nvd); got != c.want {
 			t.Errorf("%s: due %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// The last run does not delay a build: the build downloads nothing, so a run that failed or was
+// cut off (a stop of the service mid-build) a minute ago is followed by a build at the next tick
+// when the versions differ, and by nothing when they are equal.
+func TestTheLastRunDoesNotDelayABuild(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		failed   bool
+		versions string // the CVE list's version; the last build read "a"
+		want     int32
+	}{
+		{"failed a minute ago, versions differ", true, "b", 1},
+		{"failed a minute ago, versions equal", true, "a", 0},
+		{"cut off a minute ago, versions differ", false, "b", 1},
+		{"cut off a minute ago, versions equal", false, "a", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			s := schedule.New(r.config(r.st))
+			saveFeed(t, r.st, security.CVEList, "a")
+			s.SecurityNames(t.Context()) // built from "a"
+			now := r.clk.now()
+			prev := store.ScheduleRun{Name: namesJob, LastStarted: now.Add(-time.Minute), LastFinished: now.Add(-2 * time.Minute)} // cut off
+			if c.failed {
+				prev = store.ScheduleRun{Name: namesJob, LastStarted: now.Add(-time.Minute), LastFinished: now.Add(-time.Minute + time.Second), LastError: "x"}
+			}
+			if err := r.st.SetScheduleRun(t.Context(), prev); err != nil {
+				t.Fatal(err)
+			}
+			saveFeed(t, r.st, security.CVEList, c.versions)
+			builds := countBuilds(t)
+			s.SecurityNames(t.Context())
+			if n := builds.Load(); n != c.want {
+				t.Errorf("%d builds, want %d", n, c.want)
+			}
+		})
+	}
+}
+
+// A build that fails every time is tried at every tick, its error on the card.
+func TestAFailingBuildIsTriedAtEveryTick(t *testing.T) {
+	r := newRig(t)
+	s := schedule.New(r.config(r.st))
+	saveFeed(t, r.st, security.CVEList, "a")
+	r.exec(`DROP TABLE sec_names`)
+	builds := countBuilds(t)
+	for i := range 3 {
+		s.SecurityNames(t.Context())
+		if n := builds.Load(); n != int32(i+1) {
+			t.Fatalf("tick %d: %d builds", i+1, n)
+		}
+		if n := namesRun(t, s); n.Built || n.Run.Error == "" || n.Run.Finished.IsZero() {
+			t.Errorf("tick %d: %+v", i+1, n.Run)
+		}
+		r.clk.add(5 * time.Minute)
 	}
 }
 
@@ -280,8 +324,7 @@ func TestAFailedBuildLeavesTheImportDone(t *testing.T) {
 }
 
 // A clean-up (VACUUM) that fails after the commit leaves the build recorded: the run shows the
-// error, and the job does not build again at once; like any failed run, it is tried again an
-// hour later.
+// error, and the job does not build again, then or later: the tables are right.
 func TestAFailedCleanUpKeepsTheBuild(t *testing.T) {
 	r := newRig(t)
 	s := schedule.New(r.config(r.st))
@@ -306,15 +349,45 @@ func TestAFailedCleanUpKeepsTheBuild(t *testing.T) {
 	if builds != 1 {
 		t.Errorf("%d builds", builds)
 	}
-	r.clk.add(30 * time.Minute)
-	s.SecurityNames(t.Context())
-	if builds != 1 {
-		t.Errorf("built again %d times half an hour later", builds-1)
+	for _, later := range []time.Duration{time.Minute, 2 * time.Hour} {
+		r.clk.add(later)
+		s.SecurityNames(t.Context())
+		if after := namesRun(t, s); builds != 1 || !strings.Contains(after.Run.Error, "cleaning up after them failed") {
+			t.Errorf("%v later: %d builds, run %+v", later, builds, after.Run)
+		}
 	}
-	r.clk.add(31 * time.Minute)
-	s.SecurityNames(t.Context())
-	if n := namesRun(t, s); builds != 2 || n.Run.Error != "" {
-		t.Errorf("an hour later: %d builds, %+v", builds, n.Run)
+}
+
+// "Import now" of NVD ends with the names, as the CVE list's does.
+func TestAnImportNowOfNVDEndsWithTheNames(t *testing.T) {
+	sr := newSecRig(t)
+	builds := countBuilds(t)
+	nvd := sr.importNow(security.NVD)
+	if nvd.Run.Error != "" || nvd.Version == "" {
+		t.Fatalf("NVD's run %+v", nvd)
+	}
+	if n := builds.Load(); n != 1 {
+		t.Errorf("%d builds, want 1", n)
+	}
+	if n := namesRun(t, sr.s); !n.Built || n.NVDVersion != nvd.Version || n.Run.Error != "" {
+		t.Errorf("names %+v", n)
+	}
+}
+
+// "Import now" of a list the names are not built from (KEV) starts no build, even when the
+// names are due.
+func TestAnImportNowOfKEVBuildsNoNames(t *testing.T) {
+	sr := newSecRig(t)
+	saveFeed(t, sr.st, security.CVEList, "a") // due
+	builds := countBuilds(t)
+	if kev := sr.importNow(security.KEV); kev.Run.Error != "" {
+		t.Fatalf("KEV's run %+v", kev.Run)
+	}
+	if n := builds.Load(); n != 0 {
+		t.Errorf("%d builds, want 0", n)
+	}
+	if n := namesRun(t, sr.s); n.Built || n.Run.Ran {
+		t.Errorf("names %+v", n)
 	}
 }
 

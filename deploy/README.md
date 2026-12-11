@@ -185,7 +185,8 @@ NVD ("Names for search" on the Imports page). The service builds them by itself 
 of either list, and at a tick when the lists' versions are not those of the last build (the
 first tick after this deploy, on a machine that has the lists); "Build now" builds them by hand.
 The build reads only the lists already in the database: it downloads nothing and needs no
-network. Measured on 2026-12-11 on a copy with the lists of that day (the development Postgres,
+network, so a build that failed or was cut off by a stop is not held back an hour as an import
+is: it runs again at the next tick when the versions still differ. Measured on 2026-12-11 on a copy with the lists of that day (the development Postgres,
 which runs with fsync off, so production may take longer): three builds took 32.3, 40.5 and
 36.2 s and wrote 1,479,990 pairs, 206,163 names and 55,719 vendors. A build spills to temporary
 files on the database's disk (at work_mem 4 MB: 267 MB for the pairs, sorts of 160 MB and 63 MB
