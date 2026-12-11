@@ -6,7 +6,7 @@
 	import { api } from '#lib/api.js';
 	import { Input } from '#lib/components/ui/input';
 	import { NAMES_NOT_BUILT, focusReopens, nextRow, panelBox, panelColumns, panelFit, pickProduct, pickVendor, plainClick, productLabel, vulnsHref, type VulnFilters } from '#lib/security.js';
-	import { tick } from 'svelte';
+	import { onDestroy, tick } from 'svelte';
 	import type { NameSuggestions } from '#lib/types.js';
 
 	let { filters, within = null }: { filters: VulnFilters; within?: HTMLElement | null } = $props();
@@ -75,9 +75,11 @@
 	// there and the page where it is. Deferred to the next task so the picked link is still in the
 	// page while the router reads the click. A click that opens the address in another tab or
 	// window keeps it.
+	let pickTimer: ReturnType<typeof setTimeout> | undefined;
 	function picked(e: MouseEvent) {
 		if (!plainClick(e)) return;
-		setTimeout(() => {
+		clearTimeout(pickTimer);
+		pickTimer = setTimeout(() => {
 			clearTimeout(timer);
 			seq++;
 			text = '';
@@ -88,6 +90,14 @@
 			input?.focus();
 		});
 	}
+
+	// leaving the page: the typing delay's request is not sent, and an answer still on its way is
+	// dropped (its seq is no longer the newest), so nothing of a gone field changes
+	onDestroy(() => {
+		clearTimeout(timer);
+		clearTimeout(pickTimer);
+		seq++;
+	});
 
 	// Layout choices, not limits: 16 px is the page's side gutter; 160 px shows a group's title
 	// and about four rows (a row is 32 px); the suggestions want 56rem, so the two columns
