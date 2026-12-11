@@ -15,10 +15,6 @@ func GuardBase(c *http.Client) http.RoundTripper { return c.Transport.(*stallGua
 // NamesDue is namesDue.
 var NamesDue = namesDue
 
-// SetNamesStep has fn told every step of a names build, after the step is recorded, and returns
-// what takes it away.
-func SetNamesStep(fn func(step string)) (restore func()) {
-	old := namesStepHook
-	namesStepHook = fn
-	return func() { namesStepHook = old }
-}
+// SetNamesStep has fn told every step of s's names builds, after the step is recorded. Set it
+// before s builds: the field is read by the build without a lock.
+func (s *Schedules) SetNamesStep(fn func(step string)) { s.namesStep = fn }

@@ -3,7 +3,7 @@
 // same key. This is the only place the rule lives: no SQL and no TypeScript
 // repeats it.
 //
-// All three functions first fold the text: Unicode NFKD, every combining mark
+// All the functions first fold the text: Unicode NFKD, every combining mark
 // dropped, NFKC, case folded.
 package namekey
 
@@ -74,7 +74,14 @@ func VendorWords(s string) string {
 
 // VendorKey is VendorWords with the spaces removed.
 func VendorKey(s string) string {
-	return strings.ReplaceAll(VendorWords(s), " ", "")
+	_, key := Vendor(s)
+	return key
+}
+
+// Vendor is VendorWords and VendorKey of one spelling, folded once (the names build makes both).
+func Vendor(s string) (words, key string) {
+	words = VendorWords(s)
+	return words, strings.ReplaceAll(words, " ", "")
 }
 
 // ProductKey returns a product name folded, with "_" as a space and white

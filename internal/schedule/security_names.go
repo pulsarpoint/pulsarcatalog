@@ -20,9 +20,6 @@ const securityNamesName = "security-names"
 // ErrNamesBusy is the refusal of "Build now" while a build runs, here or on another server.
 var ErrNamesBusy = errors.New("the names are being built already")
 
-// namesStepHook, when set (by a test), is told each step of a names build after it is recorded.
-var namesStepHook func(step string)
-
 // SecurityNames is the names' part of serve's tick, after the five lists: the names are built
 // when due under namesDue. It needs no sources and runs with the daily import off. "Import now"
 // of the CVE list or NVD runs it too, after the import has ended.
@@ -119,8 +116,8 @@ func (s *Schedules) StartSecurityNames(ctx context.Context, by string) (func(), 
 func (s *Schedules) buildNames(ctx context.Context) (string, error) {
 	step := func(text string) {
 		s.step(ctx, securityNamesName, text)
-		if namesStepHook != nil {
-			namesStepHook(text)
+		if s.namesStep != nil {
+			s.namesStep(text)
 		}
 	}
 	for {

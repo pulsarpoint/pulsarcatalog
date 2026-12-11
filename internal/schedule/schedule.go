@@ -57,7 +57,12 @@ type Config struct {
 }
 
 // Schedules runs the jobs of one Config.
-type Schedules struct{ c Config }
+type Schedules struct {
+	c Config
+	// namesStep, when set (by a test, through export_test.go), is told each step of a names build
+	// after it is recorded.
+	namesStep func(step string)
+}
 
 // New returns the jobs of c.
 func New(c Config) *Schedules {
@@ -70,7 +75,7 @@ func New(c Config) *Schedules {
 	if c.Restart == nil {
 		c.Restart = func() {}
 	}
-	return &Schedules{c}
+	return &Schedules{c: c}
 }
 
 // run is one run of the named schedule: lock, skip when not due (every 0: due on every tick),

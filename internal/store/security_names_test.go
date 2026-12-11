@@ -3,6 +3,7 @@ package store_test
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -429,5 +430,57 @@ func TestALongNameDoesNotStopTheBuild(t *testing.T) {
 	}
 	if got, want := namesCounts(t, b.Counts), map[string]int{"vendors": 1, "names": 2, "pairs": 2, "skipped": 2}; !reflect.DeepEqual(got, want) {
 		t.Errorf("counts %v, want %v", got, want)
+	}
+}
+
+// On a CVE's page a row whose vendor or product the build leaves out (a spelling or a key over
+// its byte limit) names nothing: both its keys are empty, as the row gives no pair, so its links
+// would lead to lists without the CVE. A spelling over the limit whose key is short ("Acme" and
+// 600 dots: the key is acme) is left out too.
+func TestALongNameOnTheCVEPageHasNoKeys(t *testing.T) {
+	st, d := newStoreDB(t)
+	r := secRows{t, d}
+	longProduct := randomText(2048, 0x20000, 0x2A6DF) // 8,192 bytes
+	longVendor := randomText(512, 0x4E00, 0x9FFF)     // 1,536 bytes
+	dotted := "Acme" + strings.Repeat(".", 600)
+	asciiProduct := randomText(2048, 'a', 'z')
+	longCPE := randomText(2200, 'm', 'z') // over 2,147 bytes, and still within sec_cpe_matches' index
+	r.cve("CVE-2026-0001", "published")
+	r.publisher("CVE-2026-0001", "Acme", "Widget", "affected", "", "")
+	r.publisher("CVE-2026-0001", "Acme", longProduct, "affected", "", "")
+	r.publisher("CVE-2026-0001", longVendor, "Gadget", "affected", "", "")
+	r.publisher("CVE-2026-0001", dotted, "Gizmo", "affected", "", "")
+	r.cpe("CVE-2026-0001", "acme", asciiProduct)
+	r.cpe("CVE-2026-0001", "acme", longCPE)
+
+	affected, _, _, err := st.CVEAffected(t.Context(), "CVE-2026-0001", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, a := range affected {
+		got = append(got, fmt.Sprintf("%.10s/%.10s: %.10s|%.10s", a.Vendor, a.Product, a.VendorKey, a.ProductKey))
+	}
+	want := []string{"Acme/Widget: acme|widget", fmt.Sprintf("Acme/%.10s: |", longProduct), fmt.Sprintf("%.10s/Gadget: |", longVendor), "Acme....../Gizmo: |"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("affected %q, want %q", got, want)
+	}
+	matches, _, _, err := st.CVEMatches(t.Context(), "CVE-2026-0001", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = []string{}
+	for _, m := range matches {
+		got = append(got, fmt.Sprintf("%.10s: %.10s|%.10s", m.Product, m.VendorKey, m.ProductKey))
+	}
+	want = []string{fmt.Sprintf("%.10s: acme|%.10s", asciiProduct, asciiProduct), fmt.Sprintf("%.10s: |", longCPE)}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("matches %q, want %q", got, want)
+	}
+
+	// the build agrees: only the two rows with keys give pairs
+	buildNames(t, st)
+	if got, want := r.pairs(), []string{"acme|" + asciiProduct + "|CVE-2026-0001", "acme|widget|CVE-2026-0001"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("pairs %d: %.80q", len(got), got)
 	}
 }

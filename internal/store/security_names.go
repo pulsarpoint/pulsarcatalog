@@ -41,7 +41,7 @@ func (s *Store) SecNamesBuild(ctx context.Context) (SecNamesBuild, bool, error) 
 
 // The longest vendor and product, spelling or key, in bytes, the build writes. Longer ones are
 // left out and counted (the build's "skipped"), so no insert of the build can fail on an index
-// entry. Postgres refuses a btree entry over 2,704 bytes (a third of an 8 kB page, less its
+// entry; the CVE page shows a row with one of them without links (secNameKeys). Postgres refuses a btree entry over 2,704 bytes (a third of an 8 kB page, less its
 // headers). Measured on 2026-12-11 on the development Postgres 18.6 in Docker on a laptop (Apple
 // M3 Pro; temporary tables in the copy database, text no compressor shrinks): one text column
 // holds a value of up to 2,692 bytes; a key of three text columns (vendor 512 bytes, product, CVE
@@ -62,6 +62,46 @@ const (
 	secNameProductMaxBytes = 2147
 	secNameKeyMaxBytes     = 2687
 )
+
+// secVendorName is a vendor spelling's words and key as the names build writes them; ok is false
+// when the spelling or its key is longer than secNameVendorMaxBytes (the build leaves it out).
+// The spelling's length is checked before it is folded. The CVE page's rows use it too, so a
+// name the build left out is no link there.
+func secVendorName(v string) (words, key string, ok bool) {
+	if len(v) > secNameVendorMaxBytes {
+		return "", "", false
+	}
+	words, key = namekey.Vendor(v)
+	if len(key) > secNameVendorMaxBytes {
+		return "", "", false
+	}
+	return words, key, true
+}
+
+// secProductName is a product spelling's key as the names build writes it; ok is false when the
+// spelling or its key is longer than secNameProductMaxBytes, as for secVendorName.
+func secProductName(p string) (key string, ok bool) {
+	if len(p) > secNameProductMaxBytes {
+		return "", false
+	}
+	key = namekey.ProductKey(p)
+	if len(key) > secNameProductMaxBytes {
+		return "", false
+	}
+	return key, true
+}
+
+// secNameKeys is the keys of a row's vendor and product for the CVE page's links: both empty
+// when the build leaves out either spelling (secVendorName, secProductName), as the row then
+// gives no pair and a link would lead to a list without the CVE.
+func secNameKeys(vendor, product string) (vendorKey, productKey string) {
+	_, vk, vok := secVendorName(vendor)
+	pk, pok := secProductName(product)
+	if !vok || !pok {
+		return "", ""
+	}
+	return vk, pk
+}
 
 // SecNamesBuilt says whether the names were ever built: false before the first build, after a
 // first build that failed and after a restore (backups leave sec_names_build's row out).
@@ -134,17 +174,17 @@ func (s *Store) BuildSecNames(ctx context.Context, now time.Time, step func(stri
 	var skipped int64 // spellings too long for an index entry (secNameVendorMaxBytes, secNameProductMaxBytes)
 	vrows := make([]vendorRow, 0, len(vendors))
 	for _, v := range vendors {
-		k := namekey.VendorKey(v)
-		if len(v) > secNameVendorMaxBytes || len(k) > secNameVendorMaxBytes {
+		words, k, ok := secVendorName(v)
+		if !ok {
 			skipped++
 			continue
 		}
-		vrows = append(vrows, vendorRow{v, k, namekey.VendorWords(v)})
+		vrows = append(vrows, vendorRow{v, k, words})
 	}
 	prows := make([]productRow, 0, len(products))
 	for _, p := range products {
-		k := namekey.ProductKey(p)
-		if len(p) > secNameProductMaxBytes || len(k) > secNameProductMaxBytes {
+		k, ok := secProductName(p)
+		if !ok {
 			skipped++
 			continue
 		}

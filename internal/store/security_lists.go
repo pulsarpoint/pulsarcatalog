@@ -13,7 +13,6 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
-	"github.com/pulsarpoint/pulsarcatalog/internal/security/namekey"
 )
 
 // The vulnerabilities pages: the list of published CVEs and a CVE's page. The statements and
@@ -577,7 +576,8 @@ func (s *Store) CVEMatches(ctx context.Context, id string, pageNo int64) (rows [
 	for i, m := range got {
 		rows[i] = CPEMatchRow{Source: m.Source, Part: m.Part, Vendor: m.Vendor, Product: m.Product, Version: m.Version,
 			Update: m.Update, StartIncluding: m.StartIncluding, StartExcluding: m.StartExcluding, EndIncluding: m.EndIncluding,
-			EndExcluding: m.EndExcluding, Rest: m.Rest, VendorKey: namekey.VendorKey(m.Vendor), ProductKey: namekey.ProductKey(m.Product)}
+			EndExcluding: m.EndExcluding, Rest: m.Rest}
+		rows[i].VendorKey, rows[i].ProductKey = secNameKeys(m.Vendor, m.Product)
 		if m.OwnerKey != "" {
 			rows[i].Owner = &ProductRef{Key: m.OwnerKey, Name: m.OwnerName}
 		}
@@ -599,7 +599,7 @@ func (s *Store) CVEAffected(ctx context.Context, id string, pageNo int64) (rows 
 		rows[i] = AffectedRow{Vendor: a.Vendor, Product: a.Product, DefaultStatus: a.DefaultStatus, Version: a.Version,
 			LessThan: a.LessThan, LessThanOrEqual: a.LessThanOrEqual, VersionType: a.VersionType, Status: a.Status}
 		if a.Counts { // a row the names do not count would link to a list without this CVE
-			rows[i].VendorKey, rows[i].ProductKey = namekey.VendorKey(a.Vendor), namekey.ProductKey(a.Product)
+			rows[i].VendorKey, rows[i].ProductKey = secNameKeys(a.Vendor, a.Product)
 		}
 	}
 	total, err = s.q.CountCVEAffected(ctx, id)

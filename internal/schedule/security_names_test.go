@@ -47,15 +47,10 @@ func namesRun(t *testing.T, s *schedule.Schedules) schedule.SecurityNamesRun {
 	return n
 }
 
-// onNamesStep calls fn with each step of a names build, after the step is recorded.
-func onNamesStep(t *testing.T, fn func(step string)) {
-	t.Cleanup(schedule.SetNamesStep(fn))
-}
-
-// countBuilds counts the names builds (each begins with the step "reading the names").
-func countBuilds(t *testing.T) *atomic.Int32 {
+// countBuilds counts s's names builds (each begins with the step "reading the names").
+func countBuilds(s *schedule.Schedules) *atomic.Int32 {
 	n := new(atomic.Int32)
-	onNamesStep(t, func(step string) {
+	s.SetNamesStep(func(step string) {
 		if step == "reading the names" {
 			n.Add(1)
 		}
@@ -114,7 +109,7 @@ func TestTheLastRunDoesNotDelayABuild(t *testing.T) {
 				t.Fatal(err)
 			}
 			saveFeed(t, r.st, security.CVEList, c.versions)
-			builds := countBuilds(t)
+			builds := countBuilds(s)
 			s.SecurityNames(t.Context())
 			if n := builds.Load(); n != c.want {
 				t.Errorf("%d builds, want %d", n, c.want)
@@ -130,7 +125,7 @@ func TestAChangedRuleBuildsAgain(t *testing.T) {
 	saveFeed(t, r.st, security.CVEList, "a")
 	s.SecurityNames(t.Context())
 	r.exec(`UPDATE sec_names_build SET rule = rule - 1`)
-	builds := countBuilds(t)
+	builds := countBuilds(s)
 	s.SecurityNames(t.Context())
 	s.SecurityNames(t.Context())
 	if n := builds.Load(); n != 1 {
@@ -144,7 +139,7 @@ func TestAFailingBuildIsTriedAtEveryTick(t *testing.T) {
 	s := schedule.New(r.config(r.st))
 	saveFeed(t, r.st, security.CVEList, "a")
 	r.exec(`DROP TABLE sec_names`)
-	builds := countBuilds(t)
+	builds := countBuilds(s)
 	for i := range 3 {
 		s.SecurityNames(t.Context())
 		if n := builds.Load(); n != int32(i+1) {
@@ -219,7 +214,7 @@ func TestABuildRunsAgainWhenAVersionMovedMeanwhile(t *testing.T) {
 	saveFeed(t, r.st, security.CVEList, "a")
 	saveFeed(t, r.st, security.NVD, "n1")
 	builds := 0
-	onNamesStep(t, func(step string) {
+	s.SetNamesStep(func(step string) {
 		if step != "reading the names" {
 			return
 		}
@@ -273,7 +268,7 @@ func TestBuildNowWhileBuildingIsBusy(t *testing.T) {
 // costs one build, and the lists' own runs build nothing.
 func TestTheTickBuildsOnceAfterBothLists(t *testing.T) {
 	sr := newSecRig(t)
-	builds := countBuilds(t)
+	builds := countBuilds(sr.s)
 	sr.s.Security(t.Context())
 	if n := builds.Load(); n != 0 {
 		t.Fatalf("the lists' tick built the names %d times", n)
@@ -305,7 +300,7 @@ func TestAnImportNowOfTheCVEListEndsWithTheNames(t *testing.T) {
 	looked := false
 	var listLockFree bool
 	var list schedule.SecurityRun
-	onNamesStep(t, func(string) {
+	s.SetNamesStep(func(string) {
 		if looked {
 			return
 		}
@@ -363,7 +358,7 @@ func TestAFailedCleanUpKeepsTheBuild(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	builds := 0
-	onNamesStep(t, func(step string) {
+	s.SetNamesStep(func(step string) {
 		switch step {
 		case "reading the names":
 			builds++
@@ -392,7 +387,7 @@ func TestAFailedCleanUpKeepsTheBuild(t *testing.T) {
 // "Import now" of NVD ends with the names, as the CVE list's does.
 func TestAnImportNowOfNVDEndsWithTheNames(t *testing.T) {
 	sr := newSecRig(t)
-	builds := countBuilds(t)
+	builds := countBuilds(sr.s)
 	nvd := sr.importNow(security.NVD)
 	if nvd.Run.Error != "" || nvd.Version == "" {
 		t.Fatalf("NVD's run %+v", nvd)
@@ -410,7 +405,7 @@ func TestAnImportNowOfNVDEndsWithTheNames(t *testing.T) {
 func TestAnImportNowOfKEVBuildsNoNames(t *testing.T) {
 	sr := newSecRig(t)
 	saveFeed(t, sr.st, security.CVEList, "a") // due
-	builds := countBuilds(t)
+	builds := countBuilds(sr.s)
 	if kev := sr.importNow(security.KEV); kev.Run.Error != "" {
 		t.Fatalf("KEV's run %+v", kev.Run)
 	}

@@ -63,6 +63,16 @@ func TestVendorKey(t *testing.T) {
 	}
 }
 
+// Vendor gives VendorWords and VendorKey from one fold.
+func TestVendor(t *testing.T) {
+	for _, in := range []string{"D-Link", "Red Hat", "The Apache Software Foundation", "Fortinet, Inc.", "华为", "n/a", ""} {
+		words, key := Vendor(in)
+		if words != VendorWords(in) || key != VendorKey(in) {
+			t.Errorf("Vendor(%q) = %q, %q, want %q, %q", in, words, key, VendorWords(in), VendorKey(in))
+		}
+	}
+}
+
 func TestProductKey(t *testing.T) {
 	cases := map[string]string{
 		"internet_explorer":   "internet explorer",
