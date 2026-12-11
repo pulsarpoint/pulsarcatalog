@@ -15,12 +15,12 @@ It deploys the committed `HEAD` (work that is not committed is not shipped) to t
    service already runs, when production holds a definition edited in the admin that this
    checkout does not have (`make guard-prod`; pull it first, below);
 2. installs Docker and Compose;
-3. makes the Postgres password once, on the machine (`/opt/pulsarcatalog/postgres.password`,
+3. makes the Postgres password once, on the machine (`/etc/pulsarcatalog/postgres.password`,
    mode 600; it is never on the control machine or in git);
 4. ships the source into `/opt/pulsarcatalog/src` (unpacked beside it and swapped in only when
    complete) and writes `/opt/pulsarcatalog/DEPLOYED` (the commit);
-5. writes `/opt/pulsarcatalog/.env` (mode 600) from `group_vars` and the vault, and copies
-   `compose.yml`;
+5. writes `/etc/pulsarcatalog/env` (root, mode 600), links `/opt/pulsarcatalog/.env` to it
+   for Compose interpolation and the service environment, and copies `compose.yml`;
 6. runs `docker compose up -d --build --wait` and waits until the admin answers;
 7. runs `tailscale serve --bg --https=443` in front of it;
 8. says what is deployed, the admin's address, and what is left for a person (no user yet, which
@@ -48,9 +48,21 @@ A group left empty switches its job off (the registry poll, the backup); the dep
 are off, and `serve` says so once at start. Without a `vault.yml` both are off and the service
 still runs.
 
+### Production settings and machine credentials
+
+Ansible keeps the environment, database password and encryption key under
+`/etc/pulsarcatalog` (root, mode 700). A fresh server generates its own secrets. On upgrade,
+the role moves existing `postgres.password` and `secret.key` from `/opt/pulsarcatalog` and
+stops if a previously deployed host has lost either file. The environment is rendered
+before the Compose link is updated. The local development `.env` stays on the developer
+machine. The GitHub token is entered in the admin and stored encrypted in PostgreSQL.
+
+Back up the machine credentials securely and separately from database dumps. Restore
+them before redeploying to recover access to encrypted database values.
+
 ### The secret key of the machine
 
-The deploy makes `/opt/pulsarcatalog/secret.key` once (64 hex characters, mode 600, written
+The deploy makes `/etc/pulsarcatalog/secret.key` once (64 hex characters, mode 600, written
 whole or not at all, as `postgres.password`) and writes it into `.env` as `PC_SECRET_KEY`. It
 seals publish credentials and the Wappalyzer GitHub token in the database (AES-256-GCM). It is
 never in git, the vault or a database dump: keep it with the machine. A deploy that finds the
@@ -321,4 +333,4 @@ database).
 
 On another machine (a restore after the machine was lost) the database comes without its
 `secret.key`: every target shows "Enter both keys again" and is not pushed until both its keys
-are typed in again on the Publishing page.
+are typed in again on the Publishing page. Replace the saved GitHub token in Wappalyzer settings too.

@@ -4,6 +4,7 @@
 # pushed to (publish targets) are set up in the admin, not here.
 
 pulsarcatalog_dir: /opt/pulsarcatalog
+pulsarcatalog_config_dir: /etc/pulsarcatalog
 pulsarcatalog_port: 9020
 
 # TLS in front of the admin: `tailscale serve` on the machine (https://<machine>.<tailnet>.ts.net).

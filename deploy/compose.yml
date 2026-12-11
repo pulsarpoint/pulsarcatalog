@@ -1,6 +1,6 @@
 # PulsarCatalog on its own machine. Copied by the deploy (deploy/ansible, `make deploy`) to
 # /opt/pulsarcatalog/compose.yml (the path `make pull-prod` and `make guard-prod` use), next to
-# /opt/pulsarcatalog/.env (the settings, written by the deploy) and /opt/pulsarcatalog/src (the
+# the .env link to /etc/pulsarcatalog/env and /opt/pulsarcatalog/src (the
 # source the image is built from).
 #
 # No port is published for the service: it uses the host's network and listens only on the

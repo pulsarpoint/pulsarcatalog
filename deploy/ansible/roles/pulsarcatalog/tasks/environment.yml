@@ -1,0 +1,20 @@
+---
+- name: Write the settings
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ pulsarcatalog_config_dir }}/env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+
+# Compose needs the password for interpolation before it reads service env_file.
+# A symlink keeps compose exec, guard-prod and restore commands using the same file.
+- name: Link the Compose project environment to the private settings
+  ansible.builtin.file:
+    src: "{{ pulsarcatalog_config_dir }}/env"
+    dest: "{{ pulsarcatalog_dir }}/.env"
+    state: link
+    force: true
+    follow: false
