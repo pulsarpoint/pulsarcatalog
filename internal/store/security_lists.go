@@ -163,6 +163,11 @@ func (f CVEFilter) check() (cveQuery, error) {
 	if slices.Contains(vendors, "") || (f.VProduct != "" && len(vendors) > 1) {
 		return cveQuery{}, ErrBadFilter
 	}
+	// a NUL character: Postgres refuses it in a text (the query's own check below turns it into "matches nothing")
+	hasNUL := func(s string) bool { return strings.ContainsRune(s, 0) }
+	if slices.ContainsFunc(append([]string{f.VProduct, f.Product}, vendors...), hasNUL) {
+		return cveQuery{}, ErrBadFilter
+	}
 	q := strings.ToUpper(strings.TrimSpace(f.Query))
 	if strings.HasPrefix("CVE-", q) { // "" too
 		return cveQuery{}, nil

@@ -72,8 +72,11 @@ made-up EPSS score per published CVE in a transaction rolled back after (the cop
 generic plans of the vendor statements are estimated past `jit_above_cost`: 144 to 385 ms of each
 is JIT compiling. For one vendor without "of catalogue products" that is most of the difference
 between the custom and the generic figures (linux: list 135 / 339 ms with 198 ms of JIT, count
-46 / 222 ms with 146 ms); it is not for the three largest vendors together (severity=critical:
-list 511 / 1,623 ms with 385 ms of JIT, count 1,043 ms custom against 574 ms generic).
+46 / 222 ms with 146 ms). For the three largest vendors together it depends on the statement:
+JIT is about the whole difference for the list plain (660 / 847 ms, 212 ms of JIT) and with kev
+(308 / 509, 204), and for the count with kev (289 / 476, 252) and with linked (984 / 1,100, 152);
+it is not for the plain count (83 / 605, 220), the list with linked (1,228 / 1,675, 301), or
+with severity=critical (list 511 / 1,623 with 385; count 1,043 custom against 574 generic).
 
 Findings from the run:
 
@@ -118,12 +121,14 @@ Findings from the run:
 
 Two functions in Go, each with table tests, are the only place the rule lives. Both first apply
 Unicode NFKC (as `internal/names` does), fold case, and turn Latin letters with a mark into the
-plain letter ("Müller" → "muller"), so the trigram search works for them.
+plain letter ("Müller" → "muller"), so the trigram search works for them. The marks are stripped
+in every script, not only in Latin: "й" becomes "и".
 
 - `VendorKey(s)`: split into words at spaces and punctuation, dots inside a word dropped
   ("S.A." → "sa"); a leading "the" dropped; legal forms at the end dropped, repeatedly, as long
   as a word remains (inc, incorporated, corp, corporation, ltd, limited, llc, gmbh, co, company,
-  plc, ag, sa, bv, srl, pty), so "Co., Ltd." and "Pty. Ltd." go; then everything that is not a
+  plc, ag, sa, bv, srl, pty), so "Co., Ltd." and "Pty. Ltd." go, and so does a legal form that
+  is part of a name ("Software AG" gives `software`); then everything that is not a
   letter or a digit is removed, symbols such as ® and ™ included. "n/a", "na", "unknown",
   "unspecified", "none", "not applicable", "-", "*" and the empty text give `""`.
   "Fortinet, Inc." and the CPE vendor `fortinet` give `fortinet`; "Red Hat" and `redhat` give

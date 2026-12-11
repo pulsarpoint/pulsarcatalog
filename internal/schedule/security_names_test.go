@@ -248,7 +248,7 @@ func TestBuildNowWhileBuildingIsBusy(t *testing.T) {
 	if err != nil || !taken {
 		t.Fatalf("taken %v, %v", taken, err)
 	}
-	if _, err := s.StartSecurityNames(t.Context(), "goran"); !errors.Is(err, schedule.ErrSecurityBusy) {
+	if _, err := s.StartSecurityNames(t.Context(), "goran"); !errors.Is(err, schedule.ErrNamesBusy) || err.Error() != "the names are being built already" {
 		t.Errorf("while held: %v", err)
 	}
 	l.Release()

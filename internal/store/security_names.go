@@ -266,7 +266,9 @@ type NameHit struct {
 	CVEs       int64  `json:"cves"`
 }
 
-// likeEscaper escapes the characters LIKE treats specially (the statements say ESCAPE '\').
+// likeEscaper escapes the characters LIKE treats specially (the statements say ESCAPE '\'). A "_"
+// never reaches it from SearchSecNames: ProductKey turns "_" into a space; it is escaped all the
+// same, so the escaper is right for any text.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // SearchSecNames suggests up to 10 vendors and up to 10 products for a typed text (spec, "API"):
@@ -274,9 +276,13 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 // products by ProductKey of the text, contained in or similar to a word of their search text,
 // nearest by edit distance first. A key of fewer than three characters matches by containing
 // only, ordered by CVE count; an empty key gives its group empty. Both read in one read-only
-// transaction that sets the two similarity thresholds. The slices are never nil.
+// transaction that sets the two similarity thresholds. A text with a NUL character finds
+// nothing. The slices are never nil.
 func (s *Store) SearchSecNames(ctx context.Context, text string) ([]VendorHit, []NameHit, error) {
 	vendors, names := []VendorHit{}, []NameHit{}
+	if strings.ContainsRune(text, 0) { // no name holds a NUL, and Postgres refuses it in a text
+		return vendors, names, nil
+	}
 	k, p := namekey.VendorKey(text), namekey.ProductKey(text)
 	if k == "" && p == "" {
 		return vendors, names, nil

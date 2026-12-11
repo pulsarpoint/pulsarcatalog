@@ -3,6 +3,7 @@ package schedule
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -15,6 +16,9 @@ import (
 // beside the five lists. It downloads nothing: it builds the names from the CVE list and NVD
 // already imported.
 const securityNamesName = "security-names"
+
+// ErrNamesBusy is the refusal of "Build now" while a build runs, here or on another server.
+var ErrNamesBusy = errors.New("the names are being built already")
 
 // namesStepHook, when set (by a test), is told each step of a names build after it is recorded.
 var namesStepHook func(step string)
@@ -82,7 +86,7 @@ func (s *Schedules) namesVersions(ctx context.Context) (cvelist, nvd string, err
 	return c.Version, n.Version, nil
 }
 
-// StartSecurityNames is "Build now": it takes the names' lock (ErrSecurityBusy when a build
+// StartSecurityNames is "Build now": it takes the names' lock (ErrNamesBusy when a build
 // runs, here or on another server), records the start and returns the work, which builds due or
 // not; the caller runs it in the background; the work records the end and releases the lock.
 // by is logged.
@@ -93,7 +97,7 @@ func (s *Schedules) StartSecurityNames(ctx context.Context, by string) (func(), 
 		return nil, err
 	}
 	if !taken {
-		return nil, ErrSecurityBusy
+		return nil, ErrNamesBusy
 	}
 	if err := s.c.Store.ScheduleStarted(ctx, name, s.c.Clock()); err != nil {
 		l.Release()

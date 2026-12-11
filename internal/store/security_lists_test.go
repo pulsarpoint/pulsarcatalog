@@ -891,6 +891,8 @@ func TestBadNameFilters(t *testing.T) {
 	ctx := t.Context()
 	for _, f := range []CVEFilter{
 		{Vendors: []string{""}}, {Vendors: []string{"fortinet", ""}}, {Vendors: []string{"a", "b"}, VProduct: "x"},
+		{Vendors: []string{"\x00"}}, {Vendors: []string{"fortinet", "a\x00b"}}, {Vendors: []string{"fortinet"}, VProduct: "\x00"},
+		{VProduct: "x\x00"}, {Product: "\x00"},
 	} {
 		if _, _, err := st.CVEs(ctx, f, 1); !errors.Is(err, ErrBadFilter) {
 			t.Errorf("%+v: list %v, want ErrBadFilter", f, err)

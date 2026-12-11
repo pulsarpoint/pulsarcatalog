@@ -3,6 +3,7 @@ package api_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -73,6 +74,9 @@ func TestBuildNowRefusals(t *testing.T) {
 	}
 	w := e.do("POST", "/api/imports/security-names", "", "", c)
 	errCode(t, w, http.StatusConflict, "conflict")
+	if !strings.Contains(w.Body.String(), `"error":"the names are being built already"`) {
+		t.Errorf("409 %s", w.Body)
+	}
 	l.Release()
 	errCode(t, e.do("POST", "/api/imports/security-names", "", "", nil), http.StatusUnauthorized, "unauthorized")
 }
@@ -101,6 +105,13 @@ func TestNameSuggestions(t *testing.T) {
 	w = e.do("GET", "/api/vulnerabilities/names", "", "", c)
 	if w.Code != http.StatusOK || w.Body.String() != `{"built":true,"vendors":[],"products":[]}`+"\n" {
 		t.Errorf("no q: %d %s", w.Code, w.Body)
+	}
+	// a NUL character (refused by Postgres in a text) finds nothing
+	for _, q := range []string{"%00", "fort%00inet"} {
+		w = e.do("GET", "/api/vulnerabilities/names?q="+q, "", "", c)
+		if w.Code != http.StatusOK || w.Body.String() != `{"built":true,"vendors":[],"products":[]}`+"\n" {
+			t.Errorf("q=%s: %d %s", q, w.Code, w.Body)
+		}
 	}
 	errCode(t, e.do("GET", "/api/vulnerabilities/names?q=fortin", "", "", nil), http.StatusUnauthorized, "unauthorized")
 }

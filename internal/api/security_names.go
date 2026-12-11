@@ -44,7 +44,7 @@ func (s *Server) securityNamesView(r *http.Request) (securityNamesView, error) {
 func (s *Server) startSecurityNames(w http.ResponseWriter, r *http.Request) {
 	run, err := s.sched.StartSecurityNames(s.bg, Username(r.Context()))
 	switch {
-	case errors.Is(err, schedule.ErrSecurityBusy):
+	case errors.Is(err, schedule.ErrNamesBusy):
 		httpx.WriteErr(w, http.StatusConflict, "conflict", err.Error())
 		return
 	case err != nil:

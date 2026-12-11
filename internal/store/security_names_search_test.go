@@ -27,6 +27,7 @@ var searchNames = [][4]any{
 	{"fortinet", "fortios", "fortinet fortios", 295}, {"fortinet", "fortimanager", "fortinet fortimanager", 169},
 	{"google", "chrome", "google chrome", 8447}, {"", "100% widget", "100% widget", 4},
 	{"acme", "a b", "acme a b", 1}, {"acme", "axb", "acme axb", 1},
+	{"acme", `back\slash`, `acme back\slash`, 1}, {"acme", "backxslash", "acme backxslash", 1},
 }
 
 // searchFixture writes the two fixtures straight into sec_vendors and sec_names (no build).
@@ -176,9 +177,25 @@ func TestSearchTakesAnyText(t *testing.T) {
 	if !reflect.DeepEqual(got, []string{"acme|a b"}) {
 		t.Errorf("a_b: products %q, want only acme|a b", got)
 	}
+	// a backslash is a plain character: only the name that holds one
+	_, n = search(t, st, `k\s`)
+	if got := nameKeys(n); !reflect.DeepEqual(got, []string{`acme|back\slash`}) {
+		t.Errorf(`k\s: products %q, want only acme|back\slash`, got)
+	}
 	words := strings.TrimSpace(strings.Repeat("abcdefg ", 38))[:300]
 	for _, typed := range []string{`\`, `'`, "100%", strings.Repeat("x", 300), words, strings.Repeat("𠀀", 100)} {
 		search(t, st, typed)
+	}
+}
+
+// A NUL character, which Postgres refuses in a text, finds nothing and is no error.
+func TestANULFindsNothing(t *testing.T) {
+	st, _ := searchFixture(t)
+	for _, typed := range []string{"\x00", "fort\x00inet", "a\x00"} {
+		v, n := search(t, st, typed)
+		if len(v) != 0 || len(n) != 0 {
+			t.Errorf("%q: vendors %q, products %q", typed, vendorKeys(v), nameKeys(n))
+		}
 	}
 }
 

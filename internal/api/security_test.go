@@ -471,6 +471,14 @@ func TestVulnerabilitiesByName(t *testing.T) {
 	}
 	errCode(t, e.do("GET", "/api/vulnerabilities?vendor=", "", "", c), 400, "bad_request")
 	errCode(t, e.do("GET", "/api/vulnerabilities?vendor=a&vendor=b&vproduct=x", "", "", c), 400, "bad_request")
+	// a NUL character, which Postgres refuses in a text, is a bad filter
+	for _, q := range []string{"vendor=%00", "vendor=fortinet&vproduct=%00", "vendor=a%00b", "product=%00"} {
+		errCode(t, e.do("GET", "/api/vulnerabilities?"+q, "", "", c), 400, "bad_request")
+	}
+	// in the CVE id it is a text no id starts with: nothing matches
+	if w := e.do("GET", "/api/vulnerabilities?q=%00", "", "", c); w.Code != 200 || !strings.Contains(w.Body.String(), `"total":0`) {
+		t.Errorf("q=%%00: %d %s", w.Code, w.Body)
+	}
 }
 
 // Before the names are built the list says so, with a name filter or without.
