@@ -36,6 +36,13 @@ func (s *Store) SecNamesBuild(ctx context.Context) (SecNamesBuild, bool, error) 
 	return SecNamesBuild{CVEListVersion: r.CvelistVersion, NVDVersion: r.NvdVersion, BuiltAt: r.BuiltAt.UTC(), Counts: r.Counts}, true, nil
 }
 
+// SecNamesBuilt says whether the names were ever built: false before the first build, after a
+// first build that failed and after a restore (backups leave sec_names_build's row out).
+func (s *Store) SecNamesBuilt(ctx context.Context) (bool, error) {
+	ok, err := s.q.SecNamesBuilt(ctx)
+	return ok, db.CleanError(err)
+}
+
 // BuildSecNames rebuilds the names for search (sec_vendor_spellings, sec_product_spellings,
 // sec_cve_names, sec_vendors, sec_names) from sec_cna_affected and sec_cpe_matches, and records
 // the build with the versions of the CVE list and NVD in sec_feeds and now as built_at. It all

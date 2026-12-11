@@ -10,7 +10,7 @@
 	import { Input } from '#lib/components/ui/input';
 	import { Label } from '#lib/components/ui/label';
 	import * as Table from '#lib/components/ui/table';
-	import { emptyNote, emptyVulnFilters, nameChips, vulnsHref, type VulnFilters } from '#lib/security.js';
+	import { NAMES_NOT_BUILT, emptyNote, emptyVulnFilters, nameChips, namesNotBuilt, vulnsHref, type VulnFilters } from '#lib/security.js';
 
 	let { data } = $props();
 
@@ -123,6 +123,12 @@
 			</div>
 		{/if}
 	</Card>
+
+	{#if namesNotBuilt(f, list.names)}
+		<p class="text-sm text-muted-foreground">
+			{NAMES_NOT_BUILT} <a class="text-primary underline underline-offset-2" href="/imports">Imports</a>
+		</p>
+	{/if}
 
 	<Card class="p-0">
 		{#if list.items.length === 0}

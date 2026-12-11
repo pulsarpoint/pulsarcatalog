@@ -368,19 +368,27 @@ type NameLabel struct {
 
 // FilterNames is the shown spelling of each active name filter, so a page shows names and not
 // keys: Vendors in the filter's order, each once (never nil), and Product when VProduct is set.
+// Built is false while the names were never built (a name filter then finds nothing, and the
+// page says why).
 type FilterNames struct {
+	Built   bool          `json:"built"`
 	Vendors []VendorLabel `json:"vendors"`
 	Product *NameLabel    `json:"product"`
 }
 
-// FilterNames reads the shown spellings of the filter's vendors and product from the names
-// tables; a key they do not hold is shown as itself. ErrBadFilter as for CVEs.
+// FilterNames reads whether the names are built and the shown spellings of the filter's vendors
+// and product from the names tables; a key they do not hold is shown as itself. ErrBadFilter as
+// for CVEs.
 func (s *Store) FilterNames(ctx context.Context, f CVEFilter) (FilterNames, error) {
 	if _, err := f.check(); err != nil {
 		return FilterNames{}, err
 	}
+	built, err := s.SecNamesBuilt(ctx)
+	if err != nil {
+		return FilterNames{}, err
+	}
 	keys := f.vendorKeys()
-	out := FilterNames{Vendors: make([]VendorLabel, len(keys))}
+	out := FilterNames{Built: built, Vendors: make([]VendorLabel, len(keys))}
 	shown := map[string]string{"": ""}
 	if len(keys) > 0 {
 		data, err := json.Marshal(keys)

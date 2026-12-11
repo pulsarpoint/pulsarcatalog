@@ -921,22 +921,22 @@ func TestFilterNames(t *testing.T) {
 		f    CVEFilter
 		want FilterNames
 	}{
-		{CVEFilter{}, FilterNames{Vendors: []VendorLabel{}}},
-		{CVEFilter{KEV: true, Product: "x"}, FilterNames{Vendors: []VendorLabel{}}},
+		{CVEFilter{}, FilterNames{Built: true, Vendors: []VendorLabel{}}},
+		{CVEFilter{KEV: true, Product: "x"}, FilterNames{Built: true, Vendors: []VendorLabel{}}},
 		// the publisher's spelling most CVEs use
-		{CVEFilter{Vendors: []string{"fortinet"}}, FilterNames{Vendors: []VendorLabel{{Key: "fortinet", Name: "Fortinet"}}}},
+		{CVEFilter{Vendors: []string{"fortinet"}}, FilterNames{Built: true, Vendors: []VendorLabel{{Key: "fortinet", Name: "Fortinet"}}}},
 		// in the filter's order, each once; a key the tables do not hold is shown as itself
-		{CVEFilter{Vendors: []string{"fortra", "nosuchvendor", "fortinet", "fortra"}}, FilterNames{Vendors: []VendorLabel{
+		{CVEFilter{Vendors: []string{"fortra", "nosuchvendor", "fortinet", "fortra"}}, FilterNames{Built: true, Vendors: []VendorLabel{
 			{Key: "fortra", Name: "Fortra, LLC"}, {Key: "nosuchvendor", Name: "nosuchvendor"}, {Key: "fortinet", Name: "Fortinet"}}}},
-		{CVEFilter{Vendors: []string{"fortinet"}, VProduct: "fortios"}, FilterNames{Vendors: []VendorLabel{{Key: "fortinet", Name: "Fortinet"}},
+		{CVEFilter{Vendors: []string{"fortinet"}, VProduct: "fortios"}, FilterNames{Built: true, Vendors: []VendorLabel{{Key: "fortinet", Name: "Fortinet"}},
 			Product: &NameLabel{VendorKey: "fortinet", Vendor: "Fortinet", ProductKey: "fortios", Product: "FortiOS"}}},
-		{CVEFilter{Vendors: []string{"fortra"}, VProduct: "goanywhere mft"}, FilterNames{Vendors: []VendorLabel{{Key: "fortra", Name: "Fortra, LLC"}},
+		{CVEFilter{Vendors: []string{"fortra"}, VProduct: "goanywhere mft"}, FilterNames{Built: true, Vendors: []VendorLabel{{Key: "fortra", Name: "Fortra, LLC"}},
 			Product: &NameLabel{VendorKey: "fortra", Vendor: "Fortra, LLC", ProductKey: "goanywhere mft", Product: "GoAnywhere MFT"}}},
-		{CVEFilter{VProduct: "widget"}, FilterNames{Vendors: []VendorLabel{},
+		{CVEFilter{VProduct: "widget"}, FilterNames{Built: true, Vendors: []VendorLabel{},
 			Product: &NameLabel{VendorKey: "", Vendor: "", ProductKey: "widget", Product: "Widget"}}},
-		{CVEFilter{Vendors: []string{"fortinet"}, VProduct: "nosuchproduct"}, FilterNames{Vendors: []VendorLabel{{Key: "fortinet", Name: "Fortinet"}},
+		{CVEFilter{Vendors: []string{"fortinet"}, VProduct: "nosuchproduct"}, FilterNames{Built: true, Vendors: []VendorLabel{{Key: "fortinet", Name: "Fortinet"}},
 			Product: &NameLabel{VendorKey: "fortinet", Vendor: "Fortinet", ProductKey: "nosuchproduct", Product: "nosuchproduct"}}},
-		{CVEFilter{Vendors: []string{"nosuchvendor"}, VProduct: "nosuchproduct"}, FilterNames{Vendors: []VendorLabel{{Key: "nosuchvendor", Name: "nosuchvendor"}},
+		{CVEFilter{Vendors: []string{"nosuchvendor"}, VProduct: "nosuchproduct"}, FilterNames{Built: true, Vendors: []VendorLabel{{Key: "nosuchvendor", Name: "nosuchvendor"}},
 			Product: &NameLabel{VendorKey: "nosuchvendor", Vendor: "nosuchvendor", ProductKey: "nosuchproduct", Product: "nosuchproduct"}}},
 	} {
 		got, err := st.FilterNames(t.Context(), tc.f)
@@ -945,6 +945,17 @@ func TestFilterNames(t *testing.T) {
 			if got.Product != nil {
 				t.Logf("product %+v", *got.Product)
 			}
+		}
+	}
+}
+
+// Before the first build the list's answer says the names are not built, whatever the filter.
+func TestFilterNamesBeforeTheFirstBuild(t *testing.T) {
+	st := catalogue(t)
+	for _, f := range []CVEFilter{{}, {Vendors: []string{"fortinet"}}, {VProduct: "widget"}} {
+		got, err := st.FilterNames(t.Context(), f)
+		if err != nil || got.Built {
+			t.Errorf("%+v: %+v (%v)", f, got, err)
 		}
 	}
 }

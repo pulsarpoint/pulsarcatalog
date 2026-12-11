@@ -5,7 +5,7 @@
 	// the card and in the window.
 	import { api } from '#lib/api.js';
 	import { Input } from '#lib/components/ui/input';
-	import { nextRow, panelBox, panelFit, pickProduct, pickVendor, plainClick, productLabel, vulnsHref, type VulnFilters } from '#lib/security.js';
+	import { NAMES_NOT_BUILT, nextRow, panelBox, panelFit, pickProduct, pickVendor, plainClick, productLabel, vulnsHref, type VulnFilters } from '#lib/security.js';
 	import { tick } from 'svelte';
 	import type { NameSuggestions } from '#lib/types.js';
 
@@ -189,6 +189,11 @@
 			{:else if !found}
 				<!-- the first answer for this text is on its way (or waits for the delay) -->
 				<p class="px-2 py-1 text-muted-foreground">Searching…</p>
+			{:else if !found.built}
+				<!-- before the first build (or after a restore) every group would be empty: say why -->
+				<p class="px-2 py-1 text-muted-foreground">
+					{NAMES_NOT_BUILT} <a class="text-primary underline underline-offset-2" href="/imports">Imports</a>
+				</p>
 			{:else}
 				<!-- from the md width up two columns, Vendors and Products; below it they stack -->
 				<div class="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:gap-4">

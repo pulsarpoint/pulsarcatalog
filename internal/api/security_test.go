@@ -459,7 +459,7 @@ func TestVulnerabilitiesByName(t *testing.T) {
 	}
 
 	// no name filter: an empty list of vendors and no product
-	if body := e.do("GET", "/api/vulnerabilities?kev=1", "", "", c).Body.String(); !strings.Contains(body, `"names":{"vendors":[],"product":null}`) {
+	if body := e.do("GET", "/api/vulnerabilities?kev=1", "", "", c).Body.String(); !strings.Contains(body, `"names":{"built":true,"vendors":[],"product":null}`) {
 		t.Errorf("no name filter: %s", body)
 	}
 	// the exact CPE filter is gone: its parameters are not read
@@ -471,4 +471,16 @@ func TestVulnerabilitiesByName(t *testing.T) {
 	}
 	errCode(t, e.do("GET", "/api/vulnerabilities?vendor=", "", "", c), 400, "bad_request")
 	errCode(t, e.do("GET", "/api/vulnerabilities?vendor=a&vendor=b&vproduct=x", "", "", c), 400, "bad_request")
+}
+
+// Before the names are built the list says so, with a name filter or without.
+func TestVulnerabilitiesBeforeTheNamesAreBuilt(t *testing.T) {
+	e := newEnv(t)
+	c := e.withVulnerabilities()
+	for _, q := range []string{"", "?vendor=fortinet", "?vproduct=widget"} {
+		w := e.do("GET", "/api/vulnerabilities"+q, "", "", c)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"names":{"built":false,`) {
+			t.Errorf("%q: %d %s", q, w.Code, w.Body)
+		}
+	}
 }

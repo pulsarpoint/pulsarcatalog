@@ -756,6 +756,18 @@ func (q *Queries) SecNamesBuild(ctx context.Context) (SecNamesBuildRow, error) {
 	return i, err
 }
 
+const secNamesBuilt = `-- name: SecNamesBuilt :one
+SELECT EXISTS (SELECT 1 FROM sec_names_build)
+`
+
+// Whether the names were ever built (since the last restore): the pages say so when not.
+func (q *Queries) SecNamesBuilt(ctx context.Context) (bool, error) {
+	row := q.db.QueryRowContext(ctx, secNamesBuilt)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const secProductSpellingsInUse = `-- name: SecProductSpellingsInUse :many
 SELECT product FROM sec_cna_affected
 WHERE NOT (status = 'unaffected' OR (status = '' AND default_status = 'unaffected'))

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	SECURITY_SCHEDULE, affectedRange, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, nameChips, nameHrefs, namesCard, nextRow, pageParam, panelBox, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, affectedRange, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
 import type { AffectedName, BackupRun, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeed, SecurityFeedName, SecurityNames } from './types';
 
@@ -203,7 +203,7 @@ describe('picking a name', () => {
 
 describe('the chips of the name filters', () => {
 	const f = (o: Partial<typeof emptyVulnFilters>) => ({ ...emptyVulnFilters, ...o });
-	const names = (o: Partial<FilterNames>): FilterNames => ({ vendors: [], product: null, ...o });
+	const names = (o: Partial<FilterNames>): FilterNames => ({ built: true, vendors: [], product: null, ...o });
 	it('are none without a name filter', () => {
 		expect(nameChips(f({ kev: true }), names({}))).toEqual([]);
 	});
@@ -246,6 +246,19 @@ describe('the height of the suggestions panel', () => {
 	});
 	it('fits exactly at the minimum without scrolling the page', () => {
 		expect(panelFit(624, 800, 16, 160)).toEqual({ maxHeight: 160, intoView: false });
+	});
+});
+
+describe('the line that the names are not built', () => {
+	const built = { built: true, vendors: [], product: null };
+	const notBuilt = { ...built, built: false };
+	it('shows above a list filtered by a vendor or a product while nothing is built', () => {
+		expect(namesNotBuilt({ ...emptyVulnFilters, vendors: ['linux'] }, notBuilt)).toBe(true);
+		expect(namesNotBuilt({ ...emptyVulnFilters, vproduct: 'widget' }, notBuilt)).toBe(true);
+	});
+	it('does not show without a name filter, or once the names are built', () => {
+		expect(namesNotBuilt({ ...emptyVulnFilters, kev: true }, notBuilt)).toBe(false);
+		expect(namesNotBuilt({ ...emptyVulnFilters, vendors: ['linux'] }, built)).toBe(false);
 	});
 });
 

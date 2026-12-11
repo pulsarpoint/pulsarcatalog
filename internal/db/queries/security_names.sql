@@ -140,6 +140,10 @@ ON CONFLICT (one) DO UPDATE SET cvelist_version = EXCLUDED.cvelist_version, nvd_
 -- name: SecNamesBuild :one
 SELECT cvelist_version, nvd_version, built_at, counts FROM sec_names_build;
 
+-- Whether the names were ever built (since the last restore): the pages say so when not.
+-- name: SecNamesBuilt :one
+SELECT EXISTS (SELECT 1 FROM sec_names_build);
+
 -- The suggestions of the "Vendor or product" field (store.SearchSecNames): four statements, as a
 -- statement the driver keeps prepared runs under a generic plan, so the similarity test a key
 -- under three characters must not run is left out by a statement of its own, never by a flag.

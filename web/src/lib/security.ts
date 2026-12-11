@@ -163,6 +163,14 @@ export function nextRow(at: number, rows: number, key: 'ArrowDown' | 'ArrowUp'):
 	return Math.min(at + 1, rows - 1);
 }
 
+/** What the suggestions and a list filtered by a name say while the names were never built. */
+export const NAMES_NOT_BUILT = 'The names are not built yet.';
+
+/** Whether the list says the names are not built: a vendor or product filter is set and nothing was built. */
+export function namesNotBuilt(f: VulnFilters, names: FilterNames): boolean {
+	return (f.vendors.length > 0 || f.vproduct !== '') && !names.built;
+}
+
 /** A chip of an active name filter: its label and the filters without it. */
 export type NameChip = { label: string; remove: VulnFilters };
 
