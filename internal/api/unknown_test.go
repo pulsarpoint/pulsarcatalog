@@ -47,7 +47,7 @@ func TestAnUnknownPlaceIsRefused(t *testing.T) {
 	if n, _ := e.st.CountUnknownNames(t.Context(), store.UnknownFilter{}); n != 0 {
 		t.Errorf("a refused list stored %d names", n)
 	}
-	for _, p := range []string{"server_header", "powered_by", "generator", "mail_greeting", "browser_page"} {
+	for _, p := range []string{"server_header", "powered_by", "generator", "mail_greeting", "browser_page", "nmap_sv", "protocol_banner"} {
 		ok := strings.Replace(okEntry, `"server_header"`, `"`+p+`"`, 1)
 		if w := e.do("POST", "/api/v1/unknown-names", `{"names":[`+ok+`]}`, "", nil, bearer("c1")...); w.Code != 200 {
 			t.Errorf("place %s: %d %s", p, w.Code, w.Body)

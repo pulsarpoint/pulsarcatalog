@@ -10,7 +10,7 @@ SELECT id, name, to_jsonb(group_names)::jsonb AS group_names, priority FROM cate
 
 -- name: PublishProducts :many
 SELECT p.key, p.name, COALESCE(v.key, '')::text AS vendor_key, p.description, p.website, p.icon, p.saas, p.oss, p.protocol,
-    (p.retired_at IS NOT NULL)::boolean AS retired, COALESCE(p.replaced_by, '')::text AS replaced_by
+    p.delivery, (p.retired_at IS NOT NULL)::boolean AS retired, COALESCE(p.replaced_by, '')::text AS replaced_by
 FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key AND v.retired_at IS NULL
 ORDER BY p.key COLLATE "C";
 

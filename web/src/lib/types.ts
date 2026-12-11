@@ -14,6 +14,7 @@ export type EntryRow = {
 	saas: boolean | null;
 	oss: boolean | null;
 	protocol: boolean;
+	delivery: string;
 	sources: string[];
 	methods: Record<string, number>;
 	detection_count: number;
@@ -101,6 +102,7 @@ export type EntryDetail = {
 	saas: boolean | null;
 	oss: boolean | null;
 	protocol: boolean;
+	delivery: string;
 	pricing: string[];
 	cpe_vendor: string;
 	cpe_product: string;

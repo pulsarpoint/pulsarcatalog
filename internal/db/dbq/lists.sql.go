@@ -524,7 +524,7 @@ func (q *Queries) EntryNmapAliases(ctx context.Context, productKey string) ([]st
 
 const entryProduct = `-- name: EntryProduct :one
 
-SELECT p.key, p.name, p.name_from, p.description, p.website, p.icon, p.saas, p.oss, p.protocol, to_jsonb(p.pricing) AS pricing,
+SELECT p.key, p.name, p.name_from, p.description, p.website, p.icon, p.saas, p.oss, p.protocol, p.delivery, to_jsonb(p.pricing) AS pricing,
     p.cpe_vendor, p.cpe_product, to_jsonb(p.sources) AS sources, p.methods, p.detection_count, p.service_count, p.disagreement_count,
     p.first_seen, p.retired_at, p.vendor_key, v.name AS vendor_name, p.replaced_by, r.name AS replaced_by_name,
     COALESCE((SELECT ir.sha256 FROM icon_refs ir WHERE ir.kind = 'product' AND ir.name = p.icon
@@ -542,6 +542,7 @@ type EntryProductRow struct {
 	Saas              sql.NullBool
 	Oss               sql.NullBool
 	Protocol          bool
+	Delivery          string
 	Pricing           json.RawMessage
 	CpeVendor         string
 	CpeProduct        string
@@ -573,6 +574,7 @@ func (q *Queries) EntryProduct(ctx context.Context, key string) (EntryProductRow
 		&i.Saas,
 		&i.Oss,
 		&i.Protocol,
+		&i.Delivery,
 		&i.Pricing,
 		&i.CpeVendor,
 		&i.CpeProduct,
@@ -969,7 +971,7 @@ func (q *Queries) ListDetections(ctx context.Context, arg ListDetectionsParams) 
 
 const listEntries = `-- name: ListEntries :many
 
-SELECT p.key, p.name, p.name_from, p.vendor_key, v.name AS vendor_name, p.saas, p.oss, p.protocol, to_jsonb(p.sources) AS sources,
+SELECT p.key, p.name, p.name_from, p.vendor_key, v.name AS vendor_name, p.saas, p.oss, p.protocol, p.delivery, to_jsonb(p.sources) AS sources,
     p.methods, p.detection_count, p.service_count, p.disagreement_count, p.first_seen, p.retired_at,
     p.replaced_by, r.name AS replaced_by_name, p.icon,
     COALESCE((SELECT ir.sha256 FROM icon_refs ir WHERE ir.kind = 'product' AND ir.name = p.icon
@@ -1051,6 +1053,7 @@ type ListEntriesRow struct {
 	Saas              sql.NullBool
 	Oss               sql.NullBool
 	Protocol          bool
+	Delivery          string
 	Sources           json.RawMessage
 	Methods           json.RawMessage
 	DetectionCount    int32
@@ -1111,6 +1114,7 @@ func (q *Queries) ListEntries(ctx context.Context, arg ListEntriesParams) ([]Lis
 			&i.Saas,
 			&i.Oss,
 			&i.Protocol,
+			&i.Delivery,
 			&i.Sources,
 			&i.Methods,
 			&i.DetectionCount,

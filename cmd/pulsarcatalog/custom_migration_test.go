@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -182,6 +184,14 @@ func snapshotOf(t *testing.T, file []byte) (map[string]any, map[string]any) {
 	for _, k := range []string{"version", "created_at", "content_sha256", "sources"} {
 		delete(s, k)
 	}
+	// delivery was added in migration 0026 (after the pre-0022 dump's snapshot was published).
+	if prods, ok := s["products"].([]any); ok {
+		for _, item := range prods {
+			if pm, ok := item.(map[string]any); ok {
+				delete(pm, "delivery")
+			}
+		}
+	}
 	rules, _ := s["rules"].([]any)
 	slices.SortFunc(rules, func(a, b any) int {
 		ja, _ := json.Marshal(a)
@@ -269,9 +279,9 @@ func TestTheMigrationRenamesTheSourceEverywhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeDB()
-	// Replay the dump's own local definitions (not today's live definitions/, which gains
-	// new products over time) alongside today's custom definitions so this migration test
-	// isolates the companycollect -> custom rename.
+	// Replay the dump's own local definitions and its own technology_vendors.json (not
+	// today's live definitions/, which gains new products and vendor links over time) so
+	// this migration test isolates the companycollect -> custom rename.
 	expLocal, err := st2.ExportLocal(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -280,9 +290,16 @@ func TestTheMigrationRenamesTheSourceEverywhere(t *testing.T) {
 	if err := local.WriteFolder(localDir, expLocal); err != nil {
 		t.Fatal(err)
 	}
+	customDir := t.TempDir()
+	if err := copyFS(customDir, definitions.Custom()); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDumpTechVendors(t, d, filepath.Join(customDir, "technology_vendors.json")); err != nil {
+		t.Fatal(err)
+	}
 	var errb bytes.Buffer
 	applyDefinitions(ctx, st2, os.DirFS(localDir), &errb)
-	applyCustom(ctx, st2, definitions.Custom(), &errb)
+	applyCustom(ctx, st2, os.DirFS(customDir), &errb)
 	svc := openCatalog(cfg, st2)
 	mergeUnmergedLogged(ctx, svc, func(f string, a ...any) { fmt.Fprintf(&errb, f+"\n", a...) })
 	if !strings.Contains(errb.String(), "the technologies and vendors built into the service imported: +0 ~0 -0 =") {
@@ -361,4 +378,46 @@ func gzipped(t *testing.T, b []byte) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+func copyFS(dst string, src fs.FS) error {
+	return fs.WalkDir(src, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, filepath.FromSlash(p))
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		b, err := fs.ReadFile(src, p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, b, 0o644)
+	})
+}
+
+func writeDumpTechVendors(t *testing.T, d *sql.DB, dstPath string) error {
+	t.Helper()
+	rows, err := d.QueryContext(t.Context(), `SELECT key, document->>'vendor' FROM source_records WHERE source = 'custom' AND kind = 'technology_vendor' ORDER BY key`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	m := map[string]string{}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return err
+		}
+		m[k] = v
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dstPath, append(b, '\n'), 0o644)
 }

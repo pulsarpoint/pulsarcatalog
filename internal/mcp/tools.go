@@ -16,7 +16,7 @@ import (
 
 type listUnknownIn struct {
 	Q     string `json:"q,omitempty" jsonschema:"a part of the name; only the names that hold it"`
-	Place string `json:"place,omitempty" jsonschema:"where the name was seen: server_header, powered_by, generator, mail_greeting or browser_page"`
+	Place string `json:"place,omitempty" jsonschema:"where the name was seen: server_header, powered_by, generator, mail_greeting, browser_page, nmap_sv or protocol_banner"`
 	Page  int64  `json:"page,omitempty" jsonschema:"the page to read, from 1 (the default)"`
 }
 

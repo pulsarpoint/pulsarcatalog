@@ -59,6 +59,7 @@ type EntryRow struct {
 	SaaS              *bool          `json:"saas"`
 	OSS               *bool          `json:"oss"`
 	Protocol          bool           `json:"protocol"`
+	Delivery          string         `json:"delivery"`
 	Sources           []string       `json:"sources"`
 	Methods           map[string]int `json:"methods"`
 	DetectionCount    int            `json:"detection_count"`
@@ -151,7 +152,7 @@ func (s *Store) Entries(ctx context.Context, f EntryFilter, page int64) ([]Entry
 			return nil, false, errors.New("an entry's methods are not readable")
 		}
 		out[i] = EntryRow{Key: r.Key, Name: r.Name, NameFrom: r.NameFrom, Vendor: vendorRef(r.VendorKey, r.VendorName),
-			Categories: strs(r.CategoryNames), SaaS: nullBool(r.Saas), OSS: nullBool(r.Oss), Protocol: r.Protocol,
+			Categories: strs(r.CategoryNames), SaaS: nullBool(r.Saas), OSS: nullBool(r.Oss), Protocol: r.Protocol, Delivery: r.Delivery,
 			Sources: strs(r.Sources), Methods: m, DetectionCount: int(r.DetectionCount), ServiceCount: int(r.ServiceCount),
 			DisagreementCount: int(r.DisagreementCount), FirstSeen: r.FirstSeen.UTC(), Retired: r.RetiredAt.Valid,
 			RetiredAt: nullTime(r.RetiredAt), Icon: r.Icon, IconSHA256: r.IconSha256}
@@ -376,6 +377,7 @@ type EntryDetail struct {
 	SaaS              *bool             `json:"saas"`
 	OSS               *bool             `json:"oss"`
 	Protocol          bool              `json:"protocol"`
+	Delivery          string            `json:"delivery"`
 	Pricing           []string          `json:"pricing"`
 	CPEVendor         string            `json:"cpe_vendor"`
 	CPEProduct        string            `json:"cpe_product"`
@@ -419,7 +421,7 @@ func (s *Store) Entry(ctx context.Context, key string) (EntryDetail, error) {
 		return EntryDetail{}, errors.New("an entry's methods are not readable")
 	}
 	d := EntryDetail{Key: p.Key, Name: p.Name, NameFrom: p.NameFrom, Description: p.Description, Website: p.Website,
-		Icon: p.Icon, IconSHA256: p.IconSha256, SaaS: nullBool(p.Saas), OSS: nullBool(p.Oss), Protocol: p.Protocol, Pricing: strs(p.Pricing),
+		Icon: p.Icon, IconSHA256: p.IconSha256, SaaS: nullBool(p.Saas), OSS: nullBool(p.Oss), Protocol: p.Protocol, Delivery: p.Delivery, Pricing: strs(p.Pricing),
 		CPEVendor: p.CpeVendor, CPEProduct: p.CpeProduct, Sources: strs(p.Sources), Methods: m,
 		DetectionCount: int(p.DetectionCount), ServiceCount: int(p.ServiceCount), DisagreementCount: int(p.DisagreementCount),
 		FirstSeen: p.FirstSeen.UTC(), Retired: p.RetiredAt.Valid, RetiredAt: nullTime(p.RetiredAt),

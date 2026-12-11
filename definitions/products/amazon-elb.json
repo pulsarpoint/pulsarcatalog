@@ -1,0 +1,35 @@
+{
+  "name": "Amazon ELB",
+  "delivery": "managed_service",
+  "nmap_aliases": [
+    "AWS Elastic Load Balancing"
+  ],
+  "server_patterns": [
+    "(?i)^awselb(?:/(?P<version>\\d+(?:\\.\\d+)*))?\\b"
+  ],
+  "services": [
+    {
+      "key": "aws.elb",
+      "display_name": "AWS Elastic Load Balancing",
+      "types": [
+        "load_balancer"
+      ],
+      "dns_rules": [
+        {
+          "record_type": "CNAME",
+          "match_field": "target",
+          "matcher_type": "suffix",
+          "pattern": "elb.amazonaws.com",
+          "confidence": 0.95
+        },
+        {
+          "record_type": "CNAME",
+          "match_field": "target",
+          "matcher_type": "regex",
+          "pattern": "\\.elb\\.[a-z0-9-]+\\.amazonaws\\.com$",
+          "confidence": 0.95
+        }
+      ]
+    }
+  ]
+}

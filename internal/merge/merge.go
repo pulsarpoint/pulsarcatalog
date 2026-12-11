@@ -48,6 +48,7 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		New:                    []KeyNote{},
 		Returned:               []KeyNote{},
 		DuplicateServiceKeys:   dups,
+		ServicesWithoutVendor:  []KeyNote{},
 
 		ReplacedByRetiredTargets: []ReplacedLink{},
 
@@ -118,6 +119,9 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 	}
 	providersOf := map[int][]string{} // candidate → the slugs of the providers whose services name it
 	for _, s := range services {
+		if s.ref.Source != source.Registry {
+			continue
+		}
 		ci, ok := candOfName[s.technology]
 		if s.technology == "" {
 			ci, ok = candOfService[s.service.Key]
@@ -175,6 +179,14 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		}
 		cpeVendor := p.CPEVendor
 		p.VendorKey = vs.vendorOfProduct(p.Key, c.name, providersOf[ci], line, strings.TrimSpace(f.cc[ci].Vendor), cpeVendor, &rep)
+		if len(p.Services) > 0 && p.VendorKey == "" {
+			rep.ServicesWithoutVendor = append(rep.ServicesWithoutVendor, KeyNote{Key: p.Key, Name: p.Name})
+		}
+		var deliveryOverride string
+		if hasPP && pp.Delivery != nil {
+			deliveryOverride = strings.TrimSpace(*pp.Delivery)
+		}
+		p.Delivery = computeDelivery(p, deliveryOverride)
 		res.Products = append(res.Products, p)
 	}
 	slices.SortFunc(res.Products, func(a, b Product) int { return strings.Compare(a.Key, b.Key) })
@@ -239,7 +251,7 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 		slices.Sort(*l)
 		*l = slices.Compact(*l)
 	}
-	for _, l := range [][]KeyNote{rep.NumberedKeys, rep.IdentityChanged, rep.Retired, rep.New, rep.Returned, rep.UnknownVendorKeys, rep.UnknownCategories, rep.VendorsJoinedTwice, rep.NetworkServiceUnknownProducts, rep.NmapIgnoredButMapped} {
+	for _, l := range [][]KeyNote{rep.NumberedKeys, rep.IdentityChanged, rep.Retired, rep.New, rep.Returned, rep.ServicesWithoutVendor, rep.UnknownVendorKeys, rep.UnknownCategories, rep.VendorsJoinedTwice, rep.NetworkServiceUnknownProducts, rep.NmapIgnoredButMapped} {
 		slices.SortFunc(l, compareNotes)
 	}
 	slices.SortFunc(rep.DuplicateProductCPEs, func(a, b CPECollision) int { return strings.Compare(a.CPE, b.CPE) })
@@ -564,6 +576,7 @@ func readNames(records map[string][]source.Record, dec *decoded) ([]declared, []
 		}
 	}
 
+	var services []liveService
 	for _, r := range records[source.Local] {
 		switch r.Kind {
 		case local.KindProduct:
@@ -572,10 +585,29 @@ func readNames(records map[string][]source.Record, dec *decoded) ([]declared, []
 				return nil, nil, nil, fail(source.Local, r, err)
 			}
 			declare(source.Local, r, p.Name)
+			for i, s := range p.Services {
+				sk := strings.TrimSpace(s.Key)
+				if sk == "" {
+					continue
+				}
+				displayName := strings.TrimSpace(s.DisplayName)
+				if displayName == "" {
+					displayName = p.Name
+				}
+				services = append(services, liveService{
+					technology: p.Name,
+					order:      i,
+					ref:        SourceRef{Source: source.Local, Kind: r.Kind, Key: r.Key},
+					service: Service{
+						Key:         sk,
+						DisplayName: displayName,
+						Types:       slices.Clone(s.Types),
+					},
+				})
+			}
 		}
 	}
 
-	var services []liveService
 	for _, r := range records[source.Registry] {
 		if r.Kind != kindRegistryProvider {
 			continue
@@ -606,10 +638,22 @@ func readNames(records map[string][]source.Record, dec *decoded) ([]declared, []
 			})
 		}
 	}
-	// One service per service key: when two providers list a key, the provider first by slug
-	// keeps it; when one provider lists it twice, the first in its document. Both are reported.
+	// One service per service key: registry wins over local; within the same source, the
+	// record first by key (provider slug or product file key) keeps it, and within one
+	// record the first in document order. Every dropped duplicate is reported.
+	serviceSourceRank := func(src string) int {
+		if src == source.Registry {
+			return 0
+		}
+		return 1
+	}
 	slices.SortFunc(services, func(a, b liveService) int {
-		return cmp.Or(strings.Compare(a.service.Key, b.service.Key), strings.Compare(a.ref.Key, b.ref.Key), cmp.Compare(a.order, b.order))
+		return cmp.Or(
+			strings.Compare(a.service.Key, b.service.Key),
+			cmp.Compare(serviceSourceRank(a.ref.Source), serviceSourceRank(b.ref.Source)),
+			strings.Compare(a.ref.Key, b.ref.Key),
+			cmp.Compare(a.order, b.order),
+		)
 	})
 	dups := []ServiceDuplicate{}
 	kept := services[:0]
@@ -626,7 +670,7 @@ func readNames(records map[string][]source.Record, dec *decoded) ([]declared, []
 	}
 	services = kept
 	for _, s := range services {
-		if s.technology != "" {
+		if s.ref.Source == source.Registry && s.technology != "" {
 			decls = append(decls, declared{name: s.technology, source: source.Registry, ref: s.ref})
 		}
 	}

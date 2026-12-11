@@ -13,6 +13,7 @@
 	import * as Table from '#lib/components/ui/table';
 	import {
 		cpeFilterPreview,
+		deliveryLabel,
 		emptyFilters,
 		entriesHref,
 		hasCpeFilter,
@@ -147,6 +148,7 @@
 					<Table.Row>
 						<Table.Head>Vendor</Table.Head>
 						<Table.Head>Product</Table.Head>
+						<Table.Head>Delivery</Table.Head>
 						<Table.Head>Categories</Table.Head>
 						<Table.Head>SaaS</Table.Head>
 						<Table.Head>Open source</Table.Head>
@@ -176,6 +178,9 @@
 									{#if e.retired}<Badge variant="destructive">Retired</Badge>{/if}
 									{#if e.disagreement_count > 0}<Badge variant="secondary">Sources disagree</Badge>{/if}
 								</div>
+							</Table.Cell>
+							<Table.Cell>
+								{#if e.delivery}<Badge variant="outline">{deliveryLabel(e.delivery)}</Badge>{:else}<span class="text-muted-foreground">—</span>{/if}
 							</Table.Cell>
 							<Table.Cell class="whitespace-normal">{e.categories.join(', ')}</Table.Cell>
 							<Table.Cell>{ynLabel(e.saas)}</Table.Cell>

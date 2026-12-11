@@ -12,7 +12,7 @@
 	import { Button } from '#lib/components/ui/button';
 	import { Input } from '#lib/components/ui/input';
 	import {
-		fieldLabel, fieldValueText, methodLabel, relationTarget, replacementChoices, replacementSearch, safeLink, sourceLabel, sourceLabels
+		deliveryLabel, fieldLabel, fieldValueText, methodLabel, relationTarget, replacementChoices, replacementSearch, safeLink, sourceLabel, sourceLabels
 	} from '#lib/entries.js';
 	import { emptyVulnFilters, vulnsHref } from '#lib/security.js';
 	import { resolutionLabel, resolutionVariant } from '#lib/nmapMappings.js';
@@ -109,6 +109,7 @@
 			{:else}
 				<span class="text-muted-foreground">No vendor</span>
 			{/if}
+			{#if e.delivery}<Badge variant="outline">{deliveryLabel(e.delivery)}</Badge>{/if}
 			{#if e.protocol}<Badge variant="outline">Protocol</Badge>{/if}
 			{#if e.name_from === 'service'}<Badge variant="outline">Named by its service</Badge>{/if}
 			{#if e.retired}<Badge variant="destructive">Retired</Badge>{/if}

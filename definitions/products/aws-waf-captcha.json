@@ -1,0 +1,4 @@
+{
+  "name": "AWS WAF Captcha",
+  "delivery": "managed_service"
+}

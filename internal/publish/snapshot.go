@@ -129,6 +129,7 @@ type Product struct {
 	SaaS        *bool     `json:"saas"`
 	OSS         *bool     `json:"oss"`
 	Protocol    bool      `json:"protocol"`
+	Delivery    string    `json:"delivery,omitempty"`
 	Categories  []int     `json:"categories"`
 	Names       []string  `json:"names"`
 	Aliases     []string  `json:"aliases"`
@@ -460,7 +461,7 @@ func products(ctx context.Context, q *dbq.Queries) ([]Product, error) {
 		c := sorted(cpesOf[p.Key])
 		na := sorted(nmapAliasesOf[p.Key])
 		prod := Product{Key: p.Key, Name: p.Name, Vendor: p.VendorKey, Description: p.Description, Website: p.Website,
-			Icon: p.Icon, SaaS: boolOf(p.Saas), OSS: boolOf(p.Oss), Protocol: p.Protocol, Categories: sorted(catsOf[p.Key]),
+			Icon: p.Icon, SaaS: boolOf(p.Saas), OSS: boolOf(p.Oss), Protocol: p.Protocol, Delivery: p.Delivery, Categories: sorted(catsOf[p.Key]),
 			Names: sorted(namesOf[p.Key]), Aliases: sorted(aliasesOf[p.Key]),
 			CPEs: &c, NmapAliases: &na,
 			Retired: p.Retired, ReplacedBy: p.ReplacedBy}

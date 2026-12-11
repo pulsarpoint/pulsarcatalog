@@ -178,6 +178,7 @@ type Product struct {
 	FirstSeen         time.Time
 	RetiredAt         sql.NullTime
 	ReplacedBy        sql.NullString
+	Delivery          string
 }
 
 type ProductAlias struct {

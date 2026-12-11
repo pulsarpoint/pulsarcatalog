@@ -119,14 +119,14 @@ func buildCandidates(decls []declared, services []liveService, rep *Report) []*c
 			c := &candidate{identity: identityService + s.service.Key, name: s.service.DisplayName, serviceKey: s.service.Key}
 			c.services = []Service{s.service}
 			c.refs = []SourceRef{s.ref}
-			c.sources = []string{source.Registry}
+			c.sources = []string{s.ref.Source}
 			cands = append(cands, c)
 			continue
 		}
 		c := byName[s.technology] // every technology of a service was declared as a name
 		c.services = append(c.services, s.service)
 		c.refs = addSorted(c.refs, s.ref, compareRefs)
-		c.sources = addSorted(c.sources, source.Registry, strings.Compare)
+		c.sources = addSorted(c.sources, s.ref.Source, strings.Compare)
 	}
 	for _, c := range cands {
 		slices.SortFunc(c.services, func(a, b Service) int { return strings.Compare(a.Key, b.Key) })

@@ -1,5 +1,6 @@
 {
   "name": "Microsoft Exchange",
+  "delivery": "hybrid",
   "layer": "mail_server",
   "banner_patterns": [
     "(?i)microsoft esmtp mail service|exchange server"

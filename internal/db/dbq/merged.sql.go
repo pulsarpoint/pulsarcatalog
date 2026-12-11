@@ -501,17 +501,17 @@ func (q *Queries) UpsertDetections(ctx context.Context, rows json.RawMessage) er
 
 const upsertProducts = `-- name: UpsertProducts :exec
 INSERT INTO products (key, identity_key, vendor_key, name, name_from, description, website, icon, saas, oss, protocol,
-    pricing, cpe_vendor, cpe_product, sources, methods, detection_count, service_count, disagreement_count, first_seen, retired_at)
+    delivery, pricing, cpe_vendor, cpe_product, sources, methods, detection_count, service_count, disagreement_count, first_seen, retired_at)
 SELECT r.key, r.identity_key, NULLIF(r.vendor_key, ''), r.name, r.name_from, r.description, r.website, r.icon, r.saas, r.oss,
-    r.protocol, r.pricing, r.cpe_vendor, r.cpe_product, r.sources, r.methods, r.detection_count, r.service_count,
+    r.protocol, r.delivery, r.pricing, r.cpe_vendor, r.cpe_product, r.sources, r.methods, r.detection_count, r.service_count,
     r.disagreement_count, $1::timestamptz, NULL
 FROM jsonb_to_recordset($2::jsonb) AS r (key text, identity_key text, vendor_key text, name text, name_from text,
-    description text, website text, icon text, saas boolean, oss boolean, protocol boolean, pricing text[], cpe_vendor text,
+    description text, website text, icon text, saas boolean, oss boolean, protocol boolean, delivery text, pricing text[], cpe_vendor text,
     cpe_product text, sources text[], methods jsonb, detection_count int, service_count int, disagreement_count int)
 ON CONFLICT (key) DO UPDATE SET
     identity_key = EXCLUDED.identity_key, vendor_key = EXCLUDED.vendor_key, name = EXCLUDED.name,
     name_from = EXCLUDED.name_from, description = EXCLUDED.description, website = EXCLUDED.website, icon = EXCLUDED.icon,
-    saas = EXCLUDED.saas, oss = EXCLUDED.oss, protocol = EXCLUDED.protocol, pricing = EXCLUDED.pricing,
+    saas = EXCLUDED.saas, oss = EXCLUDED.oss, protocol = EXCLUDED.protocol, delivery = EXCLUDED.delivery, pricing = EXCLUDED.pricing,
     cpe_vendor = EXCLUDED.cpe_vendor, cpe_product = EXCLUDED.cpe_product, sources = EXCLUDED.sources,
     methods = EXCLUDED.methods, detection_count = EXCLUDED.detection_count, service_count = EXCLUDED.service_count,
     disagreement_count = EXCLUDED.disagreement_count, retired_at = NULL

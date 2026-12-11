@@ -506,3 +506,77 @@ func TestSeedNmapProductsResolveCleanly(t *testing.T) {
 		}
 	}
 }
+
+func TestReadProductDeliveryAndServicesValidation(t *testing.T) {
+	valid := `{
+		"name": "Amazon ELB",
+		"delivery": "managed_service",
+		"services": [{
+			"key": "aws.elb",
+			"display_name": "AWS Elastic Load Balancing",
+			"types": ["load_balancer"],
+			"dns_rules": [{
+				"record_type": "CNAME",
+				"match_field": "target",
+				"matcher_type": "suffix",
+				"pattern": "elb.amazonaws.com",
+				"confidence": 0.95
+			}]
+		}]
+	}`
+	if _, err := local.Read(defs(valid)); err != nil {
+		t.Fatalf("valid product with delivery and services refused: %v", err)
+	}
+	if _, err := local.Read(defs(`{"name":"AWS Certificate Manager","delivery":"managed_service","cpe_vendor":"","cpe_product":""}`)); err != nil {
+		t.Fatalf("valid product with explicit empty CPE clear refused: %v", err)
+	}
+
+	badCases := []struct {
+		name string
+		fs   fstest.MapFS
+		want string
+	}{
+		{
+			name: "invalid delivery",
+			fs:   defs(`{"name":"X","delivery":"cloud"}`),
+			want: "delivery",
+		},
+		{
+			name: "empty service key",
+			fs:   defs(`{"name":"X","services":[{"key":"","types":["load_balancer"]}]}`),
+			want: "empty key",
+		},
+		{
+			name: "missing service types",
+			fs:   defs(`{"name":"X","services":[{"key":"x.lb","types":[]}]}`),
+			want: "at least one type",
+		},
+		{
+			name: "unknown service type typo",
+			fs:   defs(`{"name":"X","services":[{"key":"x.lb","types":["load_balencer"]}]}`),
+			want: "unknown service type",
+		},
+		{
+			name: "unknown dns rule matcher_type",
+			fs:   defs(`{"name":"X","services":[{"key":"x.lb","types":["load_balancer"],"dns_rules":[{"record_type":"CNAME","match_field":"target","matcher_type":"bogus","pattern":"x.test"}]}]}`),
+			want: "unknown matcher_type",
+		},
+		{
+			name: "duplicate service key across files",
+			fs: fstest.MapFS{
+				"products/a.json": {Data: []byte(`{"name":"A","services":[{"key":"dup.svc","types":["load_balancer"]}]}`)},
+				"products/b.json": {Data: []byte(`{"name":"B","services":[{"key":"dup.svc","types":["load_balancer"]}]}`)},
+				"protocols.json":  {Data: []byte(`[]`)},
+			},
+			want: "already claimed",
+		},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := local.Read(tc.fs)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Read() err = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}

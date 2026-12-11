@@ -93,6 +93,7 @@ type Product struct {
 	Pricing                                           []string
 	SaaS, OSS                                         *bool
 	Protocol                                          bool
+	Delivery                                          string
 	Categories                                        []int
 	Aliases                                           []Alias
 	CPEs                                              []ProductCPE
@@ -192,8 +193,9 @@ type Report struct {
 	IdentityChanged        []KeyNote          `json:"identity_changed"`
 	Retired                []KeyNote          `json:"retired"`
 	New                    []KeyNote          `json:"new"`
-	Returned               []KeyNote          `json:"returned"`               // retired rows that came back
-	DuplicateServiceKeys   []ServiceDuplicate `json:"duplicate_service_keys"` // a service key listed twice
+	Returned               []KeyNote          `json:"returned"`                // retired rows that came back
+	DuplicateServiceKeys   []ServiceDuplicate `json:"duplicate_service_keys"`  // a service key listed twice
+	ServicesWithoutVendor  []KeyNote          `json:"services_without_vendor"` // a product with services but no vendor (PulsarProtect drops vendor-less services)
 	// ReplacedByRetiredTargets: retired products whose replaced_by names a product that is retired
 	// too. The links are kept (they are history); a person can re-point them. Filled by the store.
 	ReplacedByRetiredTargets []ReplacedLink `json:"replaced_by_retired_targets"`

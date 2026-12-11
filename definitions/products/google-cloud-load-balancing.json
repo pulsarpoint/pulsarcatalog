@@ -1,0 +1,13 @@
+{
+  "name": "Google Cloud Load Balancing",
+  "delivery": "managed_service",
+  "services": [
+    {
+      "key": "google.cloud-lb",
+      "display_name": "Google Cloud Load Balancing",
+      "types": [
+        "load_balancer"
+      ]
+    }
+  ]
+}

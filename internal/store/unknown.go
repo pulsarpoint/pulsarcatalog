@@ -11,7 +11,7 @@ import (
 )
 
 // UnknownPlaces are the places a client may say it saw a name in.
-var UnknownPlaces = []string{"server_header", "powered_by", "generator", "mail_greeting", "browser_page"}
+var UnknownPlaces = []string{"server_header", "powered_by", "generator", "mail_greeting", "browser_page", "nmap_sv", "protocol_banner"}
 
 // UnknownName is a name a client saw and could not match to an entry.
 type UnknownName struct {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cpeFilterPreview, emptyFilters, entriesHref, hasCpeFilter, replacementChoices, replacementSearch, fieldLabel, fieldValueText, filtersFromURL, methodLabel, relationTarget, sourceLabel, sourceLabels, sourceOptions, ynLabel } from './entries';
+import { cpeFilterPreview, deliveryLabel, emptyFilters, entriesHref, hasCpeFilter, replacementChoices, replacementSearch, fieldLabel, fieldValueText, filtersFromURL, methodLabel, relationTarget, sourceLabel, sourceLabels, sourceOptions, ynLabel } from './entries';
 
 describe('entries helpers', () => {
 	it('builds the address of a filtered list and reads it back', () => {
@@ -107,5 +107,13 @@ describe('replacement picker', () => {
 	it('offers every found entry except the retired one itself', () => {
 		const rows = [{ key: 'a', name: 'A' }, { key: 'b', name: 'B' }];
 		expect(replacementChoices(rows, 'a')).toEqual([{ key: 'b', name: 'B' }]);
+	});
+	it('labels deliveries', () => {
+		expect(deliveryLabel('self_hosted')).toBe('Self-hosted');
+		expect(deliveryLabel('managed_service')).toBe('Managed service');
+		expect(deliveryLabel('hybrid')).toBe('Hybrid');
+		expect(deliveryLabel('web_tech')).toBe('Web tech');
+		expect(deliveryLabel('protocol')).toBe('Protocol');
+		expect(deliveryLabel('unknown')).toBe('unknown');
 	});
 });

@@ -185,7 +185,9 @@ export const UNKNOWN_PLACES: { value: string; label: string }[] = [
 	{ value: 'powered_by', label: 'X-Powered-By header' },
 	{ value: 'generator', label: 'Generator tag' },
 	{ value: 'mail_greeting', label: 'Mail greeting' },
-	{ value: 'browser_page', label: 'Browser page' }
+	{ value: 'browser_page', label: 'Browser page' },
+	{ value: 'nmap_sv', label: 'Nmap service scan' },
+	{ value: 'protocol_banner', label: 'Protocol banner' }
 ];
 export const UNKNOWN_SORTS: { value: string; label: string }[] = [
 	{ value: '', label: 'Number of domains' },

@@ -495,7 +495,7 @@ func writeOnce(t *testing.T, st *Store, res merge.Result) error {
 }
 
 func product(key, identity string) merge.Product {
-	return merge.Product{Key: key, IdentityKey: identity, Name: key, NameFrom: "product",
+	return merge.Product{Key: key, IdentityKey: identity, Name: key, NameFrom: "product", Delivery: local.DeliverySelfHosted,
 		Names: []merge.DeclaredName{{Name: key, Source: source.Wappalyzer}}, Sources: []string{source.Wappalyzer}}
 }
 

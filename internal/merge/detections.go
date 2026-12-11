@@ -195,6 +195,16 @@ func buildDetections(in detectionInput) ([]Detection, []string, []string, map[st
 		}
 	}
 
+	type servicePlace struct {
+		source string
+		key    string
+		order  int
+	}
+	keptService := map[string]servicePlace{}
+	for _, s := range in.liveServices {
+		keptService[s.service.Key] = servicePlace{s.ref.Source, s.ref.Key, s.order}
+	}
+
 	for _, r := range sortedRecords(in.records[source.Local]) {
 		switch r.Kind {
 		case local.KindProduct:
@@ -231,6 +241,32 @@ func buildDetections(in detectionInput) ([]Detection, []string, []string, map[st
 					RecordKind: r.Kind, RecordKey: r.Key,
 				})
 			}
+			for i, svc := range p.Services {
+				sk := strings.TrimSpace(svc.Key)
+				if sk == "" || keptService[sk] != (servicePlace{source.Local, r.Key, i}) {
+					continue
+				}
+				for _, x := range svc.DNSRules {
+					cons, attrs := map[string]any{}, map[string]any{}
+					setIf(cons, "case_sensitive", x.CaseSensitive)
+					setIf(attrs, "priority", x.Priority)
+					raw, err := json.Marshal(x)
+					if err != nil {
+						return nil, nil, nil, nil, fail(source.Local, r, err)
+					}
+					var conf *float64
+					if x.Confidence > 0 {
+						c := x.Confidence
+						conf = &c
+					}
+					rows = append(rows, Detection{
+						ProductKey: pk, ServiceKey: sk, Source: source.Local, Method: methodDNSRecord,
+						Subject: x.RecordType + "/" + x.MatchField, MatcherType: x.MatcherType, Pattern: x.Pattern,
+						Constraints: object(cons), Attributes: object(attrs), Confidence: conf, Raw: string(raw),
+						Evaluated: true, RecordKind: r.Kind, RecordKey: r.Key,
+					})
+				}
+			}
 		}
 	}
 
@@ -256,12 +292,13 @@ func buildDetections(in detectionInput) ([]Detection, []string, []string, map[st
 // registryDetections reads the rules of the services that are kept and live.
 func registryDetections(in detectionInput) ([]Detection, []string, error) {
 	type place struct {
-		slug  string
-		order int
+		source string
+		slug   string
+		order  int
 	}
 	kept := map[string]place{}
 	for _, s := range in.liveServices {
-		kept[s.service.Key] = place{s.ref.Key, s.order}
+		kept[s.service.Key] = place{s.ref.Source, s.ref.Key, s.order}
 	}
 	var rows []Detection
 	var without []string
@@ -274,7 +311,7 @@ func registryDetections(in detectionInput) ([]Detection, []string, error) {
 			return nil, nil, fmt.Errorf("merge: %s %s %q: %w", source.Registry, r.Kind, r.Key, err)
 		}
 		for i, s := range p.Document.Services {
-			if s.RemovedAt != "" || kept[s.Key] != (place{r.Key, i}) {
+			if s.RemovedAt != "" || kept[s.Key] != (place{source.Registry, r.Key, i}) {
 				continue
 			}
 			pk, ok := in.keyOfService[s.Key]

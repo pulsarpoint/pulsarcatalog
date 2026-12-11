@@ -1,0 +1,10 @@
+{
+  "name": "Check Point SVN Foundation",
+  "delivery": "self_hosted",
+  "nmap_aliases": [
+    "Check Point SVN foundation httpd"
+  ],
+  "server_patterns": [
+    "(?i)^Check Point SVN foundation\\b"
+  ]
+}

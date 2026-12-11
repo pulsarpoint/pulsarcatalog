@@ -395,7 +395,7 @@ func (q *Queries) PublishProductNmapAliases(ctx context.Context) ([]PublishProdu
 
 const publishProducts = `-- name: PublishProducts :many
 SELECT p.key, p.name, COALESCE(v.key, '')::text AS vendor_key, p.description, p.website, p.icon, p.saas, p.oss, p.protocol,
-    (p.retired_at IS NOT NULL)::boolean AS retired, COALESCE(p.replaced_by, '')::text AS replaced_by
+    p.delivery, (p.retired_at IS NOT NULL)::boolean AS retired, COALESCE(p.replaced_by, '')::text AS replaced_by
 FROM products p LEFT JOIN vendors v ON v.key = p.vendor_key AND v.retired_at IS NULL
 ORDER BY p.key COLLATE "C"
 `
@@ -410,6 +410,7 @@ type PublishProductsRow struct {
 	Saas        sql.NullBool
 	Oss         sql.NullBool
 	Protocol    bool
+	Delivery    string
 	Retired     bool
 	ReplacedBy  string
 }
@@ -433,6 +434,7 @@ func (q *Queries) PublishProducts(ctx context.Context) ([]PublishProductsRow, er
 			&i.Saas,
 			&i.Oss,
 			&i.Protocol,
+			&i.Delivery,
 			&i.Retired,
 			&i.ReplacedBy,
 		); err != nil {

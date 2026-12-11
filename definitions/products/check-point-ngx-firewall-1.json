@@ -1,0 +1,7 @@
+{
+  "name": "Check Point NGX Firewall-1",
+  "delivery": "self_hosted",
+  "nmap_aliases": [
+    "Check Point NGX Firewall-1"
+  ]
+}

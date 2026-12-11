@@ -191,6 +191,7 @@ type (
 		SaaS              *bool          `json:"saas"`
 		OSS               *bool          `json:"oss"`
 		Protocol          bool           `json:"protocol"`
+		Delivery          string         `json:"delivery"`
 		Pricing           []string       `json:"pricing"`
 		CPEVendor         string         `json:"cpe_vendor"`
 		CPEProduct        string         `json:"cpe_product"`
@@ -401,7 +402,7 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 		}
 		products = append(products, productRow{Key: p.Key, IdentityKey: p.IdentityKey, VendorKey: p.VendorKey, Name: p.Name,
 			NameFrom: p.NameFrom, Description: p.Description, Website: p.Website, Icon: p.Icon, SaaS: p.SaaS, OSS: p.OSS,
-			Protocol: p.Protocol, Pricing: list(p.Pricing), CPEVendor: p.CPEVendor, CPEProduct: p.CPEProduct,
+			Protocol: p.Protocol, Delivery: p.Delivery, Pricing: list(p.Pricing), CPEVendor: p.CPEVendor, CPEProduct: p.CPEProduct,
 			Sources: list(p.Sources), Methods: m, DetectionCount: evaluated[p.Key], ServiceCount: len(p.Services),
 			DisagreementCount: disagreements(p.Fields)})
 		for _, n := range p.Names {

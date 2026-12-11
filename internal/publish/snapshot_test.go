@@ -357,3 +357,91 @@ func TestARuleGoCannotCompileIsLeftOutAndReported(t *testing.T) {
 		t.Fatalf("report JSON %s", b)
 	}
 }
+
+func TestLocalServiceAndDeliveryReachPublishedSnapshot(t *testing.T) {
+	e := newEnv(t)
+	e.load(t,
+		batch(source.Wappalyzer,
+			tech("Amazon ELB", `{"cats":[]}`),
+			tech("AWS Certificate Manager", `{"cpe":"cpe:2.3:a:awstats:awstats:*:*:*:*:*:*:*:*","cats":[70],"saas":true}`),
+		),
+		batch(source.Custom,
+			source.Record{Kind: custom.KindVendor, Key: "aws", Document: json.RawMessage(`{"name":"Amazon Web Services"}`)},
+			source.Record{Kind: custom.KindTechnologyVendor, Key: "Amazon ELB", Document: json.RawMessage(`{"vendor":"aws"}`)},
+			source.Record{Kind: custom.KindTechnologyVendor, Key: "AWS Certificate Manager", Document: json.RawMessage(`{"vendor":"aws"}`)},
+		),
+		batch(source.Local,
+			localProduct("amazon-elb", `{
+				"name": "Amazon ELB",
+				"delivery": "managed_service",
+				"nmap_aliases": ["AWS Elastic Load Balancing"],
+				"server_patterns": ["(?i)^awselb(?:/(?P<version>\\d+(?:\\.\\d+)*))?\\b"],
+				"services": [{
+					"key": "aws.elb",
+					"display_name": "AWS Elastic Load Balancing",
+					"types": ["load_balancer"],
+					"dns_rules": [
+						{"record_type": "CNAME", "match_field": "target", "matcher_type": "suffix", "pattern": "elb.amazonaws.com", "confidence": 0.95},
+						{"record_type": "CNAME", "match_field": "target", "matcher_type": "regex", "pattern": "\\.elb\\.[a-z0-9-]+\\.amazonaws\\.com$", "confidence": 0.95}
+					]
+				}]
+			}`),
+			localProduct("aws-certificate-manager", `{
+				"name": "AWS Certificate Manager",
+				"delivery": "managed_service",
+				"cpe_vendor": "",
+				"cpe_product": ""
+			}`),
+		),
+	)
+
+	s, rep := e.build(t)
+	if len(rep.LeftOut) != 0 {
+		t.Fatalf("unexpected left-out rules: %+v", rep.LeftOut)
+	}
+
+	elb, ok := productOf(s, "Amazon ELB")
+	if !ok {
+		t.Fatal("Amazon ELB missing from snapshot")
+	}
+	if elb.Vendor != "aws" || elb.Delivery != local.DeliveryManagedService {
+		t.Errorf("Amazon ELB = vendor:%q delivery:%q, want aws/managed_service", elb.Vendor, elb.Delivery)
+	}
+	if elb.NmapAliases == nil || !slices.Equal(*elb.NmapAliases, []string{"AWS Elastic Load Balancing"}) {
+		t.Errorf("Amazon ELB nmap_aliases = %v", elb.NmapAliases)
+	}
+
+	acm, ok := productOf(s, "AWS Certificate Manager")
+	if !ok {
+		t.Fatal("AWS Certificate Manager missing from snapshot")
+	}
+	if acm.Delivery != local.DeliveryManagedService || acm.CPEs == nil || len(*acm.CPEs) != 0 {
+		t.Errorf("ACM = delivery:%q cpes:%v, want managed_service and empty CPEs", acm.Delivery, acm.CPEs)
+	}
+
+	var sawSvc bool
+	for _, sv := range s.Services {
+		if sv.Key == "aws.elb" && sv.Product == "amazon-elb" && slices.Equal(sv.Types, []string{"load_balancer"}) {
+			sawSvc = true
+		}
+	}
+	if !sawSvc {
+		t.Fatalf("aws.elb service missing from snapshot services: %+v", s.Services)
+	}
+
+	var sawSuffix, sawRegex, sawServer bool
+	for _, r := range s.Rules {
+		if r.Product == "amazon-elb" && r.Service == "aws.elb" && r.Method == "dns_record" && r.MatcherType == "suffix" && r.Pattern == "elb.amazonaws.com" {
+			sawSuffix = true
+		}
+		if r.Product == "amazon-elb" && r.Service == "aws.elb" && r.Method == "dns_record" && r.MatcherType == "regex" && r.Pattern == `\.elb\.[a-z0-9-]+\.amazonaws\.com$` {
+			sawRegex = true
+		}
+		if r.Product == "amazon-elb" && r.Method == "server_regex" {
+			sawServer = true
+		}
+	}
+	if !sawSuffix || !sawRegex || !sawServer {
+		t.Errorf("missing rules in snapshot: suffix=%v regex=%v server=%v (rules=%+v)", sawSuffix, sawRegex, sawServer, s.Rules)
+	}
+}

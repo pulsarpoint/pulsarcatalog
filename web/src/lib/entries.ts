@@ -131,6 +131,18 @@ export function ynLabel(v: boolean | null): string {
 	return v === null ? '—' : v ? 'Yes' : 'No';
 }
 
+const DELIVERIES: Record<string, string> = {
+	self_hosted: 'Self-hosted',
+	managed_service: 'Managed service',
+	hybrid: 'Hybrid',
+	web_tech: 'Web tech',
+	protocol: 'Protocol'
+};
+
+export function deliveryLabel(delivery: string): string {
+	return DELIVERIES[delivery] ?? delivery;
+}
+
 /** A website is a link only when it is http or https. */
 export function safeLink(url: string): boolean {
 	return url.startsWith('http://') || url.startsWith('https://');

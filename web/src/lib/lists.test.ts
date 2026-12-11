@@ -134,6 +134,8 @@ describe('unknown names addresses', () => {
 	it('labels places', () => {
 		expect(placeLabel('server_header')).toBe('Server header');
 		expect(placeLabel('mail_greeting')).toBe('Mail greeting');
+		expect(placeLabel('nmap_sv')).toBe('Nmap service scan');
+		expect(placeLabel('protocol_banner')).toBe('Protocol banner');
 		expect(placeLabel('other')).toBe('other');
 	});
 });

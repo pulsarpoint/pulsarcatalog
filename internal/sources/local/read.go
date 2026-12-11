@@ -35,28 +35,84 @@ const (
 	KindProtocolMark   = "protocol_mark"
 )
 
+// Valid values for local.Product.Delivery.
+const (
+	DeliverySelfHosted     = "self_hosted"
+	DeliveryManagedService = "managed_service"
+	DeliveryHybrid         = "hybrid"
+	DeliveryWebTech        = "web_tech"
+	DeliveryProtocol       = "protocol"
+)
+
+// ValidDelivery reports whether v is one of the five product delivery values.
+func ValidDelivery(v string) bool {
+	switch v {
+	case DeliverySelfHosted, DeliveryManagedService, DeliveryHybrid, DeliveryWebTech, DeliveryProtocol:
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidServiceType reports whether v is one of the closed provider-recon service types
+// accepted by PulsarProtect.
+func ValidServiceType(v string) bool {
+	switch v {
+	case "cdn", "ddos_protection", "dns", "email", "email_security", "email_sending",
+		"hosting", "iaas", "paas", "saas_verification", "waf", "dmarc_reporting",
+		"collaboration", "identity",
+		"load_balancer", "edge_proxy", "api_gateway", "object_storage":
+		return true
+	default:
+		return false
+	}
+}
+
+// LocalService is a curated provider service attached to a local product definition.
+type LocalService struct {
+	Key         string         `json:"key"`
+	DisplayName string         `json:"display_name,omitempty"`
+	Types       []string       `json:"types"`
+	DNSRules    []LocalDNSRule `json:"dns_rules,omitempty"`
+}
+
+// LocalDNSRule is a DNS detection rule attached to a LocalService.
+type LocalDNSRule struct {
+	RecordType    string  `json:"record_type"`
+	MatchField    string  `json:"match_field"`
+	MatcherType   string  `json:"matcher_type"`
+	Pattern       string  `json:"pattern"`
+	Confidence    float64 `json:"confidence,omitempty"`
+	Priority      int     `json:"priority,omitempty"`
+	CaseSensitive bool    `json:"case_sensitive,omitempty"`
+}
+
 // Product is a product file's document as far as the catalogue reads it; the record keeps
 // every field of the file. The four Go pattern lists are regular expressions of Go's
 // regexp package; HTMLPatterns are Wappalyzer-style page patterns (JavaScript).
+// Setting both cpe_vendor and cpe_product to "" explicitly clears an upstream (e.g.
+// Wappalyzer) CPE during merge rather than inheriting it.
 type Product struct {
-	Name              string   `json:"name"`
-	Description       *string  `json:"description,omitempty"`
-	Website           *string  `json:"website,omitempty"`
-	Icon              *string  `json:"icon,omitempty"`
-	CPEVendor         *string  `json:"cpe_vendor,omitempty"`
-	CPEProduct        *string  `json:"cpe_product,omitempty"`
-	CPEAliases        []string `json:"cpe_aliases,omitempty"`
-	SaaS              *bool    `json:"saas,omitempty"`
-	OSS               *bool    `json:"oss,omitempty"`
-	Categories        []int    `json:"categories,omitempty"`
-	Aliases           []string `json:"aliases,omitempty"`
-	NmapAliases       []string `json:"nmap_aliases,omitempty"`
-	BannerPatterns    []string `json:"banner_patterns,omitempty"`
-	ServerPatterns    []string `json:"server_patterns,omitempty"`
-	PoweredByPatterns []string `json:"powered_by_patterns,omitempty"`
-	GeneratorPatterns []string `json:"generator_patterns,omitempty"`
-	HTMLPatterns      []string `json:"html_patterns,omitempty"`
-	UpstreamFallback  bool     `json:"upstream_fallback,omitempty"`
+	Name              string         `json:"name"`
+	Description       *string        `json:"description,omitempty"`
+	Website           *string        `json:"website,omitempty"`
+	Icon              *string        `json:"icon,omitempty"`
+	Delivery          *string        `json:"delivery,omitempty"`
+	CPEVendor         *string        `json:"cpe_vendor,omitempty"`
+	CPEProduct        *string        `json:"cpe_product,omitempty"`
+	CPEAliases        []string       `json:"cpe_aliases,omitempty"`
+	SaaS              *bool          `json:"saas,omitempty"`
+	OSS               *bool          `json:"oss,omitempty"`
+	Categories        []int          `json:"categories,omitempty"`
+	Aliases           []string       `json:"aliases,omitempty"`
+	NmapAliases       []string       `json:"nmap_aliases,omitempty"`
+	BannerPatterns    []string       `json:"banner_patterns,omitempty"`
+	ServerPatterns    []string       `json:"server_patterns,omitempty"`
+	PoweredByPatterns []string       `json:"powered_by_patterns,omitempty"`
+	GeneratorPatterns []string       `json:"generator_patterns,omitempty"`
+	HTMLPatterns      []string       `json:"html_patterns,omitempty"`
+	Services          []LocalService `json:"services,omitempty"`
+	UpstreamFallback  bool           `json:"upstream_fallback,omitempty"`
 }
 
 // DecodeProduct reads a product record's document back.
@@ -126,8 +182,14 @@ func ProductCPEKeys(p Product) ([]cpe.ApplicationKey, error) {
 	return out, nil
 }
 
-// CheckProduct validates a local product's Go regex patterns, CPE claims, and Nmap aliases.
+// CheckProduct validates a local product's delivery override, Go regex patterns, CPE claims,
+// and Nmap aliases.
 func CheckProduct(p Product) error {
+	if p.Delivery != nil {
+		if !ValidDelivery(*p.Delivery) {
+			return fmt.Errorf("delivery: unknown value %q", *p.Delivery)
+		}
+	}
 	if err := CheckGoPatterns(p); err != nil {
 		return err
 	}
@@ -148,6 +210,40 @@ func CheckProduct(p Product) error {
 			return fmt.Errorf("nmap_aliases: duplicate alias %q", raw)
 		}
 		seenNmap[norm] = true
+	}
+	seenService := map[string]bool{}
+	for _, svc := range p.Services {
+		sk := strings.TrimSpace(svc.Key)
+		if sk == "" {
+			return fmt.Errorf("services: empty key")
+		}
+		if seenService[sk] {
+			return fmt.Errorf("services: duplicate key %q", sk)
+		}
+		seenService[sk] = true
+		if len(svc.Types) == 0 {
+			return fmt.Errorf("services %q: at least one type is required", sk)
+		}
+		for _, ty := range svc.Types {
+			if !ValidServiceType(ty) {
+				return fmt.Errorf("services %q: unknown service type %q", sk, ty)
+			}
+		}
+		for _, rule := range svc.DNSRules {
+			if strings.TrimSpace(rule.RecordType) == "" || strings.TrimSpace(rule.MatchField) == "" || strings.TrimSpace(rule.Pattern) == "" {
+				return fmt.Errorf("services %q: dns_rules requires record_type, match_field, and pattern", sk)
+			}
+			switch rule.MatcherType {
+			case "exact", "suffix", "prefix", "contains", "glob", "regex":
+			default:
+				return fmt.Errorf("services %q: dns_rules: unknown matcher_type %q", sk, rule.MatcherType)
+			}
+			if rule.MatcherType == "regex" {
+				if _, err := regexp.Compile(rule.Pattern); err != nil {
+					return fmt.Errorf("services %q: dns_rules: pattern %q: %w", sk, rule.Pattern, err)
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -204,6 +300,7 @@ func Read(fsys fs.FS) (source.Batch, error) {
 	var recs []source.Record
 	cpeOwner := map[cpe.ApplicationKey]string{}
 	nmapAliasOwner := map[string]string{}
+	serviceOwner := map[string]string{}
 	for _, rel := range productFiles {
 		data, err := fs.ReadFile(fsys, rel)
 		if err != nil {
@@ -237,6 +334,13 @@ func Read(fsys fs.FS) (source.Batch, error) {
 				return fail(rel, fmt.Errorf("nmap_aliases: %q is already claimed by product %q", raw, prev))
 			}
 			nmapAliasOwner[norm] = key
+		}
+		for _, svc := range p.Services {
+			sk := strings.TrimSpace(svc.Key)
+			if prev, ok := serviceOwner[sk]; ok {
+				return fail(rel, fmt.Errorf("services: %q is already claimed by product %q", sk, prev))
+			}
+			serviceOwner[sk] = key
 		}
 		c, err := compact(data)
 		if err != nil {

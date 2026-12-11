@@ -186,7 +186,11 @@ func (f *facts) sources(ci int) []*srcFields {
 			s.str("website", deref(p.Website))
 			s.str("icon", deref(p.Icon))
 			s.bools(p.SaaS, p.OSS)
-			s.cpe(deref(p.CPEVendor), deref(p.CPEProduct))
+			if p.CPEVendor != nil && p.CPEProduct != nil && strings.TrimSpace(*p.CPEVendor) == "" && strings.TrimSpace(*p.CPEProduct) == "" {
+				s.text["cpe"] = ""
+			} else {
+				s.cpe(deref(p.CPEVendor), deref(p.CPEProduct))
+			}
 			s.categories(p.Categories)
 		case source.Custom:
 			t, ok := f.cc[ci]
