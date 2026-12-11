@@ -37,7 +37,9 @@ type SecuritySources struct {
 // a POLICY, not a measurement (as securityRetry is). The wait it covers is the stall guard's: from
 // the start of a request to its answer's headers (the name lookup, the dial, the TLS handshake and
 // the server's answer together), and each wait for bytes of a body. 30 s is the dial limit of
-// Go's default transport, so the guard never cuts a connection off before Go's own limits would.
+// Go's default transport: the guard gives the whole way to an answer what Go gives the dial alone
+// (a slow dial followed by a slow TLS handshake can still be cut here before Go's own, separate
+// limits would cut it).
 // The longest wait measured, on a laptop on 2026-12-10 over two full runs of the five lists, was
 // 712 ms (GitHub's release answer); every run records its own longest wait (longest_wait_ms in its
 // counts, shown on the Imports card), and this value is to be reviewed against the production

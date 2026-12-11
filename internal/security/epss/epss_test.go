@@ -139,7 +139,7 @@ func TestAScoreIsAPlainDecimal(t *testing.T) {
 			t.Errorf("%q: %v %v", v, scores, err)
 		}
 	}
-	for _, v := range []string{"0x1p-2", "0x_1p-2", "+0.5", ".5", "5.", "0.5.1", "Inf", "NaN", "1e", "1e+", "0,5", " 0.5", "1e5"} {
+	for _, v := range []string{"0x1p-2", "0x_1p-2", "+0.5", ".5", "5.", "0.5.1", "Inf", "NaN", "1e", "1e+", "0,5", " 0.5", "1e5", "1e-1001", "0e5000"} {
 		srv := serveGzip(t, header+"CVE-2024-1,"+v+",0.5\n")
 		if _, _, err := Fetch(t.Context(), srv.Client(), srv.URL); err == nil || !strings.Contains(err.Error(), "line 3") {
 			t.Errorf("%q: err %v", v, err)

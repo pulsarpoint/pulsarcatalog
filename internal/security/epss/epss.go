@@ -107,10 +107,11 @@ func scoreDate(line string) string {
 }
 
 // plainDecimal is the form of the file's numbers: digits, an optional fraction, and an optional
-// exponent, which the file writes for small values ("0.04753", "1e-05"). Every form Postgres
-// reads as a numeric; the other forms strconv.ParseFloat reads (hex, underscores, a sign, ".5",
-// Inf) are not taken.
-var plainDecimal = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
+// exponent of at most three digits, which the file writes for small values ("0.04753", "1e-05").
+// Every such form Postgres reads as a numeric (it refuses an exponent beyond 1000); the other
+// forms strconv.ParseFloat reads (hex, underscores, a sign, ".5", Inf, a longer exponent) are not
+// taken.
+var plainDecimal = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]{1,3})?$`)
 
 // decimal reports whether s is a plain decimal from 0 to 1.
 func decimal(s string) bool {
