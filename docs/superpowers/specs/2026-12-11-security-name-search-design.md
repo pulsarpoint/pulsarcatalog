@@ -1,7 +1,9 @@
 # Search the vulnerabilities by vendor and product
 
 Design note, 2026-12-11. Follows `2026-12-10-security-lists-design.md` (part A, merged). The owner
-agreed to the direction on 2026-12-11; the owner has not yet read this document.
+agreed to the direction on 2026-12-11; the owner has not yet read this document. Revised the same
+day after an outside review of the first version; every point of that review was checked against
+the code and the copy database before it was taken or refused (see "The review" at the end).
 
 ## Why
 
@@ -16,7 +18,7 @@ name. The owner, 2026-12-11:
 ## Goals
 
 - Type a vendor or a product name on the Vulnerabilities page and get suggestions with their CVE
-  counts; a typing mistake still finds the name.
+  counts; a typing mistake in a vendor's name still finds it.
 - Pick a vendor (or several) and see all its CVEs, whichever source names it; pick a product and
   see that product's CVEs.
 - The list stays server-side (filter, sort, paging and counts in SQL), and stays fast for the
@@ -32,7 +34,10 @@ name. The owner, 2026-12-11:
 ## Measured on 2026-12-11
 
 One run on a copy of the development database (`pc_names`: the CVE list of 2026-12-11 and NVD of
-the same day), Postgres 18 in Docker on the Mac. Trial tables were built by SQL in the copy.
+the same day), Postgres 18 in Docker on the Mac, statements prepared under
+`plan_cache_mode = force_generic_plan`. Trial tables were built by SQL in the copy. They still
+contain the publisher rows marked "unaffected" (see below), so the built tables will be a little
+smaller than these figures.
 
 | | |
 | --- | --- |
@@ -44,20 +49,30 @@ the same day), Postgres 18 in Docker on the Mac. Trial tables were built by SQL 
 | Vendors after the grouping rule below | 55,879 |
 | (vendor, product) names | 209,738: 119,162 only as CPE, 76,414 only from publishers, 14,162 both |
 | (name, CVE) pairs | 1,501,825 (from 3,277,127 CPE rows and 1,354,542 publisher rows) |
+| Publisher rows marked unaffected | 191,439 rows; 19,531 (name, CVE) pairs exist only through such rows, on 5,168 CVEs (11,827 of the pairs are Red Hat's) |
 | Trial tables on disk | pairs with their key 210 MB, names 35 MB, vendors 6 MB |
-| Building the pairs in SQL | 14.4 s; its key 0.65 s; names 0.3 s; the two search indexes 0.6 s |
-| Vendor search (fuzzy), generic plan | "microsft" 0.4 ms, "fortin" 0.4 ms, "soft" 1.2 ms, one letter "a" 27 ms |
-| Product search (fuzzy), generic plan | "fortios" 4.8 ms, "wordpres" 10 ms, "openshh" 4.5 ms, "server" 31 ms |
-| First page of a vendor's CVEs, newest first | linux (24,553 CVEs) 45 ms, microsoft (20,499) 65 ms |
-| Count of a vendor's CVEs | linux 54 ms (measured through the separate vendor table below, not through the pairs) |
+| Building the pairs in SQL | 14.4 s; its key 0.65 s; names 0.3 s; the search indexes 0.6 s |
+| Vendor search (fuzzy) | "microsft" 0.4 ms, "fortin" 0.4 ms, "soft" 1.2 ms, one letter "a" 27 ms |
+| Product search over vendor and product text (fuzzy) | "fortinet fortios" 4 ms, "exchange" 1 ms, "server" 10 ms, "openshh" 6 ms |
+| Product search, one or two letters | substring only: "a" 141 ms, "ne" 130 ms; with the similarity test as well: "ne" 500 ms |
+| First page of a vendor's CVEs, newest first | linux (24,553 CVEs) 45 ms, microsoft (20,499) 65 ms, the three largest together (63,012) 67 ms |
+| Count of a vendor's CVEs, through the pairs | linux 10 ms, microsoft 63 ms, the three largest together 80 ms |
+| Vendor and "in KEV" together | microsoft: 32 ms with the names first, 41 ms with KEV first |
 | First page of a product's CVEs | linux kernel 28 ms, fortios 2 ms |
+| Names with letters outside ASCII | 243 vendors (640 CVEs), 3,750 products |
+| Placeholders used as a product name ("unspecified", "na", "unknown", empty) | 7 names, 15 CVEs |
 
-Two findings from the run:
+Findings from the run:
 
 - A step that read a freshly built table before it was analysed ran for more than 10 minutes; the
   same statement after `ANALYZE` took 0.5 s. The build analyses each table before it reads it.
 - A separate (vendor, CVE) table was tried and gave the same times as reading the pairs table
   (microsoft 61 ms against 65 ms). It is not built.
+- With "in KEV" first and the vendor as a check, Postgres joined the vendor's whole set by hash
+  (41 ms); it did not fall into a row-by-row loop. No second index on the pairs is added; the
+  plan measures every combination of filters again on the built tables.
+- The database runs with locale C, where trigrams see only ASCII letters and digits
+  (`show_trgm('müller')` gives the pieces of "m" and "ller"; a Chinese name gives none).
 
 ## Approaches
 
@@ -74,38 +89,60 @@ Two findings from the run:
 
 ## Design
 
+### Which rows count
+
+- From the publisher's statements (`sec_cna_affected`): every row except those the publisher
+  marked unaffected, which is `status = 'unaffected'`, or no status with
+  `default_status = 'unaffected'`. A row with status "unknown" counts.
+- From the CPE matches (`sec_cpe_matches`): every row (the import already keeps only the
+  vulnerable ones).
+- Only published CVEs.
+
 ### Keys
 
-Two functions in Go, each with table tests, are the only place the rule lives:
+Two functions in Go, each with table tests, are the only place the rule lives. Both first apply
+Unicode NFKC (as `internal/names` does), fold case, and turn Latin letters with a mark into the
+plain letter ("Müller" → "muller"), so the trigram search works for them.
 
-- `VendorKey(s)`: lowercase (Unicode); "n/a", "unknown", "unspecified", "none", "-", "*" and the
-  empty text give `""`; a leading "the " is dropped; legal forms at the end are dropped (inc,
-  incorporated, corp, corporation, ltd, limited, llc, gmbh, co, company, plc, ag, sa, bv, srl,
-  pty), as long as something remains; then every space and punctuation mark is removed.
+- `VendorKey(s)`: split into words at spaces and punctuation, dots inside a word dropped
+  ("S.A." → "sa"); a leading "the" dropped; legal forms at the end dropped, repeatedly, as long
+  as a word remains (inc, incorporated, corp, corporation, ltd, limited, llc, gmbh, co, company,
+  plc, ag, sa, bv, srl, pty), so "Co., Ltd." and "Pty. Ltd." go; then everything that is not a
+  letter or a digit is removed, symbols such as ® and ™ included. "n/a", "na", "unknown",
+  "unspecified", "none", "not applicable", "-", "*" and the empty text give `""`.
   "Fortinet, Inc." and the CPE vendor `fortinet` give `fortinet`; "Red Hat" and `redhat` give
   `redhat`; "D-Link" and `dlink` give `dlink`.
-- `ProductKey(s)`: lowercase, `_` to a space, runs of spaces to one. `internet_explorer` and
-  "Internet Explorer" give `internet explorer`.
+- `ProductKey(s)`: `_` to a space, runs of spaces to one, trimmed. The same placeholders give
+  `""`. `internet_explorer` and "Internet Explorer" give `internet explorer`.
 
 What the rule does on the real names: 64,677 spellings become 55,879 vendors. Of 50 groups read
 where the rule joined different spellings, one was wrong: "Fox-IT" (3 CVEs) falls together with
 "Foxit". What it leaves apart: `apache` (3,623 CVEs) and "Apache Software Foundation" (3,288)
 stay two vendors; the page lets several vendors be picked for that.
 
+Accepted limit: a name written in a script other than Latin is found by typing a part of it
+exactly, not by a similar spelling.
+
 ### Tables (migration 0025)
 
-All three carry the `sec_` prefix: they are rebuilt from the lists, so backups leave their rows
-out like the others.
+All carry the `sec_` prefix: they are rebuilt from the lists, so backups leave their rows out
+like the others.
 
 - `sec_cve_names (vendor_key, product_key, cve_id)`, primary key in that order: one row per name
-  a published CVE has, from the publisher's statements and from every CPE match.
-- `sec_names (vendor_key, product_key, vendor, product, cves, has_cpe, has_publisher)`: one row
-  per name, with the spelling shown (the most used one) and its CVE count. A trigram index
-  (`pg_trgm`, in the image, switched on by the migration) on `product_key`.
+  a published CVE has. A row whose two keys are both empty is not written; a row with a vendor
+  and an empty product is (the CVE is still that vendor's).
+- `sec_names (vendor_key, product_key, vendor, product, search, cves, has_cpe, has_publisher)`:
+  one row per name with a product, with the spelling shown and its CVE count. `search` is the
+  vendor's shown spelling and the product key together, lowercase, so "fortinet fortios" typed
+  as one text is found; a GIN trigram index on it (`pg_trgm`, switched on by the migration).
 - `sec_vendors (vendor_key, vendor, cves)`: one row per vendor with its number of distinct CVEs.
-  A trigram index on `vendor_key`.
-- `sec_names_build`: one row saying which CVE-list and NVD versions the three were built from,
+  A GIN trigram index on `vendor_key`.
+- `sec_names_build`: one row saying which CVE-list and NVD versions the tables were built from,
   when, and how long it took.
+
+The spelling shown is the one most CVEs use (counted by distinct CVEs, not by rows: one CVE has
+up to 9,196 publisher rows). A publisher's spelling wins over a CPE's when there is one
+("Palo Alto Networks", not `paloaltonetworks`); equal counts are settled by byte order.
 
 ### The build
 
@@ -114,53 +151,111 @@ own advisory lock and its own card on the Imports page with "Build now".
 
 - It is due when the versions in `sec_names_build` differ from the versions the CVE list and NVD
   have in `sec_feeds`. So it runs after an import that changed something, after a restore once
-  the lists are back, and on the first start after this migration, with no special case.
-- On the tick it runs after the five lists. An "Import now" of the CVE list or NVD runs it when
-  the import has finished, so a development machine with the schedule off gets it too.
-- It reads the distinct vendor and product spellings, computes their keys in Go, writes them as
-  a mapping, and builds the three tables in SQL in one transaction: delete, insert, analyse.
-  Readers see the old rows until it commits; nothing is locked against reading.
+  the lists are back, and on the first start after this migration.
+- It downloads nothing, so the tick checks it even when the daily import is switched off
+  (`PC_SECURITY_SCHEDULE=off`). On the tick it comes after the five lists.
+- "Import now" of the CVE list or NVD starts it after the import has ended: the import's lock is
+  free and its card says done before the build begins.
+- One transaction with one snapshot (repeatable read) does everything: it reads the two versions
+  from `sec_feeds`, reads the distinct spellings, takes their keys from Go, writes them as a
+  mapping, deletes and fills the tables, analyses each before the next statement reads it, and
+  writes `sec_names_build` with the versions it read at the start. So an import that commits
+  during a build can neither lose a name in it nor be recorded as built.
+- After the commit it runs `VACUUM (ANALYZE)` on the three tables, so the rows a rebuild leaves
+  dead are freed at once, and it looks at `sec_feeds` again: versions that moved meanwhile mean
+  one more build.
+- Readers see the old rows until the commit; nothing is locked against reading.
 - A failed build leaves the old tables, shows its error on the card, and is tried again after an
   hour like the lists. The imports never wait for it and never fail because of it.
+- A restore clears this job's row in `schedule_runs` together with the five lists' rows, and the
+  Imports page keeps refreshing while it runs, as it does for an import.
 
 ### API
 
-- `GET /api/vulnerabilities/names?q=`: up to 10 vendors and up to 10 products that match the
-  typed text, each with its CVE count. The text is turned into a key by the same Go functions.
-  A match is: the key contains the text, or is similar to it by trigram. Order: the exact key
-  first, then by CVE count. On the real names this gives: "microsft" → microsoft; "aple" →
-  apple; "cisko" → cisco; "fortin" → fortinet; "soft" → microsoft, apache software foundation,
-  foxit software.
-- `GET /api/vulnerabilities` takes two more filters: `vendor` (a vendor key, may repeat) and
-  `vproduct` (a product key, with exactly one `vendor`, which may be empty for the "n/a"
-  vendors). They combine with severity, KEV, "of catalogue products" and both sorts.
-- The exact CPE filter stays for the links from a CVE's CPE rows.
+- `GET /api/vulnerabilities/names?q=`: up to 10 vendors and up to 10 products for the typed
+  text, each with its key, shown spelling and CVE count.
+  - Vendors: the text goes through `VendorKey`; a vendor matches when its key contains it or is
+    similar to it (`%`). Order: the exact key first, then by CVE count. Measured: "microsft" →
+    microsoft, "aple" → apple, "cisko" → cisco, "fortin" → fortinet, "redhat" and "red hat" →
+    redhat.
+  - Products: the text goes through `ProductKey`; a name matches when `search` contains it
+    (`LIKE` with `\`, `%` and `_` escaped) or holds a similar word (`<%`). Order: names that
+    contain the text first, by CVE count; then the similar ones.
+  - Fewer than three characters match by containing only (no similarity test).
+  - A text whose key is empty ("the", "n/a", "-") gives that group empty.
+- `GET /api/vulnerabilities` takes two more filters:
+  - `vendor`: a vendor key; may repeat (several vendors); the same key twice counts once.
+  - `vproduct`: a product key, with one `vendor` or with none (none means the names without a
+    vendor). An empty `vendor=`, or `vproduct` with two or more vendors, is a bad request, as
+    other bad filters are.
+  - Whenever one of them is set, the statement starts from `sec_cve_names`; severity, KEV, "of
+    catalogue products", the catalogue product and the CVE id are conditions on that set. Both
+    sorts work.
+  - The answer carries the shown spelling of every active vendor and product filter, so the
+    chips show names and not keys after a reload or a link.
+- `GET /api/vulnerabilities/{id}`: every row of the publisher's table and of the CPE table
+  carries its `vendor_key` and `product_key`, so the page builds links without knowing the rule.
+- The exact CPE filter of the list (`cpe_part`, `cpe_vendor`, `cpe_product`) is removed with its
+  statements: the name filter finds the same CVEs and those without a CPE.
 
 ### Pages
 
 - **Vulnerabilities:** a "Vendor or product" search field. While typing it shows two groups,
   Vendors and Products, each row with the name and its CVE count. Picking a vendor adds a chip;
-  more vendors can be added. Picking a product sets one chip "vendor · product". Each chip has
-  "Remove". The filters are in the address, as the others are.
-- **A CVE:** the vendor and the product in the publisher's table and in the CPE table become
-  links to the list filtered by that vendor or that product.
+  more vendors can be added. Picking a product puts one chip "vendor · product" in place of any
+  vendor chips; picking a vendor while a product chip is set puts the vendor in its place. Each
+  chip has "Remove". The filters are in the address, as the others are.
+- **A CVE:** in both tables the vendor links to the list filtered by that vendor and the product
+  to the list filtered by that product. A name whose key is empty is plain text.
 - **Imports:** the "Names for search" card: last build, what it was built from, duration,
   "Build now".
 
 ## Left to the plan
 
-- The statements for the list with the new filters (they follow the existing split by driving
-  table) and their plans under generic plans, measured on the copy database before the commit.
-- The build with the keys computed in Go, measured (time, and the size of the tables after a
-  second build, since delete and insert leave dead rows until vacuum).
-- Whether `sec_names` needs a second trigram index on the vendor column for the product search
-  to match "fortinet fortios" typed together.
+- The statements for the list with the new filters, every combination measured under generic
+  plans on the built tables, counts through `sec_cve_names` included.
+- The build with the keys computed in Go, measured: time, and table sizes after a second build.
+- The order of similar products. Two orders were tried on the copy and neither is right for
+  every typing mistake: by CVE count, "windws server" finds Windows Server 2019 but "openshh"
+  shows OpenShift first; by similarity, the reverse. The plan fixes a list of example searches
+  with the answer each must show and picks the order against it.
+- That the role the service uses in production may switch on `pg_trgm`, and that the restore
+  test passes with the extension in the dump.
 
 ## My calls
 
 - The grouping rule above, with its one known wrong merge in 50.
-- Suggestions are ranked by CVE count after an exact match, not by similarity: by similarity,
-  "aple" put Apple last.
-- 10 suggestions per group; typing more narrows them. No minimum length (one letter answers in
-  27 ms).
+- Vendors are ranked by CVE count after an exact match, not by similarity: by similarity, "aple"
+  put Apple last.
+- 10 suggestions per group; typing more narrows them. No minimum length: one or two letters
+  answer in 27 ms for vendors and about 140 ms for products.
 - Text keys in the pairs table, not numbers: 210 MB, and a rebuild needs no stable ids.
+- No limit on how many vendors one address may name beyond what the web server already accepts
+  as an address; no measurement gives a number.
+- The exact CPE filter goes (above). It was built yesterday and has no other user.
+
+## The review
+
+An outside review of the first version, checked point by point on 2026-12-11.
+
+Taken as written: unaffected publisher rows are left out (confirmed: 5,168 CVEs were shown under
+names their publisher marked unaffected); the build's one snapshot, the version check after the
+commit, and the import ending before the build starts; the restore and the page refresh for the
+sixth job; Latin letters with marks folded, other scripts an accepted limit (confirmed with
+`show_trgm`); placeholders as product names; legal forms with dots and in a row, symbols, NFKC;
+the empty key; `LIKE` escaping; GIN named; no similarity test under three characters (confirmed:
+500 ms against 130 ms); a search text of vendor and product for "fortinet fortios" (confirmed:
+found in 4 ms); the shown spelling by distinct CVEs with the publisher's first; keys in the CVE
+answer; the address contract and the chips; the shown names in the list's answer; the vacuum
+after the commit; the count measured through the pairs.
+
+Different from what the review said:
+
+- A second index on (CVE, vendor) is not added. The feared row-by-row plan did not appear
+  (41 ms with KEV first), and the name filter now always comes first (32 ms).
+- Placeholders as product names do not flood the suggestions today: 7 names, 15 CVEs. They are
+  dropped all the same.
+- The first version's product search already used word similarity; the note now says so.
+- The first build with the daily import off: solved by letting the tick check this job always,
+  not by a note.
+- No cap on repeated vendors (see "My calls").
