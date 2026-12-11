@@ -65,6 +65,18 @@ own pipeline until it reads PulsarCatalog's published catalogue.
 
 ## Run it in Docker
 
+For a fresh development database, generate a private `PC_SECRET_KEY` once before saving
+GitHub or S3 credentials. Compose reads it from the ignored `.env` file. Keep it private
+and preserve it across rebuilds and restores.
+
+    # Only for a new setup with no .env file
+    (umask 077 && set -C && key=$(openssl rand -hex 32) && printf 'PC_SECRET_KEY=%s\n' "$key" > .env)
+
+Databases created with the former shared development key need their existing publish
+credentials re-encrypted or re-entered when switching to a new key. Keep publishing off
+until the target and imported rules have been verified. Without a key the service still
+supports public imports.
+
     make up       # builds the image (admin, then Go binary, then a small image) and starts the service
                   # on 127.0.0.1:9020 and the development Postgres (compose profile `stack`)
     docker compose -f compose.dev.yml -p pulsarcatalog-dev exec app pulsarcatalog user-add NAME

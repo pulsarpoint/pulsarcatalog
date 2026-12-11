@@ -50,9 +50,8 @@ services:
   # The service itself (make up): the profile `stack`, the admin on 127.0.0.1:9020 against the
   # development Postgres above. Settings of the registry's bucket (PC_REGISTRY_S3_*) and of the
   # backup's bucket (PC_BACKUP_S3_*, PC_BACKUP_S3_PREFIX) come from .env; the publish targets are
-  # set up in the admin. PC_SECRET_KEY is a fixed DEVELOPMENT key, known to everyone who reads
-  # this file: it only seals the keys of targets made in the development database (a production
-  # machine has a key of its own, made by the deploy).
+  # set up in the admin. Supply a unique PC_SECRET_KEY through the ignored .env file
+  # to store GitHub and S3 credentials. Without it, private imports and pushes are off.
   app:
     profiles: ["stack"]
     build: .
@@ -61,7 +60,6 @@ services:
     environment:
       PC_DATABASE_URL: postgres://pc:pc@postgres:5432/pc?sslmode=disable
       PC_LISTEN: 0.0.0.0:9020
-      PC_SECRET_KEY: d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0 # development only
       # no daily download of the security lists (695 MB, 1.5 GB of database): Import now still works
       PC_SECURITY_SCHEDULE: "off"
     env_file:
