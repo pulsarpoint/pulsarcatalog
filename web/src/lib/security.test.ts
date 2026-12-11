@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	SECURITY_SCHEDULE, affectedRange, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, nameChips, nameHrefs, namesCard, pageParam, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, affectedRange, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, nameChips, nameHrefs, namesCard, nextRow, pageParam, panelBox, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
 import type { AffectedName, BackupRun, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeed, SecurityFeedName, SecurityNames } from './types';
 
@@ -246,6 +246,35 @@ describe('the height of the suggestions panel', () => {
 	});
 	it('fits exactly at the minimum without scrolling the page', () => {
 		expect(panelFit(624, 800, 16, 160)).toEqual({ maxHeight: 160, intoView: false });
+	});
+});
+
+describe('the place and width of the suggestions panel', () => {
+	it('starts under the field when the room to its right holds the width it wants', () => {
+		expect(panelBox(500, 300, 1400, 768)).toEqual({ offset: 0, width: 768 });
+	});
+	it('moves left, never past the card, when the room to the right is too small', () => {
+		expect(panelBox(700, 300, 1200, 768)).toEqual({ offset: -268, width: 768 });
+		expect(panelBox(700, 300, 1000, 768)).toEqual({ offset: -400, width: 700 });
+	});
+	it('is never wider than the card', () => {
+		expect(panelBox(32, 16, 374, 10_000)).toEqual({ offset: -16, width: 358 });
+	});
+});
+
+describe('the arrow keys in the suggestions', () => {
+	it('go down from the field (-1) to the first row and on, and stay on the last', () => {
+		expect(nextRow(-1, 20, 'ArrowDown')).toBe(0);
+		expect(nextRow(0, 20, 'ArrowDown')).toBe(1);
+		expect(nextRow(19, 20, 'ArrowDown')).toBe(19);
+	});
+	it('go up row by row, from the first row back to the field, and stay in the field', () => {
+		expect(nextRow(5, 20, 'ArrowUp')).toBe(4);
+		expect(nextRow(0, 20, 'ArrowUp')).toBe(-1);
+		expect(nextRow(-1, 20, 'ArrowUp')).toBe(-1);
+	});
+	it('stay in the field when there is no row', () => {
+		expect(nextRow(-1, 0, 'ArrowDown')).toBe(-1);
 	});
 });
 

@@ -1,13 +1,15 @@
 <script lang="ts">
 	// The "Vendor or product" field of the Vulnerabilities page: typing shows vendors and products
-	// whose names match; each row is a link to the list with that name filter added.
+	// whose names match; each row is a link to the list with that name filter added. within is the
+	// element whose width the panel may take (the page's filter row): never more, so it stays in
+	// the card and in the window.
 	import { api } from '#lib/api.js';
 	import { Input } from '#lib/components/ui/input';
-	import { panelFit, pickProduct, pickVendor, plainClick, productLabel, vulnsHref, type VulnFilters } from '#lib/security.js';
+	import { nextRow, panelBox, panelFit, pickProduct, pickVendor, plainClick, productLabel, vulnsHref, type VulnFilters } from '#lib/security.js';
 	import { tick } from 'svelte';
 	import type { NameSuggestions } from '#lib/types.js';
 
-	let { filters }: { filters: VulnFilters } = $props();
+	let { filters, within = null }: { filters: VulnFilters; within?: HTMLElement | null } = $props();
 
 	const num = (n: number) => n.toLocaleString('en-US');
 
@@ -20,12 +22,14 @@
 	let input = $state<HTMLInputElement | null>(null);
 	let panel = $state<HTMLElement | null>(null);
 	let maxHeight = $state(0);
+	let box = $state({ offset: 0, width: 0 });
 
 	// only the newest request's answer is shown
 	let seq = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	// 150 ms, the delay of the entries' CPE filter (CpeFilterSheet); the suggestions answer in
-	// 27 ms (vendors) to about 140 ms (products) for one or two letters (the spec's measurements)
+	// 150 ms, the delay of the entries' CPE filter (CpeFilterSheet). Measured on the built tables
+	// (2026-12-11, Task 7): for one or two letters the vendors answer in 16.5 ms and the products in
+	// about 150 ms; through the API, both together, 165 ms.
 	const DELAY_MS = 150;
 
 	async function search(q: string) {
@@ -65,8 +69,10 @@
 	}
 
 	// after a pick: the page component stays when only the address's query changes, so the field
-	// is emptied here. Deferred to the next task so the picked link is still in the page while the
-	// router reads the click. A click that opens the address in another tab or window keeps it.
+	// is emptied here, and the focus goes back to it (the rows are gone; the links keep the focus
+	// through the navigation, data-sveltekit-keepfocus). Deferred to the next task so the picked
+	// link is still in the page while the router reads the click. A click that opens the address
+	// in another tab or window keeps it.
 	function picked(e: MouseEvent) {
 		if (!plainClick(e)) return;
 		setTimeout(() => {
@@ -77,18 +83,25 @@
 			failed = false;
 			found = null;
 			open = false;
+			input?.focus();
 		});
 	}
 
 	// Layout choices, not limits: 16 px is the page's side gutter; 160 px shows a group's title
-	// and about four rows (a row is 32 px).
+	// and about four rows (a row is 32 px); from the md width up the two columns want 56rem, so
+	// "vendor · product" is seldom cut, and take less when the filter row is narrower.
 	const PANEL_MARGIN = 16;
 	const PANEL_MIN = 160;
+	const PANEL_WIDE = 896;
+	const MD = '(min-width: 48rem)';
 
-	// the panel ends at the bottom of the window and scrolls inside; recomputed when it opens,
-	// when its content changes and on a resize while it is open
+	// the panel ends at the bottom of the window and scrolls inside, and is as wide as the row
+	// allows; recomputed when it opens, when its content changes and on a resize while it is open
 	function fit() {
-		if (!panel) return;
+		if (!panel || !root) return;
+		const field = root.getBoundingClientRect();
+		const bound = (within ?? root).getBoundingClientRect();
+		box = panelBox(field.left, bound.left, bound.right, window.matchMedia(MD).matches ? PANEL_WIDE : bound.width);
 		const f = panelFit(panel.getBoundingClientRect().top, window.innerHeight, PANEL_MARGIN, PANEL_MIN);
 		maxHeight = f.maxHeight;
 		if (f.intoView) panel.scrollIntoView({ block: 'nearest' });
@@ -98,22 +111,30 @@
 		fit();
 	});
 
-	// with text in the field, a click on it or ArrowDown opens the panel again (after Escape);
-	// ArrowDown also moves to the first row
+	// with text in the field, a click on it or ArrowDown opens the panel again (after Escape)
 	function reopen() {
 		if (text.trim()) open = true;
 	}
 
+	// ArrowDown and ArrowUp move between the field and the rows (vendors, then products: the
+	// order of the page); ArrowUp in the field is left to the field. Escape closes the panel and
+	// returns to the field.
 	async function onkeydown(e: KeyboardEvent) {
 		if (e.key === 'Escape' && open) {
 			open = false;
 			input?.focus();
-		} else if (e.key === 'ArrowDown' && e.target === input && text.trim()) {
-			e.preventDefault();
+			return;
+		}
+		if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !text.trim()) return;
+		if (e.key === 'ArrowUp' && e.target === input) return;
+		e.preventDefault();
+		if (!open) {
 			open = true;
 			await tick();
-			panel?.querySelector('a')?.focus();
 		}
+		const rows = panel ? [...panel.querySelectorAll('a')] : [];
+		const next = nextRow(rows.indexOf(document.activeElement as HTMLAnchorElement), rows.length, e.key);
+		(next < 0 ? input : rows[next])?.focus();
 	}
 
 	function onpointerdown(e: PointerEvent) {
@@ -136,13 +157,13 @@
 
 <!-- Escape in the field or on a row closes the panel, and so does focus leaving both -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="relative max-w-sm" bind:this={root} {onkeydown} {onfocusout}>
+<div class="relative w-full sm:w-80" bind:this={root} {onkeydown} {onfocusout}>
 	<label class="block space-y-1 text-sm">
 		<span class="block text-muted-foreground">Vendor or product</span>
 		<Input
 			bind:ref={input}
 			bind:value={text}
-			placeholder="Vendor or product"
+			placeholder="e.g. fortinet, openssh"
 			autocomplete="off"
 			{oninput}
 			onfocus={reopen}
@@ -152,12 +173,14 @@
 	{#if open}
 		<!-- A mouse press in the panel keeps the focus in the field: a browser that does not focus a
 		     link on a press (Safari) would otherwise move focus out, close the panel and drop the click.
-		     As wide as the field (never wider than the page); its rows scroll inside it (fit).
-		     z-[5]: above the results below it, under the sticky header (z-10). -->
+		     As wide as the filter row allows (fit; the field's width until it is measured); its rows
+		     scroll inside it. z-[5]: above the results below it, under the sticky header (z-10). -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			bind:this={panel}
 			class="absolute top-full left-0 z-[5] mt-1 w-full space-y-3 overflow-y-auto rounded-md border bg-popover p-2 text-sm text-popover-foreground shadow-md"
+			style:left={box.width ? box.offset + 'px' : undefined}
+			style:width={box.width ? box.width + 'px' : undefined}
 			style:max-height={maxHeight ? maxHeight + 'px' : undefined}
 			onmousedown={(e) => e.preventDefault()}
 		>
@@ -167,27 +190,30 @@
 				<!-- the first answer for this text is on its way (or waits for the delay) -->
 				<p class="px-2 py-1 text-muted-foreground">Searching…</p>
 			{:else}
-				<div>
-					<p class="px-2 pb-1 text-xs font-medium text-muted-foreground">Vendors</p>
-					{#each found.vendors as v (v.key)}
-						<a class="flex items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" href={vulnsHref(pickVendor(filters, v.key), 1)} onclick={picked}>
-							<span class="min-w-0 truncate">{v.name}</span>
-							<span class="shrink-0 text-xs text-muted-foreground tabular">{num(v.cves)}</span>
-						</a>
-					{:else}
-						<p class="px-2 py-1 text-muted-foreground">No vendor matches.</p>
-					{/each}
-				</div>
-				<div>
-					<p class="px-2 pb-1 text-xs font-medium text-muted-foreground">Products</p>
-					{#each found.products as p (p.vendor_key + '\u0000' + p.product_key)}
-						<a class="flex items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" href={vulnsHref(pickProduct(filters, p.vendor_key, p.product_key), 1)} onclick={picked}>
-							<span class="min-w-0 truncate">{productLabel(p)}</span>
-							<span class="shrink-0 text-xs text-muted-foreground tabular">{num(p.cves)}</span>
-						</a>
-					{:else}
-						<p class="px-2 py-1 text-muted-foreground">No product matches.</p>
-					{/each}
+				<!-- from the md width up two columns, Vendors and Products; below it they stack -->
+				<div class="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:gap-4">
+					<div>
+						<p class="px-2 pb-1 text-xs font-medium text-muted-foreground">Vendors</p>
+						{#each found.vendors as v (v.key)}
+							<a class="flex items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" href={vulnsHref(pickVendor(filters, v.key), 1)} data-sveltekit-keepfocus onclick={picked}>
+								<span class="min-w-0 truncate">{v.name}</span>
+								<span class="shrink-0 text-xs text-muted-foreground tabular">{num(v.cves)}</span>
+							</a>
+						{:else}
+							<p class="px-2 py-1 text-muted-foreground">No vendor matches.</p>
+						{/each}
+					</div>
+					<div>
+						<p class="px-2 pb-1 text-xs font-medium text-muted-foreground">Products</p>
+						{#each found.products as p (p.vendor_key + '\u0000' + p.product_key)}
+							<a class="flex items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" href={vulnsHref(pickProduct(filters, p.vendor_key, p.product_key), 1)} data-sveltekit-keepfocus onclick={picked}>
+								<span class="min-w-0 truncate">{productLabel(p)}</span>
+								<span class="shrink-0 text-xs text-muted-foreground tabular">{num(p.cves)}</span>
+							</a>
+						{:else}
+							<p class="px-2 py-1 text-muted-foreground">No product matches.</p>
+						{/each}
+					</div>
 				</div>
 				{#if searching}<p class="px-2 text-xs text-muted-foreground">Searching…</p>{/if}
 			{/if}

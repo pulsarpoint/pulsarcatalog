@@ -141,6 +141,28 @@ export function panelFit(top: number, innerHeight: number, margin: number, min: 
 	return room >= min ? { maxHeight: room, intoView: false } : { maxHeight: min, intoView: true };
 }
 
+/**
+ * The suggestions panel's place and width: as wide as it wants (want), but never wider than the
+ * card it hangs in (boundLeft to boundRight); it starts under the field (fieldLeft) when the room to
+ * the right holds it, else as far right as the card allows. offset is the panel's left less the
+ * field's. All in CSS pixels.
+ */
+export function panelBox(fieldLeft: number, boundLeft: number, boundRight: number, want: number): { offset: number; width: number } {
+	const width = Math.min(want, boundRight - boundLeft);
+	const left = Math.max(boundLeft, Math.min(fieldLeft, boundRight - width));
+	return { offset: left - fieldLeft, width };
+}
+
+/**
+ * The row an arrow key moves to in the suggestions: at and the result are a row's index in the
+ * page's order (vendors, then products), -1 the field. Down from the field goes to the first row
+ * and stays on the last; up from the first row goes back to the field.
+ */
+export function nextRow(at: number, rows: number, key: 'ArrowDown' | 'ArrowUp'): number {
+	if (key === 'ArrowUp') return Math.max(at - 1, -1);
+	return Math.min(at + 1, rows - 1);
+}
+
 /** A chip of an active name filter: its label and the filters without it. */
 export type NameChip = { label: string; remove: VulnFilters };
 

@@ -18,6 +18,7 @@
 	const list = $derived(data.list);
 	const sum = $derived(data.list.summary);
 	let q = $state('');
+	let nameRow = $state<HTMLElement | null>(null);
 	$effect(() => {
 		q = data.filters.q;
 	});
@@ -75,17 +76,24 @@
 
 	<!-- overflow-visible: the vendor-or-product suggestions hang below the card -->
 	<Card class="space-y-4 overflow-visible p-4">
-		<form
-			class="flex flex-wrap gap-2"
-			onsubmit={(e) => {
-				e.preventDefault();
-				go({ q: q.trim() });
-			}}
-		>
-			<Input class="max-w-sm" placeholder="CVE-2024-6387" aria-label="CVE id" bind:value={q} />
-			<Button type="submit">Search</Button>
-		</form>
-		<NameSearch filters={f} />
+		<!-- the two text fields on one row (wrapped on a narrow screen); the name field is outside the
+		     CVE id form, so Enter in it submits nothing. The row is the width its suggestions may take. -->
+		<div class="flex flex-wrap items-end gap-x-6 gap-y-3" bind:this={nameRow}>
+			<form
+				class="flex w-full items-end gap-2 sm:w-auto"
+				onsubmit={(e) => {
+					e.preventDefault();
+					go({ q: q.trim() });
+				}}
+			>
+				<label class="block min-w-0 flex-1 space-y-1 text-sm sm:w-56 sm:flex-none">
+					<span class="block text-muted-foreground">CVE id</span>
+					<Input placeholder="CVE-2024-6387" bind:value={q} />
+				</label>
+				<Button type="submit">Search</Button>
+			</form>
+			<NameSearch filters={f} within={nameRow} />
+		</div>
 		<div class="flex flex-wrap items-end gap-4">
 			<FilterSelect label="Severity" value={f.severity} options={severities} onchange={(v) => go({ severity: v })} />
 			<FilterSelect label="Sort by" value={f.sort} options={sorts} onchange={(v) => go({ sort: v })} />
