@@ -48,8 +48,8 @@ the same day), Postgres 18 in Docker on the Mac. Trial tables were built by SQL 
 | Building the pairs in SQL | 14.4 s; its key 0.65 s; names 0.3 s; the two search indexes 0.6 s |
 | Vendor search (fuzzy), generic plan | "microsft" 0.4 ms, "fortin" 0.4 ms, "soft" 1.2 ms, one letter "a" 27 ms |
 | Product search (fuzzy), generic plan | "fortios" 4.8 ms, "wordpres" 10 ms, "openshh" 4.5 ms, "server" 31 ms |
-| First page of a vendor's CVEs, newest first | linux (24,553 CVEs) 45 ms, microsoft (20,499) 65 ms, fortinet (1,288) 8 ms |
-| Count of a vendor's CVEs | linux 54 ms |
+| First page of a vendor's CVEs, newest first | linux (24,553 CVEs) 45 ms, microsoft (20,499) 65 ms |
+| Count of a vendor's CVEs | linux 54 ms (measured through the separate vendor table below, not through the pairs) |
 | First page of a product's CVEs | linux kernel 28 ms, fortios 2 ms |
 
 Two findings from the run:
