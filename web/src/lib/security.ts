@@ -154,6 +154,16 @@ export function panelBox(fieldLeft: number, boundLeft: number, boundRight: numbe
 }
 
 /**
+ * The suggestions panel's columns for its width: Vendors and Products side by side from 640 px
+ * (40rem) up, else stacked. A layout choice from the browser look of 2026-12-11: at 640 px the
+ * products column (two thirds) holds "Microsoft · Windows Server 2012 R2"; at 440 px (a 768 px
+ * window beside the sidebar) it cut every "Microsoft · Windows Server 2…" at the same place.
+ */
+export function panelColumns(width: number): 1 | 2 {
+	return width >= 640 ? 2 : 1;
+}
+
+/**
  * The row an arrow key moves to in the suggestions: at and the result are a row's index in the
  * page's order (vendors, then products), -1 the field. Down from the field goes to the first row
  * and stays on the last; up from the first row goes back to the field.

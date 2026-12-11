@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	SECURITY_SCHEDULE, affectedRange, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, affectedRange, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
 import type { AffectedName, BackupRun, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeed, SecurityFeedName, SecurityNames } from './types';
 
@@ -272,6 +272,17 @@ describe('the place and width of the suggestions panel', () => {
 	});
 	it('is never wider than the card', () => {
 		expect(panelBox(32, 16, 374, 10_000)).toEqual({ offset: -16, width: 358 });
+	});
+});
+
+describe('the columns of the suggestions panel', () => {
+	it('are two, Vendors and Products, when the panel is at least 640 px wide', () => {
+		expect(panelColumns(896)).toBe(2);
+		expect(panelColumns(640)).toBe(2);
+	});
+	it('stack below it (a narrow window, or the sidebar beside a 768 px window)', () => {
+		expect(panelColumns(639)).toBe(1);
+		expect(panelColumns(440)).toBe(1);
 	});
 });
 

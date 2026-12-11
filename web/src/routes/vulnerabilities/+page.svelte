@@ -75,7 +75,7 @@
 	</div>
 
 	<!-- overflow-visible: the vendor-or-product suggestions hang below the card -->
-	<Card class="space-y-4 overflow-visible p-4">
+	<Card class="gap-4 overflow-visible p-4">
 		<!-- the two text fields on one row (wrapped on a narrow screen); the name field is outside the
 		     CVE id form, so Enter in it submits nothing. The row is the width its suggestions may take. -->
 		<div class="flex flex-wrap items-end gap-x-6 gap-y-3" bind:this={nameRow}>

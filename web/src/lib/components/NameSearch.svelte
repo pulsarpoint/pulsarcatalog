@@ -5,7 +5,7 @@
 	// the card and in the window.
 	import { api } from '#lib/api.js';
 	import { Input } from '#lib/components/ui/input';
-	import { NAMES_NOT_BUILT, nextRow, panelBox, panelFit, pickProduct, pickVendor, plainClick, productLabel, vulnsHref, type VulnFilters } from '#lib/security.js';
+	import { NAMES_NOT_BUILT, nextRow, panelBox, panelColumns, panelFit, pickProduct, pickVendor, plainClick, productLabel, vulnsHref, type VulnFilters } from '#lib/security.js';
 	import { tick } from 'svelte';
 	import type { NameSuggestions } from '#lib/types.js';
 
@@ -23,6 +23,7 @@
 	let panel = $state<HTMLElement | null>(null);
 	let maxHeight = $state(0);
 	let box = $state({ offset: 0, width: 0 });
+	const columns = $derived(panelColumns(box.width));
 
 	// only the newest request's answer is shown
 	let seq = 0;
@@ -69,10 +70,11 @@
 	}
 
 	// after a pick: the page component stays when only the address's query changes, so the field
-	// is emptied here, and the focus goes back to it (the rows are gone; the links keep the focus
-	// through the navigation, data-sveltekit-keepfocus). Deferred to the next task so the picked
-	// link is still in the page while the router reads the click. A click that opens the address
-	// in another tab or window keeps it.
+	// is emptied here, and the focus goes back to it (the rows are gone). The links say
+	// data-sveltekit-reset="false" (SvelteKit 3's keepfocus), so the navigation leaves the focus
+	// there and the page where it is. Deferred to the next task so the picked link is still in the
+	// page while the router reads the click. A click that opens the address in another tab or
+	// window keeps it.
 	function picked(e: MouseEvent) {
 		if (!plainClick(e)) return;
 		setTimeout(() => {
@@ -88,12 +90,12 @@
 	}
 
 	// Layout choices, not limits: 16 px is the page's side gutter; 160 px shows a group's title
-	// and about four rows (a row is 32 px); from the md width up the two columns want 56rem, so
-	// "vendor · product" is seldom cut, and take less when the filter row is narrower.
+	// and about four rows (a row is 32 px); the suggestions want 56rem, so the two columns
+	// (panelColumns) seldom cut "vendor · product", and take less when the filter row is narrower.
+	// A single line (not built, or the search failed) keeps the field's width.
 	const PANEL_MARGIN = 16;
 	const PANEL_MIN = 160;
 	const PANEL_WIDE = 896;
-	const MD = '(min-width: 48rem)';
 
 	// the panel ends at the bottom of the window and scrolls inside, and is as wide as the row
 	// allows; recomputed when it opens, when its content changes and on a resize while it is open
@@ -101,7 +103,8 @@
 		if (!panel || !root) return;
 		const field = root.getBoundingClientRect();
 		const bound = (within ?? root).getBoundingClientRect();
-		box = panelBox(field.left, bound.left, bound.right, window.matchMedia(MD).matches ? PANEL_WIDE : bound.width);
+		const oneLine = failed || (found !== null && !found.built);
+		box = panelBox(field.left, bound.left, bound.right, oneLine ? field.width : PANEL_WIDE);
 		const f = panelFit(panel.getBoundingClientRect().top, window.innerHeight, PANEL_MARGIN, PANEL_MIN);
 		maxHeight = f.maxHeight;
 		if (f.intoView) panel.scrollIntoView({ block: 'nearest' });
@@ -195,13 +198,14 @@
 					{NAMES_NOT_BUILT} <a class="text-primary underline underline-offset-2" href="/imports">Imports</a>
 				</p>
 			{:else}
-				<!-- from the md width up two columns, Vendors and Products; below it they stack -->
-				<div class="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:gap-4">
+				<!-- in a panel of 640 px or more two columns, Vendors and Products (the longer labels get
+				     two thirds; a cut label shows whole on hover); in a narrower one they stack -->
+				<div class={['grid', columns === 2 ? 'grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-4' : 'grid-cols-1 gap-3']}>
 					<div>
 						<p class="px-2 pb-1 text-xs font-medium text-muted-foreground">Vendors</p>
 						{#each found.vendors as v (v.key)}
-							<a class="flex items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" href={vulnsHref(pickVendor(filters, v.key), 1)} data-sveltekit-keepfocus onclick={picked}>
-								<span class="min-w-0 truncate">{v.name}</span>
+							<a class="flex items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" href={vulnsHref(pickVendor(filters, v.key), 1)} data-sveltekit-reset="false" onclick={picked}>
+								<span class="min-w-0 truncate" title={v.name}>{v.name}</span>
 								<span class="shrink-0 text-xs text-muted-foreground tabular">{num(v.cves)}</span>
 							</a>
 						{:else}
@@ -211,8 +215,8 @@
 					<div>
 						<p class="px-2 pb-1 text-xs font-medium text-muted-foreground">Products</p>
 						{#each found.products as p (p.vendor_key + '\u0000' + p.product_key)}
-							<a class="flex items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" href={vulnsHref(pickProduct(filters, p.vendor_key, p.product_key), 1)} data-sveltekit-keepfocus onclick={picked}>
-								<span class="min-w-0 truncate">{productLabel(p)}</span>
+							<a class="flex items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" href={vulnsHref(pickProduct(filters, p.vendor_key, p.product_key), 1)} data-sveltekit-reset="false" onclick={picked}>
+								<span class="min-w-0 truncate" title={productLabel(p)}>{productLabel(p)}</span>
 								<span class="shrink-0 text-xs text-muted-foreground tabular">{num(p.cves)}</span>
 							</a>
 						{:else}
