@@ -9,7 +9,7 @@
 	import { api, ApiError } from '#lib/api.js';
 	import { iconCountsLine } from '#lib/icons.js';
 	import { formatBytes, importCounts, importFailed, importStatusLabel } from '#lib/lists.js';
-	import { feedCards, securityScheduleLine } from '#lib/security.js';
+	import { feedCards, namesCard, securityScheduleLine } from '#lib/security.js';
 	import type { SecurityFeedName } from '#lib/types.js';
 	import { REGISTRY_POLL, anyRunning, importCards, mergeAction, mergeLine, newestMerge, registryCheckLine, type ImportAction } from '#lib/imports.js';
 
@@ -19,11 +19,12 @@
 	const looking = $derived(anyRunning(list));
 	const cards = $derived(importCards(list));
 	const feeds = $derived(feedCards(list, when));
+	const names = $derived(namesCard(list, when));
 	const merge = $derived(mergeAction(list));
 	const lastMerge = $derived(newestMerge(list));
 
 	// the action being started, and the refusal of the last start (by action)
-	let starting = $state<ImportAction | SecurityFeedName | ''>('');
+	let starting = $state<ImportAction | SecurityFeedName | 'names' | ''>('');
 	let startErrors = $state<Record<string, string>>({});
 	const starts: Record<ImportAction, () => Promise<unknown>> = {
 		wappalyzer: () => api.startWappalyzer(''),
@@ -31,11 +32,12 @@
 		registry: () => api.startRegistry(),
 		merge: () => api.startMerge()
 	};
-	async function start(action: ImportAction | SecurityFeedName) {
+	async function start(action: ImportAction | SecurityFeedName | 'names') {
 		starting = action;
 		startErrors = { ...startErrors, [action]: '' };
 		try {
-			await (action in starts ? starts[action as ImportAction]() : api.startSecurity(action as SecurityFeedName));
+			if (action === 'names') await api.startSecurityNames();
+			else await (action in starts ? starts[action as ImportAction]() : api.startSecurity(action as SecurityFeedName));
 			await invalidateAll();
 		} catch (e) {
 			startErrors = { ...startErrors, [action]: e instanceof ApiError ? e.message : 'It could not be started.' };
@@ -44,7 +46,7 @@
 		}
 	}
 
-	// while an import, a merge, the registry check or a security list runs, the page looks again every few seconds
+	// while an import, a merge, the registry check, a security list or the names build runs, the page looks again every few seconds
 	onMount(() => {
 		const t = setInterval(() => {
 			if (looking) void invalidateAll();
@@ -123,12 +125,12 @@
 		{/each}
 	</div>
 
-	{#if feeds.length > 0}
-		<div class="space-y-3">
-			<div>
-				<h2 class="text-lg font-semibold">Security lists</h2>
-				<p class="mt-1 text-sm text-muted-foreground">{securityScheduleLine(list)}</p>
-			</div>
+	<div class="space-y-3">
+		<div>
+			<h2 class="text-lg font-semibold">Security lists</h2>
+			{#if feeds.length > 0}<p class="mt-1 text-sm text-muted-foreground">{securityScheduleLine(list)}</p>{/if}
+		</div>
+		{#if feeds.length > 0}
 			<div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
 				{#each feeds as f (f.feed)}
 					<Card>
@@ -147,8 +149,25 @@
 					</Card>
 				{/each}
 			</div>
+		{/if}
+		<!-- the names the Vulnerabilities page searches; built from the lists already imported, so shown with or without their sources -->
+		<div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+			<Card>
+				<CardHeader><CardTitle>{names.title}</CardTitle></CardHeader>
+				<CardContent class="space-y-2 text-sm">
+					<p class="text-muted-foreground">{names.from}</p>
+					<p class={names.failed ? 'text-destructive' : ''}>{names.line}</p>
+					<div class="border-t pt-3">
+						<Button size="sm" variant="secondary" onclick={() => start('names')} disabled={starting !== '' || names.disabled !== ''}>
+							{starting === 'names' ? 'Starting...' : 'Build now'}
+						</Button>
+						{#if names.disabled}<p class="mt-2 text-muted-foreground">{names.disabled}</p>{/if}
+						{#if startErrors.names}<p class="mt-2 text-destructive" role="alert">{startErrors.names}</p>{/if}
+					</div>
+				</CardContent>
+			</Card>
 		</div>
-	{/if}
+	</div>
 
 	<Card class="p-0">
 		<CardHeader><CardTitle>History</CardTitle></CardHeader>

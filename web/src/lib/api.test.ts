@@ -58,4 +58,15 @@ describe('api client', () => {
 		expect(calls[1][0]).toBe('/api/imports/merge');
 		expect(calls[1][1]).toMatchObject({ method: 'POST' });
 	});
+	it('asks for name suggestions with the escaped text, and starts the names build with a POST', async () => {
+		const f = vi.fn(async () => new Response(JSON.stringify({ vendors: [], products: [] }), { status: 200 }));
+		vi.stubGlobal('fetch', f);
+		await api.vulnerabilityNames('a&b c');
+		await api.startSecurityNames();
+		const calls = f.mock.calls as unknown as [string, RequestInit][];
+		expect(calls[0][0]).toBe('/api/vulnerabilities/names?q=a%26b%20c');
+		expect(calls[0][1]).toMatchObject({ method: 'GET' });
+		expect(calls[1][0]).toBe('/api/imports/security-names');
+		expect(calls[1][1]).toMatchObject({ method: 'POST' });
+	});
 });

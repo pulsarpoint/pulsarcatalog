@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import CveCells from '#lib/components/CveCells.svelte';
 	import FilterSelect from '#lib/components/FilterSelect.svelte';
+	import NameSearch from '#lib/components/NameSearch.svelte';
 	import { Badge } from '#lib/components/ui/badge';
 	import { Button } from '#lib/components/ui/button';
 	import { Card } from '#lib/components/ui/card';
@@ -9,7 +10,7 @@
 	import { Input } from '#lib/components/ui/input';
 	import { Label } from '#lib/components/ui/label';
 	import * as Table from '#lib/components/ui/table';
-	import { cpeChip, emptyNote, emptyVulnFilters, vulnsHref, type VulnFilters } from '#lib/security.js';
+	import { emptyNote, emptyVulnFilters, nameChips, vulnsHref, type VulnFilters } from '#lib/security.js';
 
 	let { data } = $props();
 
@@ -42,7 +43,7 @@
 	}
 	// the sort is no filter
 	const filtered = $derived(vulnsHref({ ...f, sort: '' }, 1) !== '/vulnerabilities');
-	const cpe = $derived(cpeChip(f));
+	const chips = $derived(nameChips(f, data.list.names));
 </script>
 
 <svelte:head><title>Vulnerabilities - PulsarCatalog</title></svelte:head>
@@ -83,6 +84,7 @@
 			<Input class="max-w-sm" placeholder="CVE-2024-6387" aria-label="CVE id" bind:value={q} />
 			<Button type="submit">Search</Button>
 		</form>
+		<NameSearch filters={f} />
 		<div class="flex flex-wrap items-end gap-4">
 			<FilterSelect label="Severity" value={f.severity} options={severities} onchange={(v) => go({ severity: v })} />
 			<FilterSelect label="Sort by" value={f.sort} options={sorts} onchange={(v) => go({ sort: v })} />
@@ -95,7 +97,7 @@
 				<Label for="flag-linked">Of catalogue products</Label>
 			</div>
 		</div>
-		{#if f.product || cpe}
+		{#if f.product || chips.length > 0}
 			<div class="flex flex-wrap gap-2 text-sm">
 				{#if f.product}
 					<Badge variant="secondary">
@@ -103,12 +105,12 @@
 						<a class="ml-1 hover:underline" href={vulnsHref({ ...f, product: '' }, 1)} aria-label="Remove the product filter">Remove</a>
 					</Badge>
 				{/if}
-				{#if cpe}
+				{#each chips as c (vulnsHref(c.remove, 1))}
 					<Badge variant="secondary">
-						CPE {cpe}
-						<a class="ml-1 hover:underline" href={vulnsHref({ ...f, cpe_part: '', cpe_vendor: '', cpe_product: '' }, 1)} aria-label="Remove the CPE filter">Remove</a>
+						{c.label}
+						<a class="ml-1 hover:underline" href={vulnsHref(c.remove, 1)} aria-label={'Remove ' + c.label}>Remove</a>
 					</Badge>
-				{/if}
+				{/each}
 			</div>
 		{/if}
 	</Card>

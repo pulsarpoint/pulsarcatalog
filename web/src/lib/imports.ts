@@ -71,7 +71,12 @@ export function registryCheckLine(check: BackupRun | null, when: (t: string) => 
 	return `Last checked ${when(check.started_at)}: ${check.result}.`;
 }
 
-/** Whether the page looks again every few seconds: an import, a merge, the registry check or a security list runs. */
+/** Whether the page looks again every few seconds: an import, a merge, the registry check, a security list or the names build runs. */
 export function anyRunning(list: ImportList): boolean {
-	return list.sources.some((s) => s.import?.status === 'running') || !!list.registry.check?.running || list.security.some((f) => f.run?.running);
+	return (
+		list.sources.some((s) => s.import?.status === 'running') ||
+		!!list.registry.check?.running ||
+		list.security.some((f) => f.run?.running) ||
+		!!list.security_names.run?.running
+	);
 }

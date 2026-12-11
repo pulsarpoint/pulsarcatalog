@@ -3,7 +3,7 @@
 	import { Button } from '#lib/components/ui/button';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
-	import { affectedRange, cveHref, epssPercent, partLabel, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnsHref, emptyVulnFilters } from '#lib/security.js';
+	import { affectedRange, cveHref, epssPercent, nameHrefs, partLabel, scoreSourceLabel, severityLabel, subPageLine, versionRange } from '#lib/security.js';
 	import type { CvssView } from '#lib/types.js';
 
 	let { data } = $props();
@@ -16,11 +16,14 @@
 		{ who: c.record ? scoreSourceLabel(c.record.source) : 'Publisher', v: c.record },
 		{ who: 'NVD', v: c.nvd }
 	]);
-	const cpeHref = (m: { part: string; vendor: string; product: string }) =>
-		vulnsHref({ ...emptyVulnFilters, cpe_part: m.part, cpe_vendor: m.vendor, cpe_product: m.product }, 1);
 </script>
 
 <svelte:head><title>{c.id} - PulsarCatalog</title></svelte:head>
+
+<!-- a name linked to the list filtered by it; plain text when it has no key (href "") -->
+{#snippet nameLink(text: string, href: string)}
+	{#if href}<a class="text-primary hover:underline" {href}>{text}</a>{:else}{text}{/if}
+{/snippet}
 
 {#snippet score(v: CvssView | null)}
 	{#if v}
@@ -98,9 +101,10 @@
 				</Table.Header>
 				<Table.Body>
 					{#each c.affected.items as a, i (i)}
+						{@const links = nameHrefs(a)}
 						<Table.Row>
-							<Table.Cell>{a.vendor || '—'}</Table.Cell>
-							<Table.Cell>{a.product || '—'}</Table.Cell>
+							<Table.Cell>{@render nameLink(a.vendor || '—', links.vendor)}</Table.Cell>
+							<Table.Cell>{@render nameLink(a.product || '—', links.product)}</Table.Cell>
 							<Table.Cell>{affectedRange(a)}</Table.Cell>
 							<Table.Cell>{a.status || a.default_status || '—'}</Table.Cell>
 						</Table.Row>
@@ -136,11 +140,12 @@
 				</Table.Header>
 				<Table.Body>
 					{#each c.matches.items as m, i (i)}
+						{@const links = nameHrefs(m)}
 						<Table.Row>
 							<Table.Cell>{scoreSourceLabel(m.source)}</Table.Cell>
 							<Table.Cell>{partLabel(m.part)}</Table.Cell>
-							<Table.Cell>{m.vendor}</Table.Cell>
-							<Table.Cell><a class="text-primary hover:underline" href={cpeHref(m)}>{m.product}</a></Table.Cell>
+							<Table.Cell>{@render nameLink(m.vendor, links.vendor)}</Table.Cell>
+							<Table.Cell>{@render nameLink(m.product, links.product)}</Table.Cell>
 							<Table.Cell>{versionRange(m)}</Table.Cell>
 							<Table.Cell class="font-mono text-xs">{m.rest || '—'}</Table.Cell>
 							<Table.Cell>

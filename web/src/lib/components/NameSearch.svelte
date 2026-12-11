@@ -1,0 +1,143 @@
+<script lang="ts">
+	// The "Vendor or product" field of the Vulnerabilities page: typing shows vendors and products
+	// whose names match; each row is a link to the list with that name filter added.
+	import { api } from '#lib/api.js';
+	import { Input } from '#lib/components/ui/input';
+	import { pickProduct, pickVendor, productLabel, vulnsHref, type VulnFilters } from '#lib/security.js';
+	import type { NameSuggestions } from '#lib/types.js';
+
+	let { filters }: { filters: VulnFilters } = $props();
+
+	const num = (n: number) => n.toLocaleString('en-US');
+
+	let text = $state('');
+	let open = $state(false);
+	let searching = $state(false);
+	let failed = $state(false);
+	let found = $state<NameSuggestions | null>(null);
+	let root = $state<HTMLElement | null>(null);
+	let input = $state<HTMLInputElement | null>(null);
+
+	// only the newest request's answer is shown
+	let seq = 0;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	// 150 ms, the delay of the entries' CPE filter (CpeFilterSheet); the suggestions answer in
+	// 27 ms (vendors) to about 140 ms (products) for one or two letters (the spec's measurements)
+	const DELAY_MS = 150;
+
+	async function search(q: string) {
+		const s = ++seq;
+		searching = true;
+		try {
+			const res = await api.vulnerabilityNames(q);
+			if (s !== seq) return;
+			found = res;
+			failed = false;
+		} catch {
+			if (s !== seq) return;
+			found = null;
+			failed = true;
+		} finally {
+			if (s === seq) searching = false;
+		}
+	}
+
+	function oninput(e: Event) {
+		// read from the event: the order of this handler and bind:value's own is not ours to rely on
+		text = (e.target as HTMLInputElement).value;
+		clearTimeout(timer);
+		const q = text.trim();
+		if (!q) {
+			// nothing is asked for a blank field, and an answer still on its way is dropped
+			seq++;
+			searching = false;
+			failed = false;
+			found = null;
+			open = false;
+			return;
+		}
+		open = true;
+		failed = false;
+		timer = setTimeout(() => void search(q), DELAY_MS);
+	}
+
+	// after a pick: the page component stays when only the address's query changes, so the field
+	// is emptied here. Deferred to the next task so the picked link is still in the page while the
+	// router reads the click.
+	function picked() {
+		setTimeout(() => {
+			clearTimeout(timer);
+			seq++;
+			text = '';
+			searching = false;
+			failed = false;
+			found = null;
+			open = false;
+		});
+	}
+
+	function onkeydown(e: KeyboardEvent) {
+		if (e.key === 'Escape' && open) {
+			open = false;
+			input?.focus();
+		}
+	}
+
+	function onpointerdown(e: PointerEvent) {
+		if (open && root && !root.contains(e.target as Node)) open = false;
+	}
+</script>
+
+<svelte:window {onpointerdown} />
+
+<!-- Escape in the field or on a row closes the panel -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="relative max-w-sm" bind:this={root} {onkeydown}>
+	<label class="block space-y-1 text-sm">
+		<span class="block text-muted-foreground">Vendor or product</span>
+		<Input
+			bind:ref={input}
+			bind:value={text}
+			placeholder="Vendor or product"
+			autocomplete="off"
+			{oninput}
+			onfocus={() => {
+				if (text.trim()) open = true;
+			}}
+		/>
+	</label>
+	{#if open}
+		<div class="absolute top-full left-0 z-20 mt-1 w-full min-w-80 space-y-3 rounded-md border bg-popover p-2 text-sm text-popover-foreground shadow-md">
+			{#if failed}
+				<p class="px-2 py-1 text-destructive" role="alert">The names could not be searched.</p>
+			{:else if !found}
+				<!-- the first answer for this text is on its way (or waits for the delay) -->
+				<p class="px-2 py-1 text-muted-foreground">Searching…</p>
+			{:else}
+				<div>
+					<p class="px-2 pb-1 text-xs font-medium text-muted-foreground">Vendors</p>
+					{#each found.vendors as v (v.key)}
+						<a class="flex items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" href={vulnsHref(pickVendor(filters, v.key), 1)} onclick={picked}>
+							<span class="min-w-0 truncate">{v.name}</span>
+							<span class="shrink-0 text-xs text-muted-foreground tabular">{num(v.cves)}</span>
+						</a>
+					{:else}
+						<p class="px-2 py-1 text-muted-foreground">No vendor matches.</p>
+					{/each}
+				</div>
+				<div>
+					<p class="px-2 pb-1 text-xs font-medium text-muted-foreground">Products</p>
+					{#each found.products as p (p.vendor_key + '\u0000' + p.product_key)}
+						<a class="flex items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" href={vulnsHref(pickProduct(filters, p.vendor_key, p.product_key), 1)} onclick={picked}>
+							<span class="min-w-0 truncate">{productLabel(p)}</span>
+							<span class="shrink-0 text-xs text-muted-foreground tabular">{num(p.cves)}</span>
+						</a>
+					{:else}
+						<p class="px-2 py-1 text-muted-foreground">No product matches.</p>
+					{/each}
+				</div>
+				{#if searching}<p class="px-2 text-xs text-muted-foreground">Searching…</p>{/if}
+			{/if}
+		</div>
+	{/if}
+</div>

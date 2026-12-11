@@ -223,6 +223,20 @@ export type ImportList = {
 	security: SecurityFeed[];
 	/** Whether the service imports the lists by itself once a day (false with PC_SECURITY_SCHEDULE=off: only Import now). */
 	security_scheduled: boolean;
+	/** The names the Vulnerabilities page searches, built from the CVE list and NVD. */
+	security_names: SecurityNames;
+};
+/**
+ * The names for search: the build's last run (null when it never ran; while running, result is its
+ * step) and the last build (built false and built_at null when never built; counts {} then).
+ */
+export type SecurityNames = {
+	run: BackupRun | null;
+	built: boolean;
+	cvelist_version: string;
+	nvd_version: string;
+	built_at: string | null;
+	counts: Record<string, number>;
 };
 export type ImportDetail = ImportItem & { report: Record<string, unknown>; warnings: string[] };
 
@@ -385,7 +399,19 @@ export type CveRow = {
 	products: CveProduct[] | null;
 };
 export type CveSummary = { published: number; with_cpe: number; in_kev: number; linked: number };
-export type CveList = { items: CveRow[]; page: number; page_size: number; has_more: boolean; total: number; summary: CveSummary };
+/** A vendor filter's key and shown spelling. */
+export type VendorLabel = { key: string; name: string };
+/** A product filter's keys and shown spellings; vendor_key and vendor are "" for a product of no vendor. */
+export type NameLabel = { vendor_key: string; vendor: string; product_key: string; product: string };
+/** The shown spellings of the list's name filters: the vendors in the filter's order, the product when one is set. */
+export type FilterNames = { vendors: VendorLabel[]; product: NameLabel | null };
+export type CveList = { items: CveRow[]; page: number; page_size: number; has_more: boolean; total: number; summary: CveSummary; names: FilterNames };
+/** A vendor suggested for a typed text, with its CVE count. */
+export type VendorHit = VendorLabel & { cves: number };
+/** A product suggested for a typed text, with its CVE count. */
+export type NameHit = NameLabel & { cves: number };
+/** GET /api/vulnerabilities/names: up to 10 of each, both always present. */
+export type NameSuggestions = { vendors: VendorHit[]; products: NameHit[] };
 export type CvssView = { version: string; score: number; severity: string; vector: string };
 /** The record's own score: source "cna" is the publisher's, "adp" an ADP's. */
 export type RecordScoreView = CvssView & { source: 'cna' | 'adp' };
@@ -406,6 +432,9 @@ export type CpeMatch = {
 	part: string;
 	vendor: string;
 	product: string;
+	/** The keys the list's name filters take; "" when the name has none. */
+	vendor_key: string;
+	product_key: string;
 	version: string;
 	update: string;
 	start_including: string;
@@ -419,6 +448,9 @@ export type CpeMatch = {
 export type AffectedName = {
 	vendor: string;
 	product: string;
+	/** The keys the list's name filters take; "" when the name has none. */
+	vendor_key: string;
+	product_key: string;
 	default_status: string;
 	version: string;
 	less_than: string;

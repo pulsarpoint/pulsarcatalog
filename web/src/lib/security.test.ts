@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
-	SECURITY_SCHEDULE, affectedRange, securityScheduleLine, cleanVulnFilters, cpeChip, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, pageParam, partLabel, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, affectedRange, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, nameChips, nameHrefs, namesCard, pageParam, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
-import type { AffectedName, BackupRun, CpeMatch, EolRelease, ImportList, SecurityFeed, SecurityFeedName } from './types';
+import type { AffectedName, BackupRun, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeed, SecurityFeedName, SecurityNames } from './types';
 
 const run = (r: Partial<BackupRun>): BackupRun => ({ started_at: '2026-12-10T10:00:00Z', finished_at: null, running: false, result: '', error: '', ...r });
 const feed = (name: SecurityFeedName, r: BackupRun | null): SecurityFeed => ({ feed: name, run: r, version: '', imported_at: null, counts: {} });
-const list = (security: SecurityFeed[]): ImportList => ({
-	items: [], page: 1, page_size: 50, has_more: false, total: 0, sources: [], registry: { configured: true, check: null }, security, security_scheduled: true
+const neverBuilt: SecurityNames = { run: null, built: false, cvelist_version: '', nvd_version: '', built_at: null, counts: {} };
+const list = (security: SecurityFeed[], names: SecurityNames = neverBuilt): ImportList => ({
+	items: [], page: 1, page_size: 50, has_more: false, total: 0, sources: [], registry: { configured: true, check: null }, security, security_scheduled: true,
+	security_names: names
 });
 const at = (t: string) => t.slice(11, 16);
 
@@ -83,6 +85,39 @@ describe('the security list cards', () => {
 	});
 });
 
+describe('the names for search card', () => {
+	const card = (names: SecurityNames) => namesCard(list([], names), at);
+	it('says it was never built', () => {
+		expect(card(neverBuilt)).toEqual({ title: 'Names for search', from: 'Built from the CVE list and NVD', line: 'Not built yet.', failed: false, disabled: '' });
+	});
+	it('shows the step a running build is at, and cannot be started again', () => {
+		const c = card({ ...neverBuilt, run: run({ running: true, result: 'reading the names' }) });
+		expect(c.line).toBe('Building since 10:00: reading the names.');
+		expect(c.disabled).toBe('The build is running.');
+		expect(c.failed).toBe(false);
+	});
+	it('says a failed build in the failed style', () => {
+		const c = card({ ...neverBuilt, run: run({ finished_at: '2026-12-10T10:01:00Z', error: 'the disk is full' }) });
+		expect(c.line).toBe('The build of 10:00 failed: the disk is full.');
+		expect(c.failed).toBe(true);
+		expect(c.disabled).toBe('');
+	});
+	it('says a build cut off by a stop', () => {
+		expect(card({ ...neverBuilt, run: run({}) }).line).toBe('The build of 10:00 was cut off by a stop of the service.');
+	});
+	it('says what the last build counted', () => {
+		const c = card({
+			run: run({ finished_at: '2026-12-10T10:01:00Z', result: '1,501,825 pairs, 209,738 names, 55,879 vendors' }),
+			built: true, cvelist_version: 'a', nvd_version: 'b', built_at: '2026-12-10T10:01:00Z', counts: { vendors: 55879, names: 209738, pairs: 1501825 }
+		});
+		expect(c.line).toBe('Last run 10:00: 1,501,825 pairs, 209,738 names, 55,879 vendors.');
+		expect(c.failed).toBe(false);
+	});
+	it('says a run that built nothing without a colon', () => {
+		expect(card({ ...neverBuilt, run: run({ finished_at: '2026-12-10T10:01:00Z' }) }).line).toBe('Last run 10:00.');
+	});
+});
+
 describe('the vulnerabilities address', () => {
 	it('is empty for no filter, and adds the page from 2', () => {
 		expect(vulnParams(emptyVulnFilters, 1).toString()).toBe('');
@@ -97,41 +132,121 @@ describe('the vulnerabilities address', () => {
 		expect(vulnFiltersFromURL(new URL('http://x' + vulnsHref(f, 1)))).toEqual(f);
 	});
 	it('uses the API’s names for every filter', () => {
-		const f = { q: 'x', severity: 'high', kev: true, linked: true, product: 'nginx', cpe_part: 'a', cpe_vendor: 'f5', cpe_product: 'nginx', sort: 'epss' };
+		const f = { q: 'x', severity: 'high', kev: true, linked: true, product: 'nginx', vendors: ['f5'], vproduct: 'nginx', sort: 'epss' };
 		const p = vulnParams(f, 1);
-		expect(Object.fromEntries(p)).toEqual({ q: 'x', severity: 'high', kev: '1', linked: '1', product: 'nginx', cpe_part: 'a', cpe_vendor: 'f5', cpe_product: 'nginx', sort: 'epss' });
+		expect(p.toString()).toBe('q=x&severity=high&kev=1&linked=1&product=nginx&vendor=f5&vproduct=nginx&sort=epss');
 		expect(vulnFiltersFromURL(new URL('http://x/?' + p))).toEqual(f);
+	});
+	it('reads every vendor and the product, and no longer the CPE filter', () => {
+		const f = vulnFiltersFromURL(new URL('http://x/vulnerabilities?vendor=a&vendor=b&vproduct=x&cpe_vendor=z&cpe_product=y&cpe_part=a'));
+		expect(f).toEqual({ ...emptyVulnFilters, vendors: ['a', 'b'] });
+		expect(f).not.toHaveProperty('cpe_vendor');
+	});
+	it('writes one vendor per key', () => {
+		const f = { ...emptyVulnFilters, vendors: ['apache', 'f5'] };
+		expect(vulnsHref(f, 1)).toBe('/vulnerabilities?vendor=apache&vendor=f5');
+		expect(vulnFiltersFromURL(new URL('http://x' + vulnsHref(f, 1)))).toEqual(f);
+	});
+	it('writes a product of no vendor as vproduct alone', () => {
+		const f = { ...emptyVulnFilters, vproduct: 'widget' };
+		expect(vulnsHref(f, 1)).toBe('/vulnerabilities?vproduct=widget');
+		expect(vulnFiltersFromURL(new URL('http://x' + vulnsHref(f, 1)))).toEqual(f);
 	});
 });
 
 describe('the vulnerabilities filters the API takes', () => {
 	const f = (o: Partial<typeof emptyVulnFilters>) => ({ ...emptyVulnFilters, ...o });
-	it('keep a whole CPE filter and the known values', () => {
-		const whole = f({ severity: 'unscored', sort: 'epss', cpe_part: 'o', cpe_vendor: 'redhat', cpe_product: 'x' });
+	it('keep the known values and a product of one vendor', () => {
+		const whole = f({ severity: 'unscored', sort: 'epss', vendors: ['redhat'], vproduct: 'x' });
 		expect(cleanVulnFilters(whole)).toEqual(whole);
 	});
-	it('drop a CPE vendor without a product and the reverse, with their part', () => {
-		expect(cleanVulnFilters(f({ cpe_vendor: 'foo' }))).toEqual(emptyVulnFilters);
-		expect(cleanVulnFilters(f({ cpe_part: 'a', cpe_product: 'foo' }))).toEqual(emptyVulnFilters);
+	it('drop a product named with two or more vendors', () => {
+		expect(cleanVulnFilters(f({ vendors: ['a', 'b'], vproduct: 'x' }))).toEqual(f({ vendors: ['a', 'b'] }));
 	});
-	it('drop a part without both, or one that is no part', () => {
-		expect(cleanVulnFilters(f({ cpe_part: 'a' }))).toEqual(emptyVulnFilters);
-		expect(cleanVulnFilters(f({ cpe_part: 'x', cpe_vendor: 'v', cpe_product: 'p' }))).toEqual(f({ cpe_vendor: 'v', cpe_product: 'p' }));
+	it('drop empty and repeated vendors', () => {
+		expect(cleanVulnFilters(f({ vendors: ['', 'a', 'a'] }))).toEqual(f({ vendors: ['a'] }));
 	});
 	it('drop an unknown severity or sort', () => {
 		expect(cleanVulnFilters(f({ severity: 'extreme', sort: 'random', q: 'CVE-2024' }))).toEqual(f({ q: 'CVE-2024' }));
 	});
 	it('are cleaned as the address is read', () => {
-		expect(vulnFiltersFromURL(new URL('http://x/vulnerabilities?cpe_vendor=foo&kev=1'))).toEqual(f({ kev: true }));
+		expect(vulnFiltersFromURL(new URL('http://x/vulnerabilities?vendor=&vendor=a&vendor=b&vproduct=x&kev=1'))).toEqual(f({ vendors: ['a', 'b'], kev: true }));
 	});
 });
 
-describe('the chip of a CPE filter', () => {
-	it('shows the part when it is set', () => {
-		expect(cpeChip({ ...emptyVulnFilters, cpe_vendor: 'redhat', cpe_product: 'x' })).toBe('redhat x');
-		expect(cpeChip({ ...emptyVulnFilters, cpe_part: 'o', cpe_vendor: 'redhat', cpe_product: 'x' })).toBe('redhat x (Operating system)');
-		expect(cpeChip({ ...emptyVulnFilters, cpe_part: 'a', cpe_vendor: 'redhat', cpe_product: 'x' })).toBe('redhat x (Application)');
-		expect(cpeChip(emptyVulnFilters)).toBe('');
+describe('picking a name', () => {
+	const f = (o: Partial<typeof emptyVulnFilters>) => ({ ...emptyVulnFilters, ...o });
+	it('adds a vendor once, keeping the other filters', () => {
+		const one = pickVendor(f({ kev: true }), 'apache');
+		expect(one).toEqual(f({ kev: true, vendors: ['apache'] }));
+		expect(pickVendor(one, 'apache')).toEqual(one);
+		expect(pickVendor(one, 'f5')).toEqual(f({ kev: true, vendors: ['apache', 'f5'] }));
+	});
+	it('puts a vendor in the place of a product', () => {
+		expect(pickVendor(f({ vendors: ['f5'], vproduct: 'nginx' }), 'apache')).toEqual(f({ vendors: ['apache'] }));
+		expect(pickVendor(f({ vproduct: 'widget' }), 'apache')).toEqual(f({ vendors: ['apache'] }));
+	});
+	it('puts a product in the place of the vendors', () => {
+		expect(pickProduct(f({ vendors: ['a', 'b'], linked: true }), 'f5', 'nginx')).toEqual(f({ vendors: ['f5'], vproduct: 'nginx', linked: true }));
+	});
+	it('picks a product of no vendor', () => {
+		expect(pickProduct(f({ vendors: ['a'] }), '', 'widget')).toEqual(f({ vproduct: 'widget' }));
+	});
+	it('removes one vendor, or the product with its vendor', () => {
+		expect(removeVendor(f({ vendors: ['a', 'b'], kev: true }), 'a')).toEqual(f({ vendors: ['b'], kev: true }));
+		expect(removeProduct(f({ vendors: ['f5'], vproduct: 'nginx', kev: true }))).toEqual(f({ kev: true }));
+	});
+	it('never leaves a product without the vendor it was named with', () => {
+		expect(removeVendor(f({ vendors: ['f5'], vproduct: 'nginx' }), 'f5')).toEqual(emptyVulnFilters);
+	});
+});
+
+describe('the chips of the name filters', () => {
+	const f = (o: Partial<typeof emptyVulnFilters>) => ({ ...emptyVulnFilters, ...o });
+	const names = (o: Partial<FilterNames>): FilterNames => ({ vendors: [], product: null, ...o });
+	it('are none without a name filter', () => {
+		expect(nameChips(f({ kev: true }), names({}))).toEqual([]);
+	});
+	it('are one per vendor, labelled by the shown spelling, falling back to the key', () => {
+		const chips = nameChips(f({ vendors: ['apache', 'f5'], kev: true }), names({ vendors: [{ key: 'apache', name: 'Apache Software Foundation' }] }));
+		expect(chips.map((c) => c.label)).toEqual(['Apache Software Foundation', 'f5']);
+		expect(chips.map((c) => c.remove)).toEqual([f({ vendors: ['f5'], kev: true }), f({ vendors: ['apache'], kev: true })]);
+	});
+	it('are one "vendor · product" chip for a product', () => {
+		const chips = nameChips(
+			f({ vendors: ['f5'], vproduct: 'nginx', severity: 'high' }),
+			names({ vendors: [{ key: 'f5', name: 'F5' }], product: { vendor_key: 'f5', vendor: 'F5', product_key: 'nginx', product: 'NGINX' } })
+		);
+		expect(chips).toEqual([{ label: 'F5 · NGINX', remove: f({ severity: 'high' }) }]);
+	});
+	it('show a product of no vendor alone, and the keys without spellings', () => {
+		expect(nameChips(f({ vproduct: 'widget' }), names({})).map((c) => c.label)).toEqual(['widget']);
+		expect(nameChips(f({ vendors: ['f5'], vproduct: 'nginx' }), names({})).map((c) => c.label)).toEqual(['f5 · nginx']);
+	});
+});
+
+describe('the label of a product', () => {
+	it('names its vendor, or stands alone without one', () => {
+		expect(productLabel({ vendor: 'F5', product: 'NGINX' })).toBe('F5 · NGINX');
+		expect(productLabel({ vendor: '', product: 'widget' })).toBe('widget');
+	});
+});
+
+describe('the name links of a CVE’s rows', () => {
+	it('filter by the vendor, and by the vendor and the product', () => {
+		expect(nameHrefs({ vendor_key: 'f5', product_key: 'nginx' })).toEqual({
+			vendor: '/vulnerabilities?vendor=f5', product: '/vulnerabilities?vendor=f5&vproduct=nginx'
+		});
+	});
+	it('are no link for an empty key', () => {
+		expect(nameHrefs({ vendor_key: '', product_key: '' })).toEqual({ vendor: '', product: '' });
+		expect(nameHrefs({ vendor_key: 'f5', product_key: '' })).toEqual({ vendor: '/vulnerabilities?vendor=f5', product: '' });
+	});
+	it('filter a product of no vendor by the product alone', () => {
+		expect(nameHrefs({ vendor_key: '', product_key: 'widget' })).toEqual({ vendor: '', product: '/vulnerabilities?vproduct=widget' });
+	});
+	it('escape the keys', () => {
+		expect(nameHrefs({ vendor_key: 'a&b', product_key: 'c d' }).product).toBe('/vulnerabilities?vendor=a%26b&vproduct=c+d');
 	});
 });
 
@@ -154,10 +269,10 @@ describe('the words of a CVE', () => {
 });
 
 const m = (o: Partial<CpeMatch>): CpeMatch => ({
-	source: 'nvd', part: 'a', vendor: 'v', product: 'p', version: '', update: '', start_including: '', start_excluding: '', end_including: '', end_excluding: '', rest: '', owner: null, ...o
+	source: 'nvd', part: 'a', vendor: 'v', product: 'p', vendor_key: 'v', product_key: 'p', version: '', update: '', start_including: '', start_excluding: '', end_including: '', end_excluding: '', rest: '', owner: null, ...o
 });
 const a = (o: Partial<AffectedName>): AffectedName => ({
-	vendor: 'v', product: 'p', default_status: '', version: '', less_than: '', less_than_or_equal: '', version_type: '', status: '', ...o
+	vendor: 'v', product: 'p', vendor_key: 'v', product_key: 'p', default_status: '', version: '', less_than: '', less_than_or_equal: '', version_type: '', status: '', ...o
 });
 
 describe('the version range of a CPE match', () => {

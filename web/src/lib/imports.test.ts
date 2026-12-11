@@ -9,14 +9,15 @@ const imp = (status: string, over: Partial<ImportView> = {}): ImportView => ({
 const check = (r: Partial<BackupRun>): BackupRun => ({ started_at: '2026-12-10T10:00:00Z', finished_at: null, running: false, result: '', error: '', ...r });
 
 // the sources as GET /api/imports gives them: never the internal definitions
-function list(over: { sources?: Record<string, ImportView | null>; configured?: boolean; check?: BackupRun | null; security?: SecurityFeed[] } = {}): ImportList {
+function list(over: { sources?: Record<string, ImportView | null>; configured?: boolean; check?: BackupRun | null; security?: SecurityFeed[]; names?: BackupRun | null } = {}): ImportList {
 	const names = ['wappalyzer', 'registry', 'nmap', 'merge'];
 	return {
 		items: [], page: 1, page_size: 50, has_more: false, total: 0,
 		sources: names.map((source) => ({ source, import: over.sources?.[source] ?? null })),
 		registry: { configured: over.configured ?? true, check: over.check ?? null },
 		security: over.security ?? [],
-		security_scheduled: true
+		security_scheduled: true,
+		security_names: { run: over.names ?? null, built: false, cvelist_version: '', nvd_version: '', built_at: null, counts: {} }
 	};
 }
 
@@ -99,5 +100,9 @@ describe('the page looks again', () => {
 		const feed = (running: boolean): SecurityFeed => ({ feed: 'kev', run: check({ running }), version: '', imported_at: null, counts: {} });
 		expect(anyRunning(list({ security: [feed(false)] }))).toBe(false);
 		expect(anyRunning(list({ security: [feed(false), feed(true)] }))).toBe(true);
+	});
+	it('while the names for search build', () => {
+		expect(anyRunning(list({ names: check({ finished_at: '2026-12-10T10:01:00Z' }) }))).toBe(false);
+		expect(anyRunning(list({ names: check({ running: true, result: 'reading the names' }) }))).toBe(true);
 	});
 });

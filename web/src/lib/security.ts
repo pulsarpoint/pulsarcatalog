@@ -1,5 +1,5 @@
 /** The Security lists cards of the Imports page: five public lists, each with its last run and its button. */
-import type { AffectedName, BackupRun, CpeMatch, EolRelease, ImportList, SecurityFeedName } from './types';
+import type { AffectedName, BackupRun, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeedName } from './types';
 
 /** The sentence beside the section's title when the service imports the lists by itself. */
 export const SECURITY_SCHEDULE = 'The service imports each list once a day.';
@@ -20,64 +20,123 @@ const names: Record<SecurityFeedName, { title: string; from: string }> = {
 	eol: { title: 'End of life', from: 'endoflife.date' }
 };
 
-function runLine(run: BackupRun | null, when: (t: string) => string): string {
-	if (!run) return 'Not imported yet.';
-	if (run.running) return `Importing since ${when(run.started_at)}${run.result ? ': ' + run.result : ''}.`;
-	if (!run.finished_at) return `The import of ${when(run.started_at)} was cut off by a stop of the service.`;
+/** The words of a card's line: for a list's import, or for the names' build. */
+type RunWords = { never: string; doing: string; noun: string };
+const IMPORT_WORDS: RunWords = { never: 'Not imported yet.', doing: 'Importing', noun: 'import' };
+const BUILD_WORDS: RunWords = { never: 'Not built yet.', doing: 'Building', noun: 'build' };
+
+function runLine(run: BackupRun | null, when: (t: string) => string, w: RunWords): string {
+	if (!run) return w.never;
+	if (run.running) return `${w.doing} since ${when(run.started_at)}${run.result ? ': ' + run.result : ''}.`;
+	if (!run.finished_at) return `The ${w.noun} of ${when(run.started_at)} was cut off by a stop of the service.`;
 	if (run.error) {
 		// the result of a failed run holds its longest wait for data, the figure a stall is judged by
 		const wait = /longest wait for data ([\d,]+) ms/.exec(run.result);
-		return `The import of ${when(run.started_at)} failed: ${run.error}.` + (wait ? ` The longest wait for data was ${wait[1]} ms.` : '');
+		return `The ${w.noun} of ${when(run.started_at)} failed: ${run.error}.` + (wait ? ` The longest wait for data was ${wait[1]} ms.` : '');
 	}
-	return `Last run ${when(run.started_at)}: ${run.result}.`;
+	return `Last run ${when(run.started_at)}${run.result ? ': ' + run.result : ''}.`;
 }
+
+const runFailed = (run: BackupRun | null) => !!run && !run.running && !!run.finished_at && !!run.error;
 
 /** The cards in the server's order; when formats a time. No cards when the jobs are off. */
 export function feedCards(list: ImportList, when: (t: string) => string): FeedCard[] {
 	return list.security.map((f) => ({
 		feed: f.feed,
 		...names[f.feed],
-		line: runLine(f.run, when),
-		failed: !!f.run && !f.run.running && !!f.run.finished_at && !!f.run.error,
+		line: runLine(f.run, when, IMPORT_WORDS),
+		failed: runFailed(f.run),
 		disabled: f.run?.running ? 'This import is running.' : ''
 	}));
 }
 
-/** The filters of the Vulnerabilities list, as the address and the API carry them. */
-export type VulnFilters = { q: string; severity: string; kev: boolean; linked: boolean; product: string; cpe_part: string; cpe_vendor: string; cpe_product: string; sort: string };
-export const emptyVulnFilters: VulnFilters = { q: '', severity: '', kev: false, linked: false, product: '', cpe_part: '', cpe_vendor: '', cpe_product: '', sort: '' };
+/** The "Names for search" card: what it is built from, its last build in one line (what it counted, or its step while it runs), whether that failed, and why "Build now" cannot be pressed ("" when it can). */
+export type NamesCard = { title: string; from: string; line: string; failed: boolean; disabled: string };
+
+export function namesCard(list: ImportList, when: (t: string) => string): NamesCard {
+	const run = list.security_names.run;
+	return {
+		title: 'Names for search',
+		from: 'Built from the CVE list and NVD',
+		line: runLine(run, when, BUILD_WORDS),
+		failed: runFailed(run),
+		disabled: run?.running ? 'The build is running.' : ''
+	};
+}
+
+/**
+ * The filters of the Vulnerabilities list, as the address and the API carry them. vendors are
+ * vendor keys (the address repeats vendor); vproduct is a product key of the one vendor, or of
+ * no vendor when vendors is empty.
+ */
+export type VulnFilters = { q: string; severity: string; kev: boolean; linked: boolean; product: string; vendors: string[]; vproduct: string; sort: string };
+export const emptyVulnFilters: VulnFilters = { q: '', severity: '', kev: false, linked: false, product: '', vendors: [], vproduct: '', sort: '' };
 
 /** The address's filters, with what the API would refuse dropped (cleanVulnFilters). */
 export function vulnFiltersFromURL(url: URL): VulnFilters {
 	const g = (k: string) => url.searchParams.get(k) ?? '';
 	return cleanVulnFilters({
 		q: g('q'), severity: g('severity'), kev: g('kev') === '1', linked: g('linked') === '1', product: g('product'),
-		cpe_part: g('cpe_part'), cpe_vendor: g('cpe_vendor'), cpe_product: g('cpe_product'), sort: g('sort')
+		vendors: url.searchParams.getAll('vendor'), vproduct: g('vproduct'), sort: g('sort')
 	});
 }
 
 const SEVERITY_FILTERS = ['', 'critical', 'high', 'medium', 'low', 'none', 'unscored'];
 const SORTS = ['', 'epss'];
-const PARTS = ['a', 'o', 'h'];
 
 /**
- * The filters without what the API refuses: an unknown severity or sort, a CPE vendor without a
- * product or the reverse (with their part), and a part that is none or comes without both.
+ * The filters without what the API refuses: an unknown severity or sort, an empty vendor (a
+ * repeated one counts once), and a product named with two or more vendors.
  */
 export function cleanVulnFilters(f: VulnFilters): VulnFilters {
-	const out = { ...f };
+	const out = { ...f, vendors: [...new Set(f.vendors.filter((v) => v !== ''))] };
 	if (!SEVERITY_FILTERS.includes(out.severity)) out.severity = '';
 	if (!SORTS.includes(out.sort)) out.sort = '';
-	if (!out.cpe_vendor || !out.cpe_product) out.cpe_vendor = out.cpe_product = '';
-	if (!out.cpe_vendor || !PARTS.includes(out.cpe_part)) out.cpe_part = '';
+	if (out.vendors.length > 1) out.vproduct = '';
 	return out;
 }
 
-/** The chip of an active CPE filter: vendor and product, and the part when it is set; "" when none. */
-export function cpeChip(f: VulnFilters): string {
-	if (!f.cpe_vendor) return '';
-	const base = `${f.cpe_vendor} ${f.cpe_product}`;
-	return f.cpe_part ? `${base} (${partLabel(f.cpe_part)})` : base;
+/** A picked vendor: added once; in the place of a product filter when one is set. */
+export function pickVendor(f: VulnFilters, key: string): VulnFilters {
+	if (f.vproduct) return { ...f, vendors: [key], vproduct: '' };
+	return f.vendors.includes(key) ? f : { ...f, vendors: [...f.vendors, key] };
+}
+
+/** A picked product: in the place of the vendors; vendorKey "" is a product of no vendor. */
+export function pickProduct(f: VulnFilters, vendorKey: string, productKey: string): VulnFilters {
+	return { ...f, vendors: vendorKey ? [vendorKey] : [], vproduct: productKey };
+}
+
+/** The filters without one vendor; a product named with it goes with it. */
+export function removeVendor(f: VulnFilters, key: string): VulnFilters {
+	return { ...f, vendors: f.vendors.filter((v) => v !== key), vproduct: f.vendors.includes(key) ? '' : f.vproduct };
+}
+
+/** The filters without the product and its vendor. */
+export function removeProduct(f: VulnFilters): VulnFilters {
+	return { ...f, vendors: [], vproduct: '' };
+}
+
+/** A product as the suggestions and its chip show it: "vendor · product", or the product alone when it has no vendor. */
+export function productLabel(p: { vendor: string; product: string }): string {
+	return p.vendor ? `${p.vendor} · ${p.product}` : p.product;
+}
+
+/** A chip of an active name filter: its label and the filters without it. */
+export type NameChip = { label: string; remove: VulnFilters };
+
+/**
+ * The chips of the name filters: one "vendor · product" chip when a product is set, else one chip
+ * per vendor. names holds the shown spellings (the list's answer); a key it lacks shows as itself.
+ */
+export function nameChips(f: VulnFilters, names: FilterNames): NameChip[] {
+	const vendorName = (k: string) => names.vendors.find((v) => v.key === k)?.name ?? k;
+	if (f.vproduct) {
+		const vendor = f.vendors[0] ?? '';
+		const shown = names.product ?? { vendor: vendor && vendorName(vendor), product: f.vproduct };
+		return [{ label: productLabel(shown), remove: removeProduct(f) }];
+	}
+	return f.vendors.map((k) => ({ label: vendorName(k), remove: removeVendor(f, k) }));
 }
 
 /** The query the vulnerabilities API takes: the same names as the address; empty and false values are left out. */
@@ -88,9 +147,8 @@ export function vulnParams(f: VulnFilters, page: number): URLSearchParams {
 	if (f.kev) p.set('kev', '1');
 	if (f.linked) p.set('linked', '1');
 	if (f.product) p.set('product', f.product);
-	if (f.cpe_part) p.set('cpe_part', f.cpe_part);
-	if (f.cpe_vendor) p.set('cpe_vendor', f.cpe_vendor);
-	if (f.cpe_product) p.set('cpe_product', f.cpe_product);
+	for (const v of f.vendors) p.append('vendor', v);
+	if (f.vproduct) p.set('vproduct', f.vproduct);
 	if (f.sort) p.set('sort', f.sort);
 	if (page > 1) p.set('page', String(page));
 	return p;
@@ -175,6 +233,17 @@ export function cveHref(id: string, mpage: number, apage: number): string {
 export function pageParam(url: URL, name: string): number {
 	const n = Number.parseInt(url.searchParams.get(name) ?? '', 10);
 	return Number.isFinite(n) && n > 1 ? n : 1;
+}
+
+/**
+ * The links of a CVE row's vendor and product to the list filtered by that vendor, and by that
+ * vendor and product (by the product alone when it has no vendor); "" (plain text) for an empty key.
+ */
+export function nameHrefs(row: { vendor_key: string; product_key: string }): { vendor: string; product: string } {
+	return {
+		vendor: row.vendor_key ? vulnsHref(pickVendor(emptyVulnFilters, row.vendor_key), 1) : '',
+		product: row.product_key ? vulnsHref(pickProduct(emptyVulnFilters, row.vendor_key, row.product_key), 1) : ''
+	};
 }
 
 /** A CPE part letter in words. */

@@ -1,4 +1,4 @@
-import type { AcceptResult, BackupsView, CPEOptions, CveDetail, CveList, EolDetail, EolList, EntrySecurity, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, SecurityFeedName, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
+import type { AcceptResult, BackupsView, CPEOptions, CveDetail, CveList, NameSuggestions, EolDetail, EolList, EntrySecurity, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, SecurityFeedName, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
 import type { ProviderDetail, ProviderList, ProviderRangeList, ProviderServiceList, RangeSearchList } from './providers';
 import type { NetworkServiceDetail, NetworkServiceForm, NetworkServiceList, NetworkServiceSaveResult } from './networkServices';
 import type { CreateProductFromNmapPayload, MapNmapPayload, NmapEntry, NmapEntryList, NmapMutationResult } from './nmapMappings';
@@ -80,6 +80,8 @@ export const api = {
 		const q = params.toString();
 		return request<CveList>('GET', '/api/vulnerabilities' + (q ? '?' + q : ''));
 	},
+	/** Up to 10 vendors and 10 products for the typed text of the "Vendor or product" field. */
+	vulnerabilityNames: (q: string) => request<NameSuggestions>('GET', '/api/vulnerabilities/names?q=' + encodeURIComponent(q)),
 	vulnerability: (id: string, params: URLSearchParams) => {
 		const q = params.toString();
 		return request<CveDetail>('GET', '/api/vulnerabilities/' + encodeURIComponent(id) + (q ? '?' + q : ''));
@@ -168,6 +170,8 @@ export const api = {
 	startRegistry: () => request<{ ok: boolean }>('POST', '/api/imports/registry'),
 	/** Starts one security list's import now; 409 when it runs already or the jobs are off. */
 	startSecurity: (feed: SecurityFeedName) => request<{ ok: boolean }>('POST', '/api/imports/security/' + encodeURIComponent(feed)),
+	/** Builds the names for search now ("Build now"); 409 when a build runs. */
+	startSecurityNames: () => request<{ ok: boolean }>('POST', '/api/imports/security-names'),
 	/** Merges the stored records now in a row of its own. */
 	startMerge: () => request<{ id: number }>('POST', '/api/imports/merge'),
 	nmapEntries: (params: URLSearchParams) => {
