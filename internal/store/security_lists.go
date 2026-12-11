@@ -118,7 +118,8 @@ type CPEMatchRow struct {
 }
 
 // AffectedRow is one "affected" statement of a CVE record by name, with the keys of its vendor
-// and product as CPEMatchRow has them.
+// and product as CPEMatchRow has them; both keys are "" for a row the publisher marked
+// unaffected (sec_affected_counts), which names nothing in the list.
 type AffectedRow struct {
 	Vendor          string `json:"vendor"`
 	Product         string `json:"product"`
@@ -591,8 +592,10 @@ func (s *Store) CVEAffected(ctx context.Context, id string, pageNo int64) (rows 
 	rows = make([]AffectedRow, len(got))
 	for i, a := range got {
 		rows[i] = AffectedRow{Vendor: a.Vendor, Product: a.Product, DefaultStatus: a.DefaultStatus, Version: a.Version,
-			LessThan: a.LessThan, LessThanOrEqual: a.LessThanOrEqual, VersionType: a.VersionType, Status: a.Status,
-			VendorKey: namekey.VendorKey(a.Vendor), ProductKey: namekey.ProductKey(a.Product)}
+			LessThan: a.LessThan, LessThanOrEqual: a.LessThanOrEqual, VersionType: a.VersionType, Status: a.Status}
+		if a.Counts { // a row the names do not count would link to a list without this CVE
+			rows[i].VendorKey, rows[i].ProductKey = namekey.VendorKey(a.Vendor), namekey.ProductKey(a.Product)
+		}
 	}
 	total, err = s.q.CountCVEAffected(ctx, id)
 	return rows, more, total, db.CleanError(err)

@@ -226,6 +226,42 @@ func TestUnaffectedRowsAreNoNames(t *testing.T) {
 	}
 }
 
+// On a CVE's page a publisher's row that does not count names nothing: its keys are empty, so the
+// page shows it without links (the list behind a link would not hold the CVE). The rows that
+// count carry their keys.
+func TestAnUnaffectedRowOnTheCVEPageHasNoKeys(t *testing.T) {
+	st, d := newStoreDB(t)
+	r := secRows{t, d}
+	r.cve("CVE-2026-0001", "published")
+	r.publisher("CVE-2026-0001", "Red Hat", "Red Hat Enterprise Linux 8", "unaffected", "", "")
+	r.publisher("CVE-2026-0001", "Red Hat", "Red Hat Enterprise Linux 9", "", "unaffected", "")
+	r.publisher("CVE-2026-0001", "Red Hat", "OpenShift", "affected", "unaffected", "")
+	r.publisher("CVE-2026-0001", "Red Hat", "Satellite", "unknown", "", "")
+	rows, _, _, err := st.CVEAffected(t.Context(), "CVE-2026-0001", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, a := range rows {
+		got = append(got, a.Product+": "+a.VendorKey+"|"+a.ProductKey)
+	}
+	want := []string{"Red Hat Enterprise Linux 8: |", "Red Hat Enterprise Linux 9: |", "OpenShift: redhat|openshift", "Satellite: redhat|satellite"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("rows %q, want %q", got, want)
+	}
+}
+
+// The rule of the rows that count is one SQL function; the planner inlines it, so a statement
+// that calls it plans as if the condition were written in it.
+func TestTheRuleOfTheRowsThatCountIsInlined(t *testing.T) {
+	_, d := newStoreDB(t)
+	r := secRows{t, d}
+	plan := strings.Join(r.strings(`EXPLAIN (VERBOSE, COSTS OFF) SELECT a.cve_id FROM sec_cna_affected a WHERE sec_affected_counts(a.status, a.default_status)`), "\n")
+	if strings.Contains(plan, "sec_affected_counts") || !strings.Contains(plan, "'unaffected'") {
+		t.Errorf("not inlined:\n%s", plan)
+	}
+}
+
 func TestPlaceholdersAreNoNames(t *testing.T) {
 	st, d := newStoreDB(t)
 	r := secRows{t, d}

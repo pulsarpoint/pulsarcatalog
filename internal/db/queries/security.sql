@@ -439,8 +439,10 @@ LIMIT @page_limit::int OFFSET @page_offset::int;
 SELECT count(*) FROM sec_cpe_matches m WHERE m.cve_id = @cve_id::text;
 
 -- A CVE's "affected" statements by name, in the record's order.
+-- counts: whether the row names its CVE (sec_affected_counts, as the names for search read it).
 -- name: CVEAffected :many
-SELECT a.vendor, a.product, a.default_status, a.version, a.less_than, a.less_than_or_equal, a.version_type, a.status
+SELECT a.vendor, a.product, a.default_status, a.version, a.less_than, a.less_than_or_equal, a.version_type, a.status,
+    sec_affected_counts(a.status, a.default_status)::bool AS counts
 FROM sec_cna_affected a
 WHERE a.cve_id = @cve_id::text
 ORDER BY a.ord

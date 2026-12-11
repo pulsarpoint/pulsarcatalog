@@ -1,6 +1,14 @@
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE EXTENSION IF NOT EXISTS fuzzystrmatch;
 
+-- Whether a publisher's row (sec_cna_affected) names its CVE: every row but those the publisher
+-- marked unaffected (status 'unaffected', or no status and default_status 'unaffected'). The one
+-- place this rule is written: the names build and the CVE page call it. A single-expression SQL
+-- function, IMMUTABLE: the planner inlines it into the statement that calls it.
+CREATE FUNCTION sec_affected_counts(status TEXT, default_status TEXT) RETURNS BOOLEAN
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $$ SELECT NOT (status = 'unaffected' OR (status = '' AND default_status = 'unaffected')) $$;
+
 -- The spellings the lists use and the key of each (internal/security/namekey); filled by the build.
 CREATE TABLE sec_vendor_spellings (
     vendor       TEXT PRIMARY KEY,

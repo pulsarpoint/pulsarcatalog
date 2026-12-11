@@ -13,7 +13,8 @@ import (
 )
 
 const cVEAffected = `-- name: CVEAffected :many
-SELECT a.vendor, a.product, a.default_status, a.version, a.less_than, a.less_than_or_equal, a.version_type, a.status
+SELECT a.vendor, a.product, a.default_status, a.version, a.less_than, a.less_than_or_equal, a.version_type, a.status,
+    sec_affected_counts(a.status, a.default_status)::bool AS counts
 FROM sec_cna_affected a
 WHERE a.cve_id = $1::text
 ORDER BY a.ord
@@ -35,9 +36,11 @@ type CVEAffectedRow struct {
 	LessThanOrEqual string
 	VersionType     string
 	Status          string
+	Counts          bool
 }
 
 // A CVE's "affected" statements by name, in the record's order.
+// counts: whether the row names its CVE (sec_affected_counts, as the names for search read it).
 func (q *Queries) CVEAffected(ctx context.Context, arg CVEAffectedParams) ([]CVEAffectedRow, error) {
 	rows, err := q.db.QueryContext(ctx, cVEAffected, arg.CveID, arg.PageOffset, arg.PageLimit)
 	if err != nil {
@@ -56,6 +59,7 @@ func (q *Queries) CVEAffected(ctx context.Context, arg CVEAffectedParams) ([]CVE
 			&i.LessThanOrEqual,
 			&i.VersionType,
 			&i.Status,
+			&i.Counts,
 		); err != nil {
 			return nil, err
 		}

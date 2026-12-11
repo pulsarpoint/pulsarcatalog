@@ -106,7 +106,10 @@ Findings from the run:
 
 - From the publisher's statements (`sec_cna_affected`): every row except those the publisher
   marked unaffected, which is `status = 'unaffected'`, or no status with
-  `default_status = 'unaffected'`. A row with status "unknown" counts.
+  `default_status = 'unaffected'`. A row with status "unknown" counts. The rule is written once,
+  as the SQL function `sec_affected_counts` (migration 0025, inlined by the planner); the build's
+  statements and the CVE page's publisher table use it. On a CVE's page a row that does not count
+  carries empty keys, so its names are plain text and not links to a list without that CVE.
 - From the CPE matches (`sec_cpe_matches`): every row (the import already keeps only the
   vulnerable ones).
 - Only published CVEs.
