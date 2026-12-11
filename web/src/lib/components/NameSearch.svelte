@@ -185,7 +185,10 @@
 		<!-- A mouse press in the panel keeps the focus in the field: a browser that does not focus a
 		     link on a press (Safari) would otherwise move focus out, close the panel and drop the click.
 		     As wide as the filter row allows (fit; the field's width until it is measured); its rows
-		     scroll inside it. z-[5]: above the results below it, under the sticky header (z-10). -->
+		     scroll inside it. z-[5]: above the results below it, under the sticky header (z-10).
+		     No preloading on hover (the body says "hover"): each row is a filtered list whose load runs
+		     the list, its count, the summary and the names, so moving the pointer over the rows would
+		     load one list per row. "false" is the value SvelteKit 3.5 takes for off. -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			bind:this={panel}
@@ -194,6 +197,7 @@
 			style:width={box.width ? box.width + 'px' : undefined}
 			style:max-height={maxHeight ? maxHeight + 'px' : undefined}
 			onmousedown={(e) => e.preventDefault()}
+			data-sveltekit-preload-data="false"
 		>
 			{#if failed}
 				<p class="px-2 py-1 text-destructive" role="alert">The names could not be searched.</p>

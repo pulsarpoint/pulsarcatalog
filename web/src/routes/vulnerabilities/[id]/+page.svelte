@@ -20,9 +20,10 @@
 
 <svelte:head><title>{c.id} - PulsarCatalog</title></svelte:head>
 
-<!-- a name linked to the list filtered by it; plain text when it has no key (href "") -->
+<!-- a name linked to the list filtered by it; plain text when it has no key (href ""). The list is
+     loaded on a press, not on hover: two a row, 50 rows a table, each link a list with its count and summary. -->
 {#snippet nameLink(text: string, href: string)}
-	{#if href}<a class="text-primary hover:underline" {href}>{text}</a>{:else}{text}{/if}
+	{#if href}<a class="text-primary hover:underline" {href} data-sveltekit-preload-data="tap">{text}</a>{:else}{text}{/if}
 {/snippet}
 
 {#snippet score(v: CvssView | null)}

@@ -117,7 +117,8 @@
 				{#each chips as c (vulnsHref(c.remove, 1))}
 					<Badge variant="secondary">
 						{c.label}
-						<a class="ml-1 hover:underline" href={vulnsHref(c.remove, 1)} aria-label={'Remove ' + c.label}>Remove</a>
+						<!-- the list is loaded on a press, not on hover (as the name links of a CVE's page) -->
+						<a class="ml-1 hover:underline" href={vulnsHref(c.remove, 1)} aria-label={'Remove ' + c.label} data-sveltekit-preload-data="tap">Remove</a>
 					</Badge>
 				{/each}
 			</div>
