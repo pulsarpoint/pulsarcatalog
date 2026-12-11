@@ -329,7 +329,8 @@ LIMIT 10
 // statement the driver keeps prepared runs under a generic plan, so the similarity test a key
 // under three characters must not run is left out by a statement of its own, never by a flag.
 // The thresholds of % and <% are set by the caller's transaction (set_config).
-// A vendor whose key contains k or is similar to it; the exact key first.
+// A vendor whose key contains k or is similar to it; the exact key first. A key holds letters and
+// digits only, so k needs no LIKE escaping.
 func (q *Queries) SearchSecVendors(ctx context.Context, k string) ([]SecVendor, error) {
 	rows, err := q.db.QueryContext(ctx, searchSecVendors, k)
 	if err != nil {

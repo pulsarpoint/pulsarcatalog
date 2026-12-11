@@ -260,7 +260,7 @@ func (s *Store) SearchSecNames(ctx context.Context, text string) ([]VendorHit, [
 				return nil, nil, db.CleanError(err)
 			}
 			for _, r := range rows {
-				names = append(names, NameHit{r.VendorKey, r.Vendor, r.ProductKey, r.Product, int64(r.Cves)})
+				names = append(names, NameHit{VendorKey: r.VendorKey, Vendor: r.Vendor, ProductKey: r.ProductKey, Product: r.Product, CVEs: int64(r.Cves)})
 			}
 		} else {
 			rows, err := q.SearchSecProducts(ctx, dbq.SearchSecProductsParams{Pattern: pattern, Q: p})
@@ -268,7 +268,7 @@ func (s *Store) SearchSecNames(ctx context.Context, text string) ([]VendorHit, [
 				return nil, nil, db.CleanError(err)
 			}
 			for _, r := range rows {
-				names = append(names, NameHit{r.VendorKey, r.Vendor, r.ProductKey, r.Product, int64(r.Cves)})
+				names = append(names, NameHit{VendorKey: r.VendorKey, Vendor: r.Vendor, ProductKey: r.ProductKey, Product: r.Product, CVEs: int64(r.Cves)})
 			}
 		}
 	}

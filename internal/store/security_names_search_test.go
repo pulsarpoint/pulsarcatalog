@@ -118,10 +118,12 @@ func TestProductSuggestions(t *testing.T) {
 func TestShortTexts(t *testing.T) {
 	st, r := searchFixture(t)
 	r.vendor("华为技术", "华为技术", 5)
+	// the exact key with fewer CVEs: first under the long statement, second under the short one
+	r.vendor("华为", "华为", 1)
 
 	v, _ := search(t, st, "华为")
-	if got := vendorKeys(v); !reflect.DeepEqual(got, []string{"华为技术"}) {
-		t.Errorf("华为: %q", got)
+	if got := vendorKeys(v); !reflect.DeepEqual(got, []string{"华为技术", "华为"}) {
+		t.Errorf("华为: %q, want 华为技术 then 华为 (by CVEs: the short statement)", got)
 	}
 
 	v, n := search(t, st, "a")

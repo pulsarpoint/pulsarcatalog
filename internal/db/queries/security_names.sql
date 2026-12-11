@@ -145,7 +145,8 @@ SELECT cvelist_version, nvd_version, built_at, counts FROM sec_names_build;
 -- under three characters must not run is left out by a statement of its own, never by a flag.
 -- The thresholds of % and <% are set by the caller's transaction (set_config).
 
--- A vendor whose key contains k or is similar to it; the exact key first.
+-- A vendor whose key contains k or is similar to it; the exact key first. A key holds letters and
+-- digits only, so k needs no LIKE escaping.
 -- name: SearchSecVendors :many
 SELECT vendor_key, vendor, cves FROM sec_vendors
 WHERE vendor_key LIKE '%' || @k::text || '%' OR vendor_key % @k::text
