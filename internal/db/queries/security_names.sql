@@ -218,10 +218,21 @@ LIMIT 10;
 -- Measured on 2026-12-11 on the built tables (the copy database: the CVE list and NVD of that day,
 -- 425,524 published CVEs, 1,479,990 pairs; a laptop's Docker Postgres 18 with fsync off and
 -- shared_buffers 128 MB, the laptop busy), each statement PREPAREd and EXECUTEd five times (no
--- run before them), median ms: the custom plan (plan_cache_mode auto, the first runs of a prepared statement) / the
--- generic plan (force_generic_plan); list, then count. The copy holds no EPSS: the runs held one
--- made-up score per published CVE in sec_epss, in a transaction rolled back after. The generic
--- plans of the vendor statements are estimated past jit_above_cost: 144 to 385 ms of each is JIT.
+-- run before them), median ms: the custom plan (plan_cache_mode auto) / the generic plan
+-- (force_generic_plan, the worst case); list, then count. The copy holds no EPSS: the runs held
+-- one made-up score per published CVE in sec_epss, in a transaction rolled back after. The
+-- generic plans of the vendor statements are estimated past jit_above_cost: 144 to 385 ms of
+-- each is JIT.
+--
+-- The plan the service runs (checked on the same copy, 2026-12-11: each statement PREPAREd,
+-- executed nine times under plan_cache_mode auto, the tenth under EXPLAIN ANALYZE; with and
+-- without the made-up EPSS scores): the vendors statements stay on custom plans, plain and with
+-- linked, for one vendor and for the three: Postgres keeps a custom plan while the generic one
+-- costs more (custom: count 14,150, list 21,069 to 22,393; with linked 858,575 and 859,830 to
+-- 860,560; generic: 933,336 to 933,352). So the custom figures are the ones the page sees for
+-- them; a custom plan is JIT-compiled only with linked (71 to 198 ms in those tenth runs). The
+-- name statements turn generic from the sixth run, costed as their custom plans (count 333, list
+-- 346 to 349) and never JIT-compiled; their two figures above are alike.
 --   linux (24,553 CVEs) 135 / 339, 46 / 222; microsoft (20,499) 193 / 386, 104 / 323; linux +
 --     microsoft + google (63,012) 660 / 847, 83 / 605, their last page (OFFSET 63,000) 679 / 933
 --   with kev: linux 52 / 249, 55 / 214; microsoft 85 / 271, 76 / 227; the three 308 / 509, 289 / 476

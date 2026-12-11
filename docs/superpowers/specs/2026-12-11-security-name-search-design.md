@@ -66,11 +66,19 @@ smaller than these figures.
 
 The third column was measured on the tables the service built in the same copy (Task 7; its
 report holds the commands): the build three times, then each statement prepared and run five
-times (no run before them), median, custom plan (`plan_cache_mode` auto) / generic plan. The development Postgres
+times (no run before them), median, custom plan (`plan_cache_mode` auto) / generic plan
+(`force_generic_plan`, the worst case). Which of the two the service runs was checked on the same
+copy (each list statement prepared, run nine times under `auto`, the tenth under `EXPLAIN
+ANALYZE`): the vendors statements stay on custom plans, plain and with "of catalogue products",
+because their generic plans are costed higher (933,336 to 933,352 against 14,150 to 22,393, and
+858,575 to 860,560 with "of catalogue products"), so the custom figures are what the page sees;
+the name statements turn generic, at the same cost as their custom plans, and their two figures
+are alike. The development Postgres
 runs with fsync off and shared_buffers 128 MB, and the laptop was busy. The list figures held one
 made-up EPSS score per published CVE in a transaction rolled back after (the copy has no EPSS). The
 generic plans of the vendor statements are estimated past `jit_above_cost`: 144 to 385 ms of each
-is JIT compiling. For one vendor without "of catalogue products" that is most of the difference
+is JIT compiling; of the custom plans the service runs, only those with "of catalogue products"
+are (71 to 198 ms in the check's tenth runs). For one vendor without "of catalogue products" that is most of the difference
 between the custom and the generic figures (linux: list 135 / 339 ms with 198 ms of JIT, count
 46 / 222 ms with 146 ms). For the three largest vendors together it depends on the statement:
 JIT is about the whole difference for the list plain (660 / 847 ms, 212 ms of JIT) and with kev
