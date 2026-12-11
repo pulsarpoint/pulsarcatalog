@@ -174,6 +174,16 @@ export function nextRow(at: number, rows: number, key: 'ArrowDown' | 'ArrowUp'):
 	return Math.min(at + 1, rows - 1);
 }
 
+/**
+ * Whether a focus on the suggestions' field opens the panel again: only one that comes from
+ * outside the field and its rows (Tab from another field, a click), and only with text in the
+ * field. A focus that comes back from a row (Escape on a row) leaves it closed. cameFromInside is
+ * read from the focus event itself (its relatedTarget), so nothing stays set between two focuses.
+ */
+export function focusReopens(text: string, cameFromInside: boolean): boolean {
+	return !cameFromInside && text.trim() !== '';
+}
+
 /** What the suggestions and a list filtered by a name say while the names were never built. */
 export const NAMES_NOT_BUILT = 'The names are not built yet.';
 

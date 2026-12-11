@@ -5,7 +5,7 @@
 	// the card and in the window.
 	import { api } from '#lib/api.js';
 	import { Input } from '#lib/components/ui/input';
-	import { NAMES_NOT_BUILT, nextRow, panelBox, panelColumns, panelFit, pickProduct, pickVendor, plainClick, productLabel, vulnsHref, type VulnFilters } from '#lib/security.js';
+	import { NAMES_NOT_BUILT, focusReopens, nextRow, panelBox, panelColumns, panelFit, pickProduct, pickVendor, plainClick, productLabel, vulnsHref, type VulnFilters } from '#lib/security.js';
 	import { tick } from 'svelte';
 	import type { NameSuggestions } from '#lib/types.js';
 
@@ -119,13 +119,21 @@
 		if (text.trim()) open = true;
 	}
 
+	// so does a focus from outside (Tab from the CVE id field), but not one that comes back from a
+	// row: Escape on a row returns the focus to the field and must leave the panel closed
+	function onfocus(e: FocusEvent) {
+		if (focusReopens(text, !!root && root.contains(e.relatedTarget as Node | null))) open = true;
+	}
+
 	// ArrowDown and ArrowUp move between the field and the rows (vendors, then products: the
 	// order of the page); ArrowUp in the field is left to the field. Escape closes the panel and
 	// returns to the field.
 	async function onkeydown(e: KeyboardEvent) {
 		if (e.key === 'Escape' && open) {
-			open = false;
+			// the focus first, while the row is still in the page: the field's focus event then
+			// says it came from inside (from a row; none when the field had it)
 			input?.focus();
+			open = false;
 			return;
 		}
 		if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !text.trim()) return;
@@ -169,7 +177,7 @@
 			placeholder="e.g. fortinet, openssh"
 			autocomplete="off"
 			{oninput}
-			onfocus={reopen}
+			{onfocus}
 			onclick={reopen}
 		/>
 	</label>

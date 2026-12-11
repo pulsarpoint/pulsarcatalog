@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	SECURITY_SCHEDULE, affectedRange, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, affectedRange, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, focusReopens, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
 import type { AffectedName, BackupRun, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeed, SecurityFeedName, SecurityNames } from './types';
 
@@ -299,6 +299,18 @@ describe('the arrow keys in the suggestions', () => {
 	});
 	it('stay in the field when there is no row', () => {
 		expect(nextRow(-1, 0, 'ArrowDown')).toBe(-1);
+	});
+});
+
+describe('a focus on the field', () => {
+	it('opens the panel again when it comes from outside the field and its rows, with text in the field', () => {
+		expect(focusReopens('server', false)).toBe(true);
+	});
+	it('does not when it comes back from a row (Escape on a row closes the panel and returns the focus)', () => {
+		expect(focusReopens('server', true)).toBe(false);
+	});
+	it('does not with a blank field', () => {
+		expect(focusReopens('  ', false)).toBe(false);
 	});
 });
 
