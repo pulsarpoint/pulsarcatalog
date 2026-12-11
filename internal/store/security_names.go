@@ -42,19 +42,19 @@ func (s *Store) SecNamesBuild(ctx context.Context) (SecNamesBuild, bool, error) 
 // The longest vendor and product, spelling or key, in bytes, the build writes. Longer ones are
 // left out and counted (the build's "skipped"), so no insert of the build can fail on an index
 // entry. Postgres refuses a btree entry over 2,704 bytes (a third of an 8 kB page, less its
-// headers). Measured on 2026-12-11 on the development Postgres 18.6 (temporary tables in the
-// copy database, text no compressor shrinks): one text column holds a value of up to 2,692 bytes;
-// a key of three text columns (vendor 512 bytes, product, CVE id 28 bytes), as sec_cve_names'
-// (vendor_key, product_key, cve_id), holds a product of up to 2,147 bytes, 2,687 together. So
-// with a vendor of at most 512 bytes and a product of at most 2,147, every key fits:
-// sec_vendor_spellings (vendor), sec_product_spellings (product), sec_cve_names, sec_names
-// (vendor_key, product_key) and sec_vendors (vendor_key). 28 bytes is the longest id the CVE
-// schema's pattern allows; 512 is its longest vendor (characters: bytes in ASCII), and the product
-// takes the rest. secNameKeyMaxBytes keeps a pair of a longer id out (InsertSecCVENames). The
-// lists of that day: longest product spelling 2,048 bytes (the schema's 2,048 characters, in
-// ASCII; 12 over 1,000), longest vendor spelling 232 bytes, vendor key 197, the three keys of a
-// pair together 2,061: all kept. The trigram indexes (GIN) hold one entry per trigram, not the
-// text: 8,500-byte texts went into one the same day.
+// headers). Measured on 2026-12-11 on the development Postgres 18.6 in Docker on a laptop (Apple
+// M3 Pro; temporary tables in the copy database, text no compressor shrinks): one text column
+// holds a value of up to 2,692 bytes; a key of three text columns (vendor 512 bytes, product, CVE
+// id 28 bytes), as sec_cve_names' (vendor_key, product_key, cve_id), holds a product of up to
+// 2,147 bytes, 2,687 together. So with a vendor of at most 512 bytes and a product of at most
+// 2,147, every key fits: sec_vendor_spellings (vendor), sec_product_spellings (product),
+// sec_cve_names, sec_names (vendor_key, product_key) and sec_vendors (vendor_key). 28 bytes is the
+// longest id the CVE schema's pattern allows; 512 is its longest vendor (characters: bytes in
+// ASCII), and the product takes the rest. secNameKeyMaxBytes keeps a pair of a longer id out
+// (InsertSecCVENames). The lists of that day: longest product spelling 2,048 bytes (the schema's
+// 2,048 characters, in ASCII; 12 over 1,000), longest vendor spelling 232 bytes, vendor key 197,
+// the three keys of a pair together 2,061: all kept. The trigram indexes (GIN) hold one entry per
+// trigram, not the text: 8,500-byte texts went into one the same day.
 const (
 	secNameVendorMaxBytes  = 512
 	secNameProductMaxBytes = 2147
@@ -71,10 +71,9 @@ func (s *Store) SecNamesBuilt(ctx context.Context) (bool, error) {
 // BuildSecNames rebuilds the names for search (sec_vendor_spellings, sec_product_spellings,
 // sec_cve_names, sec_vendors, sec_names) from sec_cna_affected and sec_cpe_matches, and records
 // the build with the versions of the CVE list and NVD in sec_feeds, now as built_at and the rule
-// of the keys (namekey.Version). It all
-// happens in one repeatable-read transaction, so the versions recorded are those of the rows it
-// read; readers keep the old rows until the commit (the tables are emptied by DELETE). step,
-// when set, is told each stage as it begins.
+// of the keys (namekey.Version). It all happens in one repeatable-read transaction, so the
+// versions recorded are those of the rows it read; readers keep the old rows until the commit
+// (the tables are emptied by DELETE). step, when set, is told each stage as it begins.
 //
 // Each table is analysed before a statement reads it: measured on 2026-12-11 (spec, findings),
 // a statement on a freshly filled table without statistics ran over 10 minutes against 0.5 s
@@ -130,7 +129,7 @@ func (s *Store) BuildSecNames(ctx context.Context, now time.Time, step func(stri
 		Product string `json:"product"`
 		Key     string `json:"product_key"`
 	}
-	var skipped int64 // spellings too long for an index entry (secNameVendorMaxBytes)
+	var skipped int64 // spellings too long for an index entry (secNameVendorMaxBytes, secNameProductMaxBytes)
 	vrows := make([]vendorRow, 0, len(vendors))
 	for _, v := range vendors {
 		k := namekey.VendorKey(v)
