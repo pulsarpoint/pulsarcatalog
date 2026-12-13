@@ -11,6 +11,7 @@
 	import { Input } from '#lib/components/ui/input';
 	import { Label } from '#lib/components/ui/label';
 	import * as Table from '#lib/components/ui/table';
+	import { EXPLOIT_CHOICES } from '#lib/exploits.js';
 	import { NAMES_NOT_BUILT, emptyNote, emptyVulnFilters, nameChips, namesNotBuilt, sortHead, vulnsHref, type VulnFilters } from '#lib/security.js';
 
 	let { data } = $props();
@@ -51,7 +52,7 @@
 		<p class="text-sm text-muted-foreground">{num(list.total)} {list.total === 1 ? 'CVE' : 'CVEs'}</p>
 	</div>
 
-	<div class="grid grid-cols-2 gap-3 sm:max-w-3xl sm:grid-cols-4">
+	<div class="grid grid-cols-2 gap-3 sm:max-w-4xl sm:grid-cols-5">
 		<Card class="gap-1 p-4">
 			<span class="text-xs text-muted-foreground">Published</span>
 			<span class="text-2xl font-semibold tabular">{num(sum.published)}</span>
@@ -63,6 +64,10 @@
 		<Card class="gap-1 p-4">
 			<span class="text-xs text-muted-foreground">In CISA KEV</span>
 			<span class="text-2xl font-semibold tabular">{num(sum.in_kev)}</span>
+		</Card>
+		<Card class="gap-1 p-4">
+			<span class="text-xs text-muted-foreground">With a public exploit</span>
+			<span class="text-2xl font-semibold tabular">{num(sum.with_exploit)}</span>
 		</Card>
 		<Card class="gap-1 p-4">
 			<span class="text-xs text-muted-foreground">Of catalogue products</span>
@@ -92,6 +97,7 @@
 		</div>
 		<div class="flex flex-wrap items-end gap-4">
 			<FilterSelect label="Severity" value={f.severity} options={severities} onchange={(v) => go({ severity: v })} />
+			<FilterSelect label="Exploit evidence" value={f.exploit} options={EXPLOIT_CHOICES} onchange={(v) => go({ exploit: v })} />
 			<div class="flex items-center gap-2 pb-2">
 				<Checkbox id="flag-kev" checked={f.kev} onCheckedChange={(v) => go({ kev: v === true })} />
 				<Label for="flag-kev">In CISA KEV</Label>
@@ -142,6 +148,7 @@
 						<SortHead label="Published" head={sortHead(f, 'published')} />
 						<SortHead label="Severity" head={sortHead(f, 'severity')} />
 						<Table.Head>KEV</Table.Head>
+						<Table.Head>Exploit</Table.Head>
 						<SortHead label="EPSS" head={sortHead(f, 'epss')} />
 						<Table.Head>Products</Table.Head>
 						<Table.Head>Title</Table.Head>

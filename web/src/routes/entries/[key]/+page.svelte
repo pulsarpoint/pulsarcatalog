@@ -419,7 +419,11 @@
 			{:else}
 				<div class="space-y-3">
 					<div class="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-						<p>{sec.cves.toLocaleString('en-US')} known {sec.cves === 1 ? 'CVE' : 'CVEs'}, {sec.kev.toLocaleString('en-US')} in CISA KEV</p>
+						<p>{sec.cves.toLocaleString('en-US')} known {sec.cves === 1 ? 'CVE' : 'CVEs'}, {sec.kev.toLocaleString('en-US')} in CISA KEV,
+							{#if sec.exploits > 0}
+								<a class="text-primary hover:underline" href={vulnsHref({ ...emptyVulnFilters, product: e.key, exploit: '2' }, 1)}>{sec.exploits.toLocaleString('en-US')} with a public exploit</a>
+							{:else}0 with a public exploit{/if}
+						</p>
 						{#if sec.cves > 0}
 							<a class="text-primary hover:underline" href={vulnsHref({ ...emptyVulnFilters, product: e.key }, 1)}>See all</a>
 						{/if}
@@ -436,6 +440,7 @@
 									<Table.Head>Published</Table.Head>
 									<Table.Head>Severity</Table.Head>
 									<Table.Head>KEV</Table.Head>
+									<Table.Head>Exploit</Table.Head>
 									<Table.Head>EPSS</Table.Head>
 								</Table.Row>
 							</Table.Header>

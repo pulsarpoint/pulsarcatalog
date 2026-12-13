@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ExploitBadge from '#lib/components/ExploitBadge.svelte';
+	import ExploitsCard from '#lib/components/ExploitsCard.svelte';
 	import { Badge } from '#lib/components/ui/badge';
 	import { Button } from '#lib/components/ui/button';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
@@ -8,6 +10,8 @@
 
 	let { data } = $props();
 	const c = $derived(data.cve);
+	// the GitHub list's page from the address, kept by the other lists' links
+	const gp = $derived(data.gpage);
 
 	const when = (t: string | null) => (t ? new Date(t).toLocaleString() : '—');
 	const day = (t: string | null) => (t ? t.slice(0, 10) : '—');
@@ -41,6 +45,7 @@
 			<h1 class="text-2xl font-semibold">{c.id}</h1>
 			{#if c.state === 'rejected'}<Badge variant="destructive">Rejected</Badge>{/if}
 			{#if c.kev}<Badge variant="destructive">KEV</Badge>{/if}
+			<ExploitBadge level={c.exploit_level} />
 		</div>
 		{#if c.title}<p class="mt-1 text-sm">{c.title}</p>{/if}
 		<div class="mt-2 flex gap-3 text-sm">
@@ -48,6 +53,8 @@
 			<a class="text-primary hover:underline" href={'https://nvd.nist.gov/vuln/detail/' + encodeURIComponent(c.id)} rel="noopener noreferrer" target="_blank">NVD</a>
 		</div>
 	</div>
+
+	<ExploitsCard {c} gpage={gp} {when} />
 
 	{#if c.summary}<p class="max-w-4xl whitespace-pre-line text-sm">{c.summary}</p>{/if}
 
@@ -118,9 +125,9 @@
 	</Card>
 	{#if c.affected.total > 0}
 		<div class="flex items-center justify-between text-sm">
-			<Button variant="outline" disabled={c.affected.page <= 1} href={cveHref(c.id, c.matches.page, c.affected.page - 1)}>Previous</Button>
+			<Button variant="outline" disabled={c.affected.page <= 1} href={cveHref(c.id, c.matches.page, c.affected.page - 1, gp)}>Previous</Button>
 			<span class="text-muted-foreground">{subPageLine(c.affected.page, c.affected.total, 'statement', 'statements')}</span>
-			<Button variant="outline" disabled={!c.affected.has_more} href={cveHref(c.id, c.matches.page, c.affected.page + 1)}>Next</Button>
+			<Button variant="outline" disabled={!c.affected.has_more} href={cveHref(c.id, c.matches.page, c.affected.page + 1, gp)}>Next</Button>
 		</div>
 	{/if}
 
@@ -162,9 +169,9 @@
 	</Card>
 	{#if c.matches.total > 0}
 		<div class="flex items-center justify-between text-sm">
-			<Button variant="outline" disabled={c.matches.page <= 1} href={cveHref(c.id, c.matches.page - 1, c.affected.page)}>Previous</Button>
+			<Button variant="outline" disabled={c.matches.page <= 1} href={cveHref(c.id, c.matches.page - 1, c.affected.page, gp)}>Previous</Button>
 			<span class="text-muted-foreground">{subPageLine(c.matches.page, c.matches.total, 'row', 'rows')}</span>
-			<Button variant="outline" disabled={!c.matches.has_more} href={cveHref(c.id, c.matches.page + 1, c.affected.page)}>Next</Button>
+			<Button variant="outline" disabled={!c.matches.has_more} href={cveHref(c.id, c.matches.page + 1, c.affected.page, gp)}>Next</Button>
 		</div>
 	{/if}
 </div>

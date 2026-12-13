@@ -467,6 +467,9 @@ describe('a CVE’s page address', () => {
 		expect(cveHref('CVE-2024-6387', 1, 1)).toBe('/vulnerabilities/CVE-2024-6387');
 		expect(cveHref('CVE-2024-6387', 3, 1)).toBe('/vulnerabilities/CVE-2024-6387?mpage=3');
 		expect(cveHref('CVE-2024-6387', 3, 2)).toBe('/vulnerabilities/CVE-2024-6387?mpage=3&apage=2');
+		expect(cveHref('CVE-2024-6387', 1, 1, 1)).toBe('/vulnerabilities/CVE-2024-6387?gpage=1');
+		expect(cveHref('CVE-2024-6387', 3, 2, 4)).toBe('/vulnerabilities/CVE-2024-6387?mpage=3&apage=2&gpage=4');
+		expect(cveHref('CVE-2024-6387', 3, 1, 0)).toBe('/vulnerabilities/CVE-2024-6387?mpage=3');
 	});
 	it('reads a page number, 1 when it is missing or junk', () => {
 		expect(pageParam(new URL('http://x/?mpage=4'), 'mpage')).toBe(4);

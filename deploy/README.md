@@ -180,12 +180,16 @@ not encrypted, which a bare `ansible-playbook` does not.
 
 ## Security lists
 
-The service imports five public lists by itself, each once a day: the CVE list (cve.org), the
-NVD's yearly files, CISA KEV, EPSS and endoflife.date. On a new machine they start at the first
+The service imports eight public lists by itself, each once a day: the CVE list (cve.org), the
+NVD's yearly files, CISA KEV, EPSS, endoflife.date, and three lists of exploits: Exploit-DB,
+Metasploit and PoC-in-GitHub. On a new machine they start at the first
 tick; the Imports page shows each one's last run and starts one by hand ("Import now"). Nothing
 needs setting up: the lists are public and need no key. `PC_SECURITY_SCHEDULE=off` turns only
 the daily import off (the development stack sets it; "Import now" still works); production does
 not set it.
+
+The CVE records already imported get their CISA SSVC assessment with the first CVE list release
+after the upgrade (in practice the next daily run); until then their Exploits card shows no SSVC.
 
 Every run of the CVE list that finds a new archive (in practice every day: a new one is published
 each midnight) downloads and unpacks it again, so it needs about 1.5 GB of temporary disk in the
@@ -193,7 +197,7 @@ container's `/tmp` each time (the 695 MB archive and its 768 MB inner zip side b
 removed after the run). The
 compose file mounts nothing on `/tmp`, so this is the container's writable layer on the host's
 Docker disk; a `tmpfs` on `/tmp` would have to hold 1.5 GB of memory. Measured on 2026-12-10: the
-first import of all five took about 4 minutes (NVD 98 s, CVE list 119 s, the three others under
+first import of the five older lists took about 4 minutes (NVD 98 s, CVE list 119 s, the three others under
 3 s each); a daily run takes about a minute (the CVE list 51 s, the NVD 16 s for the year that
 changed). The database grows by about 1.5 GB (`sec_cpe_matches` 616 MB, `sec_cves` 319 MB,
 `sec_cna_affected` 233 MB, `sec_epss` 122 MB, `sec_nvd` 104 MB); each daily EPSS replace writes
