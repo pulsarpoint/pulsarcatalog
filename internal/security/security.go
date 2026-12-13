@@ -4,9 +4,11 @@
 package security
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"regexp"
 	"strings"
@@ -87,6 +89,34 @@ func ExploitHasNUL(e Exploit) bool {
 		return true
 	}
 	return jsonHasNUL(v)
+}
+
+// CleanDetails turns a source's entry into the Details that can be stored: it decodes raw
+// (numbers kept as written: json.Decoder.UseNumber), requires a JSON object, and marshals it
+// again without HTML escaping, so the bytes are valid UTF-8 with no lone surrogates whatever
+// the source sent. ok is false when raw is not one JSON object or holds U+0000 in a key or a
+// text (as ExploitHasNUL finds it).
+func CleanDetails(raw json.RawMessage) (clean json.RawMessage, ok bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, false
+	}
+	if _, err := dec.Token(); err == nil || !errors.Is(err, io.EOF) {
+		return nil, false
+	}
+	obj, isObject := v.(map[string]any)
+	if !isObject || jsonHasNUL(obj) {
+		return nil, false
+	}
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(obj); err != nil {
+		return nil, false
+	}
+	return json.RawMessage(bytes.TrimRight(out.Bytes(), "\n")), true
 }
 
 // jsonHasNUL walks a decoded JSON value: the keys and texts of its objects and arrays.

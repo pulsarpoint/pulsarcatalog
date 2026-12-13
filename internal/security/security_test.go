@@ -1,9 +1,11 @@
 package security_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/security"
 )
@@ -118,6 +120,40 @@ func TestExploitHasNUL(t *testing.T) {
 	} {
 		if security.ExploitHasNUL(e) {
 			t.Errorf("%s: U+0000 found", name)
+		}
+	}
+}
+
+func TestCleanDetails(t *testing.T) {
+	got, ok := security.CleanDetails(json.RawMessage(`{"b":"<x>&","a":12345678901234567890,"n":{"l":[1.50,null]}}`))
+	if !ok {
+		t.Fatal("an object was refused")
+	}
+	if string(got) != `{"a":12345678901234567890,"b":"<x>&","n":{"l":[1.50,null]}}` {
+		t.Fatalf("got %s", got)
+	}
+
+	got, ok = security.CleanDetails(json.RawMessage(`{"a":"x\ud800y"}`))
+	if !ok || !utf8.Valid(got) || bytes.Contains(got, []byte(`\ud800`)) {
+		t.Fatalf("lone surrogate: ok %v, %q", ok, got)
+	}
+	got, ok = security.CleanDetails(json.RawMessage("{\"a\":\"x\xffy\"}"))
+	if !ok || !utf8.Valid(got) {
+		t.Fatalf("invalid UTF-8: ok %v, %q", ok, got)
+	}
+
+	for name, raw := range map[string]string{
+		"null":       `null`,
+		"a list":     `[]`,
+		"a text":     `"text"`,
+		"two values": `{"a":1} {"b":2}`,
+		"no JSON":    `not json`,
+		"empty":      ``,
+		"a NUL":      `{"d":"a\u0000b"}`,
+		"a NUL key":  `{"d\u0000":1}`,
+	} {
+		if _, ok := security.CleanDetails(json.RawMessage(raw)); ok {
+			t.Errorf("%s: accepted", name)
 		}
 	}
 }

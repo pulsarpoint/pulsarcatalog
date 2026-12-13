@@ -1,0 +1,58 @@
+{
+  "exploit_aix/local/ibstat_path": {
+    "name": "ibstat $PATH Privilege Escalation",
+    "fullname": "exploit/aix/local/ibstat_path",
+    "aliases": [],
+    "rank": 600,
+    "disclosure_date": "2013-09-24",
+    "type": "exploit",
+    "description": "This module exploits the trusted $PATH <b>vulnerability</b> of the ibstat binary.",
+    "references": ["CVE-2013-4011", "OSVDB-95420", "URL-http://x"],
+    "platform": "AIX",
+    "path": "/modules/exploits/aix/local/ibstat_path.rb",
+    "check": true,
+    "notes": {"Stability": ["crash-safe"]}
+  },
+  "auxiliary_admin/2wire/xslt_password_reset": {
+    "name": "2Wire Cross-Site Request Forgery Password Reset Vulnerability",
+    "fullname": "auxiliary/admin/2wire/xslt_password_reset",
+    "aliases": [],
+    "rank": 300,
+    "disclosure_date": "2007-08-15",
+    "type": "auxiliary",
+    "description": "Resets the admin password.",
+    "references": ["CVE-2007-4387", "OSVDB-37667", "cve-2009-1234", "CVE-2007-4387"],
+    "platform": "",
+    "path": "/modules/auxiliary/admin/2wire/xslt_password_reset.rb",
+    "check": false,
+    "notes": {}
+  },
+  "post_multi/gather/env": {
+    "name": "Multi Gather Generic Operating System Environment Settings",
+    "fullname": "post/multi/gather/env",
+    "aliases": [],
+    "rank": 300,
+    "disclosure_date": null,
+    "type": "post",
+    "description": "Shows the environment.",
+    "references": [],
+    "platform": "",
+    "path": "/modules/post/multi/gather/env.rb",
+    "check": false,
+    "notes": {}
+  },
+  "exploit_test/traversal": {
+    "name": "A module with an odd path",
+    "fullname": "exploit/test/traversal",
+    "aliases": [],
+    "rank": 500,
+    "disclosure_date": "2020-02-30",
+    "type": "exploit",
+    "description": "Its path climbs out of modules.",
+    "references": ["CVE-2020-0001"],
+    "platform": "",
+    "path": "/modules/../etc/passwd",
+    "check": false,
+    "notes": {}
+  }
+}
