@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -233,5 +235,65 @@ func TestAnArchiveWithoutCVEFilesIsRefused(t *testing.T) {
 	defer srv.Close()
 	if _, _, _, err := Fetch(context.Background(), srv.Client(), srv.URL); err == nil || !strings.Contains(err.Error(), "503") {
 		t.Errorf("503: %v", err)
+	}
+}
+
+// lyingArchive is a small CVE member followed by a CVE member whose header (base-256 size field)
+// declares size bytes and has no body, so a reader that trusts the size fails at once instead of
+// running away.
+func lyingArchive(t *testing.T, size int64) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	one := `[{"full_name":"a/b"}]`
+	if err := tw.WriteHeader(&tar.Header{Name: "root/2024/CVE-2024-1000.json", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(one))}); err != nil {
+		t.Fatal(err)
+	}
+	tw.Write([]byte(one))
+	if err := tw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	blk := make([]byte, 512)
+	copy(blk, "root/2024/CVE-2024-2000.json")
+	copy(blk[100:], "0000644\x00")
+	copy(blk[108:], "0000000\x00")
+	copy(blk[116:], "0000000\x00")
+	blk[124] = 0x80
+	for i := 0; i < 8; i++ {
+		blk[135-i] = byte(size >> (8 * i))
+	}
+	copy(blk[136:], "00000000000\x00")
+	blk[156] = '0'
+	copy(blk[257:], "ustar\x0000")
+	for i := 148; i < 156; i++ {
+		blk[i] = ' '
+	}
+	sum := 0
+	for _, b := range blk {
+		sum += int(b)
+	}
+	copy(blk[148:], fmt.Sprintf("%06o\x00 ", sum))
+	gz.Write(blk)
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestALyingSizeIsRefusedBeforeItIsAdded(t *testing.T) {
+	_, _, err := fetch(t, lyingArchive(t, math.MaxInt64))
+	if err == nil || !strings.Contains(err.Error(), "unpacked bytes") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestTheRowsCapIsEnforced(t *testing.T) {
+	data := archive(t, member{name: "root/2024/CVE-2024-1000.json", body: `[{"full_name":"a/1"},{"x":1},{"full_name":"a/2"}]`})
+	o := maxRows
+	maxRows = 2
+	defer func() { maxRows = o }()
+	if _, _, err := fetch(t, data); err == nil || !strings.Contains(err.Error(), "more than 2 repositories") {
+		t.Fatalf("err %v", err)
 	}
 }

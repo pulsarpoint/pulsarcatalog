@@ -24,12 +24,18 @@ import (
 const URL = "https://codeload.github.com/nomi-sec/PoC-in-GitHub/tar.gz/refs/heads/master"
 
 // The caps are four times what was measured on 2026-12-13: 6,776,462 bytes packed, 38,368,601
-// in 12,950 files, 30,640 repositories. Variables so a test can lower them. maxUnpacked is the
-// sum of the sizes of the members that are read.
+// unpacked in 12,932 CVE files, 30,621 repositories (maxFiles keeps the 12,950 first counted).
+// Variables so a test can lower them. maxUnpacked is the sum of the sizes of the members that
+// are read; maxRows counts every repository object met, skipped ones too.
+//
+// Memory with the caps as they are: a file is read whole (at most maxUnpacked, about 153 MB)
+// and its list is copied once by Unmarshal, so the peak is a few hundred MB; the rows kept
+// are bounded by maxRows (about 122,000), each a few hundred bytes plus its Details.
 var (
 	maxBytes    int64 = 4 * 6_776_462
 	maxUnpacked int64 = 4 * 38_368_601
 	maxFiles          = 4 * 12_950
+	maxRows           = 4 * 30_621
 )
 
 var cveFile = regexp.MustCompile(`^[^/]+/[0-9]{4}/(CVE-[0-9]{4}-[0-9]{4,})\.json$`)
@@ -93,15 +99,20 @@ func Fetch(ctx context.Context, client *http.Client, url string) (version string
 		if files > maxFiles {
 			return "", nil, stats, fmt.Errorf("pocgithub: the archive has more than %d CVE files", maxFiles)
 		}
-		unpacked += hdr.Size
-		if hdr.Size < 0 || unpacked > maxUnpacked {
+		// The size is the archive's claim and may be any int64: compare before adding.
+		if hdr.Size < 0 || hdr.Size > maxUnpacked-unpacked {
 			return "", nil, stats, fmt.Errorf("pocgithub: the CVE files are over the cap of %d unpacked bytes", maxUnpacked)
 		}
-		data, err := io.ReadAll(tr)
+		unpacked += hdr.Size
+		data, err := io.ReadAll(io.LimitReader(tr, hdr.Size+1))
 		if err != nil {
 			return "", nil, stats, fmt.Errorf("pocgithub: %w", err)
 		}
-		rows = readFile(cve, data, rows, &stats)
+		var over bool
+		rows, over = readFile(cve, data, rows, &stats)
+		if over {
+			return "", nil, stats, fmt.Errorf("pocgithub: the archive has more than %d repositories", maxRows)
+		}
 	}
 	if files == 0 {
 		return "", nil, stats, errors.New("pocgithub: no CVE files in the archive")
@@ -114,15 +125,18 @@ func Fetch(ctx context.Context, client *http.Client, url string) (version string
 }
 
 // readFile appends the rows of one CVE file's list of repositories.
-func readFile(cve string, data []byte, rows []security.Exploit, stats *security.ExploitStats) []security.Exploit {
+func readFile(cve string, data []byte, rows []security.Exploit, stats *security.ExploitStats) (_ []security.Exploit, overCap bool) {
 	var list []json.RawMessage
 	if err := json.Unmarshal(data, &list); err != nil || list == nil {
 		stats.Skipped++
-		return rows
+		return rows, false
 	}
 	seen := map[string]bool{}
 	for _, raw := range list {
 		stats.Entries++
+		if stats.Entries > maxRows {
+			return rows, true
+		}
 		var r repo
 		if err := json.Unmarshal(raw, &r); err != nil || r.FullName == "" {
 			stats.Skipped++
@@ -145,7 +159,7 @@ func readFile(cve string, data []byte, rows []security.Exploit, stats *security.
 		seen[r.FullName] = true
 		rows = append(rows, e)
 	}
-	return rows
+	return rows, false
 }
 
 // githubLink returns s when it is an https address on github.com, else "".
