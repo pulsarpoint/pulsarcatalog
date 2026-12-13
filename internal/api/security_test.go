@@ -79,11 +79,11 @@ func TestImportsListsTheSecurityFeeds(t *testing.T) {
 	e.withSecurity(nil)
 	var p securityPage
 	get(t, e, c, "/api/imports", &p)
-	if len(p.Security) != len(schedule.SecurityFeeds) {
+	if len(p.Security) != len(security.Feeds) {
 		t.Fatalf("%d feeds", len(p.Security))
 	}
 	for i, f := range p.Security {
-		if f.Feed != string(schedule.SecurityFeeds[i]) || f.Run != nil || f.Version != "" || f.ImportedAt != nil || string(f.Counts) != "{}" {
+		if f.Feed != string(security.Feeds[i]) || f.Run != nil || f.Version != "" || f.ImportedAt != nil || string(f.Counts) != "{}" {
 			t.Errorf("%d: %+v", i, f)
 		}
 	}

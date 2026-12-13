@@ -11,17 +11,21 @@ import (
 )
 
 // The session lock keys of the schedules: none is lockCatalogue, lockPublish or the
-// migration lock.
+// migration lock. 7050240 is taken too, by the exploit levels' rebuild (LockExploitLevels in
+// internal/db/queries/security.sql, a transaction lock): no schedule may use it.
 var scheduleLocks = map[string]int64{
-	"registry":         7050211,
-	"wappalyzer":       7050214,
-	"backup":           7050213,
-	"security-cvelist": 7050231,
-	"security-nvd":     7050232,
-	"security-kev":     7050233,
-	"security-epss":    7050234,
-	"security-eol":     7050235,
-	"security-names":   7050236,
+	"registry":            7050211,
+	"wappalyzer":          7050214,
+	"backup":              7050213,
+	"security-cvelist":    7050231,
+	"security-nvd":        7050232,
+	"security-kev":        7050233,
+	"security-epss":       7050234,
+	"security-eol":        7050235,
+	"security-names":      7050236,
+	"security-exploitdb":  7050237,
+	"security-metasploit": 7050238,
+	"security-pocgithub":  7050239,
 }
 
 // ErrUnknownSchedule is returned for a schedule name the store has no lock for.

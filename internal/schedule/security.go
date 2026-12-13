@@ -20,8 +20,11 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/security/cvelist"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security/eol"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security/epss"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/exploitdb"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security/kev"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/metasploit"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security/nvd"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/pocgithub"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -29,6 +32,7 @@ import (
 type SecuritySources struct {
 	Client                                      *http.Client // built with NewSecurityClient so tests and DefaultSecuritySources exercise the same stall guard
 	GitHubAPI, NVDBase, KEVURL, EPSSURL, EOLURL string
+	ExploitDBURL, MetasploitURL, PoCGitHubURL   string
 	CVEListDownloads                            string     // what the CVE list's archive address must start with
 	NVDLastYear                                 func() int // the newest yearly file; default: the clock's year
 }
@@ -51,7 +55,8 @@ var stallTimeout = 30 * time.Second
 // DefaultSecuritySources reads the feeds from their public addresses.
 func DefaultSecuritySources() *SecuritySources {
 	return &SecuritySources{Client: NewSecurityClient(nil, stallTimeout), GitHubAPI: cvelist.GitHubAPI,
-		CVEListDownloads: cvelist.Downloads, NVDBase: nvd.Base, KEVURL: kev.URL, EPSSURL: epss.URL, EOLURL: eol.URL}
+		CVEListDownloads: cvelist.Downloads, NVDBase: nvd.Base, KEVURL: kev.URL, EPSSURL: epss.URL, EOLURL: eol.URL,
+		ExploitDBURL: exploitdb.URL, MetasploitURL: metasploit.URL, PoCGitHubURL: pocgithub.URL}
 }
 
 // NewSecurityClient returns an *http.Client wrapping base (http.DefaultTransport when nil) with a
@@ -218,11 +223,6 @@ const (
 	securityEvery = 24 * time.Hour
 )
 
-// SecurityFeeds are the lists this package imports, in security.Feeds order: the tick runs
-// them, SecurityRuns reads them (the Imports page's cards) and "Import now" takes only them.
-// The exploit lists (security.ExploitDB, Metasploit, PoCGitHub) have no import yet.
-var SecurityFeeds = []security.Feed{security.CVEList, security.NVD, security.KEV, security.EPSS, security.EOL}
-
 // securityName is a list's schedule (its lock and its record).
 func securityName(f security.Feed) string { return "security-" + string(f) }
 
@@ -232,14 +232,15 @@ func (s *Schedules) SecurityConfigured() bool { return s.c.Security != nil }
 // SecurityScheduled says whether the tick imports the security lists by itself (once a day).
 func (s *Schedules) SecurityScheduled() bool { return s.c.Security != nil && !s.c.SecurityScheduleOff }
 
-// Security is serve's tick (in its own goroutine): each feed runs when due under securityDue,
-// one after another, each with its own lock and schedule_runs row. Off without sources, and
-// when the daily schedule is off (SecurityScheduleOff: only "Import now" imports).
+// Security is serve's tick (in its own goroutine): each feed of security.Feeds runs when due
+// under securityDue, one after another, each with its own lock and schedule_runs row. Off
+// without sources, and when the daily schedule is off (SecurityScheduleOff: only "Import now"
+// imports).
 func (s *Schedules) Security(ctx context.Context) {
 	if !s.SecurityScheduled() {
 		return
 	}
-	for _, f := range SecurityFeeds {
+	for _, f := range security.Feeds {
 		if ctx.Err() != nil {
 			return
 		}
@@ -300,7 +301,7 @@ func securityDue(prev store.ScheduleRun, imported bool, now time.Time) bool {
 // runs in the background; the work records the end and releases the lock. by is logged. After
 // the CVE list or NVD, the work then builds the names when due (SecurityNames): the list's card
 // says done and its lock is free before the build begins. The tick's runs (runSecurity) do not:
-// the tick builds once, after all five lists.
+// the tick builds once, after all the lists.
 func (s *Schedules) StartSecurity(ctx context.Context, feed security.Feed, by string) (func(), error) {
 	if s.c.Security == nil {
 		return nil, ErrSecurityOff
@@ -337,12 +338,13 @@ type SecurityRun struct {
 	Version    string // "" when never imported
 	ImportedAt time.Time
 	Counts     json.RawMessage
+	CheckedAt  time.Time // when a run last ended well, changed or not; zero: never recorded
 }
 
-// SecurityRuns reads every list's last run and state, one per feed, in SecurityFeeds order.
+// SecurityRuns reads every list's last run and state, one per feed, in security.Feeds order.
 func (s *Schedules) SecurityRuns(ctx context.Context) ([]SecurityRun, error) {
-	out := make([]SecurityRun, 0, len(SecurityFeeds))
-	for _, f := range SecurityFeeds {
+	out := make([]SecurityRun, 0, len(security.Feeds))
+	for _, f := range security.Feeds {
 		run, err := s.lastRun(ctx, securityName(f))
 		if err != nil {
 			return nil, err
@@ -351,7 +353,8 @@ func (s *Schedules) SecurityRuns(ctx context.Context) ([]SecurityRun, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, SecurityRun{Feed: f, Run: run, Version: state.Version, ImportedAt: state.ImportedAt, Counts: state.Counts})
+		out = append(out, SecurityRun{Feed: f, Run: run, Version: state.Version, ImportedAt: state.ImportedAt, Counts: state.Counts,
+			CheckedAt: state.CheckedAt})
 	}
 	return out, nil
 }
@@ -363,14 +366,20 @@ func (s *Schedules) step(ctx context.Context, name, text string) {
 	}
 }
 
-// importSecurity is a list's work; it says what it did. The run's longest wait for data ends
-// its result ("; longest wait for data 712 ms") when it made a request, and after a run that
-// succeeded joins the counts of the list's last import as longest_wait_ms. That save comes after
-// the import has committed: a stop in that instant does not end it, and its failure is logged,
-// never the run's error.
+// importSecurity is a list's work; it says what it did. A run that succeeded, whether it changed
+// anything or not, records the clock as the list's check time (checked_at). The run's longest
+// wait for data ends its result ("; longest wait for data 712 ms") when it made a request, and
+// after a run that succeeded joins the counts of the list's last import as longest_wait_ms.
+// Both saves come after the import has committed: a stop in that instant does not end them, and
+// their failure is logged, never the run's error.
 func (s *Schedules) importSecurity(ctx context.Context, feed security.Feed) (string, error) {
 	ctx, meter := withWaitMeter(ctx, s.c.Clock)
 	result, err := s.importFeed(ctx, feed)
+	if err == nil {
+		if cerr := s.c.Store.MarkSecFeedChecked(context.WithoutCancel(ctx), string(feed), s.c.Clock()); cerr != nil {
+			s.c.Logf("schedule %s: saving its check time: %v", securityName(feed), cerr)
+		}
+	}
 	longest, asked := meter.read()
 	if !asked {
 		return result, err
@@ -400,6 +409,12 @@ func (s *Schedules) importFeed(ctx context.Context, feed security.Feed) (string,
 		return s.importEPSS(ctx)
 	case security.EOL:
 		return s.importEOL(ctx)
+	case security.ExploitDB:
+		return s.importExploits(ctx, feed, exploitdb.Fetch, s.c.Security.ExploitDBURL)
+	case security.Metasploit:
+		return s.importExploits(ctx, feed, metasploit.Fetch, s.c.Security.MetasploitURL)
+	case security.PoCGitHub:
+		return s.importExploits(ctx, feed, pocgithub.Fetch, s.c.Security.PoCGitHubURL)
 	}
 	return "", fmt.Errorf("unknown security list %q", feed)
 }
@@ -466,6 +481,33 @@ func (s *Schedules) importEOL(ctx context.Context) (string, error) {
 		text += ", " + count(skipped, "product", "products") + " not read"
 	}
 	return text, nil
+}
+
+// exploitFetch is the reader of an exploit list (exploitdb.Fetch, metasploit.Fetch,
+// pocgithub.Fetch); version is the sha256 (hex) of what it read.
+type exploitFetch func(ctx context.Context, client *http.Client, url string) (version string, rows []security.Exploit, stats security.ExploitStats, err error)
+
+// importExploits is the import of an exploit list: read it, and when its sha256 is not the last
+// imported one replace its rows (the levels are rebuilt with them). The result shows the
+// sha256's first 12 characters; the whole of it is the stored version.
+func (s *Schedules) importExploits(ctx context.Context, feed security.Feed, fetch exploitFetch, url string) (string, error) {
+	version, rows, stats, err := fetch(ctx, s.c.Security.Client, url)
+	if err != nil {
+		return "", err
+	}
+	short := version[:min(12, len(version))]
+	if same, err := s.imported(ctx, feed, version); err != nil || same {
+		return noChange(short, err)
+	}
+	if err := s.c.Store.ReplaceExploits(ctx, feed, version, rows, stats, s.c.Clock()); err != nil {
+		return "", err
+	}
+	cves := map[string]bool{}
+	for _, r := range rows {
+		cves[r.CVE] = true
+	}
+	return fmt.Sprintf("%s for %s, %s without a CVE%s (%s)", count(len(rows), "row", "rows"), count(len(cves), "CVE", "CVEs"),
+		count(stats.WithoutCVE, "entry", "entries"), notRead(stats.Skipped), short), nil
 }
 
 // notRead is ", N not read" for the entries a reader left out (U+0000 in a text), "" for none.
@@ -601,9 +643,10 @@ func (s *Schedules) readNVDYear(ctx context.Context, year int, sum string) (chan
 }
 
 // importCVEList downloads the newest release's archive when its name is not the last imported
-// one, writes the records whose hash changed in batches, and removes the archive after the
-// import and when it is unreadable; after any other failure the archive (whole and readable)
-// is kept for the next run, which then downloads nothing.
+// one, writes the records whose hash changed in batches, rebuilds the exploit levels (the
+// records' SSVC feeds them), and removes the archive after the import and when it is
+// unreadable; after any other failure the archive (whole and readable) is kept for the next
+// run, which then downloads nothing.
 func (s *Schedules) importCVEList(ctx context.Context) (string, error) {
 	src, st, name := s.c.Security, s.c.Store, securityName(security.CVEList)
 	rel, err := cvelist.Latest(ctx, src.Client, src.GitHubAPI)
@@ -659,13 +702,18 @@ func (s *Schedules) importCVEList(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// the records' SSVC feeds the levels; before the version is saved, so a failed rebuild
+	// fails the run and the next one reads the archive again
+	if err := st.RebuildExploitLevels(ctx); err != nil {
+		return "", err
+	}
 	published, err := st.CountPublishedCVEs(ctx)
 	if err != nil {
 		return "", err
 	}
 	counts, err := json.Marshal(map[string]int64{"records": int64(stats.Records), "changed": int64(changed),
 		"unchanged": int64(stats.Unchanged), "refused": int64(stats.Refused), "cpe_refused": int64(stats.CPERefused),
-		"published": published})
+		"published": published, "ssvc": int64(stats.SSVC), "ssvc_refused": int64(stats.SSVCRefused)})
 	if err != nil {
 		return "", err
 	}

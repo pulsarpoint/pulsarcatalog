@@ -57,7 +57,7 @@ type historyItem struct {
 // imports answers GET /api/imports: the newest import of each imported source (Wappalyzer,
 // the registry, Nmap) and of the merge (null when none), one page of the history, newest first, and the registry poll:
 // whether its bucket is set up (never its address) and its last check (null when never), and
-// the security lists (five, or none when their jobs are off) and the names for search (always).
+// the security lists (eight, or none when their jobs are off) and the names for search (always).
 func (s *Server) imports(w http.ResponseWriter, r *http.Request) {
 	page := pageParam(r)
 	rows, more, err := s.st.Imports(r.Context(), page)

@@ -12,15 +12,15 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
-// securityNamesName is the names for search's schedule (its lock and its record): the sixth job
-// beside the five lists. It downloads nothing: it builds the names from the CVE list and NVD
+// securityNamesName is the names for search's schedule (its lock and its record): the job
+// beside the security lists. It downloads nothing: it builds the names from the CVE list and NVD
 // already imported.
 const securityNamesName = "security-names"
 
 // ErrNamesBusy is the refusal of "Build now" while a build runs, here or on another server.
 var ErrNamesBusy = errors.New("the names are being built already")
 
-// SecurityNames is the names' part of serve's tick, after the five lists: the names are built
+// SecurityNames is the names' part of serve's tick, after the lists: the names are built
 // when due under namesDue. It needs no sources and runs with the daily import off. "Import now"
 // of the CVE list or NVD runs it too, after the import has ended.
 func (s *Schedules) SecurityNames(ctx context.Context) {

@@ -133,6 +133,27 @@ func TestReplaceKEV(t *testing.T) {
 	}
 }
 
+// KEV's replace rebuilds the levels in its transaction: a CVE in KEV is at level 4, and one that
+// left KEV has no level any more.
+func TestKEVRebuildsTheLevels(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	x := security.KEVEntry{CVE: "CVE-2024-6387", DateAdded: "2024-07-02"}
+	t0 := time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC)
+	if err := st.ReplaceKEV(ctx, "v1", []security.KEVEntry{x}, 0, t0); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := exploitLevels(t, d), []levelRow{{"CVE-2024-6387", 4, "kev", 0}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("levels with the CVE in KEV\n got %+v\nwant %+v", got, want)
+	}
+	if err := st.ReplaceKEV(ctx, "v2", []security.KEVEntry{{CVE: "CVE-2021-44228", DateAdded: "2021-12-10"}}, 0, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := exploitLevels(t, d), []levelRow{{"CVE-2021-44228", 4, "kev", 0}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("levels after the CVE left KEV\n got %+v\nwant %+v", got, want)
+	}
+}
+
 func TestReplaceEPSS(t *testing.T) {
 	st, d := newStoreDB(t)
 	ctx := t.Context()

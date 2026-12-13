@@ -63,9 +63,10 @@ func (s *Store) MarkSecFeedChecked(ctx context.Context, name string, now time.Ti
 		CheckedAt: sql.NullTime{Time: now.UTC().Truncate(time.Millisecond), Valid: true}, Name: name}))
 }
 
-// ReplaceKEV replaces the whole KEV table and saves the feed's state in one transaction; on an
-// error the table and the state stay as they were. skipped is the count of entries the reader
-// left out (items_skipped).
+// ReplaceKEV replaces the whole KEV table, saves the feed's state and rebuilds the exploit
+// levels (a CVE in KEV is at level 4) in one transaction; on an error the table, the state and
+// the levels stay as they were. skipped is the count of entries the reader left out
+// (items_skipped).
 func (s *Store) ReplaceKEV(ctx context.Context, version string, entries []security.KEVEntry, skipped int, now time.Time) error {
 	type row struct {
 		CVE           string `json:"cve_id"`
@@ -107,6 +108,9 @@ func (s *Store) ReplaceKEV(ctx context.Context, version string, entries []securi
 	if err := q.SaveSecFeed(ctx, dbq.SaveSecFeedParams{Name: string(security.KEV), Version: version,
 		ImportedAt: now.UTC().Truncate(time.Millisecond), Counts: counts}); err != nil {
 		return db.CleanError(err)
+	}
+	if err := rebuildExploitLevels(ctx, q); err != nil {
+		return err
 	}
 	return db.CleanError(tx.Commit())
 }

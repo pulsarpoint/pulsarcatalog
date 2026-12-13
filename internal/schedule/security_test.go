@@ -1,6 +1,7 @@
 package schedule_test
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
@@ -39,7 +40,7 @@ const lastYear = nvd.FirstYear + 1
 
 func nvdPath(year int, ext string) string { return fmt.Sprintf("/nvd/nvdcve-2.0-%d.%s", year, ext) }
 
-// feedServer serves the five feeds from the readers' fixtures and counts the requests per path.
+// feedServer serves the eight feeds from the readers' fixtures and counts the requests per path.
 // status answers a path with that status instead; hook, when it returns true, has answered.
 type feedServer struct {
 	t   *testing.T
@@ -50,7 +51,8 @@ type feedServer struct {
 	status      map[string]int
 	hook        func(w http.ResponseWriter, r *http.Request) bool
 	kev, eol    []byte
-	epss        []byte // gzipped
+	epss        []byte            // gzipped
+	exploits    map[string][]byte // the exploit lists' files, by path
 	nvd         map[int][]byte
 	archiveName string
 	archive     []byte
@@ -98,6 +100,35 @@ func zipOf(t *testing.T, files map[string][]byte) []byte {
 	return buf.Bytes()
 }
 
+// pocArchive is PoC-in-GitHub's archive (a gzipped tar) of two CVE files: three repositories
+// for two CVEs.
+func pocArchive(t *testing.T) []byte {
+	t.Helper()
+	files := []struct{ name, body string }{
+		{"PoC-in-GitHub-master/2021/CVE-2021-44228.json", `[{"id":1,"full_name":"a/log4j-poc","html_url":"https://github.com/a/log4j-poc","created_at":"2021-12-09T15:27:38Z"},` +
+			`{"id":2,"full_name":"b/other","html_url":"https://github.com/b/other","created_at":"2021-12-10T01:00:00Z"}]`},
+		{"PoC-in-GitHub-master/2024/CVE-2024-6387.json", `[{"id":3,"full_name":"c/regresshion","html_url":"https://github.com/c/regresshion","created_at":"2024-07-01T10:00:00Z"}]`},
+	}
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, f := range files {
+		if err := tw.WriteHeader(&tar.Header{Name: f.name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(f.body))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(f.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
 // cveArchive is the CVE list's archive (a zip holding a zip) of the three record fixtures;
 // edit changes a record's bytes.
 func cveArchive(t *testing.T, edit func(id string, b []byte) []byte) []byte {
@@ -119,7 +150,8 @@ func newFeedServer(t *testing.T) *feedServer {
 	f := &feedServer{t: t, hits: map[string]int{}, status: map[string]int{},
 		kev: fixture(t, "kev.json"), eol: fixture(t, "eol.json"), epss: gzipped(t, []byte(epssCSV)),
 		nvd:         map[int][]byte{nvd.FirstYear: fixture(t, "nvd-2024.json"), lastYear: []byte(`{"vulnerabilities":[]}`)},
-		archiveName: archiveName, archive: cveArchive(t, nil)}
+		archiveName: archiveName, archive: cveArchive(t, nil),
+		exploits: map[string][]byte{"/exploitdb": fixture(t, "exploitdb.csv"), "/metasploit": fixture(t, "metasploit.json"), "/pocgithub": pocArchive(t)}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -132,6 +164,7 @@ func (f *feedServer) serve(w http.ResponseWriter, r *http.Request) {
 	status, hook := f.status[p], f.hook
 	kev, eol, epss, name, archive := f.kev, f.eol, f.epss, f.archiveName, f.archive
 	years := f.nvd
+	exploits, isExploits := f.exploits[p]
 	f.mu.Unlock()
 	if hook != nil && hook(w, r) {
 		return
@@ -147,6 +180,8 @@ func (f *feedServer) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(eol)
 	case p == "/epss":
 		_, _ = w.Write(epss)
+	case isExploits:
+		_, _ = w.Write(exploits)
 	case p == latestPath:
 		_ = json.NewEncoder(w).Encode(map[string]any{"assets": []map[string]any{
 			{"name": "other.zip", "browser_download_url": f.srv.URL + "/other", "size": 1},
@@ -188,11 +223,20 @@ func (f *feedServer) total() int {
 
 func (f *feedServer) set(fn func()) { f.mu.Lock(); defer f.mu.Unlock(); fn() }
 
+// sha256 is the sha256 (hex) of the exploit list's file served at path: the feed's version.
+func (f *feedServer) sha256(path string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sum := sha256.Sum256(f.exploits[path])
+	return hex.EncodeToString(sum[:])
+}
+
 // sources points the jobs at the server, through the production client's stall guard.
 func (f *feedServer) sources(stall time.Duration) *schedule.SecuritySources {
 	u := f.srv.URL
 	return &schedule.SecuritySources{Client: schedule.NewSecurityClient(f.srv.Client().Transport, stall),
 		GitHubAPI: u + "/github", CVEListDownloads: u + "/archive/", NVDBase: u + "/nvd", KEVURL: u + "/kev", EPSSURL: u + "/epss", EOLURL: u + "/eol",
+		ExploitDBURL: u + "/exploitdb", MetasploitURL: u + "/metasploit", PoCGitHubURL: u + "/pocgithub",
 		NVDLastYear: func() int { return lastYear }}
 }
 
@@ -249,7 +293,8 @@ func (sr *secRig) lockFree(name string) bool {
 func TestEveryFeedImportsOnTheFirstTick(t *testing.T) {
 	sr := newSecRig(t)
 	sr.s.Security(t.Context())
-	for table, want := range map[string]int{"sec_kev": 2, "sec_epss": 2, "sec_eol_products": 2, "sec_nvd": 3, "sec_cves": 3} {
+	for table, want := range map[string]int{"sec_kev": 2, "sec_epss": 2, "sec_eol_products": 2, "sec_nvd": 3, "sec_cves": 3,
+		"sec_exploits WHERE source = 'exploitdb'": 3, "sec_exploits WHERE source = 'metasploit'": 4, "sec_exploits WHERE source = 'pocgithub'": 3} {
 		if n := sr.count(`SELECT count(*) FROM ` + table); n != want {
 			t.Errorf("%s has %d rows, want %d", table, n, want)
 		}
@@ -264,13 +309,17 @@ func TestEveryFeedImportsOnTheFirstTick(t *testing.T) {
 		security.KEV:     "2 entries (2026.12.10)" + wait("0"),
 		security.EPSS:    "2 scores (2026-12-10T12:00:21Z)" + wait("0"),
 		security.EOL:     "2 products, 3 releases, 1 CPE identifier not read" + wait("0"),
+		security.ExploitDB: "3 rows for 3 CVEs, 2 entries without a CVE, 1 not read (" +
+			sr.f.sha256("/exploitdb")[:12] + ")" + wait("0"),
+		security.Metasploit: "4 rows for 4 CVEs, 1 entry without a CVE (" + sr.f.sha256("/metasploit")[:12] + ")" + wait("0"),
+		security.PoCGitHub:  "3 rows for 2 CVEs, 0 entries without a CVE (" + sr.f.sha256("/pocgithub")[:12] + ")" + wait("0"),
 	}
-	if len(list) != len(schedule.SecurityFeeds) {
+	if len(list) != len(security.Feeds) {
 		t.Fatalf("%d runs", len(list))
 	}
 	for i, r := range list {
-		if r.Feed != schedule.SecurityFeeds[i] {
-			t.Errorf("run %d is %s, want %s", i, r.Feed, schedule.SecurityFeeds[i])
+		if r.Feed != security.Feeds[i] {
+			t.Errorf("run %d is %s, want %s", i, r.Feed, security.Feeds[i])
 		}
 		if !r.Run.Ran || r.Run.Finished.IsZero() || r.Run.Running || r.Run.Error != "" || r.Version == "" || r.ImportedAt.IsZero() {
 			t.Errorf("%s: %+v", r.Feed, r)
@@ -299,7 +348,7 @@ func TestEveryFeedImportsOnTheFirstTick(t *testing.T) {
 	if err := json.Unmarshal(runs[security.CVEList].Counts, &cveCounts); err != nil || cveCounts.Records != 3 || cveCounts.Changed != 3 || cveCounts.Published != 2 {
 		t.Errorf("cvelist counts %s %v", runs[security.CVEList].Counts, err)
 	}
-	for _, f := range schedule.SecurityFeeds {
+	for _, f := range security.Feeds {
 		if !sr.lockFree("security-" + string(f)) {
 			t.Errorf("the lock of %s is held after the tick", f)
 		}
@@ -317,12 +366,16 @@ func TestAFeedIsNotAskedAgainBeforeADayHasPassed(t *testing.T) {
 	}
 	sr.clk.add(24*time.Hour - 5*time.Minute)
 	sr.s.Security(t.Context())
-	for _, p := range []string{latestPath, nvdPath(nvd.FirstYear, "meta"), "/kev", "/epss", "/eol"} {
+	for _, p := range []string{latestPath, nvdPath(nvd.FirstYear, "meta"), "/kev", "/epss", "/eol", "/exploitdb", "/metasploit", "/pocgithub"} {
 		if sr.f.hit(p) != 2 {
 			t.Errorf("%s asked %d times, want 2", p, sr.f.hit(p))
 		}
 	}
-	for f, r := range sr.runs() {
+	runs := sr.runs()
+	if len(runs) != len(security.Feeds) {
+		t.Fatalf("%d runs", len(runs))
+	}
+	for f, r := range runs {
 		if !strings.HasPrefix(r.Run.Result, "no change") || r.Run.Error != "" {
 			t.Errorf("%s on the second day: %+v", f, r.Run)
 		}
@@ -934,8 +987,8 @@ func TestAStalledDownloadFailsWithoutHoldingTheLock(t *testing.T) {
 	sr.f.set(func() {
 		sr.f.hook = func(w http.ResponseWriter, r *http.Request) bool {
 			switch r.URL.Path {
-			case "/kev", latestPath, nvdPath(nvd.FirstYear, "meta"): // no answer at all
-			case "/epss", "/eol": // the headers, a first byte, and then nothing
+			case "/kev", latestPath, nvdPath(nvd.FirstYear, "meta"), "/metasploit": // no answer at all
+			case "/epss", "/eol", "/exploitdb", "/pocgithub": // the headers, a first byte, and then nothing
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write([]byte{0x1f})
 				w.(http.Flusher).Flush()
@@ -946,7 +999,7 @@ func TestAStalledDownloadFailsWithoutHoldingTheLock(t *testing.T) {
 			return true
 		}
 	})
-	for _, f := range schedule.SecurityFeeds {
+	for _, f := range security.Feeds {
 		run, err := s.StartSecurity(t.Context(), f, "goran")
 		if err != nil {
 			t.Fatal(err)
@@ -1011,5 +1064,163 @@ func TestSmallBatchesImportTheSame(t *testing.T) {
 				t.Errorf("sec_nvd %d, sec_cves %d, sec_cpe_matches %d", a, b, m)
 			}
 		})
+	}
+}
+
+// exploitPaths are the exploit lists' paths on the feed server.
+var exploitPaths = map[security.Feed]string{security.ExploitDB: "/exploitdb", security.Metasploit: "/metasploit", security.PoCGitHub: "/pocgithub"}
+
+// Each exploit list's "Import now" stores its rows, the whole sha256 as its version, and says
+// what it read with the hash's first 12 characters; the same file again changes nothing.
+func TestTheExploitFeedsImport(t *testing.T) {
+	results := map[security.Feed]string{
+		security.ExploitDB:  "3 rows for 3 CVEs, 2 entries without a CVE, 1 not read",
+		security.Metasploit: "4 rows for 4 CVEs, 1 entry without a CVE",
+		security.PoCGitHub:  "3 rows for 2 CVEs, 0 entries without a CVE",
+	}
+	rows := map[security.Feed]int{security.ExploitDB: 3, security.Metasploit: 4, security.PoCGitHub: 3}
+	for _, feed := range []security.Feed{security.ExploitDB, security.Metasploit, security.PoCGitHub} {
+		t.Run(string(feed), func(t *testing.T) {
+			sr := newSecRig(t)
+			sum := sr.f.sha256(exploitPaths[feed])
+			first := sr.importNow(feed)
+			if first.Run.Error != "" || first.Run.Result != results[feed]+" ("+sum[:12]+")"+wait("0") || first.Version != sum {
+				t.Fatalf("first run %+v", first)
+			}
+			if n := sr.count(`SELECT count(*) FROM sec_exploits WHERE source = $1`, string(feed)); n != rows[feed] {
+				t.Errorf("%d rows, want %d", n, rows[feed])
+			}
+			if n := sr.count(`SELECT count(*) FROM sec_exploits WHERE source <> $1`, string(feed)); n != 0 {
+				t.Errorf("%d rows of other sources", n)
+			}
+			if n := sr.count(`SELECT count(*) FROM sec_exploit_levels`); n == 0 {
+				t.Error("the levels were not rebuilt")
+			}
+			for _, other := range []string{latestPath, "/kev", "/epss", "/eol"} {
+				if sr.f.hit(other) != 0 {
+					t.Errorf("Import now of %s asked %s", feed, other)
+				}
+			}
+
+			sr.clk.add(time.Hour)
+			second := sr.importNow(feed)
+			if second.Run.Error != "" || second.Run.Result != "no change ("+sum[:12]+")"+wait("0") || second.Version != sum {
+				t.Fatalf("second run %+v", second)
+			}
+			if !second.ImportedAt.Equal(first.ImportedAt) {
+				t.Errorf("the rows were written again: imported at %v, then %v", first.ImportedAt, second.ImportedAt)
+			}
+			if n := sr.count(`SELECT count(*) FROM sec_exploits WHERE source = $1`, string(feed)); n != rows[feed] {
+				t.Errorf("after the second run %d rows, want %d", n, rows[feed])
+			}
+		})
+	}
+}
+
+// Every list's run that ends well, whether it changed anything or not, records the clock as the
+// list's check time.
+func TestARunThatEndsWellRecordsTheCheckTime(t *testing.T) {
+	sr := newSecRig(t)
+	t0 := sr.clk.now()
+	sr.s.Security(t.Context())
+	runs := sr.runs()
+	if len(runs) != len(security.Feeds) {
+		t.Fatalf("%d runs", len(runs))
+	}
+	for f, r := range runs {
+		if r.Run.Error != "" || !r.CheckedAt.Equal(t0) {
+			t.Errorf("%s after a changed run: checked at %v, want %v (%+v)", f, r.CheckedAt, t0, r.Run)
+		}
+	}
+	sr.clk.add(24 * time.Hour)
+	t1 := sr.clk.now()
+	sr.s.Security(t.Context())
+	for f, r := range sr.runs() {
+		if !strings.HasPrefix(r.Run.Result, "no change") || !r.CheckedAt.Equal(t1) || !r.ImportedAt.Equal(t0) {
+			t.Errorf("%s after a run with no change: checked at %v, imported at %v; want %v and %v (%+v)", f, r.CheckedAt, r.ImportedAt, t1, t0, r.Run)
+		}
+	}
+}
+
+// A run that fails changes nothing of the list: its rows, its version and its check time stay
+// those of the run before.
+func TestAFailedRunKeepsTheRowsAndTheCheckTime(t *testing.T) {
+	paths := map[security.Feed]string{security.KEV: "/kev"}
+	for f, p := range exploitPaths {
+		paths[f] = p
+	}
+	tables := map[security.Feed]string{security.KEV: `SELECT count(*) FROM sec_kev`,
+		security.ExploitDB:  `SELECT count(*) FROM sec_exploits WHERE source = 'exploitdb'`,
+		security.Metasploit: `SELECT count(*) FROM sec_exploits WHERE source = 'metasploit'`,
+		security.PoCGitHub:  `SELECT count(*) FROM sec_exploits WHERE source = 'pocgithub'`}
+	for feed, path := range paths {
+		t.Run(string(feed), func(t *testing.T) {
+			sr := newSecRig(t)
+			first := sr.importNow(feed)
+			rows := sr.count(tables[feed])
+			if first.Run.Error != "" || rows == 0 || first.CheckedAt.IsZero() {
+				t.Fatalf("first run %+v, %d rows", first, rows)
+			}
+			sr.clk.add(24 * time.Hour)
+			sr.f.set(func() { sr.f.status[path] = http.StatusInternalServerError })
+			r := sr.importNow(feed)
+			if !strings.Contains(r.Run.Error, "500") {
+				t.Fatalf("the failed run %+v", r.Run)
+			}
+			if r.Version != first.Version || !r.ImportedAt.Equal(first.ImportedAt) || !r.CheckedAt.Equal(first.CheckedAt) {
+				t.Errorf("after the failed run %+v; before %+v", r, first)
+			}
+			if n := sr.count(tables[feed]); n != rows {
+				t.Errorf("%d rows after the failed run, %d before", n, rows)
+			}
+		})
+	}
+}
+
+// The check time is saved after the import has committed: a failure to save it is logged and
+// leaves the import a success.
+func TestAFailedSaveOfTheCheckTimeLeavesTheImportASuccess(t *testing.T) {
+	sr := newSecRig(t)
+	if _, err := sr.d.ExecContext(t.Context(), `CREATE FUNCTION test_refuse_check() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'check time refused by the test'; END $$;
+		CREATE TRIGGER test_refuse_check BEFORE UPDATE ON sec_feeds FOR EACH ROW
+		WHEN (NEW.checked_at IS DISTINCT FROM OLD.checked_at) EXECUTE FUNCTION test_refuse_check()`); err != nil {
+		t.Fatal(err)
+	}
+	r := sr.importNow(security.ExploitDB)
+	if r.Run.Error != "" || r.Version != sr.f.sha256("/exploitdb") || !r.CheckedAt.IsZero() || sr.count(`SELECT count(*) FROM sec_exploits`) != 3 {
+		t.Fatalf("%+v", r)
+	}
+	if !strings.Contains(sr.log.String(), "check time refused by the test") {
+		t.Errorf("the failed save is not logged: %s", sr.log.String())
+	}
+}
+
+// The CVE list's import ends with the levels rebuilt: a record whose CISA SSVC says poc puts its
+// CVE at level 2. The counts say how many records had an assessment and how many a value
+// outside the allowed ones.
+func TestTheCVEListRebuildsTheLevels(t *testing.T) {
+	sr := newSecRig(t)
+	sr.f.set(func() {
+		sr.f.archive = cveArchive(t, func(id string, b []byte) []byte {
+			if id != "CVE-2025-1000" {
+				return b
+			}
+			return bytes.Replace(b, []byte(`"type":"ssvc","content":{}`),
+				[]byte(`"type":"ssvc","content":{"options":[{"Exploitation":"poc"},{"Automatable":"maybe"}],"timestamp":"2025-01-02T00:00:00Z"}`), 1)
+		})
+	})
+	r := sr.importNow(security.CVEList)
+	if r.Run.Error != "" {
+		t.Fatalf("%+v", r.Run)
+	}
+	if n := sr.count(`SELECT count(*) FROM sec_exploit_levels WHERE cve_id = 'CVE-2025-1000' AND level = 2 AND sources = '{ssvc}'`); n != 1 {
+		t.Errorf("CVE-2025-1000 is not at level 2 from its SSVC: %d rows", n)
+	}
+	if n := sr.count(`SELECT count(*) FROM sec_exploit_levels`); n != 1 {
+		t.Errorf("%d levels, want 1", n)
+	}
+	if counted(t, r, "ssvc") != 1 || counted(t, r, "ssvc_refused") != 1 {
+		t.Errorf("counts %s", r.Counts)
 	}
 }
