@@ -493,6 +493,8 @@ export type CveDetail = CveRow & {
 	epss_percentile: number | null;
 	matches: CveSubList<CpeMatch>;
 	affected: CveSubList<AffectedName>;
+	/** The PoC-in-GitHub repositories, paged like matches and affected (page parameter gpage). */
+	github: CveSubList<ExploitRow>;
 	ssvc: SsvcView | null;
 	/** The sources that give the level: kev, ssvc, exploitdb, metasploit, pocgithub. */
 	exploit_sources: string[];
