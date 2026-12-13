@@ -5,7 +5,7 @@ import {
 import type { AffectedName, BackupRun, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeed, SecurityFeedName, SecurityNames } from './types';
 
 const run = (r: Partial<BackupRun>): BackupRun => ({ started_at: '2026-12-10T10:00:00Z', finished_at: null, running: false, result: '', error: '', ...r });
-const feed = (name: SecurityFeedName, r: BackupRun | null): SecurityFeed => ({ feed: name, run: r, version: '', imported_at: null, counts: {} });
+const feed = (name: SecurityFeedName, r: BackupRun | null): SecurityFeed => ({ feed: name, run: r, version: '', imported_at: null, counts: {}, checked_at: null });
 const neverBuilt: SecurityNames = { run: null, built: false, cvelist_version: '', nvd_version: '', built_at: null, counts: {} };
 const list = (security: SecurityFeed[], names: SecurityNames = neverBuilt): ImportList => ({
 	items: [], page: 1, page_size: 50, has_more: false, total: 0, sources: [], registry: { configured: true, check: null }, security, security_scheduled: true,
@@ -25,6 +25,30 @@ describe('the security list cards', () => {
 			'Probability of exploitation, FIRST',
 			'endoflife.date'
 		]);
+	});
+	it('include the three exploit lists, each with a card', () => {
+		const names: SecurityFeedName[] = ['exploitdb', 'metasploit', 'pocgithub'];
+		const cards = feedCards(list(names.map((n) => feed(n, null))), at);
+		expect(cards.map((c) => c.feed)).toEqual(names);
+		expect(cards.map((c) => c.title)).toEqual(['Exploit-DB', 'Metasploit', 'PoC-in-GitHub']);
+		expect(cards.every((c) => c.from !== '')).toBe(true);
+	});
+	it('end with when the list was last read well, whenever that is known, and not otherwise', () => {
+		const read = (r: BackupRun | null, checked: string | null) => ({ ...feed('kev', r), checked_at: checked });
+		const [ok, failed, never, running] = feedCards(
+			list([
+				read(run({ finished_at: '2026-12-10T10:01:00Z', result: '412 entries' }), '2026-12-10T10:01:00Z'),
+				read(run({ finished_at: '2026-12-11T11:01:00Z', error: 'the download broke' }), '2026-12-10T10:01:00Z'),
+				read(run({ finished_at: '2026-12-10T10:01:00Z', result: '412 entries' }), null),
+				read(run({ running: true }), '2026-12-09T09:00:00Z')
+			]),
+			at
+		);
+		expect(ok.line).toBe('Last run 10:00: 412 entries. · last read 10:01');
+		expect(failed.line).toBe('The import of 10:00 failed: the download broke. · last read 10:01');
+		expect(never.line).toBe('Last run 10:00: 412 entries.');
+		expect(running.line).toBe('Importing since 10:00. · last read 09:00');
+		expect(never.line).not.toContain('last read');
 	});
 	it('say each state in the registry check’s wording, and disable only the running one', () => {
 		const cards = feedCards(
@@ -132,10 +156,18 @@ describe('the vulnerabilities address', () => {
 		expect(vulnFiltersFromURL(new URL('http://x' + vulnsHref(f, 1)))).toEqual(f);
 	});
 	it('uses the API’s names for every filter', () => {
-		const f = { q: 'x', severity: 'high', kev: true, linked: true, product: 'nginx', vendors: ['f5'], vproduct: 'nginx', sort: 'epss', dir: 'asc' };
+		const f = { q: 'x', severity: 'high', kev: true, linked: true, exploit: '3', product: 'nginx', vendors: ['f5'], vproduct: 'nginx', sort: 'epss', dir: 'asc' };
 		const p = vulnParams(f, 1);
-		expect(p.toString()).toBe('q=x&severity=high&kev=1&linked=1&product=nginx&vendor=f5&vproduct=nginx&sort=epss&dir=asc');
+		expect(p.toString()).toBe('q=x&severity=high&kev=1&linked=1&exploit=3&product=nginx&vendor=f5&vproduct=nginx&sort=epss&dir=asc');
 		expect(vulnFiltersFromURL(new URL('http://x/?' + p))).toEqual(f);
+	});
+	it('reads and writes the exploit level, and reads a value outside 1 to 4 as none', () => {
+		const f = vulnFiltersFromURL(new URL('http://x/vulnerabilities?exploit=2'));
+		expect(f).toEqual({ ...emptyVulnFilters, exploit: '2' });
+		expect(vulnsHref(f, 1)).toBe('/vulnerabilities?exploit=2');
+		for (const bad of ['0', '5', 'x', '', '-1', '1.5']) {
+			expect(vulnFiltersFromURL(new URL('http://x/vulnerabilities?exploit=' + bad)).exploit).toBe('');
+		}
 	});
 	it('reads every vendor and the product, and no longer the CPE filter', () => {
 		const f = vulnFiltersFromURL(new URL('http://x/vulnerabilities?vendor=a&vendor=b&vproduct=x&cpe_vendor=z&cpe_product=y&cpe_part=a'));

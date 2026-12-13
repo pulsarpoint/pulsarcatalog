@@ -1,4 +1,4 @@
-/** The Security lists cards of the Imports page: five public lists, each with its last run and its button. */
+/** The Security lists cards of the Imports page: eight public lists, each with its last run and its button. */
 import type { AffectedName, BackupRun, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeedName } from './types';
 
 /** The sentence beside the section's title when the service imports the lists by itself. */
@@ -17,7 +17,10 @@ const names: Record<SecurityFeedName, { title: string; from: string }> = {
 	nvd: { title: 'NVD', from: 'nvd.nist.gov, the yearly files' },
 	kev: { title: 'CISA KEV', from: 'Known exploited vulnerabilities' },
 	epss: { title: 'EPSS', from: 'Probability of exploitation, FIRST' },
-	eol: { title: 'End of life', from: 'endoflife.date' }
+	eol: { title: 'End of life', from: 'endoflife.date' },
+	exploitdb: { title: 'Exploit-DB', from: 'Public exploits, exploit-database on GitLab' },
+	metasploit: { title: 'Metasploit', from: 'Modules of the Metasploit Framework' },
+	pocgithub: { title: 'PoC-in-GitHub', from: 'Repositories that claim a proof of concept' }
 };
 
 /** The words of a card's line: for a list's import, or for the names' build. */
@@ -44,7 +47,7 @@ export function feedCards(list: ImportList, when: (t: string) => string): FeedCa
 	return list.security.map((f) => ({
 		feed: f.feed,
 		...names[f.feed],
-		line: runLine(f.run, when, IMPORT_WORDS),
+		line: runLine(f.run, when, IMPORT_WORDS) + (f.checked_at ? ` · last read ${when(f.checked_at)}` : ''),
 		failed: runFailed(f.run),
 		disabled: f.run?.running ? 'This import is running.' : ''
 	}));
@@ -71,30 +74,32 @@ export function namesCard(list: ImportList, when: (t: string) => string): NamesC
  * 'severity' the score, 'epss', 'cve' the id); dir is '' (the highest or newest first) or 'asc'.
  */
 export type VulnFilters = {
-	q: string; severity: string; kev: boolean; linked: boolean; product: string; vendors: string[]; vproduct: string; sort: string; dir: string;
+	q: string; severity: string; kev: boolean; linked: boolean; exploit: string; product: string; vendors: string[]; vproduct: string; sort: string; dir: string;
 };
-export const emptyVulnFilters: VulnFilters = { q: '', severity: '', kev: false, linked: false, product: '', vendors: [], vproduct: '', sort: '', dir: '' };
+export const emptyVulnFilters: VulnFilters = { q: '', severity: '', kev: false, linked: false, exploit: '', product: '', vendors: [], vproduct: '', sort: '', dir: '' };
 
 /** The address's filters, with what the API would refuse dropped (cleanVulnFilters). */
 export function vulnFiltersFromURL(url: URL): VulnFilters {
 	const g = (k: string) => url.searchParams.get(k) ?? '';
 	return cleanVulnFilters({
-		q: g('q'), severity: g('severity'), kev: g('kev') === '1', linked: g('linked') === '1', product: g('product'),
+		q: g('q'), severity: g('severity'), kev: g('kev') === '1', linked: g('linked') === '1', exploit: g('exploit'), product: g('product'),
 		vendors: url.searchParams.getAll('vendor'), vproduct: g('vproduct'), sort: g('sort'), dir: g('dir')
 	});
 }
 
 const SEVERITY_FILTERS = ['', 'critical', 'high', 'medium', 'low', 'none', 'unscored'];
+const EXPLOIT_FILTERS = ['', '1', '2', '3', '4'];
 const SORTS = ['', 'severity', 'epss', 'cve'];
 
 /**
- * The filters without what the API refuses: an unknown severity, sort or direction, an empty
+ * The filters without what the API refuses: an unknown severity, exploit level, sort or direction, an empty
  * vendor (a repeated one counts once), and a product named with two or more vendors. The API's
  * own names of the defaults (sort=published, dir=desc) are written as no value.
  */
 export function cleanVulnFilters(f: VulnFilters): VulnFilters {
 	const out = { ...f, vendors: [...new Set(f.vendors.filter((v) => v !== ''))] };
 	if (!SEVERITY_FILTERS.includes(out.severity)) out.severity = '';
+	if (!EXPLOIT_FILTERS.includes(out.exploit)) out.exploit = '';
 	if (out.sort === 'published' || !SORTS.includes(out.sort)) out.sort = '';
 	if (out.dir !== 'asc') out.dir = '';
 	if (out.vendors.length > 1) out.vproduct = '';
@@ -221,6 +226,7 @@ export function vulnParams(f: VulnFilters, page: number): URLSearchParams {
 	if (f.severity) p.set('severity', f.severity);
 	if (f.kev) p.set('kev', '1');
 	if (f.linked) p.set('linked', '1');
+	if (f.exploit) p.set('exploit', f.exploit);
 	if (f.product) p.set('product', f.product);
 	for (const v of f.vendors) p.append('vendor', v);
 	if (f.vproduct) p.set('vproduct', f.vproduct);

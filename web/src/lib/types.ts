@@ -209,9 +209,9 @@ export type ImportView = {
 	error: string; // why it failed; "" when it did not
 };
 export type ImportItem = ImportView & { source: string };
-export type SecurityFeedName = 'cvelist' | 'nvd' | 'kev' | 'epss' | 'eol';
+export type SecurityFeedName = 'cvelist' | 'nvd' | 'kev' | 'epss' | 'eol' | 'exploitdb' | 'metasploit' | 'pocgithub';
 /** A security list: its last run (null when never run; while running, result is the step it is at). */
-export type SecurityFeed = { feed: SecurityFeedName; run: BackupRun | null; version: string; imported_at: string | null; counts: Record<string, number> };
+export type SecurityFeed = { feed: SecurityFeedName; run: BackupRun | null; version: string; imported_at: string | null; counts: Record<string, number>; checked_at: string | null };
 export type ImportList = {
 	items: ImportItem[];
 	page: number;
@@ -399,8 +399,10 @@ export type CveRow = {
 	kev: boolean;
 	epss: number | null;
 	products: CveProduct[] | null;
+	/** The strongest exploit evidence: 0 none, 1 unverified, 2 public, 3 weaponised, 4 exploited. */
+	exploit_level: number;
 };
-export type CveSummary = { published: number; with_cpe: number; in_kev: number; linked: number };
+export type CveSummary = { published: number; with_cpe: number; in_kev: number; linked: number; with_exploit: number };
 /** A vendor filter's key and shown spelling. */
 export type VendorLabel = { key: string; name: string };
 /** A product filter's keys and shown spellings; vendor_key and vendor are "" for a product of no vendor. */
@@ -463,6 +465,20 @@ export type AffectedName = {
 	version_type: string;
 	status: string;
 };
+/** One entry of an exploit list about a CVE; details is the entry as the list gave it, so any field may be missing or of another type. */
+export type ExploitRow = {
+	source: string;
+	source_id: string;
+	level: number;
+	title: string;
+	url: string;
+	published: string | null;
+	details: unknown;
+};
+/** CISA's SSVC assessment; a value CISA did not give is "". */
+export type SsvcView = { exploitation: string; automatable: string; technical_impact: string; at: string | null };
+/** When a list that feeds the level last ended well (null when never). */
+export type ListRead = { list: string; checked_at: string | null };
 export type CveSubList<T> = { items: T[]; page: number; has_more: boolean; total: number };
 export type CveDetail = CveRow & {
 	state: string;
@@ -477,6 +493,12 @@ export type CveDetail = CveRow & {
 	epss_percentile: number | null;
 	matches: CveSubList<CpeMatch>;
 	affected: CveSubList<AffectedName>;
+	ssvc: SsvcView | null;
+	/** The sources that give the level: kev, ssvc, exploitdb, metasploit, pocgithub. */
+	exploit_sources: string[];
+	/** Every source's rows but PoC-in-GitHub, which is the sub-list github. */
+	exploits: ExploitRow[];
+	lists_read: ListRead[];
 };
 
 /** One release cycle of an endoflife.date product; dates are "YYYY-MM-DD" or null. */
@@ -495,7 +517,7 @@ export type EolRelease = {
 /** An end-of-life product linked to a catalogue product, with its releases. */
 export type EntryEol = { name: string; label: string; link: string; releases: EolRelease[] };
 /** What a catalogue entry's page shows about security. */
-export type EntrySecurity = { cves: number; kev: number; newest: CveRow[]; eol: EntryEol[] };
+export type EntrySecurity = { cves: number; kev: number; newest: CveRow[]; eol: EntryEol[]; exploits: number };
 /** One item of the end-of-life list. */
 export type EolProduct = {
 	name: string;

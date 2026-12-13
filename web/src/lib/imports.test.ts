@@ -97,7 +97,7 @@ describe('the page looks again', () => {
 		expect(anyRunning(list({ check: check({ running: true }) }))).toBe(true);
 	});
 	it('while a security list imports', () => {
-		const feed = (running: boolean): SecurityFeed => ({ feed: 'kev', run: check({ running }), version: '', imported_at: null, counts: {} });
+		const feed = (running: boolean): SecurityFeed => ({ feed: 'kev', run: check({ running }), version: '', imported_at: null, counts: {}, checked_at: null });
 		expect(anyRunning(list({ security: [feed(false)] }))).toBe(false);
 		expect(anyRunning(list({ security: [feed(false), feed(true)] }))).toBe(true);
 	});
