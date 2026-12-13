@@ -142,15 +142,23 @@ func TestCleanDetails(t *testing.T) {
 		t.Fatalf("invalid UTF-8: ok %v, %q", ok, got)
 	}
 
+	for _, raw := range []string{`{"n":12345678901234567890}`, `{"n":1.50}`} {
+		if got, ok := security.CleanDetails(json.RawMessage(raw)); !ok || string(got) != raw {
+			t.Errorf("%s: got %s, %v", raw, got, ok)
+		}
+	}
+
 	for name, raw := range map[string]string{
-		"null":       `null`,
-		"a list":     `[]`,
-		"a text":     `"text"`,
-		"two values": `{"a":1} {"b":2}`,
-		"no JSON":    `not json`,
-		"empty":      ``,
-		"a NUL":      `{"d":"a\u0000b"}`,
-		"a NUL key":  `{"d\u0000":1}`,
+		"null":                 `null`,
+		"a list":               `[]`,
+		"a text":               `"text"`,
+		"two values":           `{"a":1} {"b":2}`,
+		"no JSON":              `not json`,
+		"empty":                ``,
+		"a NUL":                `{"d":"a\u0000b"}`,
+		"a NUL key":            `{"d\u0000":1}`,
+		"a huge number":        `{"n":1e999999}`,
+		"a huge negative deep": `{"a":[{"n":-1e999999}]}`,
 	} {
 		if _, ok := security.CleanDetails(json.RawMessage(raw)); ok {
 			t.Errorf("%s: accepted", name)

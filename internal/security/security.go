@@ -11,6 +11,7 @@ import (
 	"io"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -95,7 +96,8 @@ func ExploitHasNUL(e Exploit) bool {
 // (numbers kept as written: json.Decoder.UseNumber), requires a JSON object, and marshals it
 // again without HTML escaping, so the bytes are valid UTF-8 with no lone surrogates whatever
 // the source sent. ok is false when raw is not one JSON object or holds U+0000 in a key or a
-// text (as ExploitHasNUL finds it).
+// text (as ExploitHasNUL finds it), or a number anywhere inside it that float64 cannot hold
+// (such as 1e999999), which Postgres numeric would refuse.
 func CleanDetails(raw json.RawMessage) (clean json.RawMessage, ok bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -107,7 +109,7 @@ func CleanDetails(raw json.RawMessage) (clean json.RawMessage, ok bool) {
 		return nil, false
 	}
 	obj, isObject := v.(map[string]any)
-	if !isObject || jsonHasNUL(obj) {
+	if !isObject || jsonHasNUL(obj) || jsonNumberOutOfRange(obj) {
 		return nil, false
 	}
 	var out bytes.Buffer
@@ -133,6 +135,28 @@ func jsonHasNUL(v any) bool {
 	case []any:
 		for _, x := range v {
 			if jsonHasNUL(x) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// jsonNumberOutOfRange reports a json.Number in v that strconv.ParseFloat finds out of range.
+func jsonNumberOutOfRange(v any) bool {
+	switch v := v.(type) {
+	case json.Number:
+		_, err := strconv.ParseFloat(string(v), 64)
+		return errors.Is(err, strconv.ErrRange)
+	case map[string]any:
+		for _, x := range v {
+			if jsonNumberOutOfRange(x) {
+				return true
+			}
+		}
+	case []any:
+		for _, x := range v {
+			if jsonNumberOutOfRange(x) {
 				return true
 			}
 		}
