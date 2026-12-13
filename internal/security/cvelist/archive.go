@@ -20,7 +20,9 @@ import (
 var ErrBadArchive = errors.New("cvelist: unreadable archive")
 
 // Stats counts what ReadArchive met.
-type Stats struct{ Records, Unchanged, Refused, CPERefused int }
+// SSVC counts the records with an SSVC value stored; SSVCRefused those with a value outside the
+// allowed ones.
+type Stats struct{ Records, Unchanged, Refused, CPERefused, SSVC, SSVCRefused int }
 
 // ReadArchive unpacks the inner zip beside the archive (removed when it returns) and for every
 // entry named CVE-*.json computes the sha256 of its bytes; a record whose id is in known with the
@@ -81,7 +83,7 @@ func ReadArchive(ctx context.Context, path string, known map[string]string, fn f
 			st.Unchanged++
 			continue
 		}
-		c, refused, err := Parse(raw)
+		c, refused, ssvcRefused, err := parseChecked(raw)
 		if err != nil {
 			st.Refused++
 			continue
@@ -91,6 +93,12 @@ func ReadArchive(ctx context.Context, path string, known map[string]string, fn f
 			continue
 		}
 		st.CPERefused += refused
+		if ssvcRefused {
+			st.SSVCRefused++
+		}
+		if c.SSVC.Exploitation != "" || c.SSVC.Automatable != "" || c.SSVC.TechnicalImpact != "" {
+			st.SSVC++
+		}
 		if err := fn(c); err != nil {
 			return st, err
 		}

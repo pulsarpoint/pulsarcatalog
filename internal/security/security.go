@@ -244,6 +244,7 @@ type CVE struct {
 	CWEs                     []string
 	CVSS                     CVSS
 	CVSSSource               string // "", "cna", "adp"
+	SSVC                     SSVC   // CISA's assessment; zero when the record has none
 	Affected                 []NameAffected
 	CPEs                     []CPEMatch // Source "cna" or "adp"
 	Hash                     string     // sha256 (hex) of the record's file

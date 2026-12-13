@@ -413,6 +413,10 @@ func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {
 		Vector    string   `json:"cvss_vector"`
 		Source    string   `json:"cvss_source"`
 		Hash      string   `json:"record_hash"`
+		SSVCExpl  string   `json:"ssvc_exploitation"`
+		SSVCAuto  string   `json:"ssvc_automatable"`
+		SSVCImpct string   `json:"ssvc_technical_impact"`
+		SSVCAt    string   `json:"ssvc_at"`
 	}
 	type affectedRow struct {
 		CVE     string `json:"cve_id"`
@@ -464,7 +468,11 @@ func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {
 			ids = append(ids, r.ID)
 			row := cveRow{ID: r.ID, State: r.State, Assigner: r.Assigner, Title: r.Title, Summary: r.Summary,
 				CWEs: r.CWEs, Version: r.CVSS.Version, Score: r.CVSS.Score, Severity: r.CVSS.Severity,
-				Vector: r.CVSS.Vector, Source: r.CVSSSource, Hash: r.Hash}
+				Vector: r.CVSS.Vector, Source: r.CVSSSource, Hash: r.Hash, SSVCExpl: r.SSVC.Exploitation,
+				SSVCAuto: r.SSVC.Automatable, SSVCImpct: r.SSVC.TechnicalImpact}
+			if !r.SSVC.At.IsZero() {
+				row.SSVCAt = r.SSVC.At.UTC().Format(time.RFC3339Nano)
+			}
 			if row.CWEs == nil {
 				row.CWEs = []string{}
 			}

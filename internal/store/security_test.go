@@ -553,3 +553,41 @@ func TestCountPublishedCVEs(t *testing.T) {
 		t.Fatalf("published %d %v", n, err)
 	}
 }
+
+func TestWriteCVEsWritesSSVC(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	raw, err := os.ReadFile("../security/testdata/cve/CVE-2024-3400.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := cvelist.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteCVEs(ctx, []security.CVE{c}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() (e, a, i string, at *time.Time) {
+		t.Helper()
+		var n sql.NullTime
+		if err := d.QueryRowContext(ctx, `SELECT ssvc_exploitation, ssvc_automatable, ssvc_technical_impact, ssvc_at FROM sec_cves WHERE id = 'CVE-2024-3400'`).Scan(&e, &a, &i, &n); err != nil {
+			t.Fatal(err)
+		}
+		if n.Valid {
+			at = &n.Time
+		}
+		return
+	}
+	e, a, i, at := read()
+	if e != "active" || a != "yes" || i != "total" || at == nil || !at.Equal(c.SSVC.At.Truncate(time.Millisecond)) {
+		t.Fatalf("%q %q %q %v", e, a, i, at)
+	}
+	c.SSVC = security.SSVC{}
+	if err := st.WriteCVEs(ctx, []security.CVE{c}); err != nil {
+		t.Fatal(err)
+	}
+	if e, a, i, at = read(); e != "" || a != "" || i != "" || at != nil {
+		t.Fatalf("not cleared: %q %q %q %v", e, a, i, at)
+	}
+}

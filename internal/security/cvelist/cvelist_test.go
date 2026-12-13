@@ -544,3 +544,62 @@ func TestReadArchiveRefusesARecordUnderAnotherFileName(t *testing.T) {
 		t.Fatalf("%+v %d %v", st, n, err)
 	}
 }
+
+func TestTheRecordsSSVCIsRead(t *testing.T) {
+	c, _, err := Parse(fixture(t, "CVE-2024-3400"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := security.SSVC{Exploitation: "active", Automatable: "yes", TechnicalImpact: "total",
+		At: time.Date(2024, 4, 17, 4, 0, 13, 543_064_000, time.UTC)}
+	if c.SSVC != want {
+		t.Fatalf("ssvc %+v", c.SSVC)
+	}
+	if c.CVSSSource != "" {
+		t.Fatalf("the SSVC metric changed the score: %q", c.CVSSSource)
+	}
+}
+
+func TestSSVCIsReadOnlyFromCISA(t *testing.T) {
+	raw := strings.Replace(string(fixture(t, "CVE-2024-3400")), `"shortName": "CISA-ADP"`, `"shortName": "SomeoneElse"`, 1)
+	c, _, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SSVC != (security.SSVC{}) {
+		t.Fatalf("ssvc %+v", c.SSVC)
+	}
+}
+
+func TestAnSSVCValueOutsideTheListIsDropped(t *testing.T) {
+	raw := strings.Replace(string(fixture(t, "CVE-2024-3400")), `{"Exploitation": "active"}`, `{"Exploitation": "maybe"}`, 1)
+	dir := t.TempDir()
+	path := buildArchive(t, dir, map[string]string{"cves/2024/3xxx/CVE-2024-3400.json": raw})
+	var got security.CVE
+	st, err := ReadArchive(t.Context(), path, nil, func(c security.CVE) error { got = c; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SSVC.Exploitation != "" || got.SSVC.Automatable != "yes" || got.SSVC.TechnicalImpact != "total" {
+		t.Fatalf("ssvc %+v", got.SSVC)
+	}
+	if st.SSVC != 1 || st.SSVCRefused != 1 {
+		t.Fatalf("stats %+v", st)
+	}
+	// Values are compared lower-cased.
+	c, _, err := Parse([]byte(strings.Replace(string(fixture(t, "CVE-2024-3400")), `"active"`, `"Active"`, 1)))
+	if err != nil || c.SSVC.Exploitation != "active" {
+		t.Fatalf("%+v %v", c.SSVC, err)
+	}
+}
+
+func TestARejectedRecordHasNoSSVC(t *testing.T) {
+	raw := strings.Replace(string(fixture(t, "CVE-2024-3400")), `"PUBLISHED"`, `"REJECTED"`, 1)
+	c, _, err := Parse([]byte(raw))
+	if err != nil || c.State != "rejected" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if c.SSVC != (security.SSVC{}) {
+		t.Fatalf("ssvc %+v", c.SSVC)
+	}
+}

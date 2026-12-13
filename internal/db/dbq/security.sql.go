@@ -2011,23 +2011,28 @@ func (q *Queries) SetSecFeedLongestWait(ctx context.Context, arg SetSecFeedLonge
 
 const upsertCVEs = `-- name: UpsertCVEs :exec
 INSERT INTO sec_cves (id, state, published_at, updated_at, assigner, title, summary, cwes, cvss_version, cvss_score,
-    cvss_severity, cvss_vector, cvss_source, record_hash)
+    cvss_severity, cvss_vector, cvss_source, record_hash, ssvc_exploitation, ssvc_automatable,
+    ssvc_technical_impact, ssvc_at)
 SELECT u.id, u.state, NULLIF(u.published_at, '')::timestamptz, NULLIF(u.updated_at, '')::timestamptz, u.assigner,
        u.title, u.summary, ARRAY(SELECT jsonb_array_elements_text(u.cwes)), u.cvss_version,
        CASE WHEN u.cvss_version = '' THEN NULL ELSE u.cvss_score::numeric END, u.cvss_severity, u.cvss_vector,
-       u.cvss_source, u.record_hash
+       u.cvss_source, u.record_hash, u.ssvc_exploitation, u.ssvc_automatable, u.ssvc_technical_impact,
+       NULLIF(u.ssvc_at, '')::timestamptz
 FROM jsonb_to_recordset($1::jsonb) AS u (id text, state text, published_at text, updated_at text, assigner text,
      title text, summary text, cwes jsonb, cvss_version text, cvss_score text, cvss_severity text, cvss_vector text,
-     cvss_source text, record_hash text)
+     cvss_source text, record_hash text, ssvc_exploitation text, ssvc_automatable text, ssvc_technical_impact text,
+     ssvc_at text)
 ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state, published_at = EXCLUDED.published_at,
     updated_at = EXCLUDED.updated_at, assigner = EXCLUDED.assigner, title = EXCLUDED.title,
     summary = EXCLUDED.summary, cwes = EXCLUDED.cwes, cvss_version = EXCLUDED.cvss_version,
     cvss_score = EXCLUDED.cvss_score, cvss_severity = EXCLUDED.cvss_severity, cvss_vector = EXCLUDED.cvss_vector,
-    cvss_source = EXCLUDED.cvss_source, record_hash = EXCLUDED.record_hash
+    cvss_source = EXCLUDED.cvss_source, record_hash = EXCLUDED.record_hash,
+    ssvc_exploitation = EXCLUDED.ssvc_exploitation, ssvc_automatable = EXCLUDED.ssvc_automatable,
+    ssvc_technical_impact = EXCLUDED.ssvc_technical_impact, ssvc_at = EXCLUDED.ssvc_at
 `
 
 // The rows come as a JSON array; a time that is not a time fails the statement. An empty time is
-// NULL, so is the score of a record with no score. cwes is a JSON array of texts.
+// NULL (ssvc_at too), so is the score of a record with no score. cwes is a JSON array of texts.
 func (q *Queries) UpsertCVEs(ctx context.Context, rows json.RawMessage) error {
 	_, err := q.db.ExecContext(ctx, upsertCVEs, rows)
 	return err

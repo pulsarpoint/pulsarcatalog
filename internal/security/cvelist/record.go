@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +30,10 @@ type cvssData struct {
 }
 
 type metric struct {
+	Other *struct {
+		Type    string          `json:"type"`
+		Content json.RawMessage `json:"content"`
+	} `json:"other"`
 	V40 *cvssData `json:"cvssV4_0"`
 	V31 *cvssData `json:"cvssV3_1"`
 	V30 *cvssData `json:"cvssV3_0"`
@@ -65,6 +70,9 @@ type applicability struct {
 }
 
 type container struct {
+	Provider struct {
+		ShortName string `json:"shortName"`
+	} `json:"providerMetadata"`
 	Title           string          `json:"title"`
 	Descriptions    []description   `json:"descriptions"`
 	RejectedReasons []description   `json:"rejectedReasons"`
@@ -148,6 +156,59 @@ func score(metrics []metric) (security.CVSS, bool) {
 	return security.CVSS{}, false
 }
 
+// ssvcValues are the values the store accepts, by the key CISA gives them under.
+var ssvcValues = map[string][]string{
+	"exploitation":     {"none", "poc", "active"},
+	"automatable":      {"yes", "no"},
+	"technical impact": {"partial", "total"},
+}
+
+// ssvc is the first SSVC metric of the CISA-ADP container. refused says that a value was outside
+// the allowed ones (and left as ""). A timestamp that does not parse leaves At zero.
+func ssvc(adp []container) (s security.SSVC, refused bool) {
+	for i := range adp {
+		if adp[i].Provider.ShortName != "CISA-ADP" {
+			continue
+		}
+		for _, m := range adp[i].Metrics {
+			if m.Other == nil || m.Other.Type != "ssvc" {
+				continue
+			}
+			var content struct {
+				Options   []map[string]string `json:"options"`
+				Timestamp string              `json:"timestamp"`
+			}
+			if json.Unmarshal(m.Other.Content, &content) != nil {
+				continue
+			}
+			for _, opt := range content.Options {
+				for k, v := range opt {
+					key, val := strings.ToLower(k), strings.ToLower(strings.TrimSpace(v))
+					allowed, known := ssvcValues[key]
+					if !known {
+						continue
+					}
+					if !slices.Contains(allowed, val) {
+						refused = true
+						continue
+					}
+					switch key {
+					case "exploitation":
+						s.Exploitation = val
+					case "automatable":
+						s.Automatable = val
+					default:
+						s.TechnicalImpact = val
+					}
+				}
+			}
+			s.At, _ = parseTime(content.Timestamp)
+			return s, refused
+		}
+	}
+	return security.SSVC{}, false
+}
+
 func skipName(s string) bool {
 	s = strings.TrimSpace(s)
 	return s == "" || strings.EqualFold(s, "n/a")
@@ -188,33 +249,40 @@ func cpes(source string, c *container, out *[]security.CPEMatch, refused *int) {
 // Parse reads one CVE record (format 5.x). cpeRefused counts CPE strings ReadCPEMatch refused. A
 // record with U+0000 in a text it stores is refused: the database would refuse its whole batch.
 func Parse(raw []byte) (c security.CVE, cpeRefused int, err error) {
-	c, cpeRefused, err = parse(raw)
-	if err == nil && security.HasNUL(c) {
-		return security.CVE{}, 0, fmt.Errorf("cvelist: %s: a text holds the character U+0000", c.ID)
-	}
+	c, cpeRefused, _, err = parseChecked(raw)
 	return c, cpeRefused, err
 }
 
-func parse(raw []byte) (c security.CVE, cpeRefused int, err error) {
+// parseChecked is Parse that also says whether the record had an SSVC value outside the allowed
+// ones.
+func parseChecked(raw []byte) (c security.CVE, cpeRefused int, ssvcRefused bool, err error) {
+	c, cpeRefused, ssvcRefused, err = parse(raw)
+	if err == nil && security.HasNUL(c) {
+		return security.CVE{}, 0, false, fmt.Errorf("cvelist: %s: a text holds the character U+0000", c.ID)
+	}
+	return c, cpeRefused, ssvcRefused, err
+}
+
+func parse(raw []byte) (c security.CVE, cpeRefused int, ssvcRefused bool, err error) {
 	var r record
 	if err := json.Unmarshal(raw, &r); err != nil {
-		return security.CVE{}, 0, fmt.Errorf("cvelist: not a record: %w", err)
+		return security.CVE{}, 0, false, fmt.Errorf("cvelist: not a record: %w", err)
 	}
 	id := r.Meta.ID
 	if !idPattern.MatchString(id) {
-		return security.CVE{}, 0, fmt.Errorf("cvelist: %q is not a CVE id", id)
+		return security.CVE{}, 0, false, fmt.Errorf("cvelist: %q is not a CVE id", id)
 	}
 	state := strings.ToLower(r.Meta.State)
 	if state != "published" && state != "rejected" {
-		return security.CVE{}, 0, fmt.Errorf("cvelist: %s: state %q", id, r.Meta.State)
+		return security.CVE{}, 0, false, fmt.Errorf("cvelist: %s: state %q", id, r.Meta.State)
 	}
 	sum := sha256.Sum256(raw)
 	c = security.CVE{ID: id, State: state, Assigner: r.Meta.Assigner, Hash: hex.EncodeToString(sum[:])}
 	if c.Published, err = parseTime(r.Meta.Published); err != nil {
-		return security.CVE{}, 0, fmt.Errorf("cvelist: %s: datePublished: %w", id, err)
+		return security.CVE{}, 0, false, fmt.Errorf("cvelist: %s: datePublished: %w", id, err)
 	}
 	if c.Updated, err = parseTime(r.Meta.Updated); err != nil {
-		return security.CVE{}, 0, fmt.Errorf("cvelist: %s: dateUpdated: %w", id, err)
+		return security.CVE{}, 0, false, fmt.Errorf("cvelist: %s: dateUpdated: %w", id, err)
 	}
 	cna := &r.Containers.CNA
 	c.Title = cna.Title
@@ -243,8 +311,9 @@ func parse(raw []byte) (c security.CVE, cpeRefused int, err error) {
 		}
 	}
 	if state == "rejected" {
-		return c, 0, nil
+		return c, 0, false, nil
 	}
+	c.SSVC, ssvcRefused = ssvc(r.Containers.ADP)
 	for _, a := range cna.Affected {
 		if skipName(a.Product) {
 			continue
@@ -262,5 +331,5 @@ func parse(raw []byte) (c security.CVE, cpeRefused int, err error) {
 	for i := range r.Containers.ADP {
 		cpes("adp", &r.Containers.ADP[i], &c.CPEs, &cpeRefused)
 	}
-	return c, cpeRefused, nil
+	return c, cpeRefused, ssvcRefused, nil
 }
