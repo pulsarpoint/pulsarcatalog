@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -362,6 +363,107 @@ func TestVulnerabilityAPI(t *testing.T) {
 	}
 	errCode(t, e.do("GET", "/api/vulnerabilities/CVE-1999-9999", "", "", c), 404, "not_found")
 	errCode(t, e.do("GET", "/api/vulnerabilities/CVE-2024-6387", "", "", nil), 401, "unauthorized")
+}
+
+// exploitPage is the exploit evidence of GET /api/vulnerabilities/{id}.
+type exploitPage struct {
+	ExploitLevel   int             `json:"exploit_level"`
+	SSVC           json.RawMessage `json:"ssvc"`
+	ExploitSources json.RawMessage `json:"exploit_sources"`
+	Exploits       json.RawMessage `json:"exploits"`
+	ListsRead      []struct {
+		List      string  `json:"list"`
+		CheckedAt *string `json:"checked_at"`
+	} `json:"lists_read"`
+	GitHub struct {
+		Items   []map[string]json.RawMessage `json:"items"`
+		Page    int                          `json:"page"`
+		HasMore bool                         `json:"has_more"`
+		Total   int                          `json:"total"`
+	} `json:"github"`
+}
+
+func TestVulnerabilityAnswersItsExploits(t *testing.T) {
+	e := newEnv(t)
+	c := e.withVulnerabilities()
+	ctx := t.Context()
+	if _, err := e.d.ExecContext(ctx, `UPDATE sec_cves SET ssvc_exploitation = 'active', ssvc_automatable = 'yes',
+		ssvc_technical_impact = 'total', ssvc_at = '2024-07-03T10:00:00Z' WHERE id = 'CVE-2024-6387'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.ReplaceExploits(ctx, security.Metasploit, "m1", []security.Exploit{{CVE: "CVE-2024-6387", SourceID: "exploit/linux/ssh/x",
+		Level: security.LevelWeaponised, Title: "regreSSHion", URL: "https://example.org/x", Published: "2024-07-05",
+		Details: json.RawMessage(`{"rank":"excellent"}`)}}, security.ExploitStats{Entries: 1}, e.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	pocs := []security.Exploit{}
+	for i := range 55 {
+		pocs = append(pocs, security.Exploit{CVE: "CVE-2024-6387", SourceID: fmt.Sprintf("o/r%02d", i), Level: security.LevelUnverified,
+			URL: fmt.Sprintf("https://github.com/o/r%02d", i), Details: json.RawMessage(fmt.Sprintf(`{"stargazers_count":%d}`, i))})
+	}
+	if err := e.st.ReplaceExploits(ctx, security.PoCGitHub, "p1", pocs, security.ExploitStats{Entries: 55}, e.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.MarkSecFeedChecked(ctx, "metasploit", time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+
+	var d exploitPage
+	get(t, e, c, "/api/vulnerabilities/CVE-2024-6387", &d)
+	if d.ExploitLevel != 4 || string(d.ExploitSources) != `["kev","metasploit","pocgithub","ssvc"]` ||
+		string(d.SSVC) != `{"exploitation":"active","automatable":"yes","technical_impact":"total","at":"2024-07-03T10:00:00Z"}` {
+		t.Errorf("level %d sources %s ssvc %s", d.ExploitLevel, d.ExploitSources, d.SSVC)
+	}
+	if want := `[{"source":"metasploit","source_id":"exploit/linux/ssh/x","level":3,"title":"regreSSHion","url":"https://example.org/x",` +
+		`"published":"2024-07-05","details":{"rank":"excellent"}}]`; string(d.Exploits) != want {
+		t.Errorf("exploits\n got %s\nwant %s", d.Exploits, want)
+	}
+	lists := []string{}
+	for _, l := range d.ListsRead {
+		lists = append(lists, l.List)
+		if (l.CheckedAt != nil) != (l.List == "metasploit") || (l.CheckedAt != nil && *l.CheckedAt != "2026-12-13T08:00:00Z") {
+			t.Errorf("%s checked at %v", l.List, l.CheckedAt)
+		}
+	}
+	if want := []string{"kev", "cvelist", "metasploit", "exploitdb", "pocgithub"}; !reflect.DeepEqual(lists, want) {
+		t.Errorf("lists read %v, want %v", lists, want)
+	}
+	if g := d.GitHub; len(g.Items) != 50 || g.Page != 1 || !g.HasMore || g.Total != 55 || string(g.Items[0]["source_id"]) != `"o/r54"` ||
+		string(g.Items[0]["published"]) != "null" || string(g.Items[0]["details"]) != `{"stargazers_count":54}` {
+		t.Fatalf("github page 1: %d items, page %d, more %v, total %d", len(g.Items), g.Page, g.HasMore, g.Total)
+	}
+	var two exploitPage
+	get(t, e, c, "/api/vulnerabilities/CVE-2024-6387?gpage=2", &two)
+	if g := two.GitHub; len(g.Items) != 5 || g.Page != 2 || g.HasMore || g.Total != 55 || string(g.Items[4]["source_id"]) != `"o/r00"` {
+		t.Errorf("github page 2: %+v", g)
+	}
+	for _, q := range []string{"gpage=x", "gpage=0", "gpage=-3"} { // read as mpage and apage are: page 1
+		var bad exploitPage
+		get(t, e, c, "/api/vulnerabilities/CVE-2024-6387?"+q, &bad)
+		if bad.GitHub.Page != 1 || len(bad.GitHub.Items) != 50 {
+			t.Errorf("%s: page %d, %d items", q, bad.GitHub.Page, len(bad.GitHub.Items))
+		}
+	}
+	// the list's rows carry the level
+	var l struct {
+		Items []map[string]json.RawMessage `json:"items"`
+	}
+	get(t, e, c, "/api/vulnerabilities", &l)
+	levels := map[string]string{}
+	for _, it := range l.Items {
+		levels[string(it["id"])] = string(it["exploit_level"])
+	}
+	if want := map[string]string{`"CVE-2024-6387"`: "4", `"CVE-2025-1000"`: "0"}; !reflect.DeepEqual(levels, want) {
+		t.Errorf("list levels %v, want %v", levels, want)
+	}
+	// a CVE without evidence: empty lists, never null
+	body := e.do("GET", "/api/vulnerabilities/CVE-2025-1000", "", "", c).Body.String()
+	for _, part := range []string{`"exploit_level":0`, `"ssvc":null`, `"exploit_sources":[]`, `"exploits":[]`,
+		`"github":{"items":[],"page":1,"has_more":false,"total":0}`} {
+		if !strings.Contains(body, part) {
+			t.Errorf("no %s in %s", part, body)
+		}
+	}
 }
 
 func TestEntrySecurityAPI(t *testing.T) {

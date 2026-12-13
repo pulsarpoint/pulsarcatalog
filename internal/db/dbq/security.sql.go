@@ -91,11 +91,14 @@ SELECT c.id, c.published_at, c.title, c.summary,
     COALESCE(to_char(kv.due_date, 'YYYY-MM-DD'), '')::text AS kev_due_date, COALESCE(kv.ransomware, false)::bool AS kev_ransomware,
     COALESCE(kv.short_description, '')::text AS kev_short_description,
     COALESCE(kv.required_action, '')::text AS kev_required_action, COALESCE(kv.notes, '')::text AS kev_notes,
-    e.percentile AS epss_percentile
+    e.percentile AS epss_percentile,
+    c.ssvc_exploitation, c.ssvc_automatable, c.ssvc_technical_impact, c.ssvc_at,
+    COALESCE(to_jsonb(xl.sources), '[]'::jsonb)::jsonb AS exploit_sources
 FROM sec_cves c
 LEFT JOIN sec_nvd n ON n.cve_id = c.id
 LEFT JOIN sec_kev kv ON kv.cve_id = c.id
 LEFT JOIN sec_epss e ON e.cve_id = c.id
+LEFT JOIN sec_exploit_levels xl ON xl.cve_id = c.id
 WHERE c.id = $1::text
 `
 
@@ -134,6 +137,11 @@ type CVEByIDRow struct {
 	KevRequiredAction   string
 	KevNotes            string
 	EpssPercentile      sql.NullString
+	SsvcExploitation    string
+	SsvcAutomatable     string
+	SsvcTechnicalImpact string
+	SsvcAt              sql.NullTime
+	ExploitSources      json.RawMessage
 }
 
 // One CVE, published or rejected, with NVD's item, its KEV entry and its EPSS score when there
@@ -176,8 +184,155 @@ func (q *Queries) CVEByID(ctx context.Context, id string) (CVEByIDRow, error) {
 		&i.KevRequiredAction,
 		&i.KevNotes,
 		&i.EpssPercentile,
+		&i.SsvcExploitation,
+		&i.SsvcAutomatable,
+		&i.SsvcTechnicalImpact,
+		&i.SsvcAt,
+		&i.ExploitSources,
 	)
 	return i, err
+}
+
+const cVEExploitLevels = `-- name: CVEExploitLevels :many
+SELECT l.cve_id, l.level FROM sec_exploit_levels l WHERE l.cve_id IN (SELECT jsonb_array_elements_text($1::jsonb))
+`
+
+type CVEExploitLevelsRow struct {
+	CveID string
+	Level int16
+}
+
+// The exploit evidence level of a page's CVEs (a JSON array of ids); a CVE without a row has none.
+func (q *Queries) CVEExploitLevels(ctx context.Context, ids json.RawMessage) ([]CVEExploitLevelsRow, error) {
+	rows, err := q.db.QueryContext(ctx, cVEExploitLevels, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CVEExploitLevelsRow{}
+	for rows.Next() {
+		var i CVEExploitLevelsRow
+		if err := rows.Scan(&i.CveID, &i.Level); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const cVEExploits = `-- name: CVEExploits :many
+SELECT x.source, x.source_id, x.level, x.title, x.url, COALESCE(to_char(x.published, 'YYYY-MM-DD'), '')::text AS published, x.details
+FROM sec_exploits x
+WHERE x.cve_id = $1::text AND x.source <> 'pocgithub'
+ORDER BY x.level DESC, x.source, x.published DESC NULLS LAST, x.source_id
+`
+
+type CVEExploitsRow struct {
+	Source    string
+	SourceID  string
+	Level     int16
+	Title     string
+	Url       string
+	Published string
+	Details   json.RawMessage
+}
+
+// A CVE's rows of the exploit lists but PoC-in-GitHub (Exploit-DB and Metasploit have some tens
+// for a CVE at most, so it is not paged): the strongest level first, then by source, the newest,
+// the id. published is YYYY-MM-DD, ” when the list gave no date.
+func (q *Queries) CVEExploits(ctx context.Context, cveID string) ([]CVEExploitsRow, error) {
+	rows, err := q.db.QueryContext(ctx, cVEExploits, cveID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CVEExploitsRow{}
+	for rows.Next() {
+		var i CVEExploitsRow
+		if err := rows.Scan(
+			&i.Source,
+			&i.SourceID,
+			&i.Level,
+			&i.Title,
+			&i.Url,
+			&i.Published,
+			&i.Details,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const cVEGitHubPoCs = `-- name: CVEGitHubPoCs :many
+SELECT x.source, x.source_id, x.level, x.title, x.url, COALESCE(to_char(x.published, 'YYYY-MM-DD'), '')::text AS published, x.details
+FROM sec_exploits x
+WHERE x.cve_id = $1::text AND x.source = 'pocgithub'
+ORDER BY (CASE WHEN x.details->>'stargazers_count' ~ '^[0-9]{1,9}$' THEN (x.details->>'stargazers_count')::int END) DESC NULLS LAST,
+    x.source_id
+LIMIT $3::int OFFSET $2::int
+`
+
+type CVEGitHubPoCsParams struct {
+	CveID      string
+	PageOffset int32
+	PageLimit  int32
+}
+
+type CVEGitHubPoCsRow struct {
+	Source    string
+	SourceID  string
+	Level     int16
+	Title     string
+	Url       string
+	Published string
+	Details   json.RawMessage
+}
+
+// A CVE's PoC-in-GitHub repositories by stars, the most first, then by id; a count that is no
+// number, or too large for an int, sorts as none.
+func (q *Queries) CVEGitHubPoCs(ctx context.Context, arg CVEGitHubPoCsParams) ([]CVEGitHubPoCsRow, error) {
+	rows, err := q.db.QueryContext(ctx, cVEGitHubPoCs, arg.CveID, arg.PageOffset, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CVEGitHubPoCsRow{}
+	for rows.Next() {
+		var i CVEGitHubPoCsRow
+		if err := rows.Scan(
+			&i.Source,
+			&i.SourceID,
+			&i.Level,
+			&i.Title,
+			&i.Url,
+			&i.Published,
+			&i.Details,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const cVEHashes = `-- name: CVEHashes :many
@@ -361,6 +516,17 @@ SELECT count(*) FROM sec_cna_affected a WHERE a.cve_id = $1::text
 
 func (q *Queries) CountCVEAffected(ctx context.Context, cveID string) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countCVEAffected, cveID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countCVEGitHubPoCs = `-- name: CountCVEGitHubPoCs :one
+SELECT count(*) FROM sec_exploits x WHERE x.cve_id = $1::text AND x.source = 'pocgithub'
+`
+
+func (q *Queries) CountCVEGitHubPoCs(ctx context.Context, cveID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countCVEGitHubPoCs, cveID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -1992,6 +2158,40 @@ func (q *Queries) SecFeed(ctx context.Context, name string) (SecFeed, error) {
 		&i.CheckedAt,
 	)
 	return i, err
+}
+
+const secFeedsCheckedAt = `-- name: SecFeedsCheckedAt :many
+SELECT f.name, f.checked_at FROM sec_feeds f WHERE f.name IN (SELECT jsonb_array_elements_text($1::jsonb))
+`
+
+type SecFeedsCheckedAtRow struct {
+	Name      string
+	CheckedAt sql.NullTime
+}
+
+// When each of the feeds named (a JSON array of names) last ended well; a feed without a row is
+// not returned.
+func (q *Queries) SecFeedsCheckedAt(ctx context.Context, names json.RawMessage) ([]SecFeedsCheckedAtRow, error) {
+	rows, err := q.db.QueryContext(ctx, secFeedsCheckedAt, names)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SecFeedsCheckedAtRow{}
+	for rows.Next() {
+		var i SecFeedsCheckedAtRow
+		if err := rows.Scan(&i.Name, &i.CheckedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setSecFeedLongestWait = `-- name: SetSecFeedLongestWait :exec

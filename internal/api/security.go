@@ -16,14 +16,16 @@ import (
 )
 
 // securityView is one security list on the Imports page: its last run, and the state of its
-// last import (version, when, counts). Run is null when the list never ran, ImportedAt when
-// it was never imported.
+// last import (version, when, counts, when an import last ended well, changed or not). Run is
+// null when the list never ran, ImportedAt when it was never imported, CheckedAt when no import
+// was recorded as ending well.
 type securityView struct {
 	Feed       string          `json:"feed"`
 	Run        *runView        `json:"run"`
 	Version    string          `json:"version"`
 	ImportedAt *time.Time      `json:"imported_at"`
 	Counts     json.RawMessage `json:"counts"`
+	CheckedAt  *time.Time      `json:"checked_at"`
 }
 
 // securityViews reads the lists in security.Feeds order; none (an empty list) when the
@@ -42,6 +44,10 @@ func (s *Server) securityViews(r *http.Request) ([]securityView, error) {
 		if !run.ImportedAt.IsZero() {
 			t := run.ImportedAt.UTC()
 			v.ImportedAt = &t
+		}
+		if !run.CheckedAt.IsZero() {
+			t := run.CheckedAt.UTC()
+			v.CheckedAt = &t
 		}
 		out = append(out, v)
 	}
@@ -127,9 +133,10 @@ func namedPage(r *http.Request, name string) int64 {
 	return store.Page(page)
 }
 
-// vulnerability answers GET /api/vulnerabilities/{id}?mpage=&apage=: a CVE's page, with one
-// page of its CPE match rows (mpage) and of its "affected" statements (apage). 404 for an id
-// that is no CVE; a rejected CVE is found.
+// vulnerability answers GET /api/vulnerabilities/{id}?mpage=&apage=&gpage=: a CVE's page, with
+// one page of its CPE match rows (mpage), of its "affected" statements (apage) and of its
+// PoC-in-GitHub repositories (gpage, the most stars first). 404 for an id that is no CVE; a
+// rejected CVE is found.
 func (s *Server) vulnerability(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	d, err := s.st.CVE(r.Context(), id)
@@ -137,16 +144,20 @@ func (s *Server) vulnerability(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such CVE")
 		return
 	}
-	mpage, apage := namedPage(r, "mpage"), namedPage(r, "apage")
+	mpage, apage, gpage := namedPage(r, "mpage"), namedPage(r, "apage"), namedPage(r, "gpage")
 	var matches []store.CPEMatchRow
 	var affected []store.AffectedRow
-	var mmore, amore bool
-	var mtotal, atotal int64
+	var github []store.ExploitRow
+	var mmore, amore, gmore bool
+	var mtotal, atotal, gtotal int64
 	if err == nil {
 		matches, mmore, mtotal, err = s.st.CVEMatches(r.Context(), id, mpage)
 	}
 	if err == nil {
 		affected, amore, atotal, err = s.st.CVEAffected(r.Context(), id, apage)
+	}
+	if err == nil {
+		github, gmore, gtotal, err = s.st.CVEGitHubPoCs(r.Context(), id, gpage)
 	}
 	if err != nil {
 		slog.Error("vulnerability failed", "err", err)
@@ -157,7 +168,8 @@ func (s *Server) vulnerability(w http.ResponseWriter, r *http.Request) {
 		store.CVEDetail
 		Matches  subList `json:"matches"`
 		Affected subList `json:"affected"`
-	}{d, subList{matches, mpage, mmore, mtotal}, subList{affected, apage, amore, atotal}})
+		GitHub   subList `json:"github"`
+	}{d, subList{matches, mpage, mmore, mtotal}, subList{affected, apage, amore, atotal}, subList{github, gpage, gmore, gtotal}})
 }
 
 // entrySecurity answers GET /api/entries/{key}/security: the security section of a catalogue

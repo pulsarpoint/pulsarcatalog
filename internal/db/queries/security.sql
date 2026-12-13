@@ -571,6 +571,10 @@ JOIN sec_cves c ON c.id = m.cve_id AND c.state = 'published'
 WHERE m.part = 'a' AND m.cve_id IN (SELECT jsonb_array_elements_text(@ids::jsonb))
 ORDER BY m.cve_id, p.name, p.key;
 
+-- The exploit evidence level of a page's CVEs (a JSON array of ids); a CVE without a row has none.
+-- name: CVEExploitLevels :many
+SELECT l.cve_id, l.level FROM sec_exploit_levels l WHERE l.cve_id IN (SELECT jsonb_array_elements_text(@ids::jsonb));
+
 -- The page's summary: what the last imports of the CVE list and the NVD counted, and the
 -- published CVEs in KEV and of a catalogue product (as the list's filters count them).
 -- name: CVESummary :one
@@ -599,12 +603,42 @@ SELECT c.id, c.published_at, c.title, c.summary,
     COALESCE(to_char(kv.due_date, 'YYYY-MM-DD'), '')::text AS kev_due_date, COALESCE(kv.ransomware, false)::bool AS kev_ransomware,
     COALESCE(kv.short_description, '')::text AS kev_short_description,
     COALESCE(kv.required_action, '')::text AS kev_required_action, COALESCE(kv.notes, '')::text AS kev_notes,
-    e.percentile AS epss_percentile
+    e.percentile AS epss_percentile,
+    c.ssvc_exploitation, c.ssvc_automatable, c.ssvc_technical_impact, c.ssvc_at,
+    COALESCE(to_jsonb(xl.sources), '[]'::jsonb)::jsonb AS exploit_sources
 FROM sec_cves c
 LEFT JOIN sec_nvd n ON n.cve_id = c.id
 LEFT JOIN sec_kev kv ON kv.cve_id = c.id
 LEFT JOIN sec_epss e ON e.cve_id = c.id
+LEFT JOIN sec_exploit_levels xl ON xl.cve_id = c.id
 WHERE c.id = @id::text;
+
+-- A CVE's rows of the exploit lists but PoC-in-GitHub (Exploit-DB and Metasploit have some tens
+-- for a CVE at most, so it is not paged): the strongest level first, then by source, the newest,
+-- the id. published is YYYY-MM-DD, '' when the list gave no date.
+-- name: CVEExploits :many
+SELECT x.source, x.source_id, x.level, x.title, x.url, COALESCE(to_char(x.published, 'YYYY-MM-DD'), '')::text AS published, x.details
+FROM sec_exploits x
+WHERE x.cve_id = @cve_id::text AND x.source <> 'pocgithub'
+ORDER BY x.level DESC, x.source, x.published DESC NULLS LAST, x.source_id;
+
+-- A CVE's PoC-in-GitHub repositories by stars, the most first, then by id; a count that is no
+-- number, or too large for an int, sorts as none.
+-- name: CVEGitHubPoCs :many
+SELECT x.source, x.source_id, x.level, x.title, x.url, COALESCE(to_char(x.published, 'YYYY-MM-DD'), '')::text AS published, x.details
+FROM sec_exploits x
+WHERE x.cve_id = @cve_id::text AND x.source = 'pocgithub'
+ORDER BY (CASE WHEN x.details->>'stargazers_count' ~ '^[0-9]{1,9}$' THEN (x.details->>'stargazers_count')::int END) DESC NULLS LAST,
+    x.source_id
+LIMIT @page_limit::int OFFSET @page_offset::int;
+
+-- name: CountCVEGitHubPoCs :one
+SELECT count(*) FROM sec_exploits x WHERE x.cve_id = @cve_id::text AND x.source = 'pocgithub';
+
+-- When each of the feeds named (a JSON array of names) last ended well; a feed without a row is
+-- not returned.
+-- name: SecFeedsCheckedAt :many
+SELECT f.name, f.checked_at FROM sec_feeds f WHERE f.name IN (SELECT jsonb_array_elements_text(@names::jsonb));
 
 -- A CVE's CPE match rows by source and order, each with the catalogue product that owns its
 -- application CPE, if one does.

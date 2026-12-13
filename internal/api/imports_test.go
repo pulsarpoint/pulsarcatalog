@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pulsarpoint/pulsarcatalog/internal/security"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
 
@@ -135,4 +136,46 @@ func TestPublishedVersionsAreListed(t *testing.T) {
 		t.Fatalf("%+v", l)
 	}
 	errCode(t, e.do("GET", "/api/published-versions", "", "", nil), http.StatusUnauthorized, "unauthorized")
+}
+
+// The Imports answer's security lists are the eight feeds in security.Feeds order, each with
+// when its import last ended well (checked_at, null before).
+func TestTheImportsAnswerNamesEightLists(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	e.withSecurity(nil)
+	lists := func() []map[string]json.RawMessage {
+		t.Helper()
+		var p struct {
+			Security []map[string]json.RawMessage `json:"security"`
+		}
+		get(t, e, c, "/api/imports", &p)
+		return p.Security
+	}
+	got := lists()
+	if len(got) != 8 || len(security.Feeds) != 8 {
+		t.Fatalf("%d lists, %d feeds", len(got), len(security.Feeds))
+	}
+	for i, l := range got {
+		if string(l["feed"]) != `"`+string(security.Feeds[i])+`"` || string(l["checked_at"]) != "null" {
+			t.Errorf("%d: feed %s checked_at %s", i, l["feed"], l["checked_at"])
+		}
+	}
+	if w := e.do("POST", "/api/imports/security/kev", "", "", c); w.Code != http.StatusAccepted {
+		t.Fatalf("kev: %d %s", w.Code, w.Body)
+	}
+	e.srv.Wait()
+	want := `"` + e.clk.now().UTC().Truncate(time.Millisecond).Format(time.RFC3339Nano) + `"`
+	for _, l := range lists() {
+		if string(l["feed"]) == `"kev"` && string(l["checked_at"]) != want {
+			t.Errorf("kev checked_at %s, want %s", l["checked_at"], want)
+		}
+		if string(l["feed"]) != `"kev"` && string(l["checked_at"]) != "null" {
+			t.Errorf("%s checked_at %s", l["feed"], l["checked_at"])
+		}
+	}
+	if w := e.do("POST", "/api/imports/security/exploitdb", "", "", c); w.Code != http.StatusAccepted || w.Body.String() != "{\"ok\":true}\n" {
+		t.Fatalf("exploitdb: %d %s", w.Code, w.Body)
+	}
+	e.srv.Wait()
 }

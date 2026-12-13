@@ -35,16 +35,17 @@ type CVEFilter struct {
 
 // CVERow is one item of the vulnerabilities list.
 type CVERow struct {
-	ID          string       `json:"id"`
-	PublishedAt *time.Time   `json:"published_at"`
-	Title       string       `json:"title"`
-	Summary     string       `json:"summary"`
-	Severity    string       `json:"severity"` // NVD's when NVD has a score, else the record's
-	Score       *float64     `json:"score"`
-	ScoreSource string       `json:"score_source"` // "nvd", "cna", "adp", ""
-	KEV         bool         `json:"kev"`
-	EPSS        *float64     `json:"epss"`
-	Products    []ProductRef `json:"products"`
+	ID           string       `json:"id"`
+	PublishedAt  *time.Time   `json:"published_at"`
+	Title        string       `json:"title"`
+	Summary      string       `json:"summary"`
+	Severity     string       `json:"severity"` // NVD's when NVD has a score, else the record's
+	Score        *float64     `json:"score"`
+	ScoreSource  string       `json:"score_source"` // "nvd", "cna", "adp", ""
+	KEV          bool         `json:"kev"`
+	EPSS         *float64     `json:"epss"`
+	Products     []ProductRef `json:"products"`
+	ExploitLevel int          `json:"exploit_level"` // the CVE's exploit evidence (sec_exploit_levels): 1 to 4, 0 none
 }
 
 // CVESummary heads the list. Published and WithCPE are what the last imports of the CVE list
@@ -82,7 +83,7 @@ type KEVView struct {
 }
 
 // CVEDetail is a CVE's page: the list row's fields and the rest of the record, NVD's item, the
-// KEV entry and the EPSS percentile.
+// KEV entry, the EPSS percentile and the exploit evidence.
 type CVEDetail struct {
 	CVERow
 	State          string           `json:"state"`
@@ -95,6 +96,10 @@ type CVEDetail struct {
 	NVDModifiedAt  *time.Time       `json:"nvd_modified_at"`
 	KEVEntry       *KEVView         `json:"kev_entry"` // nil when not in KEV
 	EPSSPercentile *float64         `json:"epss_percentile"`
+	SSVC           *SSVCView        `json:"ssvc"`            // CISA's assessment; nil when CISA gave none
+	ExploitSources []string         `json:"exploit_sources"` // who gives the level (sec_exploit_levels' sources: kev, ssvc, the exploit lists)
+	Exploits       []ExploitRow     `json:"exploits"`        // the rows of every exploit list but PoC-in-GitHub (CVEGitHubPoCs pages those)
+	ListsRead      []ListRead       `json:"lists_read"`      // the lists that feed the level, when each last ended well
 }
 
 // CPEMatchRow is one CPE match row of a CVE; Owner is the catalogue product that owns its
@@ -522,8 +527,8 @@ func cveRowOf(r dbq.ListCVEsRow) (CVERow, error) {
 	return out, nil
 }
 
-// cveRows turns a page's rows into list rows and reads their catalogue products with one
-// statement for the page's ids.
+// cveRows turns a page's rows into list rows and reads their catalogue products and exploit
+// levels with one statement each for the page's ids.
 func (s *Store) cveRows(ctx context.Context, rows []dbq.ListCVEsRow) ([]CVERow, error) {
 	out := make([]CVERow, len(rows))
 	idx := make(map[string]int, len(rows))
@@ -549,6 +554,13 @@ func (s *Store) cveRows(ctx context.Context, rows []dbq.ListCVEsRow) ([]CVERow, 
 	for _, p := range prods {
 		i := idx[p.CveID]
 		out[i].Products = append(out[i].Products, ProductRef{Key: p.Key, Name: p.Name})
+	}
+	levels, err := s.q.CVEExploitLevels(ctx, data)
+	if err != nil {
+		return nil, db.CleanError(err)
+	}
+	for _, l := range levels {
+		out[idx[l.CveID]].ExploitLevel = int(l.Level)
 	}
 	return out, nil
 }
@@ -578,12 +590,25 @@ func (s *Store) CVE(ctx context.Context, id string) (CVEDetail, error) {
 		return CVEDetail{}, err
 	}
 	d := CVEDetail{CVERow: rows[0], State: r.State, Assigner: r.Assigner, UpdatedAt: timeOf(r.UpdatedAt), CWEs: []string{},
-		NVDStatus: r.NvdStatus, NVDModifiedAt: timeOf(r.NvdModifiedAt)}
+		NVDStatus: r.NvdStatus, NVDModifiedAt: timeOf(r.NvdModifiedAt),
+		SSVC: ssvcView(r.SsvcExploitation, r.SsvcAutomatable, r.SsvcTechnicalImpact, r.SsvcAt)}
 	if err := json.Unmarshal(r.Cwes, &d.CWEs); err != nil {
 		return CVEDetail{}, err
 	}
 	if d.CWEs == nil {
 		d.CWEs = []string{}
+	}
+	if err := json.Unmarshal(r.ExploitSources, &d.ExploitSources); err != nil {
+		return CVEDetail{}, err
+	}
+	if d.ExploitSources == nil {
+		d.ExploitSources = []string{}
+	}
+	if d.Exploits, err = s.cveExploits(ctx, r.ID); err != nil {
+		return CVEDetail{}, err
+	}
+	if d.ListsRead, err = s.listsRead(ctx); err != nil {
+		return CVEDetail{}, err
 	}
 	record, err := cvss(r.CvssVersion, r.RecordScore, r.CvssSeverity, r.CvssVector)
 	if err != nil {
