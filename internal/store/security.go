@@ -12,13 +12,15 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/security"
 )
 
-// SecFeed is the state of one security list: the version last imported, when, and what the
-// import counted (a JSON object).
+// SecFeed is the state of one security list: the version last imported, when, what the import
+// counted (a JSON object), and when its import last ended well, changed or not (CheckedAt; zero:
+// never recorded).
 type SecFeed struct {
 	Name       string
 	Version    string
 	ImportedAt time.Time
 	Counts     json.RawMessage
+	CheckedAt  time.Time
 }
 
 // SecFeed reads a feed's state; ok is false when the feed was never imported.
@@ -30,10 +32,15 @@ func (s *Store) SecFeed(ctx context.Context, name string) (SecFeed, bool, error)
 	if err != nil {
 		return SecFeed{}, false, db.CleanError(err)
 	}
-	return SecFeed{Name: r.Name, Version: r.Version, ImportedAt: r.ImportedAt.UTC(), Counts: r.Counts}, true, nil
+	f := SecFeed{Name: r.Name, Version: r.Version, ImportedAt: r.ImportedAt.UTC(), Counts: r.Counts}
+	if r.CheckedAt.Valid {
+		f.CheckedAt = r.CheckedAt.Time.UTC()
+	}
+	return f, true, nil
 }
 
-// SaveSecFeed writes a feed's state, replacing the row of the same name.
+// SaveSecFeed writes a feed's state, replacing the row of the same name; CheckedAt is not
+// written (MarkSecFeedChecked is), and a stored one stays.
 func (s *Store) SaveSecFeed(ctx context.Context, f SecFeed) error {
 	counts := f.Counts
 	if len(counts) == 0 {
@@ -47,6 +54,13 @@ func (s *Store) SaveSecFeed(ctx context.Context, f SecFeed) error {
 // the feed's last import as longest_wait_ms; a feed never imported is left as it is.
 func (s *Store) SetSecFeedLongestWait(ctx context.Context, name string, ms int64) error {
 	return db.CleanError(s.q.SetSecFeedLongestWait(ctx, dbq.SetSecFeedLongestWaitParams{Ms: ms, Name: name}))
+}
+
+// MarkSecFeedChecked records now as when the feed's import last ended well; a feed never
+// imported has no row and is left as it is.
+func (s *Store) MarkSecFeedChecked(ctx context.Context, name string, now time.Time) error {
+	return db.CleanError(s.q.MarkSecFeedChecked(ctx, dbq.MarkSecFeedCheckedParams{
+		CheckedAt: sql.NullTime{Time: now.UTC().Truncate(time.Millisecond), Valid: true}, Name: name}))
 }
 
 // ReplaceKEV replaces the whole KEV table and saves the feed's state in one transaction; on an

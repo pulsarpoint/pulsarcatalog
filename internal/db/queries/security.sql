@@ -10,6 +10,10 @@ ON CONFLICT (name) DO UPDATE SET version = EXCLUDED.version, imported_at = EXCLU
 -- name: SetSecFeedLongestWait :exec
 UPDATE sec_feeds SET counts = counts || jsonb_build_object('longest_wait_ms', @ms::bigint) WHERE name = @name;
 
+-- When the feed's import last ended well, changed or not (no row: nothing).
+-- name: MarkSecFeedChecked :exec
+UPDATE sec_feeds SET checked_at = @checked_at WHERE name = @name;
+
 -- name: DeleteKEV :exec
 DELETE FROM sec_kev;
 
@@ -53,6 +57,43 @@ SELECT u.name, u.ord, u.cycle, u.label, NULLIF(u.release_date, '')::date, NULLIF
        NULLIF(u.eoas_from, '')::date, u.is_eol, u.is_maintained, u.is_lts, u.latest, NULLIF(u.latest_date, '')::date
 FROM jsonb_to_recordset(@rows::jsonb) AS u (name text, ord int, cycle text, label text, release_date text, eol_from text,
      eoas_from text, is_eol boolean, is_maintained boolean, is_lts boolean, latest text, latest_date text);
+
+-- An exploit list replaces only its own rows of sec_exploits.
+-- name: DeleteExploitsOfSource :exec
+DELETE FROM sec_exploits WHERE source = @source;
+
+-- The rows come as a JSON array, all of one source; an empty date is stored as NULL, and a text
+-- that is not a date, or a level outside 1 to 3, fails the statement.
+-- name: InsertExploits :exec
+INSERT INTO sec_exploits (cve_id, source, source_id, level, title, url, published, details)
+SELECT u.cve_id, @source::text, u.source_id, u.level, u.title, u.url, NULLIF(u.published, '')::date, u.details
+FROM jsonb_to_recordset(@rows::jsonb) AS u (cve_id text, source_id text, level smallint, title text, url text,
+    published text, details jsonb);
+
+-- The rebuild of sec_exploit_levels is lock, delete, insert in one transaction. The lock is held
+-- to the transaction's end, so two rebuilds that start together run one after the other (each
+-- would otherwise insert the rows the other inserted). Key 7050240 is taken nowhere else.
+-- name: LockExploitLevels :exec
+SELECT pg_advisory_xact_lock(7050240);
+
+-- name: DeleteExploitLevels :exec
+DELETE FROM sec_exploit_levels;
+
+-- The one place a CVE's level is worked out: the strongest of a KEV entry (4), CISA's SSVC
+-- exploitation (active 4, poc 2) and its sec_exploits rows (their own level). entries counts
+-- the sec_exploits rows only.
+-- name: InsertExploitLevels :exec
+INSERT INTO sec_exploit_levels (cve_id, level, sources, entries)
+SELECT e.cve_id, max(e.level), array_agg(DISTINCT e.source ORDER BY e.source), (count(*) FILTER (WHERE e.counted))::int
+FROM (
+    SELECT cve_id, 4 AS level, 'kev' AS source, false AS counted FROM sec_kev
+    UNION ALL
+    SELECT id, CASE ssvc_exploitation WHEN 'active' THEN 4 ELSE 2 END, 'ssvc', false
+    FROM sec_cves WHERE ssvc_exploitation IN ('poc', 'active')
+    UNION ALL
+    SELECT cve_id, level, source, true FROM sec_exploits
+) e
+GROUP BY e.cve_id;
 
 -- The stored hash of each CVE of a JSON array of ids.
 -- name: NVDHashes :many

@@ -594,6 +594,25 @@ func (q *Queries) DeleteEPSS(ctx context.Context) error {
 	return err
 }
 
+const deleteExploitLevels = `-- name: DeleteExploitLevels :exec
+DELETE FROM sec_exploit_levels
+`
+
+func (q *Queries) DeleteExploitLevels(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteExploitLevels)
+	return err
+}
+
+const deleteExploitsOfSource = `-- name: DeleteExploitsOfSource :exec
+DELETE FROM sec_exploits WHERE source = $1
+`
+
+// An exploit list replaces only its own rows of sec_exploits.
+func (q *Queries) DeleteExploitsOfSource(ctx context.Context, source string) error {
+	_, err := q.db.ExecContext(ctx, deleteExploitsOfSource, source)
+	return err
+}
+
 const deleteKEV = `-- name: DeleteKEV :exec
 DELETE FROM sec_kev
 `
@@ -822,6 +841,47 @@ FROM jsonb_to_recordset($1::jsonb) AS u (cve_id text, score text, percentile tex
 // is the reader's check (epss.Fetch): NUMERIC(6,5) takes any value under 10.
 func (q *Queries) InsertEPSS(ctx context.Context, rows json.RawMessage) error {
 	_, err := q.db.ExecContext(ctx, insertEPSS, rows)
+	return err
+}
+
+const insertExploitLevels = `-- name: InsertExploitLevels :exec
+INSERT INTO sec_exploit_levels (cve_id, level, sources, entries)
+SELECT e.cve_id, max(e.level), array_agg(DISTINCT e.source ORDER BY e.source), (count(*) FILTER (WHERE e.counted))::int
+FROM (
+    SELECT cve_id, 4 AS level, 'kev' AS source, false AS counted FROM sec_kev
+    UNION ALL
+    SELECT id, CASE ssvc_exploitation WHEN 'active' THEN 4 ELSE 2 END, 'ssvc', false
+    FROM sec_cves WHERE ssvc_exploitation IN ('poc', 'active')
+    UNION ALL
+    SELECT cve_id, level, source, true FROM sec_exploits
+) e
+GROUP BY e.cve_id
+`
+
+// The one place a CVE's level is worked out: the strongest of a KEV entry (4), CISA's SSVC
+// exploitation (active 4, poc 2) and its sec_exploits rows (their own level). entries counts
+// the sec_exploits rows only.
+func (q *Queries) InsertExploitLevels(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, insertExploitLevels)
+	return err
+}
+
+const insertExploits = `-- name: InsertExploits :exec
+INSERT INTO sec_exploits (cve_id, source, source_id, level, title, url, published, details)
+SELECT u.cve_id, $1::text, u.source_id, u.level, u.title, u.url, NULLIF(u.published, '')::date, u.details
+FROM jsonb_to_recordset($2::jsonb) AS u (cve_id text, source_id text, level smallint, title text, url text,
+    published text, details jsonb)
+`
+
+type InsertExploitsParams struct {
+	Source string
+	Rows   json.RawMessage
+}
+
+// The rows come as a JSON array, all of one source; an empty date is stored as NULL, and a text
+// that is not a date, or a level outside 1 to 3, fails the statement.
+func (q *Queries) InsertExploits(ctx context.Context, arg InsertExploitsParams) error {
+	_, err := q.db.ExecContext(ctx, insertExploits, arg.Source, arg.Rows)
 	return err
 }
 
@@ -1796,6 +1856,33 @@ func (q *Queries) ListEOLProducts(ctx context.Context, arg ListEOLProductsParams
 	return items, nil
 }
 
+const lockExploitLevels = `-- name: LockExploitLevels :exec
+SELECT pg_advisory_xact_lock(7050240)
+`
+
+// The rebuild of sec_exploit_levels is lock, delete, insert in one transaction. The lock is held
+// to the transaction's end, so two rebuilds that start together run one after the other (each
+// would otherwise insert the rows the other inserted). Key 7050240 is taken nowhere else.
+func (q *Queries) LockExploitLevels(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, lockExploitLevels)
+	return err
+}
+
+const markSecFeedChecked = `-- name: MarkSecFeedChecked :exec
+UPDATE sec_feeds SET checked_at = $1 WHERE name = $2
+`
+
+type MarkSecFeedCheckedParams struct {
+	CheckedAt sql.NullTime
+	Name      string
+}
+
+// When the feed's import last ended well, changed or not (no row: nothing).
+func (q *Queries) MarkSecFeedChecked(ctx context.Context, arg MarkSecFeedCheckedParams) error {
+	_, err := q.db.ExecContext(ctx, markSecFeedChecked, arg.CheckedAt, arg.Name)
+	return err
+}
+
 const nVDFileHash = `-- name: NVDFileHash :one
 SELECT sha256 FROM sec_nvd_files WHERE year = $1
 `
@@ -1891,7 +1978,7 @@ func (q *Queries) SaveSecFeed(ctx context.Context, arg SaveSecFeedParams) error 
 }
 
 const secFeed = `-- name: SecFeed :one
-SELECT name, version, imported_at, counts FROM sec_feeds WHERE name = $1
+SELECT name, version, imported_at, counts, checked_at FROM sec_feeds WHERE name = $1
 `
 
 func (q *Queries) SecFeed(ctx context.Context, name string) (SecFeed, error) {
@@ -1902,6 +1989,7 @@ func (q *Queries) SecFeed(ctx context.Context, name string) (SecFeed, error) {
 		&i.Version,
 		&i.ImportedAt,
 		&i.Counts,
+		&i.CheckedAt,
 	)
 	return i, err
 }

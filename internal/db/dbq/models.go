@@ -384,20 +384,24 @@ type ScheduleRun struct {
 }
 
 type SecCfe struct {
-	ID           string
-	State        string
-	PublishedAt  sql.NullTime
-	UpdatedAt    sql.NullTime
-	Assigner     string
-	Title        string
-	Summary      string
-	Cwes         []string
-	CvssVersion  string
-	CvssScore    sql.NullString
-	CvssSeverity string
-	CvssVector   string
-	CvssSource   string
-	RecordHash   string
+	ID                  string
+	State               string
+	PublishedAt         sql.NullTime
+	UpdatedAt           sql.NullTime
+	Assigner            string
+	Title               string
+	Summary             string
+	Cwes                []string
+	CvssVersion         string
+	CvssScore           sql.NullString
+	CvssSeverity        string
+	CvssVector          string
+	CvssSource          string
+	RecordHash          string
+	SsvcExploitation    string
+	SsvcAutomatable     string
+	SsvcTechnicalImpact string
+	SsvcAt              sql.NullTime
 }
 
 type SecCnaAffected struct {
@@ -470,11 +474,30 @@ type SecEpss struct {
 	Percentile string
 }
 
+type SecExploit struct {
+	CveID     string
+	Source    string
+	SourceID  string
+	Level     int16
+	Title     string
+	Url       string
+	Published sql.NullTime
+	Details   json.RawMessage
+}
+
+type SecExploitLevel struct {
+	CveID   string
+	Level   int16
+	Sources []string
+	Entries int32
+}
+
 type SecFeed struct {
 	Name       string
 	Version    string
 	ImportedAt time.Time
 	Counts     json.RawMessage
+	CheckedAt  sql.NullTime
 }
 
 type SecKev struct {

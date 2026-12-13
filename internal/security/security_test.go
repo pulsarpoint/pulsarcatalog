@@ -1,6 +1,7 @@
 package security_test
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 
@@ -66,6 +67,57 @@ func TestReadCPEMatch(t *testing.T) {
 	for _, bad := range []string{`cpe:2.3:a:*:openssh:*:*:*:*:*:*:*:*`, `cpe:2.3:a:openbsd:open*:*:*:*:*:*:*:*:*`, `cpe:2.3:x:a:b:*:*:*:*:*:*:*:*`, `not a cpe`} {
 		if m, err := security.ReadCPEMatch("nvd", bad, "", "", "", ""); err == nil {
 			t.Errorf("%q: want an error, got %+v", bad, m)
+		}
+	}
+}
+
+func TestNormalCVE(t *testing.T) {
+	if id, ok := security.NormalCVE(" cve-2024-3400 "); !ok || id != "CVE-2024-3400" {
+		t.Fatalf("got %q %v", id, ok)
+	}
+	if id, ok := security.NormalCVE("CVE-2021-1234567"); !ok || id != "CVE-2021-1234567" {
+		t.Fatalf("a long number: got %q %v", id, ok)
+	}
+	for _, bad := range []string{"CVE-2024-123", "OSVDB-58726", "CVE-2024-3400;x", "CVE-24-3400", "", "  "} {
+		if id, ok := security.NormalCVE(bad); ok {
+			t.Errorf("%q: accepted as %q", bad, id)
+		}
+	}
+}
+
+// U+0000 is found in an exploit's texts and anywhere inside its decoded details; the six
+// characters of an escaped backslash followed by u0000 are not U+0000.
+func TestExploitHasNUL(t *testing.T) {
+	plain := security.Exploit{CVE: "CVE-2024-3400", SourceID: "51234", Title: "t", URL: "https://www.exploit-db.com/exploits/51234",
+		Published: "2024-04-17", Level: security.LevelPoC, Details: json.RawMessage(`{"id":51234,"codes":["CVE-2024-3400"]}`)}
+	with := func(edit func(e *security.Exploit)) security.Exploit {
+		e := plain
+		edit(&e)
+		return e
+	}
+	details := func(s string) security.Exploit {
+		return with(func(e *security.Exploit) { e.Details = json.RawMessage(s) })
+	}
+	for name, e := range map[string]security.Exploit{
+		"title":                    with(func(e *security.Exploit) { e.Title = "a\x00b" }),
+		"source id":                with(func(e *security.Exploit) { e.SourceID = "\x00" }),
+		"url":                      with(func(e *security.Exploit) { e.URL = "https://x/\x00" }),
+		"escaped in a text":        details(`{"d":"a\u0000b"}`),
+		"deep in a list":           details(`{"n":{"l":["a\u0000"]}}`),
+		"in a key":                 details(`{"a\u0000":1}`),
+		"details that are no JSON": details(`not json`),
+	} {
+		if !security.ExploitHasNUL(e) {
+			t.Errorf("%s: U+0000 not found", name)
+		}
+	}
+	for name, e := range map[string]security.Exploit{
+		"an escaped backslash": details(`{"d":"a\\u0000b"}`),
+		"empty details":        details(`{}`),
+		"a plain entry":        plain,
+	} {
+		if security.ExploitHasNUL(e) {
+			t.Errorf("%s: U+0000 found", name)
 		}
 	}
 }

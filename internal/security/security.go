@@ -1,11 +1,14 @@
 // Package security holds the values of the public security lists (CVE list, NVD, CISA KEV,
-// EPSS, endoflife.date) that the readers produce and the importers store.
+// EPSS, endoflife.date, and the exploit lists Exploit-DB, Metasploit and PoC-in-GitHub) that
+// the readers produce and the importers store.
 package security
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"time"
 
@@ -21,10 +24,91 @@ const (
 	KEV     Feed = "kev"
 	EPSS    Feed = "epss"
 	EOL     Feed = "eol"
+
+	ExploitDB  Feed = "exploitdb"
+	Metasploit Feed = "metasploit"
+	PoCGitHub  Feed = "pocgithub"
 )
 
 // Feeds is the order of the cards.
-var Feeds = []Feed{CVEList, NVD, KEV, EPSS, EOL}
+var Feeds = []Feed{CVEList, NVD, KEV, EPSS, EOL, ExploitDB, Metasploit, PoCGitHub}
+
+// The levels of exploit evidence, weakest first; a CVE's level is the strongest of what is known
+// about it. The numbers are stored (sec_exploits.level, sec_exploit_levels.level).
+const (
+	LevelUnverified = 1 // a PoC-in-GitHub repository
+	LevelPoC        = 2 // an Exploit-DB entry, a Metasploit module of another type, SSVC "poc"
+	LevelWeaponised = 3 // a Metasploit module of type exploit
+	LevelExploited  = 4 // a CISA KEV entry, SSVC "active"
+)
+
+// Exploit is one entry of an exploit list for one CVE. Published is YYYY-MM-DD or "".
+// Details is the entry as the source gave it, a JSON object.
+type Exploit struct {
+	CVE, SourceID, Title, URL, Published string
+	Level                                int
+	Details                              json.RawMessage
+}
+
+// ExploitStats counts a reader's entries: all it read, those that name no CVE, those left out
+// (no id of their own, U+0000 in a text, unreadable).
+type ExploitStats struct{ Entries, WithoutCVE, Skipped int }
+
+// SSVC is CISA's assessment in a CVE record; "" for a value CISA did not give.
+type SSVC struct {
+	Exploitation, Automatable, TechnicalImpact string // none|poc|active, yes|no, partial|total
+	At                                         time.Time
+}
+
+var cveID = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]{4,}$`)
+
+// NormalCVE upper-cases and trims s; ok is false unless it matches ^CVE-[0-9]{4}-[0-9]{4,}$.
+func NormalCVE(s string) (id string, ok bool) {
+	id = strings.ToUpper(strings.TrimSpace(s))
+	if !cveID.MatchString(id) {
+		return "", false
+	}
+	return id, true
+}
+
+// ExploitHasNUL says whether e cannot be stored: U+0000 in one of its texts, or in a key or a
+// text anywhere inside Details once decoded (so the JSON escape \u0000 counts, and the six
+// characters of an escaped backslash followed by u0000 do not). Details that are not JSON count
+// too; empty Details are stored as {} and do not.
+func ExploitHasNUL(e Exploit) bool {
+	if HasNUL(e) {
+		return true
+	}
+	if len(e.Details) == 0 {
+		return false
+	}
+	var v any
+	if err := json.Unmarshal(e.Details, &v); err != nil {
+		return true
+	}
+	return jsonHasNUL(v)
+}
+
+// jsonHasNUL walks a decoded JSON value: the keys and texts of its objects and arrays.
+func jsonHasNUL(v any) bool {
+	switch v := v.(type) {
+	case string:
+		return strings.ContainsRune(v, 0)
+	case map[string]any:
+		for k, x := range v {
+			if strings.ContainsRune(k, 0) || jsonHasNUL(x) {
+				return true
+			}
+		}
+	case []any:
+		for _, x := range v {
+			if jsonHasNUL(x) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // CVSS is one score; Version "" means none. Severity is lower case ("critical", "high",
 // "medium", "low", "none").

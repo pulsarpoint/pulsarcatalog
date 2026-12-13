@@ -218,6 +218,11 @@ const (
 	securityEvery = 24 * time.Hour
 )
 
+// SecurityFeeds are the lists this package imports, in security.Feeds order: the tick runs
+// them, SecurityRuns reads them (the Imports page's cards) and "Import now" takes only them.
+// The exploit lists (security.ExploitDB, Metasploit, PoCGitHub) have no import yet.
+var SecurityFeeds = []security.Feed{security.CVEList, security.NVD, security.KEV, security.EPSS, security.EOL}
+
 // securityName is a list's schedule (its lock and its record).
 func securityName(f security.Feed) string { return "security-" + string(f) }
 
@@ -234,7 +239,7 @@ func (s *Schedules) Security(ctx context.Context) {
 	if !s.SecurityScheduled() {
 		return
 	}
-	for _, f := range security.Feeds {
+	for _, f := range SecurityFeeds {
 		if ctx.Err() != nil {
 			return
 		}
@@ -334,10 +339,10 @@ type SecurityRun struct {
 	Counts     json.RawMessage
 }
 
-// SecurityRuns reads every list's last run and state, one per feed, in security.Feeds order.
+// SecurityRuns reads every list's last run and state, one per feed, in SecurityFeeds order.
 func (s *Schedules) SecurityRuns(ctx context.Context) ([]SecurityRun, error) {
-	out := make([]SecurityRun, 0, len(security.Feeds))
-	for _, f := range security.Feeds {
+	out := make([]SecurityRun, 0, len(SecurityFeeds))
+	for _, f := range SecurityFeeds {
 		run, err := s.lastRun(ctx, securityName(f))
 		if err != nil {
 			return nil, err

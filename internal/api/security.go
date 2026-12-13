@@ -26,7 +26,7 @@ type securityView struct {
 	Counts     json.RawMessage `json:"counts"`
 }
 
-// securityViews reads the five lists in security.Feeds order; none (an empty list) when the
+// securityViews reads the five lists in schedule.SecurityFeeds order; none (an empty list) when the
 // jobs are off.
 func (s *Server) securityViews(r *http.Request) ([]securityView, error) {
 	out := []securityView{}
@@ -53,7 +53,7 @@ func (s *Server) securityViews(r *http.Request) ([]securityView, error) {
 // reason when the list is importing or the jobs are off.
 func (s *Server) startSecurity(w http.ResponseWriter, r *http.Request) {
 	feed := security.Feed(r.PathValue("feed"))
-	if !slices.Contains(security.Feeds, feed) {
+	if !slices.Contains(schedule.SecurityFeeds, feed) {
 		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such list")
 		return
 	}

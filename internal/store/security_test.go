@@ -44,7 +44,7 @@ func TestSecFeedIsSavedAndReadBack(t *testing.T) {
 		t.Fatalf("after the second save: %+v %v", f, err)
 	}
 	if err := st.SaveSecFeed(ctx, store.SecFeed{Name: "other", ImportedAt: t0}); err == nil {
-		t.Fatal("a feed name outside the five must be refused")
+		t.Fatal("a feed name outside the eight must be refused")
 	}
 }
 

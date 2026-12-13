@@ -265,12 +265,12 @@ func TestEveryFeedImportsOnTheFirstTick(t *testing.T) {
 		security.EPSS:    "2 scores (2026-12-10T12:00:21Z)" + wait("0"),
 		security.EOL:     "2 products, 3 releases, 1 CPE identifier not read" + wait("0"),
 	}
-	if len(list) != len(security.Feeds) {
+	if len(list) != len(schedule.SecurityFeeds) {
 		t.Fatalf("%d runs", len(list))
 	}
 	for i, r := range list {
-		if r.Feed != security.Feeds[i] {
-			t.Errorf("run %d is %s, want %s", i, r.Feed, security.Feeds[i])
+		if r.Feed != schedule.SecurityFeeds[i] {
+			t.Errorf("run %d is %s, want %s", i, r.Feed, schedule.SecurityFeeds[i])
 		}
 		if !r.Run.Ran || r.Run.Finished.IsZero() || r.Run.Running || r.Run.Error != "" || r.Version == "" || r.ImportedAt.IsZero() {
 			t.Errorf("%s: %+v", r.Feed, r)
@@ -299,7 +299,7 @@ func TestEveryFeedImportsOnTheFirstTick(t *testing.T) {
 	if err := json.Unmarshal(runs[security.CVEList].Counts, &cveCounts); err != nil || cveCounts.Records != 3 || cveCounts.Changed != 3 || cveCounts.Published != 2 {
 		t.Errorf("cvelist counts %s %v", runs[security.CVEList].Counts, err)
 	}
-	for _, f := range security.Feeds {
+	for _, f := range schedule.SecurityFeeds {
 		if !sr.lockFree("security-" + string(f)) {
 			t.Errorf("the lock of %s is held after the tick", f)
 		}
@@ -946,7 +946,7 @@ func TestAStalledDownloadFailsWithoutHoldingTheLock(t *testing.T) {
 			return true
 		}
 	})
-	for _, f := range security.Feeds {
+	for _, f := range schedule.SecurityFeeds {
 		run, err := s.StartSecurity(t.Context(), f, "goran")
 		if err != nil {
 			t.Fatal(err)
