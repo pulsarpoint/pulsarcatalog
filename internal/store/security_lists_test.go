@@ -279,8 +279,9 @@ func (p *genericPlans) QueryRowContext(ctx context.Context, q string, a ...any) 
 // Each list statement, and its count, reaches its rows through the intended index or driving
 // table in the generic plan (sequential scans off, so a plan that can use an index does): the
 // two whole-table lists walk their index in order with no sort, a CVE id prefix is a range of
-// the text_pattern_ops index, KEV and a product start from their own table and reach sec_cves by
-// its key, and vendors and a name start from sec_cve_names' key, with every other filter too.
+// the text_pattern_ops index, KEV, exploit evidence and a product start from their own table and
+// reach sec_cves by its key, and vendors and a name start from sec_cve_names' key, with every
+// other filter too; the exploit evidence, a condition of a driven statement, never drives it.
 func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 	st := catalogue(t)
 	p := securityFixture(t, st)
@@ -313,6 +314,11 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 	if _, err := st.BuildSecNames(ctx, at, nil); err != nil {
 		t.Fatal(err)
 	}
+	// a level for every third of them
+	if _, err := st.db.ExecContext(ctx, `INSERT INTO sec_exploit_levels (cve_id, level, sources, entries)
+		SELECT id, 1 + substr(id, 10)::int % 4, '{exploitdb}', 1 FROM sec_cves WHERE id LIKE 'CVE-2023-1%' AND substr(id, 10)::int % 3 = 0`); err != nil {
+		t.Fatal(err)
+	}
 	c, err := st.db.Conn(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -320,7 +326,7 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 	defer c.Close()
 	for _, q := range []string{`SET plan_cache_mode = force_generic_plan`, `SET enable_seqscan = off`,
 		`ANALYZE sec_cves`, `ANALYZE sec_nvd`, `ANALYZE sec_cpe_matches`, `ANALYZE sec_kev`, `ANALYZE sec_epss`, `ANALYZE product_cpes`,
-		`ANALYZE sec_cve_names`} {
+		`ANALYZE sec_cve_names`, `VACUUM ANALYZE sec_exploit_levels`} {
 		if _, err := c.ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
 		}
@@ -346,6 +352,18 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 		{"id prefix", CVEFilter{Query: "CVE-2023-1"}, []string{"sec_cves_id_prefix", "Index Cond: ((id ~>=~ $1) AND (id ~<~ $2))"},
 			[]string{"sec_cves_id_prefix", "Index Cond: ((id ~>=~ $1) AND (id ~<~ $2))"}, []string{"sec_cves_published", "sec_epss_score"}},
 		{"kev", CVEFilter{KEV: true}, []string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"}, []string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"}, driven},
+		{"kev with exploit", CVEFilter{KEV: true, Exploit: 2}, []string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"},
+			[]string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"}, append(driven, "Index Cond: (id = x.cve_id)")},
+		// the generic plan estimates "level >= $1" at a third of the rows and reads all of
+		// sec_exploit_levels (here by its key; on 64,697 levels a sequential scan of 7 ms), not
+		// sec_exploit_levels_level: the scan is the cheap part, the reads of sec_cves by key are not
+		{"exploit", CVEFilter{Exploit: 2}, []string{"on sec_exploit_levels x", "Index Cond: (id = x.cve_id)"},
+			[]string{"on sec_exploit_levels x", "Index Cond: (id = x.cve_id)"}, driven},
+		{"exploit with the other filters", CVEFilter{Exploit: 3, Severity: "high", Linked: true, Sort: "epss", Dir: "asc"},
+			[]string{"on sec_exploit_levels x", "Index Cond: (id = x.cve_id)"},
+			[]string{"on sec_exploit_levels x", "Index Cond: (id = x.cve_id)"}, driven},
+		{"id prefix with exploit", CVEFilter{Query: "CVE-2023-1", Exploit: 2}, []string{"sec_cves_id_prefix", "Index Cond: ((id ~>=~ $1) AND (id ~<~ $2))"},
+			[]string{"sec_cves_id_prefix", "Index Cond: ((id ~>=~ $1) AND (id ~<~ $2))"}, []string{"sec_cves_published", "sec_epss_score", "Index Cond: (id = x.cve_id)"}},
 		{"product", CVEFilter{Product: p.Key}, []string{"Index Cond: (product_key = $1)", "Index Cond: (id = m.cve_id)"},
 			[]string{"Index Cond: (product_key = $1)", "Index Cond: (id = m.cve_id)"}, driven},
 		{"vendors", CVEFilter{Vendors: []string{"vendor", "openbsd"}}, []string{"sec_cve_names_pkey on sec_cve_names cn", "Index Cond: (vendor_key = ANY ("},
@@ -466,7 +484,8 @@ func TestCVESummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, err := st.CVESummary(ctx)
-	if err != nil || s != (CVESummary{Published: 7, WithCPE: 5, InKEV: 1, Linked: 1}) {
+	// CVE-2024-6387 is in KEV: level 4
+	if err != nil || s != (CVESummary{Published: 7, WithCPE: 5, InKEV: 1, Linked: 1, WithExploit: 1}) {
 		t.Fatalf("%+v %v", s, err)
 	}
 }
@@ -563,6 +582,185 @@ func TestVulnerabilitiesOnAnEmptyDatabase(t *testing.T) {
 	}
 	if s, err := st.CVESummary(ctx); err != nil || s != (CVESummary{}) {
 		t.Errorf("summary %+v (%v)", s, err)
+	}
+}
+
+// setExploitLevels replaces sec_exploit_levels with the levels given, by hand: the rebuild
+// derives a level from what the lists say, and these tests need levels no list would give (a
+// CVE in KEV without one, a level of a CVE the CVE list does not hold).
+func setExploitLevels(t *testing.T, st *Store, levels map[string]int) {
+	t.Helper()
+	if _, err := st.db.ExecContext(t.Context(), `DELETE FROM sec_exploit_levels`); err != nil {
+		t.Fatal(err)
+	}
+	for id, l := range levels {
+		if _, err := st.db.ExecContext(t.Context(), `INSERT INTO sec_exploit_levels (cve_id, level, sources, entries)
+			VALUES ($1, $2, '{exploitdb}', 1)`, id, l); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The CVEs of exploitFixture: securityFixture's three published ones and two more.
+const (
+	xA = "CVE-2024-6387" // level 4; in KEV; critical (9.1); EPSS 0.61234; of the product; 2024-07-01
+	xB = "CVE-2025-1000" // level 3; critical (9.8); EPSS 0.001; 2025-03-01
+	xC = "CVE-2025-2000" // level 2; no score, no EPSS; 2025-06-01
+	xD = "CVE-2023-0001" // level 1; of the product; 2023-05-01
+	xE = "CVE-2023-0002" // no level; in KEV; of the product; 2023-06-01
+)
+
+// exploitFixture writes securityFixture, then xD and xE, each with NVD's match a
+// openbsd:openssh (the returned catalogue product's CPE, and the names' vendor openbsd and
+// product openssh), puts xE in KEV beside xA, builds the names and sets the levels of the
+// constants above by hand; the rejected CVE-2024-0002 and CVE-2020-0001, which the CVE list
+// does not hold, get level 4.
+func exploitFixture(t *testing.T, st *Store) ProductRef {
+	t.Helper()
+	ctx := t.Context()
+	p := securityFixture(t, st)
+	if err := st.WriteCVEs(ctx, []security.CVE{
+		{ID: xD, State: "published", Published: secDay(t, "2023-05-01"), Hash: "xd"},
+		{ID: xE, State: "published", Published: secDay(t, "2023-06-01"), Hash: "xe"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var items []security.NVDItem
+	for _, id := range []string{xD, xE} {
+		items = append(items, security.NVDItem{ID: id, Status: "Analyzed", Hash: "n" + id,
+			Matches: []security.CPEMatch{{Source: "nvd", Part: "a", Vendor: "openbsd", Product: "openssh"}}})
+	}
+	if _, err := st.WriteNVD(ctx, items); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceKEV(ctx, "v", []security.KEVEntry{{CVE: xA, DateAdded: "2024-07-02"}, {CVE: xE, DateAdded: "2024-07-02"},
+		{CVE: "CVE-2024-0002", DateAdded: "2024-07-02"}}, 0, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.BuildSecNames(ctx, at, nil); err != nil {
+		t.Fatal(err)
+	}
+	setExploitLevels(t, st, map[string]int{xA: 4, xB: 3, xC: 2, xD: 1, "CVE-2024-0002": 4, "CVE-2020-0001": 4})
+	return p
+}
+
+// The exploit filter keeps the CVEs at its level or stronger, through its own statement and as
+// a condition of every driven one; each case with another filter is narrowed by the level.
+func TestTheExploitFilter(t *testing.T) {
+	st := catalogue(t)
+	p := exploitFixture(t, st)
+	openbsd := []string{"openbsd"}
+	for _, tc := range []struct {
+		f    CVEFilter
+		want []string
+	}{
+		{CVEFilter{}, []string{xC, xB, xA, xE, xD}},
+		{CVEFilter{Exploit: 1}, []string{xC, xB, xA, xD}},
+		{CVEFilter{Exploit: 2}, []string{xC, xB, xA}},
+		{CVEFilter{Exploit: 3}, []string{xB, xA}},
+		{CVEFilter{Exploit: 4}, []string{xA}},
+		// KEV drives (xA, xE)
+		{CVEFilter{KEV: true}, []string{xA, xE}},
+		{CVEFilter{KEV: true, Exploit: 1}, []string{xA}},
+		// conditions of the exploit statement (critical: xB, xA; linked: xA, xE, xD)
+		{CVEFilter{Severity: "critical", Exploit: 4}, []string{xA}},
+		{CVEFilter{Linked: true, Exploit: 2}, []string{xA}},
+		// a catalogue product drives (xA, xE, xD)
+		{CVEFilter{Product: p.Key, Exploit: 1}, []string{xA, xD}},
+		{CVEFilter{Product: p.Key, Exploit: 1, Sort: "cve", Dir: "asc"}, []string{xD, xA}},
+		// a vendor drives (xA, xE, xD), and a vendor's product
+		{CVEFilter{Vendors: openbsd, Exploit: 4}, []string{xA}},
+		{CVEFilter{Vendors: openbsd, VProduct: "openssh", Exploit: 1}, []string{xA, xD}},
+		// a CVE id prefix drives
+		{CVEFilter{Query: "CVE-2025", Exploit: 3}, []string{xB}},
+		{CVEFilter{Query: "2023", Exploit: 1}, []string{xD}},
+		// each order of the exploit statement over xC, xB, xA
+		{CVEFilter{Exploit: 2, Dir: "asc"}, []string{xA, xB, xC}},
+		{CVEFilter{Exploit: 2, Sort: "severity"}, []string{xB, xA, xC}},
+		{CVEFilter{Exploit: 2, Sort: "severity", Dir: "asc"}, []string{xA, xB, xC}},
+		{CVEFilter{Exploit: 2, Sort: "epss"}, []string{xA, xB, xC}},
+		{CVEFilter{Exploit: 2, Sort: "epss", Dir: "asc"}, []string{xB, xA, xC}},
+		{CVEFilter{Exploit: 2, Sort: "cve"}, []string{xC, xB, xA}},
+		{CVEFilter{Exploit: 2, Sort: "cve", Dir: "asc"}, []string{xA, xB, xC}},
+	} {
+		if got := cveIDs(t, st, tc.f); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%+v: %v, want %v", tc.f, got, tc.want)
+		}
+	}
+}
+
+// A rejected CVE is neither listed nor counted at any level, though it has one and is in KEV;
+// nor is a level of a CVE the CVE list does not hold.
+func TestTheExploitFilterLeavesOutRejectedCVEs(t *testing.T) {
+	st := catalogue(t)
+	exploitFixture(t, st)
+	for _, tc := range []struct {
+		f    CVEFilter
+		want []string
+	}{
+		{CVEFilter{Exploit: 4}, []string{xA}},
+		{CVEFilter{Exploit: 4, Sort: "severity"}, []string{xA}},
+		{CVEFilter{Exploit: 4, Sort: "epss", Dir: "asc"}, []string{xA}},
+		{CVEFilter{Exploit: 1, KEV: true}, []string{xA}},
+		{CVEFilter{Exploit: 1, Query: "CVE-2024"}, []string{xA}},
+		{CVEFilter{Exploit: 1, Query: "CVE-2020"}, []string{}},
+	} {
+		if got := cveIDs(t, st, tc.f); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%+v: %v, want %v", tc.f, got, tc.want)
+		}
+	}
+}
+
+func TestTheExploitFilterOnAnEmptyDatabase(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	for _, f := range []CVEFilter{{Exploit: 1}, {Exploit: 4}, {Exploit: 2, Sort: "severity"}, {Exploit: 2, Sort: "epss"},
+		{Exploit: 2, KEV: true}, {Exploit: 2, Query: "CVE-2024"}, {Exploit: 2, Product: "x"}, {Exploit: 2, Vendors: []string{"a"}},
+		{Exploit: 2, VProduct: "b"}} {
+		rows, more, err := st.CVEs(ctx, f, 1)
+		if err != nil || rows == nil || len(rows) != 0 || more {
+			t.Errorf("%+v: %v more %v (%v)", f, rows, more, err)
+		}
+		if n, err := st.CountCVEs(ctx, f); err != nil || n != 0 {
+			t.Errorf("%+v: count %d (%v)", f, n, err)
+		}
+	}
+	for _, f := range []CVEFilter{{Exploit: 5}, {Exploit: -1}, {Exploit: 5, KEV: true}} {
+		if _, _, err := st.CVEs(ctx, f, 1); !errors.Is(err, ErrBadFilter) {
+			t.Errorf("%+v: list %v, want ErrBadFilter", f, err)
+		}
+		if _, err := st.CountCVEs(ctx, f); !errors.Is(err, ErrBadFilter) {
+			t.Errorf("%+v: count %v, want ErrBadFilter", f, err)
+		}
+		if _, err := st.FilterNames(ctx, f); !errors.Is(err, ErrBadFilter) {
+			t.Errorf("%+v: names %v, want ErrBadFilter", f, err)
+		}
+	}
+}
+
+// WithExploit counts the published CVEs at level 2 or more: xA, xB and xC, not xD (level 1),
+// the rejected CVE nor the level of a CVE the CVE list does not hold.
+func TestTheSummaryCountsPublicExploits(t *testing.T) {
+	st := catalogue(t)
+	exploitFixture(t, st)
+	s, err := st.CVESummary(t.Context())
+	if err != nil || s != (CVESummary{InKEV: 2, Linked: 3, WithExploit: 3}) {
+		t.Fatalf("%+v %v", s, err)
+	}
+}
+
+// Exploits counts the product's published CVEs at level 2 or more: of xA (3), xD (1) and xE
+// (none) only xA; xB's level 4 is not the product's.
+func TestAnEntryCountsItsExploits(t *testing.T) {
+	st := catalogue(t)
+	p := exploitFixture(t, st)
+	setExploitLevels(t, st, map[string]int{xA: 3, xD: 1, xB: 4, "CVE-2024-0002": 4})
+	got, err := st.EntrySecurity(t.Context(), p.Key)
+	if err != nil || got.CVEs != 3 || got.KEV != 2 || got.Exploits != 1 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if got, err := st.EntrySecurity(t.Context(), nginxProduct(t, st).Key); err != nil || got.Exploits != 0 {
+		t.Fatalf("nginx: %+v %v", got, err)
 	}
 }
 

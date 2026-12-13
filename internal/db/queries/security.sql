@@ -196,8 +196,10 @@ FROM jsonb_to_recordset(@rows::jsonb) AS u (cve_id text, source text, ord int, p
 -- "(@x = '' OR ...)" form on a walk of all of sec_cves: each driving filter has a statement of
 -- its own that starts from its table, and the store picks one in a fixed order (vendors or a
 -- vendor's product, by the names of sec_cve_names (security_names.sql); a catalogue product; a
--- CVE id prefix; KEV; else the whole table). Inside a driven statement the other filters are
--- plain conditions over its small set, and every order is a sort of it. A CVE
+-- CVE id prefix; KEV; exploit evidence (a level or stronger, from sec_exploit_levels); else
+-- the whole table). Inside a driven statement the other filters are plain conditions over
+-- its small set, and every order is a sort of it; the whole-table statements never carry the
+-- filters that drive (the store reaches them only when none is set). A CVE
 -- id prefix is a range of the text_pattern_ops index (~>=~ @id_from AND ~<~ @id_to): LIKE with a
 -- parameter cannot use the index in a generic plan (measured on PG 18; the pattern must be a
 -- constant), the range can (internal/store/security_lists_test.go,
@@ -224,7 +226,7 @@ FROM jsonb_to_recordset(@rows::jsonb) AS u (cve_id text, source text, ord int, p
 --
 -- KEEP IN STEP: the SELECT list of every list statement (these and the four of
 -- security_names.sql), the WHERE clauses of each list and its count, and the ORDER BY of the
--- five driven list statements (three here, two in security_names.sql).
+-- six driven list statements (four here, two in security_names.sql).
 --
 -- Measured on 2026-12-10 on the full import (424,661 published CVEs, 3,275,996 CPE rows, a
 -- laptop's Docker Postgres 18), each statement PREPAREd and EXECUTEd warm, in ms: the custom
@@ -308,6 +310,7 @@ WHERE pv.product_key = @product::text
   AND (NOT @kev::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
   AND (@severity::text = '' OR (@severity::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
+  AND (@exploit::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= @exploit::int))
 ORDER BY (CASE @sort::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
         WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
         * @sign::int NULLS LAST,
@@ -326,7 +329,8 @@ WHERE pv.product_key = @product::text
   AND (@q::text = '' OR c.id LIKE @q::text || '%')
   AND (NOT @kev::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
   AND (@severity::text = '' OR (@severity::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
-      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text);
+      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
+  AND (@exploit::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= @exploit::int));
 
 -- name: ListCVEsByPrefix :many
 SELECT c.id, c.published_at, c.title, c.summary,
@@ -344,6 +348,7 @@ WHERE c.id ~>=~ @id_from::text AND c.id ~<~ @id_to::text AND c.state = 'publishe
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
   AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
       JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+  AND (@exploit::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= @exploit::int))
 ORDER BY (CASE @sort::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
         WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
         * @sign::int NULLS LAST,
@@ -362,7 +367,8 @@ WHERE c.id ~>=~ @id_from::text AND c.id ~<~ @id_to::text AND c.state = 'publishe
   AND (@severity::text = '' OR (@severity::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
   AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
-      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'));
+      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+  AND (@exploit::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= @exploit::int));
 
 -- name: ListCVEsInKEV :many
 SELECT c.id, c.published_at, c.title, c.summary,
@@ -380,6 +386,7 @@ WHERE c.state = 'published'
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
   AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
       JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+  AND (@exploit::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= @exploit::int))
 ORDER BY (CASE @sort::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
         WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
         * @sign::int NULLS LAST,
@@ -395,6 +402,48 @@ FROM sec_kev kv
 JOIN sec_cves c ON c.id = kv.cve_id
 LEFT JOIN sec_nvd n ON n.cve_id = c.id
 WHERE c.state = 'published'
+  AND (@severity::text = '' OR (@severity::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
+      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
+  AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
+      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+  AND (@exploit::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= @exploit::int));
+
+-- The CVEs at a level of exploit evidence or stronger (@exploit, 1 to 4), read from
+-- sec_exploit_levels and joined to sec_cves by id; a level of a CVE the CVE list does not hold
+-- is no row. The generic plan estimates "level >= @exploit" at a third of the levels and reads
+-- them all (a scan of sec_exploit_levels, not of sec_exploit_levels_level), then each CVE by
+-- its key, and sorts the set as every driven statement does.
+-- name: ListCVEsWithExploit :many
+SELECT c.id, c.published_at, c.title, c.summary,
+    COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity)::text AS severity,
+    COALESCE(n.cvss_score, c.cvss_score) AS score,
+    (CASE WHEN n.cvss_score IS NOT NULL THEN 'nvd' ELSE c.cvss_source END)::text AS score_source,
+    EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id) AS kev,
+    e.score AS epss
+FROM sec_exploit_levels x
+JOIN sec_cves c ON c.id = x.cve_id
+LEFT JOIN sec_nvd n ON n.cve_id = c.id
+LEFT JOIN sec_epss e ON e.cve_id = c.id
+WHERE x.level >= @exploit::int AND c.state = 'published'
+  AND (@severity::text = '' OR (@severity::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
+      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
+  AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
+      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+ORDER BY (CASE @sort::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+        WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
+        * @sign::int NULLS LAST,
+    CASE WHEN @sort::text = 'cve' THEN substr(c.id, 10)::numeric * @sign::int END,
+    CASE WHEN @sort::text = 'epss' AND @sign::int < 0 THEN e.cve_id WHEN @sort::text = 'published' AND @sign::int > 0 THEN c.id END,
+    CASE WHEN @sort::text = 'epss' AND @sign::int > 0 THEN e.cve_id END DESC,
+    c.published_at DESC, c.id DESC
+LIMIT @page_limit::int OFFSET @page_offset::int;
+
+-- name: CountCVEsWithExploit :one
+SELECT count(*)
+FROM sec_exploit_levels x
+JOIN sec_cves c ON c.id = x.cve_id
+LEFT JOIN sec_nvd n ON n.cve_id = c.id
+WHERE x.level >= @exploit::int AND c.state = 'published'
   AND (@severity::text = '' OR (@severity::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
   AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
@@ -576,13 +625,23 @@ ORDER BY m.cve_id, p.name, p.key;
 SELECT l.cve_id, l.level FROM sec_exploit_levels l WHERE l.cve_id IN (SELECT jsonb_array_elements_text(@ids::jsonb));
 
 -- The page's summary: what the last imports of the CVE list and the NVD counted, and the
--- published CVEs in KEV and of a catalogue product (as the list's filters count them).
+-- published CVEs in KEV, of a catalogue product and with a public exploit or stronger (level 2
+-- or more; level 1 is an unverified GitHub listing), as the list's filters count them.
+-- with_exploit starts from sec_exploit_levels and reads each CVE by its key in a LATERAL
+-- subquery that OFFSET 0 keeps from being flattened: written as a join, the planner hashed the
+-- levels and read every published id of sec_cves_published instead, in parallel. Measured on
+-- 2026-12-14 on made-up data in the tests' Docker Postgres 18 (444,000 CVEs, 424,696 published,
+-- 64,697 levels, 24,525 of them 2 or more), warm, EXPLAIN ANALYZE: the join 81 to 87 ms (three
+-- processes), this form 74 to 102 ms (one); it grows with the levels, not with the CVEs.
 -- name: CVESummary :one
 SELECT COALESCE((SELECT (f.counts->>'published')::bigint FROM sec_feeds f WHERE f.name = 'cvelist'), 0)::bigint AS published,
     COALESCE((SELECT (f.counts->>'with_cpe')::bigint FROM sec_feeds f WHERE f.name = 'nvd'), 0)::bigint AS with_cpe,
     (SELECT count(*) FROM sec_kev kv JOIN sec_cves c ON c.id = kv.cve_id WHERE c.state = 'published')::bigint AS in_kev,
     (SELECT count(*) FROM sec_cves c WHERE c.state = 'published' AND EXISTS (SELECT 1 FROM sec_cpe_matches lm
-        JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))::bigint AS linked;
+        JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))::bigint AS linked,
+    (SELECT count(*) FROM sec_exploit_levels x
+        CROSS JOIN LATERAL (SELECT 1 FROM sec_cves c WHERE c.id = x.cve_id AND c.state = 'published' OFFSET 0) p
+        WHERE x.level >= 2)::bigint AS with_exploit;
 
 -- One CVE, published or rejected, with NVD's item, its KEV entry and its EPSS score when there
 -- are. The record's own score is NULL when it has none, so is NVD's.

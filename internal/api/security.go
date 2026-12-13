@@ -82,13 +82,19 @@ func (s *Server) startSecurity(w http.ResponseWriter, r *http.Request) {
 // filters (names). A flag is on only for the value 1; vendor may repeat (vendor keys), vproduct
 // is a product key of the one vendor or of none. sort is the column the list is ordered by
 // (published, the default; severity; epss; cve) and dir its direction (desc, the default: the
-// newest or highest first; asc).
+// newest or highest first; asc). exploit is a level of exploit evidence, 1 to 4: the CVEs at it
+// or stronger; empty is off.
 func (s *Server) vulnerabilities(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f := store.CVEFilter{Query: q.Get("q"), Severity: q.Get("severity"), KEV: q.Get("kev") == "1", Linked: q.Get("linked") == "1",
 		Product: q.Get("product"), Vendors: q["vendor"], VProduct: q.Get("vproduct"), Sort: q.Get("sort"), Dir: q.Get("dir")}
 	page := pageParam(r)
-	rows, more, err := s.st.CVEs(r.Context(), f, page)
+	var rows []store.CVERow
+	var more bool
+	var err error
+	if f.Exploit, err = exploitParam(q.Get("exploit")); err == nil {
+		rows, more, err = s.st.CVEs(r.Context(), f, page)
+	}
 	var total int64
 	var sum store.CVESummary
 	var names store.FilterNames
@@ -111,9 +117,22 @@ func (s *Server) vulnerabilities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := listFrame(rows, page, more, total)
-	body["summary"] = map[string]int64{"published": sum.Published, "with_cpe": sum.WithCPE, "in_kev": sum.InKEV, "linked": sum.Linked}
+	body["summary"] = map[string]int64{"published": sum.Published, "with_cpe": sum.WithCPE, "in_kev": sum.InKEV, "linked": sum.Linked,
+		"with_exploit": sum.WithExploit}
 	body["names"] = names
 	httpx.WriteJSON(w, http.StatusOK, body)
+}
+
+// exploitParam reads the exploit filter: "" is off (0), "1" to "4" a level; any other text,
+// "0" and "+2" too, is store.ErrBadFilter, answered as every bad filter of the list is.
+func exploitParam(v string) (int, error) {
+	switch v {
+	case "":
+		return 0, nil
+	case "1", "2", "3", "4":
+		return int(v[0] - '0'), nil
+	}
+	return 0, store.ErrBadFilter
 }
 
 // subList is one paged list inside a detail answer.

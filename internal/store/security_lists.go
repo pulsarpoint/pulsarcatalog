@@ -31,6 +31,7 @@ type CVEFilter struct {
 	VProduct string   // a product key (namekey.ProductKey) of the one vendor of Vendors, or of no vendor (the key "") when Vendors is empty
 	Sort     string   // the column the list is ordered by: "" or "published" (the publication date), "severity" (the score), "epss", "cve" (the id's year and number)
 	Dir      string   // "" or "desc" (the newest or highest first), "asc"; CVEs without a score are last either way
+	Exploit  int      // 0 off; 1 to 4: the CVEs at that level of exploit evidence (sec_exploit_levels) or stronger
 }
 
 // CVERow is one item of the vulnerabilities list.
@@ -50,9 +51,13 @@ type CVERow struct {
 
 // CVESummary heads the list. Published and WithCPE are what the last imports of the CVE list
 // and the NVD counted (WithCPE may briefly include a CVE rejected since the NVD last updated, or
-// published after midnight UTC); InKEV and Linked are counted over the published CVEs, as the
-// list's filters count them.
-type CVESummary struct{ Published, WithCPE, InKEV, Linked int64 }
+// published after midnight UTC); InKEV, Linked and WithExploit (a public exploit or stronger:
+// level 2 or more) are counted over the published CVEs, as the list's filters count them.
+type CVESummary struct{ Published, WithCPE, InKEV, Linked, WithExploit int64 }
+
+// publicExploit is the weakest level the counts of exploits count: a public exploit (level 1 is
+// an unverified GitHub listing). The statement CVESummary counts from the same level.
+const publicExploit = 2
 
 // CVSSView is one CVSS score of a CVE.
 type CVSSView struct {
@@ -169,6 +174,9 @@ func (f CVEFilter) check() (cveQuery, error) {
 	default:
 		return cveQuery{}, ErrBadFilter
 	}
+	if f.Exploit < 0 || f.Exploit > 4 {
+		return cveQuery{}, ErrBadFilter
+	}
 	vendors := f.vendorKeys()
 	if slices.Contains(vendors, "") || (f.VProduct != "" && len(vendors) > 1) {
 		return cveQuery{}, ErrBadFilter
@@ -237,8 +245,9 @@ func prefixEnd(prefix string) string {
 // CVEs lists one page of the published CVEs that match the filter; the bool says whether more
 // pages follow. ErrBadFilter for a value outside the lists. One statement drives the list, by
 // the first filter set of: a vendor's product, vendors, a catalogue product, a CVE id prefix,
-// KEV; else the whole list: by date and by EPSS score (then the CVEs without one) a walk of an
-// index, forward or backward; by severity and by id a sort of every published CVE.
+// KEV, exploit evidence; else the whole list: by date and by EPSS score (then the CVEs without
+// one) a walk of an index, forward or backward; by severity and by id a sort of every published
+// CVE.
 func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, bool, error) {
 	cq, err := f.check()
 	if err != nil {
@@ -253,8 +262,8 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 	switch {
 	case f.VProduct != "":
 		got, err := s.q.ListCVEsOfName(ctx, dbq.ListCVEsOfNameParams{Vendor: f.nameVendor(), Vproduct: f.VProduct,
-			Product: f.Product, Q: cq.prefix, Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Sort: sort, Sign: sign,
-			PageLimit: limit, PageOffset: offset})
+			Product: f.Product, Q: cq.prefix, Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Exploit: int32(f.Exploit),
+			Sort: sort, Sign: sign, PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
 		}
@@ -267,7 +276,8 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 			return nil, false, err
 		}
 		got, err := s.q.ListCVEsOfVendors(ctx, dbq.ListCVEsOfVendorsParams{Vendors: vendors, Product: f.Product, Q: cq.prefix,
-			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Sort: sort, Sign: sign, PageLimit: limit, PageOffset: offset})
+			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Exploit: int32(f.Exploit), Sort: sort, Sign: sign,
+			PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
 		}
@@ -276,7 +286,7 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 		}
 	case f.Product != "": // a product's CVEs are all linked: Linked is no condition here
 		got, err := s.q.ListCVEsOfProduct(ctx, dbq.ListCVEsOfProductParams{Product: f.Product, Q: cq.prefix, Kev: f.KEV,
-			Severity: f.Severity, Sort: sort, Sign: sign, PageLimit: limit, PageOffset: offset})
+			Severity: f.Severity, Exploit: int32(f.Exploit), Sort: sort, Sign: sign, PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
 		}
@@ -285,7 +295,8 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 		}
 	case cq.prefix != "":
 		got, err := s.q.ListCVEsByPrefix(ctx, dbq.ListCVEsByPrefixParams{IDFrom: cq.prefix, IDTo: prefixEnd(cq.prefix),
-			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Sort: sort, Sign: sign, PageLimit: limit, PageOffset: offset})
+			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Exploit: int32(f.Exploit), Sort: sort, Sign: sign,
+			PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
 		}
@@ -293,8 +304,17 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 			rows = append(rows, dbq.ListCVEsRow(r))
 		}
 	case f.KEV:
-		got, err := s.q.ListCVEsInKEV(ctx, dbq.ListCVEsInKEVParams{Severity: f.Severity, Linked: f.Linked, Sort: sort, Sign: sign,
-			PageLimit: limit, PageOffset: offset})
+		got, err := s.q.ListCVEsInKEV(ctx, dbq.ListCVEsInKEVParams{Severity: f.Severity, Linked: f.Linked, Exploit: int32(f.Exploit),
+			Sort: sort, Sign: sign, PageLimit: limit, PageOffset: offset})
+		if err != nil {
+			return nil, false, db.CleanError(err)
+		}
+		for _, r := range got {
+			rows = append(rows, dbq.ListCVEsRow(r))
+		}
+	case f.Exploit > 0:
+		got, err := s.q.ListCVEsWithExploit(ctx, dbq.ListCVEsWithExploitParams{Exploit: int32(f.Exploit), Severity: f.Severity,
+			Linked: f.Linked, Sort: sort, Sign: sign, PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
 		}
@@ -394,22 +414,25 @@ func (s *Store) CountCVEs(ctx context.Context, f CVEFilter) (int64, error) {
 	switch {
 	case f.VProduct != "":
 		n, err = s.q.CountCVEsOfName(ctx, dbq.CountCVEsOfNameParams{Vendor: f.nameVendor(), Vproduct: f.VProduct,
-			Product: f.Product, Q: cq.prefix, Kev: f.KEV, Severity: f.Severity, Linked: f.Linked})
+			Product: f.Product, Q: cq.prefix, Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Exploit: int32(f.Exploit)})
 	case len(f.Vendors) > 0:
 		var vendors []byte
 		if vendors, err = json.Marshal(f.vendorKeys()); err != nil {
 			return 0, err
 		}
 		n, err = s.q.CountCVEsOfVendors(ctx, dbq.CountCVEsOfVendorsParams{Vendors: vendors, Product: f.Product, Q: cq.prefix,
-			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked})
+			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Exploit: int32(f.Exploit)})
 	case f.Product != "":
 		n, err = s.q.CountCVEsOfProduct(ctx, dbq.CountCVEsOfProductParams{Product: f.Product, Q: cq.prefix, Kev: f.KEV,
-			Severity: f.Severity})
+			Severity: f.Severity, Exploit: int32(f.Exploit)})
 	case cq.prefix != "":
 		n, err = s.q.CountCVEsByPrefix(ctx, dbq.CountCVEsByPrefixParams{IDFrom: cq.prefix, IDTo: prefixEnd(cq.prefix),
-			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked})
+			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Exploit: int32(f.Exploit)})
 	case f.KEV:
-		n, err = s.q.CountCVEsInKEV(ctx, dbq.CountCVEsInKEVParams{Severity: f.Severity, Linked: f.Linked})
+		n, err = s.q.CountCVEsInKEV(ctx, dbq.CountCVEsInKEVParams{Severity: f.Severity, Linked: f.Linked, Exploit: int32(f.Exploit)})
+	case f.Exploit > 0:
+		n, err = s.q.CountCVEsWithExploit(ctx, dbq.CountCVEsWithExploitParams{Exploit: int32(f.Exploit), Severity: f.Severity,
+			Linked: f.Linked})
 	default:
 		n, err = s.q.CountCVEs(ctx, dbq.CountCVEsParams{Severity: f.Severity, Linked: f.Linked})
 	}
@@ -571,7 +594,7 @@ func (s *Store) CVESummary(ctx context.Context) (CVESummary, error) {
 	if err != nil {
 		return CVESummary{}, db.CleanError(err)
 	}
-	return CVESummary{Published: r.Published, WithCPE: r.WithCpe, InKEV: r.InKev, Linked: r.Linked}, nil
+	return CVESummary{Published: r.Published, WithCPE: r.WithCpe, InKEV: r.InKev, Linked: r.Linked, WithExploit: r.WithExploit}, nil
 }
 
 // CVE reads one CVE's page; ErrNotFound when there is no such CVE. A rejected CVE is found, with
@@ -820,13 +843,15 @@ type EntryEOL struct {
 }
 
 // EntrySecurity is what a catalogue product's page shows about security: how many published
-// CVEs name the product, how many of those are in the KEV list, the newest of them and the
+// CVEs name the product, how many of those are in the KEV list and how many have a public
+// exploit or stronger (exploit evidence of level 2 or more), the newest of them and the
 // end-of-life products that name one of its application CPEs.
 type EntrySecurity struct {
-	CVEs   int64      `json:"cves"`
-	KEV    int64      `json:"kev"`
-	Newest []CVERow   `json:"newest"`
-	EOL    []EntryEOL `json:"eol"`
+	CVEs     int64      `json:"cves"`
+	KEV      int64      `json:"kev"`
+	Exploits int64      `json:"exploits"`
+	Newest   []CVERow   `json:"newest"`
+	EOL      []EntryEOL `json:"eol"`
 }
 
 // newestCVEs is how many CVEs the product's page shows; a preview; the section links to the
@@ -849,6 +874,9 @@ func (s *Store) EntrySecurity(ctx context.Context, productKey string) (EntrySecu
 		return EntrySecurity{}, err
 	}
 	if out.KEV, err = s.CountCVEs(ctx, CVEFilter{Product: productKey, KEV: true}); err != nil {
+		return EntrySecurity{}, err
+	}
+	if out.Exploits, err = s.CountCVEs(ctx, CVEFilter{Product: productKey, Exploit: publicExploit}); err != nil {
 		return EntrySecurity{}, err
 	}
 	rows, _, err := s.CVEs(ctx, f, 1)

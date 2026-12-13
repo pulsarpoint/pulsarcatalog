@@ -486,18 +486,29 @@ SELECT COALESCE((SELECT (f.counts->>'published')::bigint FROM sec_feeds f WHERE 
     COALESCE((SELECT (f.counts->>'with_cpe')::bigint FROM sec_feeds f WHERE f.name = 'nvd'), 0)::bigint AS with_cpe,
     (SELECT count(*) FROM sec_kev kv JOIN sec_cves c ON c.id = kv.cve_id WHERE c.state = 'published')::bigint AS in_kev,
     (SELECT count(*) FROM sec_cves c WHERE c.state = 'published' AND EXISTS (SELECT 1 FROM sec_cpe_matches lm
-        JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))::bigint AS linked
+        JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))::bigint AS linked,
+    (SELECT count(*) FROM sec_exploit_levels x
+        CROSS JOIN LATERAL (SELECT 1 FROM sec_cves c WHERE c.id = x.cve_id AND c.state = 'published' OFFSET 0) p
+        WHERE x.level >= 2)::bigint AS with_exploit
 `
 
 type CVESummaryRow struct {
-	Published int64
-	WithCpe   int64
-	InKev     int64
-	Linked    int64
+	Published   int64
+	WithCpe     int64
+	InKev       int64
+	Linked      int64
+	WithExploit int64
 }
 
 // The page's summary: what the last imports of the CVE list and the NVD counted, and the
-// published CVEs in KEV and of a catalogue product (as the list's filters count them).
+// published CVEs in KEV, of a catalogue product and with a public exploit or stronger (level 2
+// or more; level 1 is an unverified GitHub listing), as the list's filters count them.
+// with_exploit starts from sec_exploit_levels and reads each CVE by its key in a LATERAL
+// subquery that OFFSET 0 keeps from being flattened: written as a join, the planner hashed the
+// levels and read every published id of sec_cves_published instead, in parallel. Measured on
+// 2026-12-14 on made-up data in the tests' Docker Postgres 18 (444,000 CVEs, 424,696 published,
+// 64,697 levels, 24,525 of them 2 or more), warm, EXPLAIN ANALYZE: the join 81 to 87 ms (three
+// processes), this form 74 to 102 ms (one); it grows with the levels, not with the CVEs.
 func (q *Queries) CVESummary(ctx context.Context) (CVESummaryRow, error) {
 	row := q.db.QueryRowContext(ctx, cVESummary)
 	var i CVESummaryRow
@@ -506,6 +517,7 @@ func (q *Queries) CVESummary(ctx context.Context) (CVESummaryRow, error) {
 		&i.WithCpe,
 		&i.InKev,
 		&i.Linked,
+		&i.WithExploit,
 	)
 	return i, err
 }
@@ -577,6 +589,7 @@ WHERE c.id ~>=~ $1::text AND c.id ~<~ $2::text AND c.state = 'published'
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $4::text)
   AND (NOT $5::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
       JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+  AND ($6::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= $6::int))
 `
 
 type CountCVEsByPrefixParams struct {
@@ -585,6 +598,7 @@ type CountCVEsByPrefixParams struct {
 	Kev      bool
 	Severity string
 	Linked   bool
+	Exploit  int32
 }
 
 func (q *Queries) CountCVEsByPrefix(ctx context.Context, arg CountCVEsByPrefixParams) (int64, error) {
@@ -594,6 +608,7 @@ func (q *Queries) CountCVEsByPrefix(ctx context.Context, arg CountCVEsByPrefixPa
 		arg.Kev,
 		arg.Severity,
 		arg.Linked,
+		arg.Exploit,
 	)
 	var count int64
 	err := row.Scan(&count)
@@ -610,15 +625,17 @@ WHERE c.state = 'published'
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $1::text)
   AND (NOT $2::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
       JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+  AND ($3::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= $3::int))
 `
 
 type CountCVEsInKEVParams struct {
 	Severity string
 	Linked   bool
+	Exploit  int32
 }
 
 func (q *Queries) CountCVEsInKEV(ctx context.Context, arg CountCVEsInKEVParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countCVEsInKEV, arg.Severity, arg.Linked)
+	row := q.db.QueryRowContext(ctx, countCVEsInKEV, arg.Severity, arg.Linked, arg.Exploit)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -634,6 +651,7 @@ WHERE pv.product_key = $1::text
   AND (NOT $3::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
   AND ($4::text = '' OR ($4::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $4::text)
+  AND ($5::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= $5::int))
 `
 
 type CountCVEsOfProductParams struct {
@@ -641,6 +659,7 @@ type CountCVEsOfProductParams struct {
 	Q        string
 	Kev      bool
 	Severity string
+	Exploit  int32
 }
 
 func (q *Queries) CountCVEsOfProduct(ctx context.Context, arg CountCVEsOfProductParams) (int64, error) {
@@ -649,6 +668,7 @@ func (q *Queries) CountCVEsOfProduct(ctx context.Context, arg CountCVEsOfProduct
 		arg.Q,
 		arg.Kev,
 		arg.Severity,
+		arg.Exploit,
 	)
 	var count int64
 	err := row.Scan(&count)
@@ -674,6 +694,31 @@ type CountCVEsWithEPSSParams struct {
 
 func (q *Queries) CountCVEsWithEPSS(ctx context.Context, arg CountCVEsWithEPSSParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countCVEsWithEPSS, arg.Severity, arg.Linked)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countCVEsWithExploit = `-- name: CountCVEsWithExploit :one
+SELECT count(*)
+FROM sec_exploit_levels x
+JOIN sec_cves c ON c.id = x.cve_id
+LEFT JOIN sec_nvd n ON n.cve_id = c.id
+WHERE x.level >= $1::int AND c.state = 'published'
+  AND ($2::text = '' OR ($2::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
+      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $2::text)
+  AND (NOT $3::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
+      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+`
+
+type CountCVEsWithExploitParams struct {
+	Exploit  int32
+	Severity string
+	Linked   bool
+}
+
+func (q *Queries) CountCVEsWithExploit(ctx context.Context, arg CountCVEsWithExploitParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countCVEsWithExploit, arg.Exploit, arg.Severity, arg.Linked)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -1340,14 +1385,15 @@ WHERE c.id ~>=~ $1::text AND c.id ~<~ $2::text AND c.state = 'published'
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $4::text)
   AND (NOT $5::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
       JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
-ORDER BY (CASE $6::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+  AND ($6::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= $6::int))
+ORDER BY (CASE $7::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
         WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
-        * $7::int NULLS LAST,
-    CASE WHEN $6::text = 'cve' THEN substr(c.id, 10)::numeric * $7::int END,
-    CASE WHEN $6::text = 'epss' AND $7::int < 0 THEN e.cve_id WHEN $6::text = 'published' AND $7::int > 0 THEN c.id END,
-    CASE WHEN $6::text = 'epss' AND $7::int > 0 THEN e.cve_id END DESC,
+        * $8::int NULLS LAST,
+    CASE WHEN $7::text = 'cve' THEN substr(c.id, 10)::numeric * $8::int END,
+    CASE WHEN $7::text = 'epss' AND $8::int < 0 THEN e.cve_id WHEN $7::text = 'published' AND $8::int > 0 THEN c.id END,
+    CASE WHEN $7::text = 'epss' AND $8::int > 0 THEN e.cve_id END DESC,
     c.published_at DESC, c.id DESC
-LIMIT $9::int OFFSET $8::int
+LIMIT $10::int OFFSET $9::int
 `
 
 type ListCVEsByPrefixParams struct {
@@ -1356,6 +1402,7 @@ type ListCVEsByPrefixParams struct {
 	Kev        bool
 	Severity   string
 	Linked     bool
+	Exploit    int32
 	Sort       string
 	Sign       int32
 	PageOffset int32
@@ -1381,6 +1428,7 @@ func (q *Queries) ListCVEsByPrefix(ctx context.Context, arg ListCVEsByPrefixPara
 		arg.Kev,
 		arg.Severity,
 		arg.Linked,
+		arg.Exploit,
 		arg.Sort,
 		arg.Sign,
 		arg.PageOffset,
@@ -1433,19 +1481,21 @@ WHERE c.state = 'published'
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $1::text)
   AND (NOT $2::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
       JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
-ORDER BY (CASE $3::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+  AND ($3::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= $3::int))
+ORDER BY (CASE $4::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
         WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
-        * $4::int NULLS LAST,
-    CASE WHEN $3::text = 'cve' THEN substr(c.id, 10)::numeric * $4::int END,
-    CASE WHEN $3::text = 'epss' AND $4::int < 0 THEN e.cve_id WHEN $3::text = 'published' AND $4::int > 0 THEN c.id END,
-    CASE WHEN $3::text = 'epss' AND $4::int > 0 THEN e.cve_id END DESC,
+        * $5::int NULLS LAST,
+    CASE WHEN $4::text = 'cve' THEN substr(c.id, 10)::numeric * $5::int END,
+    CASE WHEN $4::text = 'epss' AND $5::int < 0 THEN e.cve_id WHEN $4::text = 'published' AND $5::int > 0 THEN c.id END,
+    CASE WHEN $4::text = 'epss' AND $5::int > 0 THEN e.cve_id END DESC,
     c.published_at DESC, c.id DESC
-LIMIT $6::int OFFSET $5::int
+LIMIT $7::int OFFSET $6::int
 `
 
 type ListCVEsInKEVParams struct {
 	Severity   string
 	Linked     bool
+	Exploit    int32
 	Sort       string
 	Sign       int32
 	PageOffset int32
@@ -1468,6 +1518,7 @@ func (q *Queries) ListCVEsInKEV(ctx context.Context, arg ListCVEsInKEVParams) ([
 	rows, err := q.db.QueryContext(ctx, listCVEsInKEV,
 		arg.Severity,
 		arg.Linked,
+		arg.Exploit,
 		arg.Sort,
 		arg.Sign,
 		arg.PageOffset,
@@ -1521,14 +1572,15 @@ WHERE pv.product_key = $1::text
   AND (NOT $3::bool OR EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id))
   AND ($4::text = '' OR ($4::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $4::text)
-ORDER BY (CASE $5::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+  AND ($5::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= $5::int))
+ORDER BY (CASE $6::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
         WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
-        * $6::int NULLS LAST,
-    CASE WHEN $5::text = 'cve' THEN substr(c.id, 10)::numeric * $6::int END,
-    CASE WHEN $5::text = 'epss' AND $6::int < 0 THEN e.cve_id WHEN $5::text = 'published' AND $6::int > 0 THEN c.id END,
-    CASE WHEN $5::text = 'epss' AND $6::int > 0 THEN e.cve_id END DESC,
+        * $7::int NULLS LAST,
+    CASE WHEN $6::text = 'cve' THEN substr(c.id, 10)::numeric * $7::int END,
+    CASE WHEN $6::text = 'epss' AND $7::int < 0 THEN e.cve_id WHEN $6::text = 'published' AND $7::int > 0 THEN c.id END,
+    CASE WHEN $6::text = 'epss' AND $7::int > 0 THEN e.cve_id END DESC,
     c.published_at DESC, c.id DESC
-LIMIT $8::int OFFSET $7::int
+LIMIT $9::int OFFSET $8::int
 `
 
 type ListCVEsOfProductParams struct {
@@ -1536,6 +1588,7 @@ type ListCVEsOfProductParams struct {
 	Q          string
 	Kev        bool
 	Severity   string
+	Exploit    int32
 	Sort       string
 	Sign       int32
 	PageOffset int32
@@ -1560,8 +1613,10 @@ type ListCVEsOfProductRow struct {
 // "(@x = ” OR ...)" form on a walk of all of sec_cves: each driving filter has a statement of
 // its own that starts from its table, and the store picks one in a fixed order (vendors or a
 // vendor's product, by the names of sec_cve_names (security_names.sql); a catalogue product; a
-// CVE id prefix; KEV; else the whole table). Inside a driven statement the other filters are
-// plain conditions over its small set, and every order is a sort of it. A CVE
+// CVE id prefix; KEV; exploit evidence (a level or stronger, from sec_exploit_levels); else
+// the whole table). Inside a driven statement the other filters are plain conditions over
+// its small set, and every order is a sort of it; the whole-table statements never carry the
+// filters that drive (the store reaches them only when none is set). A CVE
 // id prefix is a range of the text_pattern_ops index (~>=~ @id_from AND ~<~ @id_to): LIKE with a
 // parameter cannot use the index in a generic plan (measured on PG 18; the pattern must be a
 // constant), the range can (internal/store/security_lists_test.go,
@@ -1590,7 +1645,7 @@ type ListCVEsOfProductRow struct {
 //
 // KEEP IN STEP: the SELECT list of every list statement (these and the four of
 // security_names.sql), the WHERE clauses of each list and its count, and the ORDER BY of the
-// five driven list statements (three here, two in security_names.sql).
+// six driven list statements (four here, two in security_names.sql).
 //
 // Measured on 2026-12-10 on the full import (424,661 published CVEs, 3,275,996 CPE rows, a
 // laptop's Docker Postgres 18), each statement PREPAREd and EXECUTEd warm, in ms: the custom
@@ -1666,6 +1721,7 @@ func (q *Queries) ListCVEsOfProduct(ctx context.Context, arg ListCVEsOfProductPa
 		arg.Q,
 		arg.Kev,
 		arg.Severity,
+		arg.Exploit,
 		arg.Sort,
 		arg.Sign,
 		arg.PageOffset,
@@ -1849,6 +1905,100 @@ func (q *Queries) ListCVEsSorted(ctx context.Context, arg ListCVEsSortedParams) 
 	items := []ListCVEsSortedRow{}
 	for rows.Next() {
 		var i ListCVEsSortedRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PublishedAt,
+			&i.Title,
+			&i.Summary,
+			&i.Severity,
+			&i.Score,
+			&i.ScoreSource,
+			&i.Kev,
+			&i.Epss,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCVEsWithExploit = `-- name: ListCVEsWithExploit :many
+SELECT c.id, c.published_at, c.title, c.summary,
+    COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity)::text AS severity,
+    COALESCE(n.cvss_score, c.cvss_score) AS score,
+    (CASE WHEN n.cvss_score IS NOT NULL THEN 'nvd' ELSE c.cvss_source END)::text AS score_source,
+    EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id) AS kev,
+    e.score AS epss
+FROM sec_exploit_levels x
+JOIN sec_cves c ON c.id = x.cve_id
+LEFT JOIN sec_nvd n ON n.cve_id = c.id
+LEFT JOIN sec_epss e ON e.cve_id = c.id
+WHERE x.level >= $1::int AND c.state = 'published'
+  AND ($2::text = '' OR ($2::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
+      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $2::text)
+  AND (NOT $3::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
+      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+ORDER BY (CASE $4::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+        WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
+        * $5::int NULLS LAST,
+    CASE WHEN $4::text = 'cve' THEN substr(c.id, 10)::numeric * $5::int END,
+    CASE WHEN $4::text = 'epss' AND $5::int < 0 THEN e.cve_id WHEN $4::text = 'published' AND $5::int > 0 THEN c.id END,
+    CASE WHEN $4::text = 'epss' AND $5::int > 0 THEN e.cve_id END DESC,
+    c.published_at DESC, c.id DESC
+LIMIT $7::int OFFSET $6::int
+`
+
+type ListCVEsWithExploitParams struct {
+	Exploit    int32
+	Severity   string
+	Linked     bool
+	Sort       string
+	Sign       int32
+	PageOffset int32
+	PageLimit  int32
+}
+
+type ListCVEsWithExploitRow struct {
+	ID          string
+	PublishedAt sql.NullTime
+	Title       string
+	Summary     string
+	Severity    string
+	Score       sql.NullString
+	ScoreSource string
+	Kev         bool
+	Epss        sql.NullString
+}
+
+// The CVEs at a level of exploit evidence or stronger (@exploit, 1 to 4), read from
+// sec_exploit_levels and joined to sec_cves by id; a level of a CVE the CVE list does not hold
+// is no row. The generic plan estimates "level >= @exploit" at a third of the levels and reads
+// them all (a scan of sec_exploit_levels, not of sec_exploit_levels_level), then each CVE by
+// its key, and sorts the set as every driven statement does.
+func (q *Queries) ListCVEsWithExploit(ctx context.Context, arg ListCVEsWithExploitParams) ([]ListCVEsWithExploitRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCVEsWithExploit,
+		arg.Exploit,
+		arg.Severity,
+		arg.Linked,
+		arg.Sort,
+		arg.Sign,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCVEsWithExploitRow{}
+	for rows.Next() {
+		var i ListCVEsWithExploitRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.PublishedAt,

@@ -244,7 +244,7 @@ func TestVulnerabilitiesAPI(t *testing.T) {
 		string(it["published_at"]) != `"2024-07-01T00:00:00Z"` || !strings.HasPrefix(string(it["products"]), `[{"key":`) {
 		t.Errorf("%v", it)
 	}
-	if want := map[string]int64{"published": 0, "with_cpe": 0, "in_kev": 1, "linked": 1}; !reflect.DeepEqual(l.Summary, want) {
+	if want := map[string]int64{"published": 0, "with_cpe": 0, "in_kev": 1, "linked": 1, "with_exploit": 1}; !reflect.DeepEqual(l.Summary, want) {
 		t.Errorf("summary %v, want %v", l.Summary, want)
 	}
 	var all struct {
@@ -259,6 +259,49 @@ func TestVulnerabilitiesAPI(t *testing.T) {
 	}
 	errCode(t, e.do("GET", "/api/vulnerabilities?severity=urgent", "", "", c), 400, "bad_request")
 	errCode(t, e.do("GET", "/api/vulnerabilities", "", "", nil), 401, "unauthorized")
+}
+
+// exploit keeps the CVEs at that level of exploit evidence or stronger (1 to 4); empty is off,
+// and any other value is a bad filter.
+func TestVulnerabilitiesByExploitLevel(t *testing.T) {
+	e := newEnv(t)
+	c := e.withVulnerabilities() // CVE-2024-6387 is in KEV: level 4
+	if err := e.st.ReplaceExploits(t.Context(), security.PoCGitHub, "p1", []security.Exploit{{CVE: "CVE-2025-1000", SourceID: "o/r",
+		Level: security.LevelUnverified, URL: "https://github.com/o/r"}}, security.ExploitStats{Entries: 1}, e.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	for q, want := range map[string][]string{
+		"":                           {"CVE-2025-1000", "CVE-2024-6387"},
+		"exploit=":                   {"CVE-2025-1000", "CVE-2024-6387"},
+		"exploit=1":                  {"CVE-2025-1000", "CVE-2024-6387"},
+		"exploit=2":                  {"CVE-2024-6387"},
+		"exploit=4":                  {"CVE-2024-6387"},
+		"exploit=1&sort=cve&dir=asc": {"CVE-2024-6387", "CVE-2025-1000"},
+		"exploit=2&q=2025":           {},
+	} {
+		var l struct {
+			Items []struct {
+				ID string `json:"id"`
+			} `json:"items"`
+			Total   int              `json:"total"`
+			Summary map[string]int64 `json:"summary"`
+		}
+		get(t, e, c, "/api/vulnerabilities?"+q, &l)
+		got := []string{}
+		for _, it := range l.Items {
+			got = append(got, it.ID)
+		}
+		if !reflect.DeepEqual(got, want) || l.Total != len(want) {
+			t.Errorf("%q: %v (total %d), want %v", q, got, l.Total, want)
+		}
+		// a level 1 (an unverified GitHub listing) is no public exploit
+		if l.Summary["with_exploit"] != 1 {
+			t.Errorf("%q: summary %v", q, l.Summary)
+		}
+	}
+	for _, q := range []string{"exploit=0", "exploit=5", "exploit=-1", "exploit=x", "exploit=2.0", "exploit=+2", "exploit=%202"} {
+		errCode(t, e.do("GET", "/api/vulnerabilities?"+q, "", "", c), 400, "bad_request")
+	}
 }
 
 // sort names the column the list is ordered by and dir the direction; the newest or highest
@@ -474,12 +517,13 @@ func TestEntrySecurityAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got struct {
-		CVEs   int64                        `json:"cves"`
-		KEV    int64                        `json:"kev"`
-		Newest []map[string]json.RawMessage `json:"newest"`
+		CVEs     int64                        `json:"cves"`
+		KEV      int64                        `json:"kev"`
+		Exploits int64                        `json:"exploits"`
+		Newest   []map[string]json.RawMessage `json:"newest"`
 	}
 	get(t, e, c, "/api/entries/"+key+"/security", &got)
-	if got.CVEs != 1 || got.KEV != 1 || len(got.Newest) != 1 || string(got.Newest[0]["id"]) != `"CVE-2024-6387"` {
+	if got.CVEs != 1 || got.KEV != 1 || got.Exploits != 1 || len(got.Newest) != 1 || string(got.Newest[0]["id"]) != `"CVE-2024-6387"` {
 		t.Fatalf("%+v", got)
 	}
 	if body := e.do("GET", "/api/entries/"+key+"/security", "", "", c).Body.String(); !strings.Contains(body, `"eol":[]`) {
