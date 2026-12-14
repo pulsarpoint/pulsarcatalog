@@ -359,7 +359,7 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 		}
 	}
 	rows, more := page(rows)
-	out, err := s.cveRows(ctx, rows)
+	out, err := s.cveRows(ctx, rows, true)
 	return out, more, err
 }
 
@@ -560,9 +560,10 @@ func cveRowOf(r dbq.ListCVEsRow) (CVERow, error) {
 	return out, nil
 }
 
-// cveRows turns a page's rows into list rows and reads their catalogue products and exploit
-// levels with one statement each for the page's ids.
-func (s *Store) cveRows(ctx context.Context, rows []dbq.ListCVEsRow) ([]CVERow, error) {
+// cveRows turns a page's rows into list rows and reads their catalogue products and, with
+// withLevels, their exploit levels, with one statement each for the page's ids. A CVE's page
+// reads its level with its sources (CVEByID), not here.
+func (s *Store) cveRows(ctx context.Context, rows []dbq.ListCVEsRow, withLevels bool) ([]CVERow, error) {
 	out := make([]CVERow, len(rows))
 	idx := make(map[string]int, len(rows))
 	ids := make([]string, len(rows))
@@ -587,6 +588,9 @@ func (s *Store) cveRows(ctx context.Context, rows []dbq.ListCVEsRow) ([]CVERow, 
 	for _, p := range prods {
 		i := idx[p.CveID]
 		out[i].Products = append(out[i].Products, ProductRef{Key: p.Key, Name: p.Name})
+	}
+	if !withLevels {
+		return out, nil
 	}
 	levels, err := s.q.CVEExploitLevels(ctx, data)
 	if err != nil {
@@ -618,10 +622,11 @@ func (s *Store) CVE(ctx context.Context, id string) (CVEDetail, error) {
 		return CVEDetail{}, db.CleanError(err)
 	}
 	rows, err := s.cveRows(ctx, []dbq.ListCVEsRow{{ID: r.ID, PublishedAt: r.PublishedAt, Title: r.Title, Summary: r.Summary,
-		Severity: r.Severity, Score: r.Score, ScoreSource: r.ScoreSource, Kev: r.Kev, Epss: r.Epss}})
+		Severity: r.Severity, Score: r.Score, ScoreSource: r.ScoreSource, Kev: r.Kev, Epss: r.Epss}}, false)
 	if err != nil {
 		return CVEDetail{}, err
 	}
+	rows[0].ExploitLevel = int(r.ExploitLevel) // with ExploitSources, from the one row of CVEByID
 	d := CVEDetail{CVERow: rows[0], State: r.State, Assigner: r.Assigner, UpdatedAt: timeOf(r.UpdatedAt), CWEs: []string{},
 		NVDStatus: r.NvdStatus, NVDModifiedAt: timeOf(r.NvdModifiedAt),
 		SSVC: ssvcView(r.SsvcExploitation, r.SsvcAutomatable, r.SsvcTechnicalImpact, r.SsvcAt)}
