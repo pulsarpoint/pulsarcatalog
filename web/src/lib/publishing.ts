@@ -13,16 +13,20 @@ export type TargetForm = {
 	bucket: string;
 	prefix: string;
 	enabled: boolean;
+	nuclei: boolean; // the target takes the Nuclei templates
 	access_key: string;
 	secret_key: string;
 };
 
 export function emptyForm(): TargetForm {
-	return { name: '', endpoint: '', region: 'auto', bucket: '', prefix: '', enabled: true, access_key: '', secret_key: '' };
+	return { name: '', endpoint: '', region: 'auto', bucket: '', prefix: '', enabled: true, nuclei: false, access_key: '', secret_key: '' };
 }
 
 export function targetForm(t: PublishTarget): TargetForm {
-	return { name: t.name, endpoint: t.endpoint, region: t.region, bucket: t.bucket, prefix: t.prefix, enabled: t.enabled, access_key: '', secret_key: '' };
+	return {
+		name: t.name, endpoint: t.endpoint, region: t.region, bucket: t.bucket, prefix: t.prefix, enabled: t.enabled, nuclei: t.nuclei.on, access_key: '',
+		secret_key: ''
+	};
 }
 
 const CONTROL = /[\u0000-\u001f\u007f]/;
@@ -81,6 +85,7 @@ export function targetBody(f: TargetForm): TargetForm {
 		bucket: f.bucket.trim(),
 		prefix: f.prefix.trim(),
 		enabled: f.enabled,
+		nuclei: f.nuclei,
 		access_key: f.access_key.trim(),
 		secret_key: f.secret_key.trim()
 	};
@@ -122,9 +127,25 @@ export function keepLooking(v: Pick<PublishTargetsView, 'items' | 'waiting_for'>
 	return anyRunning(v) || v.waiting_for.length > 0;
 }
 
-/** Whether a push runs: the page then looks again every few seconds. */
+/** Whether a push (of the catalogue or of the templates) runs: the page then looks again every few seconds. */
 export function anyRunning(v: Pick<PublishTargetsView, 'items'>): boolean {
-	return v.items.some((t) => t.running);
+	return v.items.some((t) => t.running || t.nuclei.running);
+}
+
+/** What the target holds of the Nuclei templates, in one line; revision is this database's, at formats a time. */
+export function nucleiTargetLine(t: PublishTarget, revision: number, at: (s: string) => string): string {
+	const n = t.nuclei;
+	if (!t.enabled || !n.on) return 'Templates: off';
+	if (n.ahead) {
+		return `Templates: the target holds newer decisions (revision ${n.ahead}) than this database (${revision}). Nothing is written until you confirm.`;
+	}
+	const held = n.revision ? `revision ${n.revision} on the target` : 'nothing on the target yet';
+	let line: string;
+	if (n.error) line = `Templates: ${held}; the last push failed: ${n.error}`;
+	else if (n.pending) line = `Templates: ${held}, ` + (n.revision === revision ? `a change of revision ${revision} waiting` : `revision ${revision} waiting`);
+	else line = `Templates: revision ${n.revision}` + (n.pushed_at ? `, pushed ${at(n.pushed_at)}` : '');
+	if (n.cleanup_failed > 0) line += `, ${n.cleanup_failed} old archive${n.cleanup_failed === 1 ? '' : 's'} could not be deleted`;
+	return line;
 }
 
 /** The page's address with its page of targets. */

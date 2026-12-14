@@ -1,9 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import {
-	NO_SECRET_KEY, POLLS_AFTER_PUSH, anyRunning, canAdd, keepLooking, credentialsLine, emptyForm, formError, iconsLine, keyLabel, nextPoll, publishingHref,
-	stateLine, targetBody, targetForm, waitingLine
+	NO_SECRET_KEY, POLLS_AFTER_PUSH, anyRunning, canAdd, keepLooking, credentialsLine, emptyForm, formError, iconsLine, keyLabel, nextPoll, nucleiTargetLine,
+	publishingHref, stateLine, targetBody, targetForm, waitingLine
 } from './publishing';
-import type { PublishTarget, PublishTargetsView } from './types';
+import type { NucleiDelivery, PublishTarget, PublishTargetsView } from './types';
+
+const delivery = (d: Partial<NucleiDelivery> = {}): NucleiDelivery => ({
+	on: true,
+	revision: 12,
+	pushed_at: '2026-12-08T10:00:00Z',
+	error: '',
+	ahead: 0,
+	cleanup_failed: 0,
+	pending: false,
+	running: false,
+	...d
+});
 
 const target = (t: Partial<PublishTarget> = {}): PublishTarget => ({
 	id: 1,
@@ -19,11 +31,13 @@ const target = (t: Partial<PublishTarget> = {}): PublishTarget => ({
 	last_error: '',
 	running: false,
 	icons_pushed: 7019,
+	nuclei: delivery({ on: false, revision: 0, pushed_at: null }),
 	...t
 });
 const view = (v: Partial<PublishTargetsView> = {}): PublishTargetsView => ({
 	machine_key: true,
 	waiting_for: [],
+	nuclei_revision: 12,
 	newest: {
 		version: 3, created_at: '2026-12-08T09:59:00Z', bytes: 878444, sha256: 'ab'.repeat(32),
 		icons: { names: 7153, products: 7021, vendors: 132, files: 7151 }, icon_objects: 7151
@@ -44,9 +58,12 @@ describe('the target form', () => {
 		expect(f.secret_key).toBe('');
 		expect(f).toEqual({
 			name: 'r2', endpoint: 'https://acc.r2.cloudflarestorage.com', region: 'auto', bucket: 'catalog', prefix: '', enabled: true,
-			access_key: '', secret_key: ''
+			nuclei: false, access_key: '', secret_key: ''
 		});
-		expect(emptyForm()).toEqual({ name: '', endpoint: '', region: 'auto', bucket: '', prefix: '', enabled: true, access_key: '', secret_key: '' });
+		expect(targetForm(target({ nuclei: delivery() })).nuclei).toBe(true);
+		expect(emptyForm()).toEqual({
+			name: '', endpoint: '', region: 'auto', bucket: '', prefix: '', enabled: true, nuclei: false, access_key: '', secret_key: ''
+		});
 	});
 	it('takes a whole target', () => {
 		const ok = { ...emptyForm(), name: 'r2', endpoint: 'https://acc.r2.cloudflarestorage.com', bucket: 'catalog', access_key: 'a', secret_key: 's' };
@@ -84,9 +101,11 @@ describe('the target form', () => {
 		expect(formError({ ...ok, secret_key: 's' }, false)).toBe('');
 	});
 	it('sends the fields trimmed and empty keys as empty', () => {
-		const f = { ...emptyForm(), name: ' r2 ', endpoint: ' https://s3.example/ ', region: ' auto ', bucket: ' catalog ', prefix: ' pc ', enabled: false };
+		const f = { ...emptyForm(), name: ' r2 ', endpoint: ' https://s3.example/ ', region: ' auto ', bucket: ' catalog ', prefix: ' pc ', enabled: false,
+			nuclei: true };
 		expect(targetBody(f)).toEqual({
-			name: 'r2', endpoint: 'https://s3.example', region: 'auto', bucket: 'catalog', prefix: 'pc', enabled: false, access_key: '', secret_key: ''
+			name: 'r2', endpoint: 'https://s3.example', region: 'auto', bucket: 'catalog', prefix: 'pc', enabled: false, nuclei: true, access_key: '',
+			secret_key: ''
 		});
 	});
 });
@@ -129,6 +148,7 @@ describe('a target state', () => {
 	it('knows when a push runs', () => {
 		expect(anyRunning(view())).toBe(false);
 		expect(anyRunning(view({ items: [target(), target({ id: 2, running: true })] }))).toBe(true);
+		expect(anyRunning(view({ items: [target({ nuclei: delivery({ running: true }) })] }))).toBe(true);
 	});
 	it('names the targets the first make waits for', () => {
 		expect(waitingLine([])).toBe('');
@@ -159,5 +179,40 @@ describe('the icons line', () => {
 	it('says nothing without a version or without icons', () => {
 		expect(iconsLine(target(), null)).toBe('');
 		expect(iconsLine(target(), { ...view().newest!, icon_objects: 0 })).toBe('');
+	});
+});
+
+describe('the templates line', () => {
+	const t = (d: Partial<NucleiDelivery> = {}) => target({ nuclei: delivery(d) });
+	it('says the target takes no templates', () => {
+		expect(nucleiTargetLine(target(), 12, at)).toBe('Templates: off');
+		expect(nucleiTargetLine(target({ enabled: false, nuclei: delivery() }), 12, at)).toBe('Templates: off');
+	});
+	it('says the revision the target holds and when it was pushed', () => {
+		expect(nucleiTargetLine(t(), 12, at)).toBe('Templates: revision 12, pushed 2026-12-08 10:00');
+	});
+	it('says a newer revision waits', () => {
+		expect(nucleiTargetLine(t({ revision: 11, pending: true }), 12, at)).toBe('Templates: revision 11 on the target, revision 12 waiting');
+		expect(nucleiTargetLine(t({ revision: 0, pushed_at: null, pending: true }), 12, at)).toBe('Templates: nothing on the target yet, revision 12 waiting');
+		expect(nucleiTargetLine(t({ pending: true }), 12, at)).toBe('Templates: revision 12 on the target, a change of revision 12 waiting');
+	});
+	it('says the target holds newer decisions', () => {
+		expect(nucleiTargetLine(t({ ahead: 15, error: 'x' }), 12, at)).toBe(
+			'Templates: the target holds newer decisions (revision 15) than this database (12). Nothing is written until you confirm.'
+		);
+	});
+	it('says the error', () => {
+		expect(nucleiTargetLine(t({ revision: 11, pending: true, error: 'publish: writing failed' }), 12, at)).toBe(
+			'Templates: revision 11 on the target; the last push failed: publish: writing failed'
+		);
+		expect(nucleiTargetLine(t({ revision: 0, pushed_at: null, pending: true, error: 'boom' }), 12, at)).toBe(
+			'Templates: nothing on the target yet; the last push failed: boom'
+		);
+	});
+	it('counts the old archives that could not be deleted', () => {
+		expect(nucleiTargetLine(t({ cleanup_failed: 2 }), 12, at)).toBe(
+			'Templates: revision 12, pushed 2026-12-08 10:00, 2 old archives could not be deleted'
+		);
+		expect(nucleiTargetLine(t({ cleanup_failed: 1 }), 12, at)).toBe('Templates: revision 12, pushed 2026-12-08 10:00, 1 old archive could not be deleted');
 	});
 });

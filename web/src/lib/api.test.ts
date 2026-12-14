@@ -69,4 +69,16 @@ describe('api client', () => {
 		expect(calls[1][0]).toBe('/api/imports/security-names');
 		expect(calls[1][1]).toMatchObject({ method: 'POST' });
 	});
+	it('publishes the templates of one target, of all, and anyway, with a POST', async () => {
+		const f = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 202 }));
+		vi.stubGlobal('fetch', f);
+		await api.pushNucleiTarget(3);
+		await api.pushNucleiAll();
+		await api.publishNucleiAnyway(3);
+		const calls = f.mock.calls as unknown as [string, RequestInit][];
+		expect(calls.map((c) => c[0])).toEqual([
+			'/api/publish-targets/3/nuclei/push', '/api/publish-targets/nuclei/push', '/api/publish-targets/3/nuclei/publish-anyway'
+		]);
+		for (const c of calls) expect(c[1]).toMatchObject({ method: 'POST' });
+	});
 });

@@ -351,6 +351,18 @@ export type PublishTarget = {
 	last_error: string;
 	running: boolean; // a push of it runs now
 	icons_pushed: number; // of the newest version's icon objects (NewestVersion.icon_objects), how many it holds
+	nuclei: NucleiDelivery;
+};
+/** What a target holds of the Nuclei templates. */
+export type NucleiDelivery = {
+	on: boolean; // the target takes them
+	revision: number; // the decisions' revision it holds (0: nothing yet)
+	pushed_at: string | null; // when its pointer was written
+	error: string; // the last template push's failure; "" when it worked
+	ahead: number; // the revision of a pointer found above this database's (0: none): nothing is written until "Publish anyway"
+	cleanup_failed: number; // the old archives its last cleanup could not delete
+	pending: boolean; // a push would write another pointer now
+	running: boolean; // a template push of it runs now
 };
 /** The newest published version (null before the first); icons is how many icon files it has. */
 export type NewestVersion = {
@@ -365,6 +377,7 @@ export type NewestVersion = {
 export type PublishTargetsView = {
 	machine_key: boolean;
 	waiting_for: string[]; // the targets whose first check after the start the first make waits for
+	nuclei_revision: number; // the decisions' revision of the Nuclei templates in this database
 	newest: NewestVersion | null;
 	items: PublishTarget[];
 	page: number;

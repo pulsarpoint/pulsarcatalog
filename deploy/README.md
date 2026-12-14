@@ -111,9 +111,20 @@ and by its Push now button.
   and `v1/icons/*`: PulsarProtect reads an icon object from the bucket when the icon is asked
   for, by the loaded version's `icons` list (it keeps no copy); it needs no list.
 - An icon object, once pushed, is never deleted from a target: readers fetch icon objects on
-  demand for as long as a version is loaded, and an older version's objects stay valid. The push
-  only writes (nothing in PulsarCatalog deletes from a target; removing a target leaves its bucket
-  as it is), so do not clean `v1/icons/` in the store by hand either.
+  demand for as long as a version is loaded, and an older version's objects stay valid. The
+  catalogue's push only writes (removing a target leaves its bucket as it is), so do not clean
+  `v1/icons/` in the store by hand either.
+- A target whose "Nuclei templates" box is ticked also holds `v1/nuclei/latest.json` and
+  `v1/nuclei/archives/<sha256>.tar.gz`, pushed on their own (their own lock, their own line on
+  the page): a failure of one push holds back neither the other nor another target. This is the
+  only delete PulsarCatalog does on a target: after it writes a new `v1/nuclei/latest.json`, it
+  deletes the archives that neither the new pointer nor the one it replaced names. Its key then
+  needs read, write and list under its prefix as above, and delete under `v1/nuclei/archives/`
+  only. Without the delete right nothing fails: the old archives stay, and the page counts those
+  it could not delete. A reader needs GET of `v1/nuclei/latest.json` and
+  `v1/nuclei/archives/*`, and no list. What a reader is told: load the sources in the pointer's
+  order. Check each archive's sha256 against the pointer. When an archive the pointer names is
+  gone, read the pointer again and start over.
 - Each version's icon files go up before the version: `v1/icons/<sha256>.svg|.png`, one object
   per content, never changed, uploaded to a target once (the page shows icons pushed of icons
   total). Push now also lists the target's `v1/icons/` and uploads any that is missing. The

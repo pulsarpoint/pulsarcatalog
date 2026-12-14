@@ -165,6 +165,11 @@ export const api = {
 	/** Starts a push in the background (202); the page follows it. */
 	pushPublishTarget: (id: number) => request<{ ok: boolean }>('POST', '/api/publish-targets/' + id + '/push'),
 	pushAllPublishTargets: () => request<{ ok: boolean }>('POST', '/api/publish-targets/push'),
+	/** "Publish templates now": what is pending is made and the templates pushed, in the background (202). */
+	pushNucleiTarget: (id: number) => request<{ ok: boolean }>('POST', '/api/publish-targets/' + id + '/nuclei/push'),
+	pushNucleiAll: () => request<{ ok: boolean }>('POST', '/api/publish-targets/nuclei/push'),
+	/** Raises the decisions' revision above the one a target marked ahead holds; its templates are then pushed. */
+	publishNucleiAnyway: (id: number) => request<{ ok: boolean }>('POST', '/api/publish-targets/' + id + '/nuclei/publish-anyway'),
 	keys: () => request<KeysView>('GET', '/api/keys'),
 	/** The answer holds the key, once: it is never read back. */
 	addKey: (body: KeyForm) => request<NewKey>('POST', '/api/keys', body),
