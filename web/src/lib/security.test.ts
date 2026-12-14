@@ -493,6 +493,12 @@ describe('a CVE’s page address', () => {
 		// "Show first 10" of the paged GitHub view: the short view, the other lists' pages kept
 		expect(cveHref('CVE-2024-6387', 3, 2, 0)).toBe('/vulnerabilities/CVE-2024-6387?mpage=3&apage=2');
 	});
+	it('keeps the Nuclei templates’ page, npage, last', () => {
+		expect(cveHref('CVE-2024-6387', 1, 1, 0, 1)).toBe('/vulnerabilities/CVE-2024-6387');
+		expect(cveHref('CVE-2024-6387', 1, 1, 0, 2)).toBe('/vulnerabilities/CVE-2024-6387?npage=2');
+		expect(cveHref('CVE-2024-6387', 3, 2, 4, 5)).toBe('/vulnerabilities/CVE-2024-6387?mpage=3&apage=2&gpage=4&npage=5');
+		expect(cveHref('CVE-2024-6387', 3, 1, 0, 2)).toBe('/vulnerabilities/CVE-2024-6387?mpage=3&npage=2');
+	});
 	it('reads a page number, 1 when it is missing or junk', () => {
 		expect(pageParam(new URL('http://x/?mpage=4'), 'mpage')).toBe(4);
 		expect(pageParam(new URL('http://x/?mpage=zz'), 'mpage')).toBe(1);

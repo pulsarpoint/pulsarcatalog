@@ -1,6 +1,7 @@
 <script lang="ts">
 	import ExploitBadge from '#lib/components/ExploitBadge.svelte';
 	import ExploitsCard from '#lib/components/ExploitsCard.svelte';
+	import NucleiCard from '#lib/components/NucleiCard.svelte';
 	import { Badge } from '#lib/components/ui/badge';
 	import { Button } from '#lib/components/ui/button';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
@@ -55,6 +56,8 @@
 	</div>
 
 	<ExploitsCard {c} gpage={gp} {when} />
+
+	<NucleiCard {c} gpage={gp} />
 
 	{#if c.summary}<p class="max-w-4xl whitespace-pre-line text-sm">{c.summary}</p>{/if}
 
@@ -125,9 +128,9 @@
 	</Card>
 	{#if c.affected.total > 0}
 		<div class="flex items-center justify-between text-sm">
-			<Button variant="outline" disabled={c.affected.page <= 1} href={cveHref(c.id, c.matches.page, c.affected.page - 1, gp)}>Previous</Button>
+			<Button variant="outline" disabled={c.affected.page <= 1} href={cveHref(c.id, c.matches.page, c.affected.page - 1, gp, c.nuclei.page)}>Previous</Button>
 			<span class="text-muted-foreground">{subPageLine(c.affected.page, c.affected.total, 'statement', 'statements')}</span>
-			<Button variant="outline" disabled={!c.affected.has_more} href={cveHref(c.id, c.matches.page, c.affected.page + 1, gp)}>Next</Button>
+			<Button variant="outline" disabled={!c.affected.has_more} href={cveHref(c.id, c.matches.page, c.affected.page + 1, gp, c.nuclei.page)}>Next</Button>
 		</div>
 	{/if}
 
@@ -169,9 +172,9 @@
 	</Card>
 	{#if c.matches.total > 0}
 		<div class="flex items-center justify-between text-sm">
-			<Button variant="outline" disabled={c.matches.page <= 1} href={cveHref(c.id, c.matches.page - 1, c.affected.page, gp)}>Previous</Button>
+			<Button variant="outline" disabled={c.matches.page <= 1} href={cveHref(c.id, c.matches.page - 1, c.affected.page, gp, c.nuclei.page)}>Previous</Button>
 			<span class="text-muted-foreground">{subPageLine(c.matches.page, c.matches.total, 'row', 'rows')}</span>
-			<Button variant="outline" disabled={!c.matches.has_more} href={cveHref(c.id, c.matches.page + 1, c.affected.page, gp)}>Next</Button>
+			<Button variant="outline" disabled={!c.matches.has_more} href={cveHref(c.id, c.matches.page + 1, c.affected.page, gp, c.nuclei.page)}>Next</Button>
 		</div>
 	{/if}
 </div>

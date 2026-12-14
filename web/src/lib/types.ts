@@ -508,6 +508,8 @@ export type CveDetail = CveRow & {
 	affected: CveSubList<AffectedName>;
 	/** The PoC-in-GitHub repositories, paged like matches and affected (page parameter gpage). */
 	github: CveSubList<ExploitRow>;
+	/** The Nuclei templates that name the CVE (page parameter npage): a display only, never part of the level. */
+	nuclei: CveSubList<CveNucleiRow>;
 	ssvc: SsvcView | null;
 	/** The sources that give the level: kev, ssvc, exploitdb, metasploit, pocgithub. */
 	exploit_sources: string[];
@@ -584,6 +586,9 @@ export type NucleiRow = {
 	signature_line: boolean;
 	verified: boolean;
 };
+
+/** A template of a CVE's card: the list's row with the name of its source and whether that source publishes. */
+export type CveNucleiRow = NucleiRow & { source_name: string; publishing: boolean };
 
 export type NucleiSourceRef = { id: number; slug: string; name: string; publishing: boolean };
 

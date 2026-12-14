@@ -152,9 +152,10 @@ func namedPage(r *http.Request, name string) int64 {
 	return store.Page(page)
 }
 
-// vulnerability answers GET /api/vulnerabilities/{id}?mpage=&apage=&gpage=: a CVE's page, with
+// vulnerability answers GET /api/vulnerabilities/{id}?mpage=&apage=&gpage=&npage=: a CVE's page, with
 // one page of its CPE match rows (mpage), of its "affected" statements (apage) and of its
-// PoC-in-GitHub repositories (gpage, the most stars first). 404 for an id that is no CVE; a
+// PoC-in-GitHub repositories (gpage, the most stars first) and of the Nuclei templates that name it
+// (npage). 404 for an id that is no CVE; a
 // rejected CVE is found.
 func (s *Server) vulnerability(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
@@ -163,12 +164,13 @@ func (s *Server) vulnerability(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such CVE")
 		return
 	}
-	mpage, apage, gpage := namedPage(r, "mpage"), namedPage(r, "apage"), namedPage(r, "gpage")
+	mpage, apage, gpage, npage := namedPage(r, "mpage"), namedPage(r, "apage"), namedPage(r, "gpage"), namedPage(r, "npage")
 	var matches []store.CPEMatchRow
 	var affected []store.AffectedRow
 	var github []store.ExploitRow
-	var mmore, amore, gmore bool
-	var mtotal, atotal, gtotal int64
+	var templates []store.CVENucleiRow
+	var mmore, amore, gmore, nmore bool
+	var mtotal, atotal, gtotal, ntotal int64
 	if err == nil {
 		matches, mmore, mtotal, err = s.st.CVEMatches(r.Context(), id, mpage)
 	}
@@ -177,6 +179,9 @@ func (s *Server) vulnerability(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil {
 		github, gmore, gtotal, err = s.st.CVEGitHubPoCs(r.Context(), id, gpage)
+	}
+	if err == nil {
+		templates, nmore, ntotal, err = s.st.CVENucleiTemplates(r.Context(), id, npage)
 	}
 	if err != nil {
 		slog.Error("vulnerability failed", "err", err)
@@ -188,7 +193,11 @@ func (s *Server) vulnerability(w http.ResponseWriter, r *http.Request) {
 		Matches  subList `json:"matches"`
 		Affected subList `json:"affected"`
 		GitHub   subList `json:"github"`
-	}{d, subList{matches, mpage, mmore, mtotal}, subList{affected, apage, amore, atotal}, subList{github, gpage, gmore, gtotal}})
+		// Nuclei templates that name the CVE: a display only, never read by the level, the
+		// exploit sources, the list's filter or the summary.
+		Nuclei subList `json:"nuclei"`
+	}{d, subList{matches, mpage, mmore, mtotal}, subList{affected, apage, amore, atotal}, subList{github, gpage, gmore, gtotal},
+		subList{templates, npage, nmore, ntotal}})
 }
 
 // entrySecurity answers GET /api/entries/{key}/security: the security section of a catalogue

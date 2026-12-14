@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pulsarpoint/pulsarcatalog/internal/nuclei"
 	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security"
 )
@@ -673,5 +674,116 @@ func TestVulnerabilitiesBeforeTheNamesAreBuilt(t *testing.T) {
 		if w.Code != 200 || !strings.Contains(w.Body.String(), `"names":{"built":false,`) {
 			t.Errorf("%q: %d %s", q, w.Code, w.Body)
 		}
+	}
+}
+
+// withoutKey is an answer's JSON as a map, a key left out.
+func withoutKey(t *testing.T, body string, key string) map[string]json.RawMessage {
+	t.Helper()
+	m := map[string]json.RawMessage{}
+	if err := json.Unmarshal([]byte(body), &m); err != nil {
+		t.Fatal(err)
+	}
+	delete(m, key)
+	return m
+}
+
+// A Nuclei template naming a CVE never counts as evidence of an exploit: the CVE's answer (but its
+// nuclei part), the list with its exploit filter and the summary are the same before and after
+// templates that name the CVE are imported, and the CVE's page lists the three.
+func TestTemplatesDoNotMoveTheLevel(t *testing.T) {
+	e := newEnv(t)
+	c := e.withVulnerabilities() // CVE-2024-6387 is in KEV (level 4); CVE-2025-1000 has no evidence
+	paths := []string{"/api/vulnerabilities/CVE-2025-1000", "/api/vulnerabilities/CVE-2024-6387"}
+	lists := []string{"/api/vulnerabilities", "/api/vulnerabilities?exploit=1", "/api/vulnerabilities?exploit=2",
+		"/api/vulnerabilities?exploit=3", "/api/vulnerabilities?exploit=4"}
+	read := func() (cves map[string]map[string]json.RawMessage, lists_ map[string]string) {
+		cves, lists_ = map[string]map[string]json.RawMessage{}, map[string]string{}
+		for _, p := range paths {
+			cves[p] = withoutKey(t, e.do("GET", p, "", "", c).Body.String(), "nuclei")
+		}
+		for _, p := range lists {
+			lists_[p] = e.do("GET", p, "", "", c).Body.String()
+		}
+		return
+	}
+	cvesBefore, listsBefore := read()
+	if !strings.Contains(listsBefore["/api/vulnerabilities?exploit=2"], `"with_exploit":1`) {
+		t.Fatalf("the summary before: %s", listsBefore["/api/vulnerabilities?exploit=2"])
+	}
+
+	name := func(tp *nuclei.Template) { tp.CVEs = []string{"CVE-2025-1000", "CVE-2024-6387"} }
+	e.nucImport(1, nucCommit, []nuclei.Template{
+		// a check that only reads a version, without the tag passive
+		nucTmpl("http/version-only.yaml", "version-only", "id: version-only\n", func(tp *nuclei.Template) { name(tp); tp.Tags = []string{"tech"} }),
+		nucTmpl("http/kev-check.yaml", "kev-check", "id: kev-check\n", func(tp *nuclei.Template) { name(tp); tp.Tags = []string{"KEV", "intrusive"} }),
+	}, nil)
+	e.nucImport(2, nucCommit, []nuclei.Template{
+		nucTmpl("cves/2025/wp-check.yaml", "wp-check", "id: wp-check\n", func(tp *nuclei.Template) { name(tp); tp.Verified = false }),
+	}, nil)
+
+	cvesAfter, listsAfter := read()
+	if !reflect.DeepEqual(cvesBefore, cvesAfter) {
+		t.Errorf("a CVE's answer changed:\n before %v\n after  %v", cvesBefore, cvesAfter)
+	}
+	for _, p := range lists {
+		if listsBefore[p] != listsAfter[p] {
+			t.Errorf("%s changed:\n before %s\n after  %s", p, listsBefore[p], listsAfter[p])
+		}
+	}
+	var d struct {
+		ExploitLevel   int      `json:"exploit_level"`
+		ExploitSources []string `json:"exploit_sources"`
+		Nuclei         struct {
+			Items []struct {
+				Slug       string   `json:"slug"`
+				SourceName string   `json:"source_name"`
+				Publishing bool     `json:"publishing"`
+				Path       string   `json:"path"`
+				ID         string   `json:"id"`
+				Tags       []string `json:"tags"`
+				Verified   bool     `json:"verified"`
+				State      string   `json:"state"`
+			} `json:"items"`
+			Page    int  `json:"page"`
+			HasMore bool `json:"has_more"`
+			Total   int  `json:"total"`
+		} `json:"nuclei"`
+	}
+	get(t, e, c, "/api/vulnerabilities/CVE-2025-1000", &d)
+	got := []string{}
+	for _, it := range d.Nuclei.Items {
+		got = append(got, it.Slug+":"+it.ID)
+		if it.SourceName == "" || it.State == "" {
+			t.Errorf("an item without its source's name or state: %+v", it)
+		}
+	}
+	// by source, then template id
+	if want := []string{"official:kev-check", "official:version-only", "wordpress:wp-check"}; !reflect.DeepEqual(got, want) ||
+		d.Nuclei.Total != 3 || d.Nuclei.Page != 1 || d.Nuclei.HasMore {
+		t.Errorf("nuclei items %v (total %d, page %d, more %v), want %v", got, d.Nuclei.Total, d.Nuclei.Page, d.Nuclei.HasMore, want)
+	}
+	if d.ExploitLevel != 0 || len(d.ExploitSources) != 0 {
+		t.Errorf("level %d, sources %v", d.ExploitLevel, d.ExploitSources)
+	}
+	// the second page of a CVE's templates is read from npage
+	var two struct {
+		Nuclei struct {
+			Items []map[string]json.RawMessage `json:"items"`
+			Page  int                          `json:"page"`
+		} `json:"nuclei"`
+	}
+	get(t, e, c, "/api/vulnerabilities/CVE-2025-1000?npage=2", &two)
+	if two.Nuclei.Page != 2 || len(two.Nuclei.Items) != 0 {
+		t.Errorf("npage=2: %+v", two.Nuclei)
+	}
+}
+
+func TestACVEWithoutTemplates(t *testing.T) {
+	e := newEnv(t)
+	c := e.withVulnerabilities()
+	body := e.do("GET", "/api/vulnerabilities/CVE-2025-1000", "", "", c).Body.String()
+	if want := `"nuclei":{"items":[],"page":1,"has_more":false,"total":0}`; !strings.Contains(body, want) {
+		t.Errorf("no %s in %s", want, body)
 	}
 }

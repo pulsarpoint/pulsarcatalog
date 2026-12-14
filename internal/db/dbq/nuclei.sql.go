@@ -12,6 +12,18 @@ import (
 	"time"
 )
 
+const countCVENucleiTemplates = `-- name: CountCVENucleiTemplates :one
+SELECT count(*) FROM sec_nuclei_templates t WHERE t.cve_ids @> ARRAY[$1::text]
+`
+
+// KEEP IN STEP: the WHERE of CountCVENucleiTemplates and ListCVENucleiTemplates.
+func (q *Queries) CountCVENucleiTemplates(ctx context.Context, cve string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countCVENucleiTemplates, cve)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countNucleiTemplates = `-- name: CountNucleiTemplates :one
 SELECT count(*) FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
 WHERE ($1::text = '' OR s.slug = $1)
@@ -514,6 +526,90 @@ type KeepNucleiCheckTimesParams struct {
 func (q *Queries) KeepNucleiCheckTimes(ctx context.Context, arg KeepNucleiCheckTimesParams) error {
 	_, err := q.db.ExecContext(ctx, keepNucleiCheckTimes, arg.SourceID, arg.Rows)
 	return err
+}
+
+const listCVENucleiTemplates = `-- name: ListCVENucleiTemplates :many
+WITH t AS MATERIALIZED (
+    SELECT source_id, path, template_id, name, severity, authors, tags, cve_ids, verified, runs, unknown_keys, workflow, signature_line, sha256, body, helpers, missing_helpers, fingerprint, bytes, check_changed_at, changed_in_read, state, reasons FROM sec_nuclei_templates WHERE cve_ids @> ARRAY[$3::text]
+)
+SELECT t.source_id, s.slug, s.name AS source_name, s.publishing, t.path, t.template_id, t.name, t.severity,
+    to_jsonb(t.runs) AS runs, to_jsonb(t.tags) AS tags, t.state, to_jsonb(t.reasons) AS reasons,
+    t.check_changed_at, t.changed_in_read, t.signature_line, t.verified
+FROM t JOIN nuclei_sources s ON s.id = t.source_id
+ORDER BY t.source_id, t.template_id COLLATE "C", t.path COLLATE "C"
+LIMIT $2::int OFFSET $1::int
+`
+
+type ListCVENucleiTemplatesParams struct {
+	PageOffset int32
+	PageLimit  int32
+	Cve        string
+}
+
+type ListCVENucleiTemplatesRow struct {
+	SourceID       int32
+	Slug           string
+	SourceName     string
+	Publishing     bool
+	Path           string
+	TemplateID     string
+	Name           string
+	Severity       string
+	Runs           json.RawMessage
+	Tags           json.RawMessage
+	State          string
+	Reasons        json.RawMessage
+	CheckChangedAt time.Time
+	ChangedInRead  bool
+	SignatureLine  bool
+	Verified       bool
+}
+
+// A CVE's templates, for the CVE's page: those of every source that name it, by source (the
+// order the sources were added), then template id, then path. The id is matched as stored
+// (upper case). "cve_ids @> ARRAY[...]" is what the GIN index sec_nuclei_templates_cves reads;
+// "x = ANY (cve_ids)" would not use it.
+// KEEP IN STEP: the WHERE of CountCVENucleiTemplates and ListCVENucleiTemplates.
+// The CTE is a fence: the matching rows are found through the index first, then sorted. Without it
+// the planner walks the table's key to avoid the sort and reads every row for the filter.
+func (q *Queries) ListCVENucleiTemplates(ctx context.Context, arg ListCVENucleiTemplatesParams) ([]ListCVENucleiTemplatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCVENucleiTemplates, arg.PageOffset, arg.PageLimit, arg.Cve)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCVENucleiTemplatesRow{}
+	for rows.Next() {
+		var i ListCVENucleiTemplatesRow
+		if err := rows.Scan(
+			&i.SourceID,
+			&i.Slug,
+			&i.SourceName,
+			&i.Publishing,
+			&i.Path,
+			&i.TemplateID,
+			&i.Name,
+			&i.Severity,
+			&i.Runs,
+			&i.Tags,
+			&i.State,
+			&i.Reasons,
+			&i.CheckChangedAt,
+			&i.ChangedInRead,
+			&i.SignatureLine,
+			&i.Verified,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listNucleiAlso = `-- name: ListNucleiAlso :many

@@ -12,6 +12,8 @@ export const load: PageLoad = async ({ params, url }) => {
 	const gpage = pageParam(url, 'gpage');
 	if (apage > 1) p.set('apage', String(apage));
 	if (gpage > 1) p.set('gpage', String(gpage));
+	const npage = pageParam(url, 'npage');
+	if (npage > 1) p.set('npage', String(npage));
 	try {
 		// gpage 0: no gpage in the address, the short view of the GitHub list (its first 10 rows)
 		const gshown = url.searchParams.has('gpage') ? gpage : 0;

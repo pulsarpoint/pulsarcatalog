@@ -102,6 +102,8 @@ CREATE TABLE sec_nuclei_templates (
     PRIMARY KEY (source_id, path)
 );
 CREATE INDEX sec_nuclei_templates_id ON sec_nuclei_templates (source_id, template_id);
+-- a CVE's page reads its templates by "cve_ids @> ARRAY[cve]"
+CREATE INDEX sec_nuclei_templates_cves ON sec_nuclei_templates USING gin (cve_ids);
 
 -- The file's bytes and its info block, apart from the facts.
 CREATE TABLE sec_nuclei_contents (

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
 	allowLeavesOut,
+	CVE_TEMPLATES_NOTE,
+	cveTemplateBadges,
 	canAllow,
 	canDisallow,
 	canReset,
@@ -367,5 +369,17 @@ describe('the first sentence of the removal of a source', () => {
 	});
 	it('says none is published when it does not', () => {
 		expect(removeLine(false, 16)).toBe('No templates of this source are published now.');
+	});
+});
+
+describe('a CVE’s templates card', () => {
+	it('says what a template may do, and no more', () => {
+		expect(CVE_TEMPLATES_NOTE).toBe('Checks that exist for this CVE. A template may only read a version; it says nothing about whether an exploit is public.');
+	});
+	it('badges what the author claims and the four tags, in lower case', () => {
+		expect(cveTemplateBadges({ verified: false, tags: ['cve', 'wp'] })).toEqual([]);
+		expect(cveTemplateBadges({ verified: true, tags: [] })).toEqual(['verified by its author']);
+		expect(cveTemplateBadges({ verified: true, tags: ['CVE', 'KEV', 'Passive'] })).toEqual(['verified by its author', 'passive', 'kev']);
+		expect(cveTemplateBadges({ verified: false, tags: ['vkev', 'Intrusive', 'passive', 'PASSIVE'] })).toEqual(['passive', 'intrusive', 'vkev']);
 	});
 });

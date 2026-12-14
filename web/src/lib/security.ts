@@ -331,12 +331,13 @@ export function affectedRange(a: AffectedName): string {
 	return from || 'All versions';
 }
 
-/** The address of a CVE's page with its three pagers' pages (1 is left out; gpage 0 is the GitHub list's short view, left out too). */
-export function cveHref(id: string, mpage: number, apage: number, gpage = 0): string {
+/** The address of a CVE's page with its four pagers' pages (1 is left out; gpage 0 is the GitHub list's short view, left out too). */
+export function cveHref(id: string, mpage: number, apage: number, gpage = 0, npage = 1): string {
 	const p = new URLSearchParams();
 	if (mpage > 1) p.set('mpage', String(mpage));
 	if (apage > 1) p.set('apage', String(apage));
 	if (gpage >= 1) p.set('gpage', String(gpage));
+	if (npage > 1) p.set('npage', String(npage));
 	const q = p.toString();
 	return '/vulnerabilities/' + encodeURIComponent(id) + (q ? '?' + q : '');
 }

@@ -72,6 +72,17 @@ export function stateLabel(state: string, publishing: boolean): string {
 	}
 }
 
+/** The first line of a CVE's templates card. */
+export const CVE_TEMPLATES_NOTE = 'Checks that exist for this CVE. A template may only read a version; it says nothing about whether an exploit is public.';
+
+const CARD_TAGS = ['passive', 'intrusive', 'kev', 'vkev'];
+
+/** The badges of a template on a CVE's card: what its author claims and the tags worth a glance (tags matched without regard to case, shown in lower case). */
+export function cveTemplateBadges(t: { verified: boolean; tags: string[] }): string[] {
+	const have = new Set(t.tags.map((x) => x.toLowerCase()));
+	return [...(t.verified ? ['verified by its author'] : []), ...CARD_TAGS.filter((x) => have.has(x))];
+}
+
 export function signatureLabel(present: boolean): string {
 	return present ? 'Signature line present · not verified' : 'No signature line';
 }

@@ -391,3 +391,25 @@ UPDATE nuclei_state SET revision = GREATEST(revision, @above::bigint) + 1, pendi
 -- so each source waits and is read again at once; a restored failed run must not delay it).
 -- name: DeleteNucleiRuns :exec
 DELETE FROM schedule_runs WHERE name LIKE 'nuclei-source-%';
+
+-- A CVE's templates, for the CVE's page: those of every source that name it, by source (the
+-- order the sources were added), then template id, then path. The id is matched as stored
+-- (upper case). "cve_ids @> ARRAY[...]" is what the GIN index sec_nuclei_templates_cves reads;
+-- "x = ANY (cve_ids)" would not use it.
+-- KEEP IN STEP: the WHERE of CountCVENucleiTemplates and ListCVENucleiTemplates.
+-- name: ListCVENucleiTemplates :many
+-- The CTE is a fence: the matching rows are found through the index first, then sorted. Without it
+-- the planner walks the table's key to avoid the sort and reads every row for the filter.
+WITH t AS MATERIALIZED (
+    SELECT * FROM sec_nuclei_templates WHERE cve_ids @> ARRAY[@cve::text]
+)
+SELECT t.source_id, s.slug, s.name AS source_name, s.publishing, t.path, t.template_id, t.name, t.severity,
+    to_jsonb(t.runs) AS runs, to_jsonb(t.tags) AS tags, t.state, to_jsonb(t.reasons) AS reasons,
+    t.check_changed_at, t.changed_in_read, t.signature_line, t.verified
+FROM t JOIN nuclei_sources s ON s.id = t.source_id
+ORDER BY t.source_id, t.template_id COLLATE "C", t.path COLLATE "C"
+LIMIT @page_limit::int OFFSET @page_offset::int;
+
+-- KEEP IN STEP: the WHERE of CountCVENucleiTemplates and ListCVENucleiTemplates.
+-- name: CountCVENucleiTemplates :one
+SELECT count(*) FROM sec_nuclei_templates t WHERE t.cve_ids @> ARRAY[@cve::text];

@@ -604,6 +604,43 @@ func (s *Store) NucleiTemplates(ctx context.Context, f NucleiFilter, page int64)
 	return out, more, nil
 }
 
+// CVENucleiRow is a template that names a CVE, with the name of its source and whether that
+// source publishes (the card of the CVE's page shows the one and needs the other for the state's text).
+type CVENucleiRow struct {
+	NucleiRow
+	SourceName string `json:"source_name"`
+	Publishing bool   `json:"publishing"`
+}
+
+// CVENucleiTemplates lists one page of the templates that name the CVE (as stored: upper case),
+// by source, then template id, then path, with whether more pages follow and how many there are.
+// The rows are never nil.
+func (s *Store) CVENucleiTemplates(ctx context.Context, cve string, page int64) ([]CVENucleiRow, bool, int64, error) {
+	rows, err := s.q.ListCVENucleiTemplates(ctx, dbq.ListCVENucleiTemplatesParams{Cve: cve, PageLimit: PageSize + 1,
+		PageOffset: int32((Page(page) - 1) * PageSize)})
+	if err != nil {
+		return nil, false, 0, db.CleanError(err)
+	}
+	more := len(rows) > PageSize
+	if more {
+		rows = rows[:PageSize]
+	}
+	out := make([]CVENucleiRow, len(rows))
+	for i, r := range rows {
+		row, err := nucleiRowOf(r.SourceID, r.Slug, r.Path, r.TemplateID, r.Name, r.Severity, r.Runs, r.Tags, r.Reasons, r.State,
+			r.CheckChangedAt, r.ChangedInRead, r.SignatureLine, r.Verified)
+		if err != nil {
+			return nil, false, 0, err
+		}
+		out[i] = CVENucleiRow{NucleiRow: row, SourceName: r.SourceName, Publishing: r.Publishing}
+	}
+	total, err := s.q.CountCVENucleiTemplates(ctx, cve)
+	if err != nil {
+		return nil, false, 0, db.CleanError(err)
+	}
+	return out, more, total, nil
+}
+
 // CountNucleiTemplates is the number of templates that match f, whatever the page.
 func (s *Store) CountNucleiTemplates(ctx context.Context, f NucleiFilter) (int64, error) {
 	f, err := CheckNucleiFilter(f)
