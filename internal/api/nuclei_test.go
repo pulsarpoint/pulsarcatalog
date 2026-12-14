@@ -826,7 +826,8 @@ func TestPreview(t *testing.T) {
 	c := e.withNuclei()
 	before, _ := e.nucSources(c)
 	// the held template runs code: allowing code publishes it, so one more than now
-	body := nucSourceBody(map[string]any{"slug": "wordpress", "runs_mode": "hold_unlisted", "runs": []string{"http", "code"}, "default_publish": true})
+	body := nucSourceBody(map[string]any{"slug": "wordpress", "runs_mode": "hold_unlisted", "runs": []string{"http", "code"}, "default_publish": true,
+		"publishing": true})
 	w := e.do("POST", "/api/nuclei/sources/2/preview", body, "", c)
 	var got struct {
 		Now  int64 `json:"published_now"`
@@ -846,6 +847,23 @@ func TestPreview(t *testing.T) {
 	errCode(t, e.do("POST", "/api/nuclei/sources/999/preview", body, "", c), 404, "not_found")
 	if w := e.do("POST", "/api/nuclei/sources/2/preview", `{"runs_mode":"hold_unlisted","runs":["http"],"default_publish":true}`, "", c); w.Code != 200 {
 		t.Errorf("a body of rules only: %d %s", w.Code, w.Body)
+	}
+}
+
+// F5 of the final review: the preview takes the publishing switch of the body: switched off, the
+// source's published templates all stop being published.
+func TestPreviewTakesThePublishingSwitch(t *testing.T) {
+	e := newEnv(t)
+	c := e.withNuclei()
+	var got struct {
+		Now  int64 `json:"published_now"`
+		Then int64 `json:"published_then"`
+	}
+	rules := map[string]any{"slug": "wordpress", "runs_mode": "hold_listed", "runs": []string{"code", "headless"}, "default_publish": true}
+	rules["publishing"] = false
+	w := e.do("POST", "/api/nuclei/sources/2/preview", nucSourceBody(rules), "", c)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Now != 3 || got.Then != 0 {
+		t.Fatalf("switched off: %d %s", w.Code, w.Body)
 	}
 }
 

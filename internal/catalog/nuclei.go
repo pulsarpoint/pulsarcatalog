@@ -228,7 +228,8 @@ func (s *Service) SaveNucleiSource(ctx context.Context, id int32, in NucleiSourc
 }
 
 // PreviewNucleiSource says how many of the source's templates are published now and how many
-// would be under the rules in: only the rules are checked, nothing is written.
+// would be under the rules and the publishing switch in (none while it does not publish): only
+// the rules are checked, nothing is written.
 func (s *Service) PreviewNucleiSource(ctx context.Context, id int32, in NucleiSourceInput) (now, then int64, err error) {
 	v, err := s.st.NucleiSource(ctx, id)
 	if err != nil {
@@ -237,15 +238,17 @@ func (s *Service) PreviewNucleiSource(ctx context.Context, id int32, in NucleiSo
 	if err := in.rules(&v); err != nil {
 		return 0, 0, err
 	}
+	v.Publishing = in.Publishing
 	return s.st.PreviewNucleiRules(ctx, v)
 }
 
 // MakeNuclei makes or removes each source's archive, under the make lock, whether a change
-// waits or not (makeAll); made says whether anything changed. A source with data and publishing on gets an archive of its published
-// templates (nuclei.Pack of store.NucleiSetFiles) when the list of (path, file sha256) it would
-// hold differs from the one of the archive kept; a source with publishing off, or no published
-// template, has its archive removed; a source without data is not touched (its archive went
-// with its templates, and the pointer carries its entry). A source whose archive cannot be made
+// waits or not (makeAll); made says whether anything changed. A source with data and
+// publishing on gets an archive of its published templates (nuclei.Pack of
+// store.NucleiSetFiles) when the list of (path, file sha256) it would hold differs from the one
+// of the archive kept; a source with publishing off, or no published template, has its archive
+// removed; a source without data is not touched (its archive went with its templates, and the
+// pointer carries its entry). A source whose archive cannot be made
 // does not hold back the others; the errors are joined. When another make holds the lock,
 // nothing is done and made is false.
 func (s *Service) MakeNuclei(ctx context.Context) (made bool, err error) {

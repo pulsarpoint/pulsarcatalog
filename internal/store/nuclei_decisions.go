@@ -344,7 +344,9 @@ func (s *Store) RemoveNucleiSource(ctx context.Context, id int32) error {
 }
 
 // PreviewNucleiRules says how many templates of source v.ID are published now and how many
-// would be under v's rules (with the ignore lists of its last read). It writes nothing.
+// would be under v's rules (with the ignore lists of its last read). It counts what the targets
+// get: now is 0 when the stored source does not publish, then is 0 when v does not, so a switch
+// of publishing is counted as all of them starting or stopping. It writes nothing.
 func (s *Store) PreviewNucleiRules(ctx context.Context, v NucleiSource) (now, then int64, err error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
@@ -359,10 +361,10 @@ func (s *Store) PreviewNucleiRules(ctx context.Context, v NucleiSource) (now, th
 	v.Read = stored.Read
 	rules := map[int32]nuclei.Rules{v.ID: nucleiRulesOf(v)}
 	err = workOutNucleiStates(ctx, q, rules, []int32{v.ID}, nil, func(r dbq.NucleiFactsRow, state string, _ []string) {
-		if r.State == nuclei.Published {
+		if stored.Publishing && r.State == nuclei.Published {
 			now++
 		}
-		if state == nuclei.Published {
+		if v.Publishing && state == nuclei.Published {
 			then++
 		}
 	})

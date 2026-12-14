@@ -586,8 +586,13 @@ func TestPreview(t *testing.T) {
 		with(tmpl("odd.yaml", "bo", "o"), func(x *nuclei.Template) { x.UnknownKeys = []string{"magic"} }),
 	}, nil, nuclei.Report{}))
 	decide(t, s, 2, "b.yaml", "allow") // published now, and then
-	rev := revisionOf(t, s)
 	src, _ := s.NucleiSource(t.Context(), 2)
+	src.Publishing = true // the preview counts what the targets get: a source that publishes
+	if err := s.SaveNucleiSource(t.Context(), src, true, revisionOf(t, s)); err != nil {
+		t.Fatal(err)
+	}
+	rev := revisionOf(t, s)
+	src, _ = s.NucleiSource(t.Context(), 2)
 	src.DefaultPublish = true
 	now, then, err := s.PreviewNucleiRules(t.Context(), src)
 	if err != nil || now != 1 || then != 2 {
@@ -596,6 +601,47 @@ func TestPreview(t *testing.T) {
 	wantState(t, s, 2, "a.yaml", "held", "new")
 	if got, _ := s.NucleiSource(t.Context(), 2); got.DefaultPublish || revisionOf(t, s) != rev {
 		t.Errorf("the preview wrote: %+v", got)
+	}
+}
+
+// F5 of the final review: the preview counts what the targets get, so a source that does not
+// publish has none published, now or then: switching publishing on is all of them starting,
+// switching it off all of them stopping, and a source that stays off changes nothing.
+func TestThePreviewCountsThePublishingSwitch(t *testing.T) {
+	s := newStore(t)
+	mustWrite(t, s, "c1", t0, feed([]nuclei.Template{tmpl("a.yaml", "ba", "a"), tmpl("b.yaml", "bb", "b")}, nil, nuclei.Report{}))
+	decide(t, s, 2, "a.yaml", "allow")
+	decide(t, s, 2, "b.yaml", "allow")
+	preview := func(stored, publishing bool) (int64, int64) {
+		t.Helper()
+		src, _ := s.NucleiSource(t.Context(), 2)
+		if src.Publishing != stored {
+			src.Publishing = stored
+			if err := s.SaveNucleiSource(t.Context(), src, true, revisionOf(t, s)); err != nil {
+				t.Fatal(err)
+			}
+			src, _ = s.NucleiSource(t.Context(), 2)
+		}
+		src.Publishing = publishing
+		now, then, err := s.PreviewNucleiRules(t.Context(), src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return now, then
+	}
+	for _, c := range []struct {
+		name              string
+		stored, switched  bool
+		wantNow, wantThen int64
+	}{
+		{"switched on", false, true, 0, 2},
+		{"switched off", true, false, 2, 0},
+		{"left on", true, true, 2, 2},
+		{"left off", false, false, 0, 0},
+	} {
+		if now, then := preview(c.stored, c.switched); now != c.wantNow || then != c.wantThen {
+			t.Errorf("%s: now %d then %d, want %d %d", c.name, now, then, c.wantNow, c.wantThen)
+		}
 	}
 }
 

@@ -40,7 +40,7 @@
 	let tried = $state(false);
 	let busy = $state(false);
 	let error = $state('');
-	// after the preview of a save: the line to confirm with ('' when nothing changes in what is published)
+	// after the preview of a save: the line to confirm with (previewLine, publishing switch counted)
 	let confirming = $state<string | null>(null);
 	// what the sheet opened with, taken in the statement that copies the form: the source, the revision a save is
 	// bound to and the token state. Nothing the sheet sends or shows reads the props after that, so a poll or a
@@ -93,7 +93,7 @@
 				onsaved();
 			} else {
 				const p = await api.previewNucleiSource(at.source.id, sourceBody(form, at.revision));
-				confirming = p.published_now === p.published_then ? '' : previewLine(p.published_now, p.published_then);
+				confirming = previewLine(p.published_now, p.published_then);
 			}
 		} catch (e) {
 			fail(e, 'The source could not be saved.');
@@ -128,7 +128,7 @@
 	{#if confirming !== null && opened?.source}
 		<div class="space-y-4 text-sm">
 			<p>Save the settings of {opened.source.name}?</p>
-			<p class="text-muted-foreground">{confirming || 'Nothing changes in what is published.'}</p>
+			<p class="text-muted-foreground">{confirming}</p>
 			{#if error}<p class="text-destructive" role="alert">{error}</p>{/if}
 			<div class="flex justify-end gap-2">
 				<Button type="button" variant="outline" disabled={busy} onclick={() => (confirming = null)}>Back</Button>
