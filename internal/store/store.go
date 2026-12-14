@@ -40,6 +40,10 @@ type Store struct {
 	// beforeInsertUnknownNames, when set (only by tests), is called inside
 	// ReplaceUnknownNames after DELETE and before INSERT for a client.
 	beforeInsertUnknownNames func(client string)
+
+	// beforeNucleiLock, when set (only by tests), is called inside WriteNucleiRead's transaction
+	// right before it takes lockNuclei, to see what is left staged for the lock.
+	beforeNucleiLock func(tx *sql.Tx)
 }
 
 // New returns a Store on the pool.

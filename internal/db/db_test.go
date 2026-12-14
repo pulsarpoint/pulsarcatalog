@@ -392,4 +392,12 @@ func TestTheNucleiMigrationGoesDownAndUp(t *testing.T) {
 	if got != "official:Official wordpress:WordPress (Wordfence)" {
 		t.Errorf("sources %q", got)
 	}
+	// the import's staging tables: sec_ (a backup leaves their rows out) and unlogged
+	if err := d.QueryRowContext(t.Context(), `SELECT string_agg(relname || ':' || relpersistence::text, ' ' ORDER BY relname) FROM pg_class
+		WHERE relkind = 'r' AND relname LIKE 'sec_nuclei_staged_%'`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "sec_nuclei_staged_contents:u sec_nuclei_staged_files:u sec_nuclei_staged_templates:u" {
+		t.Errorf("staging tables %q", got)
+	}
 }

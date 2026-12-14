@@ -26,64 +26,54 @@ SELECT source_id, commit, folder, to_jsonb(helper_folders) AS helper_folders, to
     to_jsonb(ignore_files) AS ignore_files, read_at, counts
 FROM sec_nuclei_reads WHERE source_id = $1;
 
--- What a source's templates are: a read compares before and after.
--- name: NucleiTemplateFingerprints :many
-SELECT path, fingerprint, sha256, check_changed_at FROM sec_nuclei_templates WHERE source_id = $1;
-
--- name: DeleteNucleiTemplates :exec
-DELETE FROM sec_nuclei_templates WHERE source_id = $1;
-
--- name: DeleteNucleiContents :exec
-DELETE FROM sec_nuclei_contents WHERE source_id = $1;
-
--- name: DeleteNucleiFiles :exec
-DELETE FROM sec_nuclei_files WHERE source_id = $1;
-
 -- name: DeleteNucleiRead :exec
 DELETE FROM sec_nuclei_reads WHERE source_id = $1;
 
+-- An import (store.WriteNucleiRead) reads its archive into the staging tables
+-- (sec_nuclei_staged_*) without lockNuclei, then, under it, brings the source's live rows to the
+-- staged ones by difference: a row that did not change is not written. The staged rows are
+-- written, used and deleted in the import's one transaction; no other transaction sees one.
+
 -- rows: [{"path", "template_id", "name", "severity", "authors", "tags", "cve_ids", "verified", "runs",
--- "unknown_keys", "workflow", "signature_line", "sha256", "body", "helpers", "bytes", "fingerprint",
--- "at", "changed"}] (the lists are JSON arrays, never null). A template that names no helper has
--- its fingerprint, and whether its check changed, when it is written; one that names a helper has
--- them from SetNucleiFingerprints and the read's end (a helper file can come after it). Each row
--- is written once more by the rebuild of the states: a row written four times per import left
--- sec_nuclei_templates at 4.4 times its live size (359 MB for 81 MB, 2026-12-14), and every list
--- that reads the table read all of it.
--- name: InsertNucleiTemplates :exec
-INSERT INTO sec_nuclei_templates (source_id, path, template_id, name, severity, authors, tags, tag_keys, cve_ids, verified, runs,
-    unknown_keys, workflow, signature_line, sha256, body, helpers, bytes, fingerprint, check_changed_at, changed_in_read)
+-- "unknown_keys", "workflow", "signature_line", "sha256", "body", "helpers", "bytes", "fingerprint"}]
+-- (the lists are JSON arrays, never null). A template that names no helper is staged with its
+-- fingerprint; one that names a helper gets it from SetNucleiStagedFingerprints (a helper file can
+-- come after it in the archive).
+-- name: StageNucleiTemplates :exec
+INSERT INTO sec_nuclei_staged_templates (source_id, path, template_id, name, severity, authors, tags, tag_keys, cve_ids, verified, runs,
+    unknown_keys, workflow, signature_line, sha256, body, helpers, bytes, fingerprint)
 SELECT @source_id::int, r.path, r.template_id, r.name, r.severity,
     ARRAY(SELECT jsonb_array_elements_text(r.authors)), ARRAY(SELECT jsonb_array_elements_text(r.tags)),
     ARRAY(SELECT lower(g) FROM jsonb_array_elements_text(r.tags) AS g),
     ARRAY(SELECT jsonb_array_elements_text(r.cve_ids)), r.verified, ARRAY(SELECT jsonb_array_elements_text(r.runs)),
     ARRAY(SELECT jsonb_array_elements_text(r.unknown_keys)), r.workflow, r.signature_line, r.sha256, r.body,
-    ARRAY(SELECT jsonb_array_elements_text(r.helpers)), r.bytes, r.fingerprint, r.at, r.changed
+    ARRAY(SELECT jsonb_array_elements_text(r.helpers)), r.bytes, r.fingerprint
 FROM jsonb_to_recordset(@rows::jsonb) AS r(path text, template_id text, name text, severity text, authors jsonb,
     tags jsonb, cve_ids jsonb, verified boolean, runs jsonb, unknown_keys jsonb, workflow boolean,
-    signature_line boolean, sha256 text, body text, helpers jsonb, bytes int, fingerprint text, at timestamptz, changed boolean);
+    signature_line boolean, sha256 text, body text, helpers jsonb, bytes int, fingerprint text);
 
 -- rows: [{"path", "content" (base64), "info"}]
--- name: InsertNucleiContents :exec
-INSERT INTO sec_nuclei_contents (source_id, path, content, info)
+-- name: StageNucleiContents :exec
+INSERT INTO sec_nuclei_staged_contents (source_id, path, content, info)
 SELECT @source_id::int, r.path, decode(r.content, 'base64'), r.info
 FROM jsonb_to_recordset(@rows::jsonb) AS r(path text, content text, info jsonb);
 
--- name: InsertNucleiFile :exec
-INSERT INTO sec_nuclei_files (source_id, path, kind, sha256, bytes, content)
+-- name: StageNucleiFile :exec
+INSERT INTO sec_nuclei_staged_files (source_id, path, kind, sha256, bytes, content)
 VALUES (@source_id, @path, @kind, @sha256, @bytes, @content);
 
--- A template's missing helpers (a named path that is no stored helper file and no folder with
--- one under it) and its fingerprint: sha256 of body, then per named helper in path order
+-- A staged template's missing helpers (a named path that is no staged helper file and no folder
+-- with one under it) and its fingerprint: sha256 of body, then per named helper in path order
 -- "\n" + path + " " + sha256 of the file (a folder: each file under it; a missing one: path + " missing").
 -- Only the templates that name a helper (282 of 110,209 on 2026-12-14): the others got theirs,
--- sha256 of body alone (store.bodyFingerprint), when they were written.
--- name: SetNucleiFingerprints :exec
+-- sha256 of body alone (store.bodyFingerprint), when they were staged. It reads staged rows only,
+-- so it runs before lockNuclei.
+-- name: SetNucleiStagedFingerprints :exec
 WITH entries AS (
     SELECT t.path, h, f.path AS file_path, f.sha256 AS file_sha
-    FROM sec_nuclei_templates t
+    FROM sec_nuclei_staged_templates t
     CROSS JOIN LATERAL unnest(t.helpers) AS h
-    LEFT JOIN sec_nuclei_files f ON f.source_id = t.source_id AND f.kind = 'helper'
+    LEFT JOIN sec_nuclei_staged_files f ON f.source_id = t.source_id AND f.kind = 'helper'
         AND (f.path = h OR starts_with(f.path, rtrim(h, '/') || '/'))
     WHERE t.source_id = @source_id::int AND cardinality(t.helpers) > 0
 ), agg AS (
@@ -93,18 +83,149 @@ WITH entries AS (
         array_agg(h ORDER BY h COLLATE "C") FILTER (WHERE file_path IS NULL) AS missing
     FROM entries GROUP BY path
 )
-UPDATE sec_nuclei_templates t SET
+UPDATE sec_nuclei_staged_templates t SET
     missing_helpers = coalesce((SELECT a.missing FROM agg a WHERE a.path = t.path), '{}'),
     fingerprint = encode(sha256(convert_to(t.body || coalesce((SELECT a.tail FROM agg a WHERE a.path = t.path), ''), 'UTF8')), 'hex')
 WHERE t.source_id = @source_id::int AND cardinality(t.helpers) > 0;
 
--- A template that names a helper and whose check did not change keeps the time its check last
--- changed (one without a helper was written with it).
--- rows: [{"path", "at"}]
--- name: KeepNucleiCheckTimes :exec
-UPDATE sec_nuclei_templates t SET check_changed_at = r.at, changed_in_read = false
-FROM jsonb_to_recordset(@rows::jsonb) AS r(path text, at timestamptz)
-WHERE t.source_id = @source_id::int AND t.path = r.path;
+-- What a read changes, from the staged and the live templates of the source: new is a staged
+-- path that is not live, gone a live path that is not staged; of the paths in
+-- both, changed_check those whose fingerprint differs, changed_info those whose fingerprint is
+-- the same and whose file is not.
+-- name: NucleiReadCounts :one
+SELECT count(*) FILTER (WHERE t.path IS NULL) AS new,
+    count(*) FILTER (WHERE s.path IS NULL) AS gone,
+    count(*) FILTER (WHERE t.fingerprint <> s.fingerprint) AS changed_check,
+    count(*) FILTER (WHERE t.fingerprint = s.fingerprint AND t.sha256 <> s.sha256) AS changed_info
+FROM (SELECT path, fingerprint, sha256 FROM sec_nuclei_staged_templates WHERE source_id = @source_id::int) s
+FULL JOIN (SELECT path, fingerprint, sha256 FROM sec_nuclei_templates WHERE source_id = @source_id::int) t ON t.path = s.path;
+
+-- How many of paths (a JSON array: the files a read rejected) are templates of the source now.
+-- name: CountNucleiTemplatePaths :one
+SELECT count(*) FROM jsonb_array_elements_text(@paths::jsonb) AS p(path)
+WHERE EXISTS (SELECT 1 FROM sec_nuclei_templates t WHERE t.source_id = @source_id::int AND t.path = p.path);
+
+-- The difference is worked out before lockNuclei, and only written under it. The live rows of a
+-- source are written by an import of that source alone (decisions and a source's rules write
+-- state and reasons, which no statement here compares), and two imports of a source are kept
+-- apart by its staging lock: what the reads below see of them holds until the commit. A source
+-- removed meanwhile is seen under the lock (ErrNotFound).
+--
+-- The live rows the read did not stage are gone: their paths are read here, before the staged
+-- rows that did not change are pruned, and deleted under the lock (DeleteNuclei*At).
+-- name: GoneNucleiTemplatePaths :many
+SELECT t.path FROM sec_nuclei_templates t WHERE t.source_id = @source_id::int
+    AND NOT EXISTS (SELECT 1 FROM sec_nuclei_staged_templates s WHERE s.source_id = t.source_id AND s.path = t.path);
+
+-- name: GoneNucleiContentPaths :many
+SELECT c.path FROM sec_nuclei_contents c WHERE c.source_id = @source_id::int
+    AND NOT EXISTS (SELECT 1 FROM sec_nuclei_staged_contents s WHERE s.source_id = c.source_id AND s.path = c.path);
+
+-- name: GoneNucleiFilePaths :many
+SELECT f.path FROM sec_nuclei_files f WHERE f.source_id = @source_id::int
+    AND NOT EXISTS (SELECT 1 FROM sec_nuclei_staged_files s WHERE s.source_id = f.source_id AND s.path = f.path);
+
+-- name: DeleteNucleiTemplatesAt :exec
+DELETE FROM sec_nuclei_templates WHERE source_id = @source_id::int AND path IN (SELECT jsonb_array_elements_text(@paths::jsonb));
+
+-- name: DeleteNucleiContentsAt :exec
+DELETE FROM sec_nuclei_contents WHERE source_id = @source_id::int AND path IN (SELECT jsonb_array_elements_text(@paths::jsonb));
+
+-- name: DeleteNucleiFilesAt :exec
+DELETE FROM sec_nuclei_files WHERE source_id = @source_id::int AND path IN (SELECT jsonb_array_elements_text(@paths::jsonb));
+
+-- A staged template that UpdateChangedNucleiTemplates would not write (the negation of its test:
+-- its check did not change in the last read, and every column the read fills is the same) leaves
+-- the staging before the lock, so what is left for the lock is what changed and what is new.
+-- KEEP IN STEP: the compared columns of PruneSameNucleiTemplates and UpdateChangedNucleiTemplates.
+-- name: PruneSameNucleiTemplates :exec
+DELETE FROM sec_nuclei_staged_templates s USING sec_nuclei_templates t
+WHERE s.source_id = @source_id::int AND t.source_id = s.source_id AND t.path = s.path AND NOT t.changed_in_read
+    AND (t.template_id, t.name, t.severity, t.authors, t.tags, t.tag_keys, t.cve_ids, t.verified, t.runs, t.unknown_keys,
+        t.workflow, t.signature_line, t.sha256, t.body, t.helpers, t.missing_helpers, t.fingerprint, t.bytes)
+    IS NOT DISTINCT FROM (s.template_id, s.name, s.severity, s.authors, s.tags, s.tag_keys, s.cve_ids, s.verified, s.runs, s.unknown_keys,
+        s.workflow, s.signature_line, s.sha256, s.body, s.helpers, s.missing_helpers, s.fingerprint, s.bytes);
+
+-- name: PruneSameNucleiContents :exec
+DELETE FROM sec_nuclei_staged_contents s USING sec_nuclei_contents c
+WHERE s.source_id = @source_id::int AND c.source_id = s.source_id AND c.path = s.path
+    AND (c.content, c.info) IS NOT DISTINCT FROM (s.content, s.info);
+
+-- name: PruneSameNucleiFiles :exec
+DELETE FROM sec_nuclei_staged_files s USING sec_nuclei_files f
+WHERE s.source_id = @source_id::int AND f.source_id = s.source_id AND f.path = s.path
+    AND (f.kind, f.sha256, f.bytes, f.content) IS NOT DISTINCT FROM (s.kind, s.sha256, s.bytes, s.content);
+
+-- A live template that is staged again is written only when a column the read fills differs
+-- (every one of them, not only the file's sha256: a later reader that fills one differently
+-- rewrites the row), or when its check changed in the last read and not in this one. Its check
+-- time stays while its fingerprint is the one it had and is the read's time when it is not;
+-- changed_in_read says which. state and reasons stay for the rebuild of the states to judge.
+-- KEEP IN STEP: the columns of StageNucleiTemplates, UpdateChangedNucleiTemplates and InsertNewNucleiTemplates;
+-- the compared columns of PruneSameNucleiTemplates and UpdateChangedNucleiTemplates.
+-- name: UpdateChangedNucleiTemplates :exec
+UPDATE sec_nuclei_templates t SET template_id = s.template_id, name = s.name, severity = s.severity, authors = s.authors,
+    tags = s.tags, tag_keys = s.tag_keys, cve_ids = s.cve_ids, verified = s.verified, runs = s.runs, unknown_keys = s.unknown_keys,
+    workflow = s.workflow, signature_line = s.signature_line, sha256 = s.sha256, body = s.body, helpers = s.helpers,
+    missing_helpers = s.missing_helpers, fingerprint = s.fingerprint, bytes = s.bytes,
+    check_changed_at = CASE WHEN t.fingerprint = s.fingerprint THEN t.check_changed_at ELSE @at::timestamptz END,
+    changed_in_read = t.fingerprint <> s.fingerprint
+FROM sec_nuclei_staged_templates s
+WHERE t.source_id = @source_id::int AND s.source_id = t.source_id AND s.path = t.path
+    AND ((t.changed_in_read AND t.fingerprint = s.fingerprint)
+        OR (t.template_id, t.name, t.severity, t.authors, t.tags, t.tag_keys, t.cve_ids, t.verified, t.runs, t.unknown_keys,
+            t.workflow, t.signature_line, t.sha256, t.body, t.helpers, t.missing_helpers, t.fingerprint, t.bytes)
+        IS DISTINCT FROM (s.template_id, s.name, s.severity, s.authors, s.tags, s.tag_keys, s.cve_ids, s.verified, s.runs, s.unknown_keys,
+            s.workflow, s.signature_line, s.sha256, s.body, s.helpers, s.missing_helpers, s.fingerprint, s.bytes));
+
+-- A staged template that is not live is new: its check changed now; state and reasons start as
+-- the columns' defaults, for the rebuild of the states.
+-- KEEP IN STEP: the columns of StageNucleiTemplates, UpdateChangedNucleiTemplates and InsertNewNucleiTemplates.
+-- name: InsertNewNucleiTemplates :exec
+INSERT INTO sec_nuclei_templates (source_id, path, template_id, name, severity, authors, tags, tag_keys, cve_ids, verified, runs,
+    unknown_keys, workflow, signature_line, sha256, body, helpers, missing_helpers, fingerprint, bytes, check_changed_at, changed_in_read)
+SELECT s.source_id, s.path, s.template_id, s.name, s.severity, s.authors, s.tags, s.tag_keys, s.cve_ids, s.verified, s.runs,
+    s.unknown_keys, s.workflow, s.signature_line, s.sha256, s.body, s.helpers, s.missing_helpers, s.fingerprint, s.bytes,
+    @at::timestamptz, true
+FROM sec_nuclei_staged_templates s
+WHERE s.source_id = @source_id::int
+    AND NOT EXISTS (SELECT 1 FROM sec_nuclei_templates t WHERE t.source_id = s.source_id AND t.path = s.path);
+
+-- The same for the contents: changed (the bytes or the info), new.
+-- name: UpdateChangedNucleiContents :exec
+UPDATE sec_nuclei_contents c SET content = s.content, info = s.info
+FROM sec_nuclei_staged_contents s
+WHERE c.source_id = @source_id::int AND s.source_id = c.source_id AND s.path = c.path
+    AND (c.content, c.info) IS DISTINCT FROM (s.content, s.info);
+
+-- name: InsertNewNucleiContents :exec
+INSERT INTO sec_nuclei_contents (source_id, path, content, info)
+SELECT s.source_id, s.path, s.content, s.info FROM sec_nuclei_staged_contents s
+WHERE s.source_id = @source_id::int
+    AND NOT EXISTS (SELECT 1 FROM sec_nuclei_contents c WHERE c.source_id = s.source_id AND c.path = s.path);
+
+-- And for the helper and licence files.
+-- name: UpdateChangedNucleiFiles :exec
+UPDATE sec_nuclei_files f SET kind = s.kind, sha256 = s.sha256, bytes = s.bytes, content = s.content
+FROM sec_nuclei_staged_files s
+WHERE f.source_id = @source_id::int AND s.source_id = f.source_id AND s.path = f.path
+    AND (f.kind, f.sha256, f.bytes, f.content) IS DISTINCT FROM (s.kind, s.sha256, s.bytes, s.content);
+
+-- name: InsertNewNucleiFiles :exec
+INSERT INTO sec_nuclei_files (source_id, path, kind, sha256, bytes, content)
+SELECT s.source_id, s.path, s.kind, s.sha256, s.bytes, s.content FROM sec_nuclei_staged_files s
+WHERE s.source_id = @source_id::int
+    AND NOT EXISTS (SELECT 1 FROM sec_nuclei_files f WHERE f.source_id = s.source_id AND f.path = s.path);
+
+-- The staged rows of a source go before the import commits.
+-- name: DeleteStagedNucleiTemplates :exec
+DELETE FROM sec_nuclei_staged_templates WHERE source_id = $1;
+
+-- name: DeleteStagedNucleiContents :exec
+DELETE FROM sec_nuclei_staged_contents WHERE source_id = $1;
+
+-- name: DeleteStagedNucleiFiles :exec
+DELETE FROM sec_nuclei_staged_files WHERE source_id = $1;
 
 -- name: InsertNucleiRead :exec
 INSERT INTO sec_nuclei_reads (source_id, commit, folder, helper_folders, ignore_tags, ignore_files, read_at, counts)
@@ -365,7 +486,7 @@ LIMIT 200;
 
 -- What a source's archive holds, in path order (byte order): the published templates, the
 -- helper files they name (a template's helper h names the file h or every file under h/, as
--- SetNucleiFingerprints reads it), the licence files and, when the licence note is not empty,
+-- SetNucleiStagedFingerprints reads it), the licence files and, when the licence note is not empty,
 -- the notice (its note, with a newline added when it lacks one). A path that comes twice is
 -- kept once: a template, then a helper file, then the notice, then a licence file. rank is 1
 -- for a template (its content missing is has_content false). One statement, so one view.

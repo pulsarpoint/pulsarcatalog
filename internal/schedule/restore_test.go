@@ -895,7 +895,23 @@ func TestARestoreMakesEverySourceWait(t *testing.T) {
 	if _, ok, _ := n.st.ScheduleRun(ctx, "nuclei-source-"+fmt.Sprint(n.id)); !ok {
 		t.Fatal("the import left no run row to restore")
 	}
+	// an import never commits a staged row; one put there by hand is not in the backup either
+	staged := `SELECT (SELECT count(*) FROM sec_nuclei_staged_templates) + (SELECT count(*) FROM sec_nuclei_staged_contents)
+		+ (SELECT count(*) FROM sec_nuclei_staged_files)`
+	for _, insert := range []string{`INSERT INTO sec_nuclei_staged_templates (source_id, path) VALUES (1, 'a.yaml')`,
+		`INSERT INTO sec_nuclei_staged_contents (source_id, path, content) VALUES (1, 'a.yaml', 'a')`,
+		`INSERT INTO sec_nuclei_staged_files (source_id, path, kind, content) VALUES (1, 'helpers/a.txt', 'helper', 'a')`} {
+		if _, err := n.d.ExecContext(ctx, insert); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := n.count(staged); got != 3 {
+		t.Fatalf("%d staged rows put there", got)
+	}
 	n.restore(n.backup(n.s))
+	if got := n.count(staged); got != 0 {
+		t.Errorf("%d staged rows restored", got)
+	}
 	src := n.source()
 	if src.HasData || src.ImportedCommit != sha1c {
 		t.Errorf("source: data %v, commit %q", src.HasData, src.ImportedCommit)

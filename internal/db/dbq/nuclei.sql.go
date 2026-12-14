@@ -24,6 +24,24 @@ func (q *Queries) CountCVENucleiTemplates(ctx context.Context, cve string) (int6
 	return count, err
 }
 
+const countNucleiTemplatePaths = `-- name: CountNucleiTemplatePaths :one
+SELECT count(*) FROM jsonb_array_elements_text($1::jsonb) AS p(path)
+WHERE EXISTS (SELECT 1 FROM sec_nuclei_templates t WHERE t.source_id = $2::int AND t.path = p.path)
+`
+
+type CountNucleiTemplatePathsParams struct {
+	Paths    json.RawMessage
+	SourceID int32
+}
+
+// How many of paths (a JSON array: the files a read rejected) are templates of the source now.
+func (q *Queries) CountNucleiTemplatePaths(ctx context.Context, arg CountNucleiTemplatePathsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countNucleiTemplatePaths, arg.Paths, arg.SourceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countNucleiTemplates = `-- name: CountNucleiTemplates :one
 SELECT count(*) FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
 WHERE ($1::text = '' OR s.slug = $1)
@@ -87,12 +105,17 @@ func (q *Queries) DeleteNucleiArchive(ctx context.Context, sourceID int32) (int6
 	return result.RowsAffected()
 }
 
-const deleteNucleiContents = `-- name: DeleteNucleiContents :exec
-DELETE FROM sec_nuclei_contents WHERE source_id = $1
+const deleteNucleiContentsAt = `-- name: DeleteNucleiContentsAt :exec
+DELETE FROM sec_nuclei_contents WHERE source_id = $1::int AND path IN (SELECT jsonb_array_elements_text($2::jsonb))
 `
 
-func (q *Queries) DeleteNucleiContents(ctx context.Context, sourceID int32) error {
-	_, err := q.db.ExecContext(ctx, deleteNucleiContents, sourceID)
+type DeleteNucleiContentsAtParams struct {
+	SourceID int32
+	Paths    json.RawMessage
+}
+
+func (q *Queries) DeleteNucleiContentsAt(ctx context.Context, arg DeleteNucleiContentsAtParams) error {
+	_, err := q.db.ExecContext(ctx, deleteNucleiContentsAt, arg.SourceID, arg.Paths)
 	return err
 }
 
@@ -108,12 +131,17 @@ func (q *Queries) DeleteNucleiDecisions(ctx context.Context, rows json.RawMessag
 	return err
 }
 
-const deleteNucleiFiles = `-- name: DeleteNucleiFiles :exec
-DELETE FROM sec_nuclei_files WHERE source_id = $1
+const deleteNucleiFilesAt = `-- name: DeleteNucleiFilesAt :exec
+DELETE FROM sec_nuclei_files WHERE source_id = $1::int AND path IN (SELECT jsonb_array_elements_text($2::jsonb))
 `
 
-func (q *Queries) DeleteNucleiFiles(ctx context.Context, sourceID int32) error {
-	_, err := q.db.ExecContext(ctx, deleteNucleiFiles, sourceID)
+type DeleteNucleiFilesAtParams struct {
+	SourceID int32
+	Paths    json.RawMessage
+}
+
+func (q *Queries) DeleteNucleiFilesAt(ctx context.Context, arg DeleteNucleiFilesAtParams) error {
+	_, err := q.db.ExecContext(ctx, deleteNucleiFilesAt, arg.SourceID, arg.Paths)
 	return err
 }
 
@@ -150,12 +178,45 @@ func (q *Queries) DeleteNucleiSource(ctx context.Context, id int32) (int64, erro
 	return result.RowsAffected()
 }
 
-const deleteNucleiTemplates = `-- name: DeleteNucleiTemplates :exec
-DELETE FROM sec_nuclei_templates WHERE source_id = $1
+const deleteNucleiTemplatesAt = `-- name: DeleteNucleiTemplatesAt :exec
+DELETE FROM sec_nuclei_templates WHERE source_id = $1::int AND path IN (SELECT jsonb_array_elements_text($2::jsonb))
 `
 
-func (q *Queries) DeleteNucleiTemplates(ctx context.Context, sourceID int32) error {
-	_, err := q.db.ExecContext(ctx, deleteNucleiTemplates, sourceID)
+type DeleteNucleiTemplatesAtParams struct {
+	SourceID int32
+	Paths    json.RawMessage
+}
+
+func (q *Queries) DeleteNucleiTemplatesAt(ctx context.Context, arg DeleteNucleiTemplatesAtParams) error {
+	_, err := q.db.ExecContext(ctx, deleteNucleiTemplatesAt, arg.SourceID, arg.Paths)
+	return err
+}
+
+const deleteStagedNucleiContents = `-- name: DeleteStagedNucleiContents :exec
+DELETE FROM sec_nuclei_staged_contents WHERE source_id = $1
+`
+
+func (q *Queries) DeleteStagedNucleiContents(ctx context.Context, sourceID int32) error {
+	_, err := q.db.ExecContext(ctx, deleteStagedNucleiContents, sourceID)
+	return err
+}
+
+const deleteStagedNucleiFiles = `-- name: DeleteStagedNucleiFiles :exec
+DELETE FROM sec_nuclei_staged_files WHERE source_id = $1
+`
+
+func (q *Queries) DeleteStagedNucleiFiles(ctx context.Context, sourceID int32) error {
+	_, err := q.db.ExecContext(ctx, deleteStagedNucleiFiles, sourceID)
+	return err
+}
+
+const deleteStagedNucleiTemplates = `-- name: DeleteStagedNucleiTemplates :exec
+DELETE FROM sec_nuclei_staged_templates WHERE source_id = $1
+`
+
+// The staged rows of a source go before the import commits.
+func (q *Queries) DeleteStagedNucleiTemplates(ctx context.Context, sourceID int32) error {
+	_, err := q.db.ExecContext(ctx, deleteStagedNucleiTemplates, sourceID)
 	return err
 }
 
@@ -353,46 +414,143 @@ func (q *Queries) GetNucleiTemplate(ctx context.Context, arg GetNucleiTemplatePa
 	return i, err
 }
 
-const insertNucleiContents = `-- name: InsertNucleiContents :exec
-INSERT INTO sec_nuclei_contents (source_id, path, content, info)
-SELECT $1::int, r.path, decode(r.content, 'base64'), r.info
-FROM jsonb_to_recordset($2::jsonb) AS r(path text, content text, info jsonb)
+const goneNucleiContentPaths = `-- name: GoneNucleiContentPaths :many
+SELECT c.path FROM sec_nuclei_contents c WHERE c.source_id = $1::int
+    AND NOT EXISTS (SELECT 1 FROM sec_nuclei_staged_contents s WHERE s.source_id = c.source_id AND s.path = c.path)
 `
 
-type InsertNucleiContentsParams struct {
-	SourceID int32
-	Rows     json.RawMessage
+func (q *Queries) GoneNucleiContentPaths(ctx context.Context, sourceID int32) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, goneNucleiContentPaths, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		items = append(items, path)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
-// rows: [{"path", "content" (base64), "info"}]
-func (q *Queries) InsertNucleiContents(ctx context.Context, arg InsertNucleiContentsParams) error {
-	_, err := q.db.ExecContext(ctx, insertNucleiContents, arg.SourceID, arg.Rows)
+const goneNucleiFilePaths = `-- name: GoneNucleiFilePaths :many
+SELECT f.path FROM sec_nuclei_files f WHERE f.source_id = $1::int
+    AND NOT EXISTS (SELECT 1 FROM sec_nuclei_staged_files s WHERE s.source_id = f.source_id AND s.path = f.path)
+`
+
+func (q *Queries) GoneNucleiFilePaths(ctx context.Context, sourceID int32) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, goneNucleiFilePaths, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		items = append(items, path)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const goneNucleiTemplatePaths = `-- name: GoneNucleiTemplatePaths :many
+SELECT t.path FROM sec_nuclei_templates t WHERE t.source_id = $1::int
+    AND NOT EXISTS (SELECT 1 FROM sec_nuclei_staged_templates s WHERE s.source_id = t.source_id AND s.path = t.path)
+`
+
+// The difference is worked out before lockNuclei, and only written under it. The live rows of a
+// source are written by an import of that source alone (decisions and a source's rules write
+// state and reasons, which no statement here compares), and two imports of a source are kept
+// apart by its staging lock: what the reads below see of them holds until the commit. A source
+// removed meanwhile is seen under the lock (ErrNotFound).
+//
+// The live rows the read did not stage are gone: their paths are read here, before the staged
+// rows that did not change are pruned, and deleted under the lock (DeleteNuclei*At).
+func (q *Queries) GoneNucleiTemplatePaths(ctx context.Context, sourceID int32) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, goneNucleiTemplatePaths, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		items = append(items, path)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const insertNewNucleiContents = `-- name: InsertNewNucleiContents :exec
+INSERT INTO sec_nuclei_contents (source_id, path, content, info)
+SELECT s.source_id, s.path, s.content, s.info FROM sec_nuclei_staged_contents s
+WHERE s.source_id = $1::int
+    AND NOT EXISTS (SELECT 1 FROM sec_nuclei_contents c WHERE c.source_id = s.source_id AND c.path = s.path)
+`
+
+func (q *Queries) InsertNewNucleiContents(ctx context.Context, sourceID int32) error {
+	_, err := q.db.ExecContext(ctx, insertNewNucleiContents, sourceID)
 	return err
 }
 
-const insertNucleiFile = `-- name: InsertNucleiFile :exec
+const insertNewNucleiFiles = `-- name: InsertNewNucleiFiles :exec
 INSERT INTO sec_nuclei_files (source_id, path, kind, sha256, bytes, content)
-VALUES ($1, $2, $3, $4, $5, $6)
+SELECT s.source_id, s.path, s.kind, s.sha256, s.bytes, s.content FROM sec_nuclei_staged_files s
+WHERE s.source_id = $1::int
+    AND NOT EXISTS (SELECT 1 FROM sec_nuclei_files f WHERE f.source_id = s.source_id AND f.path = s.path)
 `
 
-type InsertNucleiFileParams struct {
-	SourceID int32
-	Path     string
-	Kind     string
-	Sha256   string
-	Bytes    int32
-	Content  []byte
+func (q *Queries) InsertNewNucleiFiles(ctx context.Context, sourceID int32) error {
+	_, err := q.db.ExecContext(ctx, insertNewNucleiFiles, sourceID)
+	return err
 }
 
-func (q *Queries) InsertNucleiFile(ctx context.Context, arg InsertNucleiFileParams) error {
-	_, err := q.db.ExecContext(ctx, insertNucleiFile,
-		arg.SourceID,
-		arg.Path,
-		arg.Kind,
-		arg.Sha256,
-		arg.Bytes,
-		arg.Content,
-	)
+const insertNewNucleiTemplates = `-- name: InsertNewNucleiTemplates :exec
+INSERT INTO sec_nuclei_templates (source_id, path, template_id, name, severity, authors, tags, tag_keys, cve_ids, verified, runs,
+    unknown_keys, workflow, signature_line, sha256, body, helpers, missing_helpers, fingerprint, bytes, check_changed_at, changed_in_read)
+SELECT s.source_id, s.path, s.template_id, s.name, s.severity, s.authors, s.tags, s.tag_keys, s.cve_ids, s.verified, s.runs,
+    s.unknown_keys, s.workflow, s.signature_line, s.sha256, s.body, s.helpers, s.missing_helpers, s.fingerprint, s.bytes,
+    $1::timestamptz, true
+FROM sec_nuclei_staged_templates s
+WHERE s.source_id = $2::int
+    AND NOT EXISTS (SELECT 1 FROM sec_nuclei_templates t WHERE t.source_id = s.source_id AND t.path = s.path)
+`
+
+type InsertNewNucleiTemplatesParams struct {
+	At       time.Time
+	SourceID int32
+}
+
+// A staged template that is not live is new: its check changed now; state and reasons start as
+// the columns' defaults, for the rebuild of the states.
+// KEEP IN STEP: the columns of StageNucleiTemplates, UpdateChangedNucleiTemplates and InsertNewNucleiTemplates.
+func (q *Queries) InsertNewNucleiTemplates(ctx context.Context, arg InsertNewNucleiTemplatesParams) error {
+	_, err := q.db.ExecContext(ctx, insertNewNucleiTemplates, arg.At, arg.SourceID)
 	return err
 }
 
@@ -480,57 +638,6 @@ func (q *Queries) InsertNucleiSource(ctx context.Context, arg InsertNucleiSource
 	var id int32
 	err := row.Scan(&id)
 	return id, err
-}
-
-const insertNucleiTemplates = `-- name: InsertNucleiTemplates :exec
-INSERT INTO sec_nuclei_templates (source_id, path, template_id, name, severity, authors, tags, tag_keys, cve_ids, verified, runs,
-    unknown_keys, workflow, signature_line, sha256, body, helpers, bytes, fingerprint, check_changed_at, changed_in_read)
-SELECT $1::int, r.path, r.template_id, r.name, r.severity,
-    ARRAY(SELECT jsonb_array_elements_text(r.authors)), ARRAY(SELECT jsonb_array_elements_text(r.tags)),
-    ARRAY(SELECT lower(g) FROM jsonb_array_elements_text(r.tags) AS g),
-    ARRAY(SELECT jsonb_array_elements_text(r.cve_ids)), r.verified, ARRAY(SELECT jsonb_array_elements_text(r.runs)),
-    ARRAY(SELECT jsonb_array_elements_text(r.unknown_keys)), r.workflow, r.signature_line, r.sha256, r.body,
-    ARRAY(SELECT jsonb_array_elements_text(r.helpers)), r.bytes, r.fingerprint, r.at, r.changed
-FROM jsonb_to_recordset($2::jsonb) AS r(path text, template_id text, name text, severity text, authors jsonb,
-    tags jsonb, cve_ids jsonb, verified boolean, runs jsonb, unknown_keys jsonb, workflow boolean,
-    signature_line boolean, sha256 text, body text, helpers jsonb, bytes int, fingerprint text, at timestamptz, changed boolean)
-`
-
-type InsertNucleiTemplatesParams struct {
-	SourceID int32
-	Rows     json.RawMessage
-}
-
-// rows: [{"path", "template_id", "name", "severity", "authors", "tags", "cve_ids", "verified", "runs",
-// "unknown_keys", "workflow", "signature_line", "sha256", "body", "helpers", "bytes", "fingerprint",
-// "at", "changed"}] (the lists are JSON arrays, never null). A template that names no helper has
-// its fingerprint, and whether its check changed, when it is written; one that names a helper has
-// them from SetNucleiFingerprints and the read's end (a helper file can come after it). Each row
-// is written once more by the rebuild of the states: a row written four times per import left
-// sec_nuclei_templates at 4.4 times its live size (359 MB for 81 MB, 2026-12-14), and every list
-// that reads the table read all of it.
-func (q *Queries) InsertNucleiTemplates(ctx context.Context, arg InsertNucleiTemplatesParams) error {
-	_, err := q.db.ExecContext(ctx, insertNucleiTemplates, arg.SourceID, arg.Rows)
-	return err
-}
-
-const keepNucleiCheckTimes = `-- name: KeepNucleiCheckTimes :exec
-UPDATE sec_nuclei_templates t SET check_changed_at = r.at, changed_in_read = false
-FROM jsonb_to_recordset($2::jsonb) AS r(path text, at timestamptz)
-WHERE t.source_id = $1::int AND t.path = r.path
-`
-
-type KeepNucleiCheckTimesParams struct {
-	SourceID int32
-	Rows     json.RawMessage
-}
-
-// A template that names a helper and whose check did not change keeps the time its check last
-// changed (one without a helper was written with it).
-// rows: [{"path", "at"}]
-func (q *Queries) KeepNucleiCheckTimes(ctx context.Context, arg KeepNucleiCheckTimesParams) error {
-	_, err := q.db.ExecContext(ctx, keepNucleiCheckTimes, arg.SourceID, arg.Rows)
-	return err
 }
 
 const listCVENucleiTemplates = `-- name: ListCVENucleiTemplates :many
@@ -1302,6 +1409,38 @@ func (q *Queries) NucleiPublishState(ctx context.Context) (NucleiPublishStateRow
 	return i, err
 }
 
+const nucleiReadCounts = `-- name: NucleiReadCounts :one
+SELECT count(*) FILTER (WHERE t.path IS NULL) AS new,
+    count(*) FILTER (WHERE s.path IS NULL) AS gone,
+    count(*) FILTER (WHERE t.fingerprint <> s.fingerprint) AS changed_check,
+    count(*) FILTER (WHERE t.fingerprint = s.fingerprint AND t.sha256 <> s.sha256) AS changed_info
+FROM (SELECT path, fingerprint, sha256 FROM sec_nuclei_staged_templates WHERE source_id = $1::int) s
+FULL JOIN (SELECT path, fingerprint, sha256 FROM sec_nuclei_templates WHERE source_id = $1::int) t ON t.path = s.path
+`
+
+type NucleiReadCountsRow struct {
+	New          int64
+	Gone         int64
+	ChangedCheck int64
+	ChangedInfo  int64
+}
+
+// What a read changes, from the staged and the live templates of the source: new is a staged
+// path that is not live, gone a live path that is not staged; of the paths in
+// both, changed_check those whose fingerprint differs, changed_info those whose fingerprint is
+// the same and whose file is not.
+func (q *Queries) NucleiReadCounts(ctx context.Context, sourceID int32) (NucleiReadCountsRow, error) {
+	row := q.db.QueryRowContext(ctx, nucleiReadCounts, sourceID)
+	var i NucleiReadCountsRow
+	err := row.Scan(
+		&i.New,
+		&i.Gone,
+		&i.ChangedCheck,
+		&i.ChangedInfo,
+	)
+	return i, err
+}
+
 const nucleiRevision = `-- name: NucleiRevision :one
 SELECT revision FROM nuclei_state
 `
@@ -1358,7 +1497,7 @@ type NucleiSetEntriesRow struct {
 
 // What a source's archive holds, in path order (byte order): the published templates, the
 // helper files they name (a template's helper h names the file h or every file under h/, as
-// SetNucleiFingerprints reads it), the licence files and, when the licence note is not empty,
+// SetNucleiStagedFingerprints reads it), the licence files and, when the licence note is not empty,
 // the notice (its note, with a newline added when it lacks one). A path that comes twice is
 // kept once: a template, then a helper file, then the notice, then a licence file. rank is 1
 // for a template (its content missing is has_content false). One statement, so one view.
@@ -1490,46 +1629,6 @@ func (q *Queries) NucleiStateCounts(ctx context.Context, arg NucleiStateCountsPa
 	return items, nil
 }
 
-const nucleiTemplateFingerprints = `-- name: NucleiTemplateFingerprints :many
-SELECT path, fingerprint, sha256, check_changed_at FROM sec_nuclei_templates WHERE source_id = $1
-`
-
-type NucleiTemplateFingerprintsRow struct {
-	Path           string
-	Fingerprint    string
-	Sha256         string
-	CheckChangedAt time.Time
-}
-
-// What a source's templates are: a read compares before and after.
-func (q *Queries) NucleiTemplateFingerprints(ctx context.Context, sourceID int32) ([]NucleiTemplateFingerprintsRow, error) {
-	rows, err := q.db.QueryContext(ctx, nucleiTemplateFingerprints, sourceID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []NucleiTemplateFingerprintsRow{}
-	for rows.Next() {
-		var i NucleiTemplateFingerprintsRow
-		if err := rows.Scan(
-			&i.Path,
-			&i.Fingerprint,
-			&i.Sha256,
-			&i.CheckChangedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const nucleiTemplateRef = `-- name: NucleiTemplateRef :one
 SELECT template_id FROM sec_nuclei_templates WHERE source_id = $1 AND path = $2
 `
@@ -1544,6 +1643,46 @@ func (q *Queries) NucleiTemplateRef(ctx context.Context, arg NucleiTemplateRefPa
 	var template_id string
 	err := row.Scan(&template_id)
 	return template_id, err
+}
+
+const pruneSameNucleiContents = `-- name: PruneSameNucleiContents :exec
+DELETE FROM sec_nuclei_staged_contents s USING sec_nuclei_contents c
+WHERE s.source_id = $1::int AND c.source_id = s.source_id AND c.path = s.path
+    AND (c.content, c.info) IS NOT DISTINCT FROM (s.content, s.info)
+`
+
+func (q *Queries) PruneSameNucleiContents(ctx context.Context, sourceID int32) error {
+	_, err := q.db.ExecContext(ctx, pruneSameNucleiContents, sourceID)
+	return err
+}
+
+const pruneSameNucleiFiles = `-- name: PruneSameNucleiFiles :exec
+DELETE FROM sec_nuclei_staged_files s USING sec_nuclei_files f
+WHERE s.source_id = $1::int AND f.source_id = s.source_id AND f.path = s.path
+    AND (f.kind, f.sha256, f.bytes, f.content) IS NOT DISTINCT FROM (s.kind, s.sha256, s.bytes, s.content)
+`
+
+func (q *Queries) PruneSameNucleiFiles(ctx context.Context, sourceID int32) error {
+	_, err := q.db.ExecContext(ctx, pruneSameNucleiFiles, sourceID)
+	return err
+}
+
+const pruneSameNucleiTemplates = `-- name: PruneSameNucleiTemplates :exec
+DELETE FROM sec_nuclei_staged_templates s USING sec_nuclei_templates t
+WHERE s.source_id = $1::int AND t.source_id = s.source_id AND t.path = s.path AND NOT t.changed_in_read
+    AND (t.template_id, t.name, t.severity, t.authors, t.tags, t.tag_keys, t.cve_ids, t.verified, t.runs, t.unknown_keys,
+        t.workflow, t.signature_line, t.sha256, t.body, t.helpers, t.missing_helpers, t.fingerprint, t.bytes)
+    IS NOT DISTINCT FROM (s.template_id, s.name, s.severity, s.authors, s.tags, s.tag_keys, s.cve_ids, s.verified, s.runs, s.unknown_keys,
+        s.workflow, s.signature_line, s.sha256, s.body, s.helpers, s.missing_helpers, s.fingerprint, s.bytes)
+`
+
+// A staged template that UpdateChangedNucleiTemplates would not write (the negation of its test:
+// its check did not change in the last read, and every column the read fills is the same) leaves
+// the staging before the lock, so what is left for the lock is what changed and what is new.
+// KEEP IN STEP: the compared columns of PruneSameNucleiTemplates and UpdateChangedNucleiTemplates.
+func (q *Queries) PruneSameNucleiTemplates(ctx context.Context, sourceID int32) error {
+	_, err := q.db.ExecContext(ctx, pruneSameNucleiTemplates, sourceID)
+	return err
 }
 
 const raiseNucleiImports = `-- name: RaiseNucleiImports :exec
@@ -1643,37 +1782,6 @@ func (q *Queries) SetNucleiDecisions(ctx context.Context, arg SetNucleiDecisions
 	return err
 }
 
-const setNucleiFingerprints = `-- name: SetNucleiFingerprints :exec
-WITH entries AS (
-    SELECT t.path, h, f.path AS file_path, f.sha256 AS file_sha
-    FROM sec_nuclei_templates t
-    CROSS JOIN LATERAL unnest(t.helpers) AS h
-    LEFT JOIN sec_nuclei_files f ON f.source_id = t.source_id AND f.kind = 'helper'
-        AND (f.path = h OR starts_with(f.path, rtrim(h, '/') || '/'))
-    WHERE t.source_id = $1::int AND cardinality(t.helpers) > 0
-), agg AS (
-    SELECT path,
-        string_agg(E'\n' || coalesce(file_path, h) || ' ' || coalesce(file_sha, 'missing'), ''
-            ORDER BY h COLLATE "C", file_path COLLATE "C") AS tail,
-        array_agg(h ORDER BY h COLLATE "C") FILTER (WHERE file_path IS NULL) AS missing
-    FROM entries GROUP BY path
-)
-UPDATE sec_nuclei_templates t SET
-    missing_helpers = coalesce((SELECT a.missing FROM agg a WHERE a.path = t.path), '{}'),
-    fingerprint = encode(sha256(convert_to(t.body || coalesce((SELECT a.tail FROM agg a WHERE a.path = t.path), ''), 'UTF8')), 'hex')
-WHERE t.source_id = $1::int AND cardinality(t.helpers) > 0
-`
-
-// A template's missing helpers (a named path that is no stored helper file and no folder with
-// one under it) and its fingerprint: sha256 of body, then per named helper in path order
-// "\n" + path + " " + sha256 of the file (a folder: each file under it; a missing one: path + " missing").
-// Only the templates that name a helper (282 of 110,209 on 2026-12-14): the others got theirs,
-// sha256 of body alone (store.bodyFingerprint), when they were written.
-func (q *Queries) SetNucleiFingerprints(ctx context.Context, sourceID int32) error {
-	_, err := q.db.ExecContext(ctx, setNucleiFingerprints, sourceID)
-	return err
-}
-
 const setNucleiImported = `-- name: SetNucleiImported :execrows
 UPDATE nuclei_sources SET imported_commit = $1, imported_at = $2, stopped_commit = '', stopped_report = NULL
 WHERE id = $3
@@ -1699,6 +1807,38 @@ UPDATE nuclei_state SET pending = true
 
 func (q *Queries) SetNucleiPending(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, setNucleiPending)
+	return err
+}
+
+const setNucleiStagedFingerprints = `-- name: SetNucleiStagedFingerprints :exec
+WITH entries AS (
+    SELECT t.path, h, f.path AS file_path, f.sha256 AS file_sha
+    FROM sec_nuclei_staged_templates t
+    CROSS JOIN LATERAL unnest(t.helpers) AS h
+    LEFT JOIN sec_nuclei_staged_files f ON f.source_id = t.source_id AND f.kind = 'helper'
+        AND (f.path = h OR starts_with(f.path, rtrim(h, '/') || '/'))
+    WHERE t.source_id = $1::int AND cardinality(t.helpers) > 0
+), agg AS (
+    SELECT path,
+        string_agg(E'\n' || coalesce(file_path, h) || ' ' || coalesce(file_sha, 'missing'), ''
+            ORDER BY h COLLATE "C", file_path COLLATE "C") AS tail,
+        array_agg(h ORDER BY h COLLATE "C") FILTER (WHERE file_path IS NULL) AS missing
+    FROM entries GROUP BY path
+)
+UPDATE sec_nuclei_staged_templates t SET
+    missing_helpers = coalesce((SELECT a.missing FROM agg a WHERE a.path = t.path), '{}'),
+    fingerprint = encode(sha256(convert_to(t.body || coalesce((SELECT a.tail FROM agg a WHERE a.path = t.path), ''), 'UTF8')), 'hex')
+WHERE t.source_id = $1::int AND cardinality(t.helpers) > 0
+`
+
+// A staged template's missing helpers (a named path that is no staged helper file and no folder
+// with one under it) and its fingerprint: sha256 of body, then per named helper in path order
+// "\n" + path + " " + sha256 of the file (a folder: each file under it; a missing one: path + " missing").
+// Only the templates that name a helper (282 of 110,209 on 2026-12-14): the others got theirs,
+// sha256 of body alone (store.bodyFingerprint), when they were staged. It reads staged rows only,
+// so it runs before lockNuclei.
+func (q *Queries) SetNucleiStagedFingerprints(ctx context.Context, sourceID int32) error {
+	_, err := q.db.ExecContext(ctx, setNucleiStagedFingerprints, sourceID)
 	return err
 }
 
@@ -1732,6 +1872,83 @@ func (q *Queries) SetNucleiStopped(ctx context.Context, arg SetNucleiStoppedPara
 	return result.RowsAffected()
 }
 
+const stageNucleiContents = `-- name: StageNucleiContents :exec
+INSERT INTO sec_nuclei_staged_contents (source_id, path, content, info)
+SELECT $1::int, r.path, decode(r.content, 'base64'), r.info
+FROM jsonb_to_recordset($2::jsonb) AS r(path text, content text, info jsonb)
+`
+
+type StageNucleiContentsParams struct {
+	SourceID int32
+	Rows     json.RawMessage
+}
+
+// rows: [{"path", "content" (base64), "info"}]
+func (q *Queries) StageNucleiContents(ctx context.Context, arg StageNucleiContentsParams) error {
+	_, err := q.db.ExecContext(ctx, stageNucleiContents, arg.SourceID, arg.Rows)
+	return err
+}
+
+const stageNucleiFile = `-- name: StageNucleiFile :exec
+INSERT INTO sec_nuclei_staged_files (source_id, path, kind, sha256, bytes, content)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type StageNucleiFileParams struct {
+	SourceID int32
+	Path     string
+	Kind     string
+	Sha256   string
+	Bytes    int32
+	Content  []byte
+}
+
+func (q *Queries) StageNucleiFile(ctx context.Context, arg StageNucleiFileParams) error {
+	_, err := q.db.ExecContext(ctx, stageNucleiFile,
+		arg.SourceID,
+		arg.Path,
+		arg.Kind,
+		arg.Sha256,
+		arg.Bytes,
+		arg.Content,
+	)
+	return err
+}
+
+const stageNucleiTemplates = `-- name: StageNucleiTemplates :exec
+
+INSERT INTO sec_nuclei_staged_templates (source_id, path, template_id, name, severity, authors, tags, tag_keys, cve_ids, verified, runs,
+    unknown_keys, workflow, signature_line, sha256, body, helpers, bytes, fingerprint)
+SELECT $1::int, r.path, r.template_id, r.name, r.severity,
+    ARRAY(SELECT jsonb_array_elements_text(r.authors)), ARRAY(SELECT jsonb_array_elements_text(r.tags)),
+    ARRAY(SELECT lower(g) FROM jsonb_array_elements_text(r.tags) AS g),
+    ARRAY(SELECT jsonb_array_elements_text(r.cve_ids)), r.verified, ARRAY(SELECT jsonb_array_elements_text(r.runs)),
+    ARRAY(SELECT jsonb_array_elements_text(r.unknown_keys)), r.workflow, r.signature_line, r.sha256, r.body,
+    ARRAY(SELECT jsonb_array_elements_text(r.helpers)), r.bytes, r.fingerprint
+FROM jsonb_to_recordset($2::jsonb) AS r(path text, template_id text, name text, severity text, authors jsonb,
+    tags jsonb, cve_ids jsonb, verified boolean, runs jsonb, unknown_keys jsonb, workflow boolean,
+    signature_line boolean, sha256 text, body text, helpers jsonb, bytes int, fingerprint text)
+`
+
+type StageNucleiTemplatesParams struct {
+	SourceID int32
+	Rows     json.RawMessage
+}
+
+// An import (store.WriteNucleiRead) reads its archive into the staging tables
+// (sec_nuclei_staged_*) without lockNuclei, then, under it, brings the source's live rows to the
+// staged ones by difference: a row that did not change is not written. The staged rows are
+// written, used and deleted in the import's one transaction; no other transaction sees one.
+// rows: [{"path", "template_id", "name", "severity", "authors", "tags", "cve_ids", "verified", "runs",
+// "unknown_keys", "workflow", "signature_line", "sha256", "body", "helpers", "bytes", "fingerprint"}]
+// (the lists are JSON arrays, never null). A template that names no helper is staged with its
+// fingerprint; one that names a helper gets it from SetNucleiStagedFingerprints (a helper file can
+// come after it in the archive).
+func (q *Queries) StageNucleiTemplates(ctx context.Context, arg StageNucleiTemplatesParams) error {
+	_, err := q.db.ExecContext(ctx, stageNucleiTemplates, arg.SourceID, arg.Rows)
+	return err
+}
+
 const takeNucleiPending = `-- name: TakeNucleiPending :one
 WITH old AS (SELECT pending FROM nuclei_state FOR UPDATE)
 UPDATE nuclei_state SET pending = false FROM old RETURNING old.pending::boolean AS pending
@@ -1744,6 +1961,65 @@ func (q *Queries) TakeNucleiPending(ctx context.Context) (bool, error) {
 	var pending bool
 	err := row.Scan(&pending)
 	return pending, err
+}
+
+const updateChangedNucleiContents = `-- name: UpdateChangedNucleiContents :exec
+UPDATE sec_nuclei_contents c SET content = s.content, info = s.info
+FROM sec_nuclei_staged_contents s
+WHERE c.source_id = $1::int AND s.source_id = c.source_id AND s.path = c.path
+    AND (c.content, c.info) IS DISTINCT FROM (s.content, s.info)
+`
+
+// The same for the contents: changed (the bytes or the info), new.
+func (q *Queries) UpdateChangedNucleiContents(ctx context.Context, sourceID int32) error {
+	_, err := q.db.ExecContext(ctx, updateChangedNucleiContents, sourceID)
+	return err
+}
+
+const updateChangedNucleiFiles = `-- name: UpdateChangedNucleiFiles :exec
+UPDATE sec_nuclei_files f SET kind = s.kind, sha256 = s.sha256, bytes = s.bytes, content = s.content
+FROM sec_nuclei_staged_files s
+WHERE f.source_id = $1::int AND s.source_id = f.source_id AND s.path = f.path
+    AND (f.kind, f.sha256, f.bytes, f.content) IS DISTINCT FROM (s.kind, s.sha256, s.bytes, s.content)
+`
+
+// And for the helper and licence files.
+func (q *Queries) UpdateChangedNucleiFiles(ctx context.Context, sourceID int32) error {
+	_, err := q.db.ExecContext(ctx, updateChangedNucleiFiles, sourceID)
+	return err
+}
+
+const updateChangedNucleiTemplates = `-- name: UpdateChangedNucleiTemplates :exec
+UPDATE sec_nuclei_templates t SET template_id = s.template_id, name = s.name, severity = s.severity, authors = s.authors,
+    tags = s.tags, tag_keys = s.tag_keys, cve_ids = s.cve_ids, verified = s.verified, runs = s.runs, unknown_keys = s.unknown_keys,
+    workflow = s.workflow, signature_line = s.signature_line, sha256 = s.sha256, body = s.body, helpers = s.helpers,
+    missing_helpers = s.missing_helpers, fingerprint = s.fingerprint, bytes = s.bytes,
+    check_changed_at = CASE WHEN t.fingerprint = s.fingerprint THEN t.check_changed_at ELSE $1::timestamptz END,
+    changed_in_read = t.fingerprint <> s.fingerprint
+FROM sec_nuclei_staged_templates s
+WHERE t.source_id = $2::int AND s.source_id = t.source_id AND s.path = t.path
+    AND ((t.changed_in_read AND t.fingerprint = s.fingerprint)
+        OR (t.template_id, t.name, t.severity, t.authors, t.tags, t.tag_keys, t.cve_ids, t.verified, t.runs, t.unknown_keys,
+            t.workflow, t.signature_line, t.sha256, t.body, t.helpers, t.missing_helpers, t.fingerprint, t.bytes)
+        IS DISTINCT FROM (s.template_id, s.name, s.severity, s.authors, s.tags, s.tag_keys, s.cve_ids, s.verified, s.runs, s.unknown_keys,
+            s.workflow, s.signature_line, s.sha256, s.body, s.helpers, s.missing_helpers, s.fingerprint, s.bytes))
+`
+
+type UpdateChangedNucleiTemplatesParams struct {
+	At       time.Time
+	SourceID int32
+}
+
+// A live template that is staged again is written only when a column the read fills differs
+// (every one of them, not only the file's sha256: a later reader that fills one differently
+// rewrites the row), or when its check changed in the last read and not in this one. Its check
+// time stays while its fingerprint is the one it had and is the read's time when it is not;
+// changed_in_read says which. state and reasons stay for the rebuild of the states to judge.
+// KEEP IN STEP: the columns of StageNucleiTemplates, UpdateChangedNucleiTemplates and InsertNewNucleiTemplates;
+// the compared columns of PruneSameNucleiTemplates and UpdateChangedNucleiTemplates.
+func (q *Queries) UpdateChangedNucleiTemplates(ctx context.Context, arg UpdateChangedNucleiTemplatesParams) error {
+	_, err := q.db.ExecContext(ctx, updateChangedNucleiTemplates, arg.At, arg.SourceID)
+	return err
 }
 
 const updateNucleiSource = `-- name: UpdateNucleiSource :execrows

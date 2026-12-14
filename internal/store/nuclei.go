@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
@@ -22,7 +23,9 @@ import (
 // exploit levels' rebuild) or a schedule's.
 const (
 	// lockNuclei is the transaction lock of every write of this feature: an import's write, the
-	// rebuild of the states, a decision. It is taken before the first row is touched.
+	// rebuild of the states, a decision. It is taken before the first live row is written, and
+	// before the first is read, except by an import: its staged rows and its reads of its own
+	// source's live rows come before it (WriteNucleiRead says why those hold).
 	lockNuclei = 7050241
 	// lockNucleiSources is the session lock of one source's import: lockNucleiSources<<32 | uint32(id).
 	lockNucleiSources = 7050242
@@ -30,15 +33,15 @@ const (
 	lockNucleiPushes = 7050243
 	// lockNucleiMake is the lock of making the archives.
 	lockNucleiMake = 7050244
+	// lockNucleiStaging is the transaction lock of one source's staged rows, in the same form:
+	// an import takes it first, so two reads of one source never stage at once.
+	lockNucleiStaging = 7050245
 )
 
 // stoppedPaths is how many rejected paths the report of a stopped import names; stoppedRunes
 // the most runes of each path and of each reason in it (it is stored and shown, and an
 // archive's path may be of any length).
 const stoppedPaths, stoppedRunes = 200, 200
-
-// keepRows is how many unchanged templates one statement of a read's end names.
-const keepRows = 5000
 
 // ErrNucleiStopped is returned by WriteNucleiRead when the read would lose templates and no
 // person confirmed it.
@@ -193,26 +196,17 @@ type NucleiCounts struct {
 	NotKept []nuclei.Rejected `json:"-"`
 }
 
-// nucleiBefore is what a template was before the read.
-type nucleiBefore struct {
-	fingerprint, sha string
-	checkedAt        time.Time
-}
-
-// WriteNucleiRead replaces the source's templates, contents, files and read row with what
-// read delivers, in one transaction under lockNuclei, or changes nothing. read writes through
-// the sink while the archive streams: a batch at a time, no content kept beyond it. When the
-// read rejects a path that was a template and !w.Confirm, nothing is replaced, the source
-// keeps the commit and the report that wait for a person, and the error is ErrNucleiStopped.
-// Before it commits, the states of every source's templates are worked out again.
-//
-// Measured 2026-12-14 (the service on a laptop, Postgres 18 in Docker, both real sources): the
-// first import of official takes 5.4 to 6.8 s and the service's memory peaks at 260 to 340 MB;
-// the first import of WordPress (95,454 templates) 27.8 to 35 s with a peak of 190 to 220 MB, and
-// a read again of the same commit 33 to 42 s (peak 195 to 240 MB). lockNuclei is held from the
-// download to the commit (26 to 41 s for WordPress), so a decision made meanwhile waits that long:
-// longer than the 22 s the HTTP server gives an answer, so the person sees a broken connection
-// while the decision is applied, or refused as stale, once the import commits.
+// WriteNucleiRead brings the source's templates, contents, files and read row to what read
+// delivers, in one transaction, or changes nothing. read writes through the sink while the
+// archive streams, a batch at a time and no content kept beyond it, into the staging tables,
+// and the difference with the live rows is worked out (the counts, the stop rule, the gone
+// paths; the staged rows that did not change are pruned): lockNuclei is not held, so a decision,
+// a save or another source's import goes on meanwhile. Then, under lockNuclei (waited for
+// without a limit), what is left is written (a row that did not change is not written), the
+// states of every source's templates are worked out again, and the staged rows are deleted
+// before the commit. When the read rejects a path that was a template and !w.Confirm, nothing
+// is replaced, the source keeps the commit and the report that wait for a person, and the error
+// is ErrNucleiStopped. ErrNotFound when the source was removed meanwhile.
 func (s *Store) WriteNucleiRead(ctx context.Context, w NucleiWrite, read func(nuclei.Sink) (nuclei.Report, error)) (NucleiCounts, error) {
 	counts, stop, err := s.writeNucleiRead(ctx, w, read)
 	if err != nil {
@@ -241,80 +235,56 @@ type nucleiStopRejected struct {
 }
 
 func (s *Store) writeNucleiRead(ctx context.Context, w NucleiWrite, read func(nuclei.Sink) (nuclei.Report, error)) (NucleiCounts, *nucleiStop, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx, nil) // READ COMMITTED: each statement under the lock sees what committed while the archive streamed
 	if err != nil {
 		return NucleiCounts{}, nil, db.CleanError(err)
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockNuclei); err != nil {
-		return NucleiCounts{}, nil, db.CleanError(err)
-	}
-	q := s.q.WithTx(tx)
 	id := w.Source.ID
 	at := w.At.UTC().Truncate(time.Millisecond)
-	if _, err := q.GetNucleiSource(ctx, id); errors.Is(err, sql.ErrNoRows) {
-		return NucleiCounts{}, nil, ErrNotFound
-	} else if err != nil {
+	q := s.q.WithTx(tx)
+
+	// 1. The archive into the staging tables: one read of a source stages at a time (the
+	// schedule's lock of the source already keeps two apart; this keeps two calls without it
+	// from meeting on the staged key, and keeps the source's live rows as step 2 reads them).
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockNucleiStaging<<32|int64(uint32(id))); err != nil {
 		return NucleiCounts{}, nil, db.CleanError(err)
 	}
-
-	stored, err := q.NucleiTemplateFingerprints(ctx, id)
-	if err != nil {
-		return NucleiCounts{}, nil, db.CleanError(err)
-	}
-	before := make(map[string]nucleiBefore, len(stored))
-	for _, r := range stored {
-		before[r.Path] = nucleiBefore{r.Fingerprint, r.Sha256, r.CheckChangedAt}
-	}
-	for _, del := range []func(context.Context, int32) error{q.DeleteNucleiTemplates, q.DeleteNucleiContents, q.DeleteNucleiFiles, q.DeleteNucleiRead} {
-		if err := del(ctx, id); err != nil {
-			return NucleiCounts{}, nil, db.CleanError(err)
-		}
-	}
-
-	sink := &nucleiSink{ctx: ctx, q: q, source: id, at: at, before: before}
+	sink := &nucleiSink{ctx: ctx, q: q, source: id}
 	rep, err := read(sink)
 	if err != nil {
 		return NucleiCounts{}, nil, err
 	}
-	if err := q.SetNucleiFingerprints(ctx, id); err != nil {
-		return NucleiCounts{}, nil, db.CleanError(err)
+	// The planner is told what was staged (the rows of this transaction count): a vacuum after
+	// an import's delete leaves the tables pages and no rows in pg_class, and planned on that the
+	// deletion of the gone rows compared every live row with every staged one (256 s under
+	// lockNuclei on the WordPress source, measured). Only the key's columns are sampled. The
+	// ShareUpdateExclusive lock it takes is held to the commit: another source's import waits
+	// here for this one's end, and holds nothing this one waits for (its staging lock and its
+	// own staged rows).
+	analyze := func() error {
+		_, err := tx.ExecContext(ctx, `ANALYZE sec_nuclei_staged_templates (source_id, path),
+			sec_nuclei_staged_contents (source_id, path), sec_nuclei_staged_files (source_id, path)`)
+		return db.CleanError(err)
 	}
-	after, err := q.NucleiTemplateFingerprints(ctx, id)
-	if err != nil {
+	if err := analyze(); err != nil {
+		return NucleiCounts{}, nil, err
+	}
+	if err := q.SetNucleiStagedFingerprints(ctx, id); err != nil {
 		return NucleiCounts{}, nil, db.CleanError(err)
 	}
 
-	counts := NucleiCounts{Templates: sink.templates, Helpers: sink.helpers, Rejected: len(rep.Rejected), NotKept: rep.Rejected}
-	type keep struct {
-		Path string    `json:"path"`
-		At   time.Time `json:"at"`
+	// 2. The difference, still without lockNuclei: only an import of this source writes its live
+	// rows, and the staging lock keeps a second one away, so what is read of them here holds to
+	// the commit (decisions and rules write state and reasons, which nothing here compares).
+	c, err := q.NucleiReadCounts(ctx, id)
+	if err != nil {
+		return NucleiCounts{}, nil, db.CleanError(err)
 	}
-	var unchanged []keep
-	kept := 0
-	for _, r := range after {
-		old, had := before[r.Path]
-		switch {
-		case !had:
-			counts.New++
-			continue
-		case old.fingerprint != r.Fingerprint:
-			counts.ChangedCheck++
-			kept++
-			continue
-		case old.sha != r.Sha256:
-			counts.ChangedInfo++
-		}
-		kept++
-		if !r.CheckChangedAt.Equal(old.checkedAt) { // a template with helpers: written with the read's time
-			unchanged = append(unchanged, keep{r.Path, old.checkedAt})
-		}
-	}
-	counts.Gone = len(before) - kept
-	for _, r := range rep.Rejected {
-		if _, was := before[r.Path]; was {
-			counts.RejectedKept++
-		}
+	counts := NucleiCounts{Templates: sink.templates, New: int(c.New), ChangedCheck: int(c.ChangedCheck), ChangedInfo: int(c.ChangedInfo),
+		Gone: int(c.Gone), Rejected: len(rep.Rejected), Helpers: sink.helpers, NotKept: rep.Rejected}
+	if counts.RejectedKept, err = nucleiRejectedKept(ctx, q, id, rep.Rejected); err != nil {
+		return NucleiCounts{}, nil, err
 	}
 	if counts.RejectedKept > 0 && !w.Confirm {
 		stop := &nucleiStop{Commit: w.Commit, Counts: counts, Rejected: []nucleiStopRejected{}, RejectedTotal: len(rep.Rejected)}
@@ -323,13 +293,55 @@ func (s *Store) writeNucleiRead(ctx context.Context, w NucleiWrite, read func(nu
 		}
 		return counts, stop, nil
 	}
-
-	for start := 0; start < len(unchanged); start += keepRows {
-		rows, err := json.Marshal(unchanged[start:min(start+keepRows, len(unchanged))])
-		if err != nil {
-			return NucleiCounts{}, nil, err
+	var gone [3][]string // templates, contents, files
+	for i, read := range []func(context.Context, int32) ([]string, error){q.GoneNucleiTemplatePaths, q.GoneNucleiContentPaths, q.GoneNucleiFilePaths} {
+		if gone[i], err = read(ctx, id); err != nil {
+			return NucleiCounts{}, nil, db.CleanError(err)
 		}
-		if err := q.KeepNucleiCheckTimes(ctx, dbq.KeepNucleiCheckTimesParams{SourceID: id, Rows: rows}); err != nil {
+	}
+	// What did not change leaves the staging (a read again of the same commit leaves nothing),
+	// and the planner is told what is left, for the statements under the lock.
+	for _, prune := range []func(context.Context, int32) error{q.PruneSameNucleiTemplates, q.PruneSameNucleiContents, q.PruneSameNucleiFiles} {
+		if err := prune(ctx, id); err != nil {
+			return NucleiCounts{}, nil, db.CleanError(err)
+		}
+	}
+	if err := analyze(); err != nil {
+		return NucleiCounts{}, nil, err
+	}
+
+	// 3. Under lockNuclei: the difference is written, then the states of every source.
+	if s.beforeNucleiLock != nil {
+		s.beforeNucleiLock(tx)
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockNuclei); err != nil {
+		return NucleiCounts{}, nil, db.CleanError(err)
+	}
+	if _, err := q.GetNucleiSource(ctx, id); errors.Is(err, sql.ErrNoRows) {
+		return NucleiCounts{}, nil, ErrNotFound
+	} else if err != nil {
+		return NucleiCounts{}, nil, db.CleanError(err)
+	}
+	byTime := dbq.UpdateChangedNucleiTemplatesParams{At: at, SourceID: id}
+	for _, apply := range []func() error{
+		func() error {
+			return q.DeleteNucleiTemplatesAt(ctx, dbq.DeleteNucleiTemplatesAtParams{SourceID: id, Paths: jsonList(gone[0])})
+		},
+		func() error { return q.UpdateChangedNucleiTemplates(ctx, byTime) },
+		func() error { return q.InsertNewNucleiTemplates(ctx, dbq.InsertNewNucleiTemplatesParams(byTime)) },
+		func() error {
+			return q.DeleteNucleiContentsAt(ctx, dbq.DeleteNucleiContentsAtParams{SourceID: id, Paths: jsonList(gone[1])})
+		},
+		func() error { return q.UpdateChangedNucleiContents(ctx, id) },
+		func() error { return q.InsertNewNucleiContents(ctx, id) },
+		func() error {
+			return q.DeleteNucleiFilesAt(ctx, dbq.DeleteNucleiFilesAtParams{SourceID: id, Paths: jsonList(gone[2])})
+		},
+		func() error { return q.UpdateChangedNucleiFiles(ctx, id) },
+		func() error { return q.InsertNewNucleiFiles(ctx, id) },
+		func() error { return q.DeleteNucleiRead(ctx, id) },
+	} {
+		if err := apply(); err != nil {
 			return NucleiCounts{}, nil, db.CleanError(err)
 		}
 	}
@@ -358,10 +370,31 @@ func (s *Store) writeNucleiRead(ctx context.Context, w NucleiWrite, read func(nu
 	if err := q.SetNucleiPending(ctx); err != nil {
 		return NucleiCounts{}, nil, db.CleanError(err)
 	}
+	for _, del := range []func(context.Context, int32) error{q.DeleteStagedNucleiTemplates, q.DeleteStagedNucleiContents, q.DeleteStagedNucleiFiles} {
+		if err := del(ctx, id); err != nil {
+			return NucleiCounts{}, nil, db.CleanError(err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return NucleiCounts{}, nil, db.CleanError(err)
 	}
 	return counts, nil, nil
+}
+
+// nucleiRejectedKept counts the files the read rejected whose path is a template of the source
+// now, each time it is named. A path Postgres cannot hold (U+0000, not UTF-8) is no stored path.
+func nucleiRejectedKept(ctx context.Context, q *dbq.Queries, id int32, rejected []nuclei.Rejected) (int, error) {
+	var paths []string
+	for _, r := range rejected {
+		if utf8.ValidString(r.Path) && !strings.ContainsRune(r.Path, 0) {
+			paths = append(paths, r.Path)
+		}
+	}
+	if len(paths) == 0 {
+		return 0, nil
+	}
+	n, err := q.CountNucleiTemplatePaths(ctx, dbq.CountNucleiTemplatePathsParams{Paths: jsonList(paths), SourceID: id})
+	return int(n), db.CleanError(err)
 }
 
 // storeNucleiStop records that the import of w.Commit waits for a person, in a transaction of
@@ -399,20 +432,17 @@ func jsonList(list []string) json.RawMessage {
 	return b
 }
 
-// nucleiSink writes what a read delivers, a batch at a time. before is what the source's
-// templates were before the read, by path.
+// nucleiSink stages what a read delivers, a batch at a time.
 type nucleiSink struct {
 	ctx       context.Context
 	q         *dbq.Queries
 	source    int32
-	at        time.Time
-	before    map[string]nucleiBefore
 	templates int
 	helpers   int
 }
 
 // bodyFingerprint is the fingerprint of a template that names no helper: the sha256 of its body
-// (SetNucleiFingerprints's form with no helper line).
+// (SetNucleiStagedFingerprints's form with no helper line).
 func bodyFingerprint(body string) string {
 	sum := sha256.Sum256([]byte(body))
 	return hex.EncodeToString(sum[:])
@@ -436,9 +466,7 @@ func (k *nucleiSink) Templates(batch []nuclei.Template) error {
 		Body          string          `json:"body"`
 		Helpers       json.RawMessage `json:"helpers"`
 		Bytes         int             `json:"bytes"`
-		Fingerprint   string          `json:"fingerprint"` // "" for a template with helpers: SetNucleiFingerprints sets it
-		At            time.Time       `json:"at"`          // when its check last changed
-		Changed       bool            `json:"changed"`     // its check changed in this read
+		Fingerprint   string          `json:"fingerprint"` // "" for a template with helpers: SetNucleiStagedFingerprints sets it
 	}
 	type content struct {
 		Path    string          `json:"path"`
@@ -449,14 +477,9 @@ func (k *nucleiSink) Templates(batch []nuclei.Template) error {
 	contents := make([]content, len(batch))
 	for i, t := range batch {
 		rows[i] = row{t.Path, t.ID, t.Name, t.Severity, jsonList(t.Authors), jsonList(t.Tags), jsonList(t.CVEs), t.Verified,
-			jsonList(t.Runs), jsonList(t.UnknownKeys), t.Workflow, t.SignatureLine, t.SHA256, t.Body, jsonList(t.Helpers), len(t.Content),
-			"", k.at, true}
+			jsonList(t.Runs), jsonList(t.UnknownKeys), t.Workflow, t.SignatureLine, t.SHA256, t.Body, jsonList(t.Helpers), len(t.Content), ""}
 		if len(t.Helpers) == 0 {
-			r := &rows[i]
-			r.Fingerprint = bodyFingerprint(t.Body)
-			if old, had := k.before[t.Path]; had && old.fingerprint == r.Fingerprint {
-				r.At, r.Changed = old.checkedAt, false
-			}
+			rows[i].Fingerprint = bodyFingerprint(t.Body)
 		}
 		info := t.Info
 		if len(info) == 0 {
@@ -472,10 +495,10 @@ func (k *nucleiSink) Templates(batch []nuclei.Template) error {
 	if err != nil {
 		return err
 	}
-	if err := k.q.InsertNucleiTemplates(k.ctx, dbq.InsertNucleiTemplatesParams{SourceID: k.source, Rows: rowsJSON}); err != nil {
+	if err := k.q.StageNucleiTemplates(k.ctx, dbq.StageNucleiTemplatesParams{SourceID: k.source, Rows: rowsJSON}); err != nil {
 		return db.CleanError(err)
 	}
-	if err := k.q.InsertNucleiContents(k.ctx, dbq.InsertNucleiContentsParams{SourceID: k.source, Rows: contentsJSON}); err != nil {
+	if err := k.q.StageNucleiContents(k.ctx, dbq.StageNucleiContentsParams{SourceID: k.source, Rows: contentsJSON}); err != nil {
 		return db.CleanError(err)
 	}
 	k.templates += len(batch)
@@ -483,7 +506,7 @@ func (k *nucleiSink) Templates(batch []nuclei.Template) error {
 }
 
 func (k *nucleiSink) File(f nuclei.File) error {
-	err := k.q.InsertNucleiFile(k.ctx, dbq.InsertNucleiFileParams{SourceID: k.source, Path: f.Path, Kind: f.Kind, Sha256: f.SHA256,
+	err := k.q.StageNucleiFile(k.ctx, dbq.StageNucleiFileParams{SourceID: k.source, Path: f.Path, Kind: f.Kind, Sha256: f.SHA256,
 		Bytes: int32(len(f.Content)), Content: f.Content})
 	if err != nil {
 		return db.CleanError(err)

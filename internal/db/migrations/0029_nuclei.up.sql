@@ -131,6 +131,54 @@ CREATE TABLE sec_nuclei_files (
     PRIMARY KEY (source_id, path)
 );
 
+-- What an import reads, staged before it is compared with the rows above (store.WriteNucleiRead):
+-- written, used and deleted inside the import's one transaction, so no other transaction ever
+-- sees a row, and a failed or stopped import leaves none. UNLOGGED (nothing here survives a
+-- crash, nor needs to), the key only, and no reference to nuclei_sources: a staged row takes no
+-- lock on its source's row, so removing a source never waits for an archive that streams.
+-- The columns are those of the live tables that a read fills.
+CREATE UNLOGGED TABLE sec_nuclei_staged_templates (
+    source_id       INTEGER NOT NULL,
+    path            TEXT NOT NULL,
+    template_id     TEXT NOT NULL DEFAULT '',
+    name            TEXT NOT NULL DEFAULT '',
+    severity        TEXT NOT NULL DEFAULT '',
+    authors         TEXT[] NOT NULL DEFAULT '{}',
+    tags            TEXT[] NOT NULL DEFAULT '{}',
+    tag_keys        TEXT[] NOT NULL DEFAULT '{}',
+    cve_ids         TEXT[] NOT NULL DEFAULT '{}',
+    verified        BOOLEAN NOT NULL DEFAULT false,
+    runs            TEXT[] NOT NULL DEFAULT '{}',
+    unknown_keys    TEXT[] NOT NULL DEFAULT '{}',
+    workflow        BOOLEAN NOT NULL DEFAULT false,
+    signature_line  BOOLEAN NOT NULL DEFAULT false,
+    sha256          TEXT NOT NULL DEFAULT '',
+    body            TEXT NOT NULL DEFAULT '',
+    helpers         TEXT[] NOT NULL DEFAULT '{}',
+    missing_helpers TEXT[] NOT NULL DEFAULT '{}',
+    fingerprint     TEXT NOT NULL DEFAULT '',
+    bytes           INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (source_id, path)
+);
+
+CREATE UNLOGGED TABLE sec_nuclei_staged_contents (
+    source_id INTEGER NOT NULL,
+    path      TEXT NOT NULL,
+    content   BYTEA NOT NULL,
+    info      JSONB NOT NULL DEFAULT '{}',
+    PRIMARY KEY (source_id, path)
+);
+
+CREATE UNLOGGED TABLE sec_nuclei_staged_files (
+    source_id INTEGER NOT NULL,
+    path      TEXT NOT NULL,
+    kind      TEXT NOT NULL CHECK (kind IN ('helper', 'licence')),
+    sha256    TEXT NOT NULL DEFAULT '',
+    bytes     INTEGER NOT NULL DEFAULT 0,
+    content   BYTEA NOT NULL,
+    PRIMARY KEY (source_id, path)
+);
+
 -- The archive made of a source's published templates (one row, replaced when made again).
 CREATE TABLE sec_nuclei_archives (
     source_id   INTEGER PRIMARY KEY REFERENCES nuclei_sources (id) ON DELETE CASCADE,

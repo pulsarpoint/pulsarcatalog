@@ -619,6 +619,45 @@ type SecNucleiRead struct {
 	Counts        json.RawMessage
 }
 
+type SecNucleiStagedContent struct {
+	SourceID int32
+	Path     string
+	Content  []byte
+	Info     json.RawMessage
+}
+
+type SecNucleiStagedFile struct {
+	SourceID int32
+	Path     string
+	Kind     string
+	Sha256   string
+	Bytes    int32
+	Content  []byte
+}
+
+type SecNucleiStagedTemplate struct {
+	SourceID       int32
+	Path           string
+	TemplateID     string
+	Name           string
+	Severity       string
+	Authors        []string
+	Tags           []string
+	TagKeys        []string
+	CveIds         []string
+	Verified       bool
+	Runs           []string
+	UnknownKeys    []string
+	Workflow       bool
+	SignatureLine  bool
+	Sha256         string
+	Body           string
+	Helpers        []string
+	MissingHelpers []string
+	Fingerprint    string
+	Bytes          int32
+}
+
 type SecNucleiTemplate struct {
 	SourceID       int32
 	Path           string

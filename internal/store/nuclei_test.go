@@ -2,10 +2,13 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -442,7 +445,7 @@ func TestARejectedNewFileDoesNotStop(t *testing.T) {
 
 func TestTheNucleiLocksAreDistinct(t *testing.T) {
 	seen := map[int64]bool{lockCatalogue: true, 7050240: true}
-	for _, l := range []int64{lockNuclei, lockNucleiSources, lockNucleiPushes, lockNucleiMake} {
+	for _, l := range []int64{lockNuclei, lockNucleiSources, lockNucleiPushes, lockNucleiMake, lockNucleiStaging} {
 		if seen[l] {
 			t.Errorf("lock %d is taken twice", l)
 		}
@@ -567,5 +570,466 @@ func TestTemplatesUseIndexesInAGenericPlan(t *testing.T) {
 		if !strings.Contains(p, "sec_nuclei_templates_template") || strings.Contains(p, "Seq Scan on sec_nuclei_templates") {
 			t.Errorf("statement %d does not read the templates by their id:\n%s", i, p)
 		}
+	}
+}
+
+// waitFor polls cond until it holds; the bound only keeps a broken test from hanging.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for end := time.Now().Add(30 * time.Second); !cond(); {
+		if time.Now().After(end) {
+			t.Fatalf("waited 30 s for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// xminOf is the transaction that last wrote a row of table (source 2, path).
+func xminOf(t *testing.T, s *Store, table, path string) string {
+	t.Helper()
+	var x string
+	if err := s.db.QueryRowContext(t.Context(), `SELECT xmin::text FROM `+table+` WHERE source_id = 2 AND path = $1`, path).Scan(&x); err != nil {
+		t.Fatalf("%s %s: %v", table, path, err)
+	}
+	return x
+}
+
+// stagedRows counts the rows of the staging tables (any source).
+func stagedRows(t *testing.T, s *Store) int {
+	t.Helper()
+	return countRows(t, s, `SELECT (SELECT count(*) FROM sec_nuclei_staged_templates) + (SELECT count(*) FROM sec_nuclei_staged_contents)
+		+ (SELECT count(*) FROM sec_nuclei_staged_files)`)
+}
+
+// liveRows is every live row of source 2 with the transaction that wrote it, in text.
+func liveRows(t *testing.T, s *Store) string {
+	t.Helper()
+	var got string
+	if err := s.db.QueryRowContext(t.Context(), `SELECT string_agg(r, ' ' ORDER BY r) FROM (
+			SELECT 't:' || path || ':' || xmin::text AS r FROM sec_nuclei_templates WHERE source_id = 2
+			UNION ALL SELECT 'c:' || path || ':' || xmin::text FROM sec_nuclei_contents WHERE source_id = 2
+			UNION ALL SELECT 'f:' || path || ':' || xmin::text FROM sec_nuclei_files WHERE source_id = 2
+			UNION ALL SELECT 'r:' || commit || ':' || xmin::text FROM sec_nuclei_reads WHERE source_id = 2) x`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// A decision made while an archive streams does not wait for it, whether it is about a template
+// of another source or of the source being read; the import then applies on top of it.
+func TestADecisionDoesNotWaitForTheArchive(t *testing.T) {
+	s := newStore(t)
+	importInto(t, s, 1, "o1", t0, feed([]nuclei.Template{tmpl("o.yaml", "bo", "o")}, nil, nuclei.Report{}))
+	set := []nuclei.Template{tmpl("a.yaml", "ba", "a"), tmpl("b.yaml", "bb", "b"), tmpl("c.yaml", "bc", "c")}
+	importInto(t, s, 2, "w1", t0, feed(set, nil, nuclei.Report{}))
+	t1 := t0.Add(time.Hour)
+	decideNow := func(id int32, path, action string) error {
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		return s.DecideNucleiTemplate(ctx, id, path, action, seenOne(t, s, id, path), "ann", t1)
+	}
+	streaming := false
+	var other, same error
+	importInto(t, s, 2, "w2", t1, func(sink nuclei.Sink) (nuclei.Report, error) {
+		if err := sink.Templates(set[:1]); err != nil {
+			return nuclei.Report{}, err
+		}
+		streaming = true
+		other = decideNow(1, "o.yaml", "allow")
+		same = decideNow(2, "a.yaml", "disallow")
+		if err := sink.Templates(set[1:]); err != nil {
+			return nuclei.Report{}, err
+		}
+		return nuclei.Report{}, nil
+	})
+	if !streaming {
+		t.Fatal("the read never streamed")
+	}
+	if other != nil || same != nil {
+		t.Fatalf("a decision while the archive streams: another source %v, the same source %v", other, same)
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM nuclei_decisions WHERE (source_id, template_id, decision) IN ((1, 'o', 'allow'), (2, 'a', 'disallow'))`); n != 2 {
+		t.Errorf("%d of the 2 decisions stored", n)
+	}
+	wantState(t, s, 1, "o.yaml", "published", "")
+	wantState(t, s, 2, "a.yaml", "disallowed", "")
+	wantState(t, s, 2, "b.yaml", "held", "new")
+}
+
+// A read again writes only what changed: an untouched template, its content and an untouched
+// helper file keep the transaction that wrote them.
+func TestAnUnchangedTemplateIsNotWrittenAgain(t *testing.T) {
+	s := newStore(t)
+	help := helperFile("helpers/x.txt", "x")
+	first := feed([]nuclei.Template{
+		tmpl("same.yaml", "bs", "s"), tmpl("helped.yaml", "bh", "h", "helpers/x.txt"), tmpl("check.yaml", "bc", "c"),
+		tmpl("info.yaml", "bi", "i"), tmpl("gone.yaml", "bg", "g"),
+	}, []nuclei.File{help}, nuclei.Report{})
+	mustWrite(t, s, "c1", t0, first)
+	// read again unchanged: the flag of a change in the last read falls on every template (the
+	// one write a template gets that did not change)
+	mustWrite(t, s, "c1", t0.Add(time.Minute), first)
+	before := map[string]string{
+		"t:same": xminOf(t, s, "sec_nuclei_templates", "same.yaml"), "c:same": xminOf(t, s, "sec_nuclei_contents", "same.yaml"),
+		"t:helped": xminOf(t, s, "sec_nuclei_templates", "helped.yaml"), "f:x": xminOf(t, s, "sec_nuclei_files", "helpers/x.txt"),
+	}
+	t1 := t0.Add(time.Hour)
+	counts := mustWrite(t, s, "c2", t1, feed([]nuclei.Template{
+		tmpl("same.yaml", "bs", "s"), tmpl("helped.yaml", "bh", "h", "helpers/x.txt"), tmpl("check.yaml", "bc2", "c2"),
+		tmpl("info.yaml", "bi", "i2"), tmpl("new.yaml", "bn", "n"),
+	}, []nuclei.File{help}, nuclei.Report{}))
+	if !reflect.DeepEqual(counts, NucleiCounts{Templates: 5, New: 1, ChangedCheck: 1, ChangedInfo: 1, Gone: 1, Helpers: 1}) {
+		t.Errorf("counts %+v", counts)
+	}
+	after := map[string]string{
+		"t:same": xminOf(t, s, "sec_nuclei_templates", "same.yaml"), "c:same": xminOf(t, s, "sec_nuclei_contents", "same.yaml"),
+		"t:helped": xminOf(t, s, "sec_nuclei_templates", "helped.yaml"), "f:x": xminOf(t, s, "sec_nuclei_files", "helpers/x.txt"),
+	}
+	for k, x := range before {
+		if after[k] != x {
+			t.Errorf("%s was written again (xmin %s, then %s)", k, x, after[k])
+		}
+	}
+	if got := paths(t, s); got != "check.yaml,helped.yaml,info.yaml,new.yaml,same.yaml" {
+		t.Errorf("paths %s", got)
+	}
+	for path, want := range map[string]tplRow{
+		"same.yaml":  {Fingerprint: hexSum(hexSum("bs")), CheckChanged: t0},
+		"check.yaml": {Fingerprint: hexSum(hexSum("bc2")), CheckChanged: t1, ChangedInRead: true},
+		"info.yaml":  {Fingerprint: hexSum(hexSum("bi")), CheckChanged: t0},
+		"new.yaml":   {Fingerprint: hexSum(hexSum("bn")), CheckChanged: t1, ChangedInRead: true},
+	} {
+		if got := rowOf(t, s, path); got.Fingerprint != want.Fingerprint || !got.CheckChanged.Equal(want.CheckChanged) || got.ChangedInRead != want.ChangedInRead {
+			t.Errorf("%s: %+v, want %+v", path, got, want)
+		}
+	}
+	var sha, content string
+	if err := s.db.QueryRowContext(t.Context(), `SELECT t.sha256, convert_from(c.content, 'UTF8') FROM sec_nuclei_templates t
+		JOIN sec_nuclei_contents c USING (source_id, path) WHERE t.source_id = 2 AND t.path = 'info.yaml'`).Scan(&sha, &content); err != nil {
+		t.Fatal(err)
+	}
+	if sha != hexSum("i2") || content != "i2" {
+		t.Errorf("info.yaml: sha %s, content %q", sha, content)
+	}
+	if n := stagedRows(t, s); n != 0 {
+		t.Errorf("%d staged rows after the import", n)
+	}
+}
+
+// The time a template's check last changed, and the flag of a change in the last read, across
+// reads again: kept while the fingerprint is the one it had, moved when it changes (its body, or
+// a helper file it names), and the flag falls back once a read finds it unchanged.
+func TestTheCheckTimeSurvivesAReadAgain(t *testing.T) {
+	s := newStore(t)
+	read := func(body, helper string) func(nuclei.Sink) (nuclei.Report, error) {
+		return feed([]nuclei.Template{tmpl("plain.yaml", body, "p-"+body), tmpl("helped.yaml", "bh", "h", "helpers/x.txt")},
+			[]nuclei.File{helperFile("helpers/x.txt", helper)}, nuclei.Report{})
+	}
+	t1, t2, t3, t4 := t0, t0.Add(time.Hour), t0.Add(2*time.Hour), t0.Add(3*time.Hour)
+	want := func(step string, at time.Time, changed bool) {
+		t.Helper()
+		for _, p := range []string{"plain.yaml", "helped.yaml"} {
+			if got := rowOf(t, s, p); !got.CheckChanged.Equal(at) || got.ChangedInRead != changed {
+				t.Errorf("%s: %s %+v, want %v %v", step, p, got, at, changed)
+			}
+		}
+	}
+	mustWrite(t, s, "c1", t1, read("b1", "x1"))
+	want("the first read", t1, true)
+	mustWrite(t, s, "c2", t2, read("b1", "x1"))
+	want("unchanged", t1, false)
+	mustWrite(t, s, "c3", t3, read("b2", "x2"))
+	want("the body and the helper changed", t3, true)
+	mustWrite(t, s, "c4", t4, read("b2", "x2"))
+	want("unchanged again", t3, false)
+}
+
+// Whether a template's check changed in the last read does not come from the read's time: two
+// reads of the same set at the same millisecond leave no template flagged.
+func TestTheChangedFlagDoesNotDependOnTheClock(t *testing.T) {
+	s := newStore(t)
+	read := feed([]nuclei.Template{tmpl("plain.yaml", "bp", "p"), tmpl("helped.yaml", "bh", "h", "helpers/x.txt")},
+		[]nuclei.File{helperFile("helpers/x.txt", "x")}, nuclei.Report{})
+	mustWrite(t, s, "c1", t0, read)
+	mustWrite(t, s, "c1", t0, read)
+	for _, p := range []string{"plain.yaml", "helped.yaml"} {
+		if got := rowOf(t, s, p); got.ChangedInRead || !got.CheckChanged.Equal(t0) {
+			t.Errorf("%s after the same set again: %+v", p, got)
+		}
+	}
+}
+
+func TestAStoppedImportLeavesNoStagedRows(t *testing.T) {
+	s := newStore(t)
+	mustWrite(t, s, "c1", t0, feed([]nuclei.Template{tmpl("a.yaml", "ba", "a"), tmpl("b.yaml", "bb", "b")},
+		[]nuclei.File{helperFile("helpers/x.txt", "x")}, nuclei.Report{}))
+	live := liveRows(t, s)
+	_, err := writeRead(t, s, "c2", t0.Add(time.Hour), false, feed([]nuclei.Template{tmpl("a.yaml", "ba2", "a2"), tmpl("n.yaml", "bn", "n")},
+		[]nuclei.File{helperFile("helpers/x.txt", "x2")}, nuclei.Report{Rejected: []nuclei.Rejected{{Path: "b.yaml", Why: "not YAML"}}}))
+	if !errors.Is(err, ErrNucleiStopped) {
+		t.Fatalf("err %v", err)
+	}
+	if n := stagedRows(t, s); n != 0 {
+		t.Errorf("%d staged rows", n)
+	}
+	if got := liveRows(t, s); got != live {
+		t.Errorf("the live rows changed:\n%s\nwas\n%s", got, live)
+	}
+}
+
+func TestAFailedReadLeavesNoStagedRows(t *testing.T) {
+	s := newStore(t)
+	mustWrite(t, s, "c1", t0, feed([]nuclei.Template{tmpl("a.yaml", "ba", "a"), tmpl("b.yaml", "bb", "b")},
+		[]nuclei.File{helperFile("helpers/x.txt", "x")}, nuclei.Report{}))
+	live := liveRows(t, s)
+	boom := errors.New("the archive broke off")
+	_, err := writeRead(t, s, "c2", t0.Add(time.Hour), false, func(sink nuclei.Sink) (nuclei.Report, error) {
+		if err := sink.Templates([]nuclei.Template{tmpl("a.yaml", "ba2", "a2")}); err != nil {
+			return nuclei.Report{}, err
+		}
+		if err := sink.File(helperFile("helpers/x.txt", "x2")); err != nil {
+			return nuclei.Report{}, err
+		}
+		return nuclei.Report{}, boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("err %v", err)
+	}
+	if n := stagedRows(t, s); n != 0 {
+		t.Errorf("%d staged rows", n)
+	}
+	if got := liveRows(t, s); got != live {
+		t.Errorf("the live rows changed:\n%s\nwas\n%s", got, live)
+	}
+}
+
+// The rows that did not change leave the staging before lockNuclei is taken: under the lock only
+// what changed, what is new and what is gone is left to write. A read again of the same commit
+// stages nothing under the lock (measured on WordPress before: 12.2 s under lockNuclei for no
+// change, 5.5 s of it comparing 95,454 templates, 2.5 s their contents).
+func TestOnlyWhatChangedIsLeftForTheLock(t *testing.T) {
+	s := newStore(t)
+	help, licence := helperFile("helpers/x.txt", "x"), nuclei.File{Path: "LICENSE", Kind: "licence", SHA256: hexSum("l"), Content: []byte("l")}
+	set := []nuclei.Template{tmpl("same.yaml", "bs", "s"), tmpl("helped.yaml", "bh", "h", "helpers/x.txt"), tmpl("check.yaml", "bc", "c"),
+		tmpl("info.yaml", "bi", "i"), tmpl("gone.yaml", "bg", "g")}
+	mustWrite(t, s, "c1", t0, feed(set, []nuclei.File{help, licence}, nuclei.Report{}))
+	mustWrite(t, s, "c1", t0.Add(time.Minute), feed(set, []nuclei.File{help, licence}, nuclei.Report{})) // the flags of the first read fall
+	var left []string
+	s.beforeNucleiLock = func(tx *sql.Tx) {
+		left = nil
+		rows, err := tx.QueryContext(t.Context(), `SELECT 't:' || path FROM sec_nuclei_staged_templates WHERE source_id = 2
+			UNION ALL SELECT 'c:' || path FROM sec_nuclei_staged_contents WHERE source_id = 2
+			UNION ALL SELECT 'f:' || path FROM sec_nuclei_staged_files WHERE source_id = 2 ORDER BY 1`)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var p string
+			if err := rows.Scan(&p); err != nil {
+				t.Error(err)
+			}
+			left = append(left, p)
+		}
+	}
+	mustWrite(t, s, "c1", t0.Add(2*time.Minute), feed(set, []nuclei.File{help, licence}, nuclei.Report{}))
+	if len(left) != 0 {
+		t.Errorf("the same commit read again left %v for the lock", left)
+	}
+	counts := mustWrite(t, s, "c2", t0.Add(time.Hour), feed([]nuclei.Template{
+		tmpl("same.yaml", "bs", "s"), tmpl("helped.yaml", "bh", "h", "helpers/x.txt"), tmpl("check.yaml", "bc2", "c2"),
+		tmpl("info.yaml", "bi", "i2"), tmpl("new.yaml", "bn", "n"),
+	}, []nuclei.File{helperFile("helpers/x.txt", "x"), {Path: "LICENSE", Kind: "licence", SHA256: hexSum("l2"), Content: []byte("l2")}}, nuclei.Report{}))
+	if got := strings.Join(left, " "); got != "c:check.yaml c:info.yaml c:new.yaml f:LICENSE t:check.yaml t:info.yaml t:new.yaml" {
+		t.Errorf("left for the lock: %s", got)
+	}
+	if !reflect.DeepEqual(counts, NucleiCounts{Templates: 5, New: 1, ChangedCheck: 1, ChangedInfo: 1, Gone: 1, Helpers: 1}) {
+		t.Errorf("counts %+v", counts)
+	}
+	if got := paths(t, s); got != "check.yaml,helped.yaml,info.yaml,new.yaml,same.yaml" {
+		t.Errorf("paths %s", got)
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM sec_nuclei_contents WHERE source_id = 2 AND path = 'gone.yaml'`); n != 0 {
+		t.Errorf("the gone template's content stayed")
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM sec_nuclei_files WHERE source_id = 2 AND path = 'LICENSE' AND content = 'l2'`); n != 1 {
+		t.Errorf("the licence was not replaced")
+	}
+	if n := stagedRows(t, s); n != 0 {
+		t.Errorf("%d staged rows", n)
+	}
+}
+
+// The planner is told how many rows were staged before the difference is worked out under the
+// lock. A vacuum of the staging tables after an import deleted its rows leaves them pages and no
+// rows in pg_class; planned on that, the deletion of the gone rows compared every live row with
+// every staged one (95,454 squared on the WordPress source: 256 s of a 263 s hold of lockNuclei,
+// measured).
+func TestTheStagedRowsAreCountedForThePlanner(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	for _, stmt := range []string{
+		`INSERT INTO sec_nuclei_staged_templates (source_id, path, template_id, name, severity, authors, tags, tag_keys, cve_ids, verified,
+			runs, unknown_keys, workflow, signature_line, sha256, body, helpers, missing_helpers, fingerprint, bytes)
+		 SELECT 9, 'p' || n, 'id', 'n', 'info', '{}', '{}', '{}', '{}', false, '{}', '{}', false, false, 's', 'b', '{}', '{}', 'f', 1
+		 FROM generate_series(1, 300) n`,
+		`INSERT INTO sec_nuclei_staged_contents (source_id, path, content, info) SELECT 9, 'p' || n, '\x00'::bytea, '{}' FROM generate_series(1, 300) n`,
+		`INSERT INTO sec_nuclei_staged_files (source_id, path, kind, sha256, bytes, content) SELECT 9, 'p' || n, 'helper', 's', 1, '\x00'::bytea FROM generate_series(1, 300) n`,
+		`DELETE FROM sec_nuclei_staged_templates`, `DELETE FROM sec_nuclei_staged_contents`, `DELETE FROM sec_nuclei_staged_files`,
+		`VACUUM (TRUNCATE false) sec_nuclei_staged_templates, sec_nuclei_staged_contents, sec_nuclei_staged_files`,
+	} {
+		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	counted := func() string {
+		t.Helper()
+		var got string
+		if err := s.db.QueryRowContext(ctx, `SELECT string_agg(relname || ':' || (relpages > 0)::text || ':' || reltuples::bigint::text, ' ' ORDER BY relname)
+			FROM pg_class WHERE relkind = 'r' AND relname LIKE 'sec_nuclei_staged_%'`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := counted(); got != "sec_nuclei_staged_contents:true:0 sec_nuclei_staged_files:true:0 sec_nuclei_staged_templates:true:0" {
+		t.Fatalf("the trap is not set: %s", got)
+	}
+	mustWrite(t, s, "c1", t0, feed([]nuclei.Template{tmpl("a.yaml", "ba", "a"), tmpl("b.yaml", "bb", "b"), tmpl("c.yaml", "bc", "c")},
+		[]nuclei.File{helperFile("helpers/x.txt", "x"), helperFile("helpers/y.txt", "y")}, nuclei.Report{}))
+	if got := counted(); got != "sec_nuclei_staged_contents:true:3 sec_nuclei_staged_files:true:2 sec_nuclei_staged_templates:true:3" {
+		t.Errorf("what the planner was told: %s", got)
+	}
+	if n := stagedRows(t, s); n != 0 {
+		t.Errorf("%d staged rows", n)
+	}
+}
+
+// Two sources stream at the same time, each waiting in its read until the other has staged a
+// batch: both commit, and neither holds the other's rows (the same path in both included).
+func TestTwoSourcesImportAtOnce(t *testing.T) {
+	s := newStore(t)
+	staged := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
+	sets := [2][]nuclei.Template{
+		{tmpl("same.yaml", "b-o", "o"), tmpl("only-o.yaml", "b-oo", "oo")},
+		{tmpl("same.yaml", "b-w", "w"), tmpl("only-w.yaml", "b-ww", "ww")},
+	}
+	errs := make(chan error, 2)
+	for me := range 2 {
+		src, err := s.NucleiSource(t.Context(), int32(me+1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			_, err := s.WriteNucleiRead(t.Context(), NucleiWrite{Source: src, Commit: fmt.Sprint("c", me), At: t0}, func(sink nuclei.Sink) (nuclei.Report, error) {
+				if err := sink.Templates(sets[me][:1]); err != nil {
+					return nuclei.Report{}, err
+				}
+				close(staged[me])
+				select {
+				case <-staged[1-me]:
+				case <-time.After(5 * time.Second): // the bound only keeps a broken test from hanging
+					return nuclei.Report{}, fmt.Errorf("source %d: the other source staged nothing while this one streamed", me+1)
+				}
+				return nuclei.Report{}, sink.Templates(sets[me][1:])
+			})
+			errs <- err
+		}()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	var got string
+	if err := s.db.QueryRowContext(t.Context(), `SELECT string_agg(t.source_id || ':' || t.path || ':' || convert_from(c.content, 'UTF8'), ' '
+		ORDER BY t.source_id, t.path) FROM sec_nuclei_templates t JOIN sec_nuclei_contents c USING (source_id, path)`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "1:only-o.yaml:oo 1:same.yaml:o 2:only-w.yaml:ww 2:same.yaml:w" {
+		t.Errorf("rows %s", got)
+	}
+	if n := stagedRows(t, s); n != 0 {
+		t.Errorf("%d staged rows", n)
+	}
+}
+
+// Two reads of one source at once (the schedule's lock of the source left out): the second
+// waits for the first, and what is stored is the second's set, whole.
+func TestTwoReadsOfOneSourceDoNotMix(t *testing.T) {
+	s := newStore(t)
+	src, err := s.NucleiSource(t.Context(), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	first := make(chan error, 1)
+	go func() {
+		_, err := s.WriteNucleiRead(t.Context(), NucleiWrite{Source: src, Commit: "c1", At: t0}, func(sink nuclei.Sink) (nuclei.Report, error) {
+			if err := sink.Templates([]nuclei.Template{tmpl("same.yaml", "b1", "one"), tmpl("first.yaml", "bf", "f")}); err != nil {
+				return nuclei.Report{}, err
+			}
+			close(started)
+			<-release
+			return nuclei.Report{}, sink.Templates([]nuclei.Template{tmpl("first2.yaml", "bf2", "f2")})
+		})
+		first <- err
+	}()
+	<-started
+	second := make(chan error, 1)
+	go func() {
+		_, err := s.WriteNucleiRead(t.Context(), NucleiWrite{Source: src, Commit: "c2", At: t0.Add(time.Hour)},
+			feed([]nuclei.Template{tmpl("same.yaml", "b2", "two"), tmpl("second.yaml", "bs", "s")}, nil, nuclei.Report{}))
+		second <- err
+	}()
+	waitFor(t, "the second read to wait for the first", func() bool {
+		return len(second) == 1 || countRows(t, s, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`) == 1
+	})
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatalf("the first read: %v", err)
+	}
+	if err := <-second; err != nil {
+		t.Fatalf("the second read: %v", err)
+	}
+	if got := paths(t, s); got != "same.yaml,second.yaml" {
+		t.Errorf("paths %s", got)
+	}
+	var content string
+	if err := s.db.QueryRowContext(t.Context(), `SELECT convert_from(content, 'UTF8') FROM sec_nuclei_contents WHERE source_id = 2 AND path = 'same.yaml'`).Scan(&content); err != nil || content != "two" {
+		t.Errorf("same.yaml holds %q (%v)", content, err)
+	}
+	if src, _ := s.NucleiSource(t.Context(), 2); src.ImportedCommit != "c2" {
+		t.Errorf("imported %q", src.ImportedCommit)
+	}
+}
+
+// A source removed while its archive streams: the removal does not wait for the archive, and
+// the import then finds no source and writes nothing.
+func TestASourceRemovedWhileItsArchiveStreams(t *testing.T) {
+	s := newStore(t)
+	mustWrite(t, s, "c1", t0, feed([]nuclei.Template{tmpl("a.yaml", "ba", "a")}, nil, nuclei.Report{}))
+	var removed error
+	_, err := writeRead(t, s, "c2", t0.Add(time.Hour), false, func(sink nuclei.Sink) (nuclei.Report, error) {
+		if err := sink.Templates([]nuclei.Template{tmpl("a.yaml", "ba", "a"), tmpl("b.yaml", "bb", "b")}); err != nil {
+			return nuclei.Report{}, err
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		removed = s.RemoveNucleiSource(ctx, 2)
+		return nuclei.Report{}, nil
+	})
+	if removed != nil {
+		t.Fatalf("the removal while the archive streams: %v", removed)
+	}
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the import of a removed source: %v", err)
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM sec_nuclei_templates WHERE source_id = 2`); n != 0 {
+		t.Errorf("%d templates of the removed source", n)
+	}
+	if n := stagedRows(t, s); n != 0 {
+		t.Errorf("%d staged rows", n)
 	}
 }

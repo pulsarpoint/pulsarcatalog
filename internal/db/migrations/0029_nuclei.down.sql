@@ -7,6 +7,9 @@ ALTER TABLE publish_targets
     DROP COLUMN nuclei_revision,
     DROP COLUMN nuclei;
 DROP TABLE sec_nuclei_archives;
+DROP TABLE sec_nuclei_staged_files;
+DROP TABLE sec_nuclei_staged_contents;
+DROP TABLE sec_nuclei_staged_templates;
 DROP TABLE sec_nuclei_files;
 DROP TABLE sec_nuclei_contents;
 DROP TABLE sec_nuclei_templates;
