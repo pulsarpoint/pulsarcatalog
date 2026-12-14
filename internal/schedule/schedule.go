@@ -21,6 +21,7 @@ import (
 	"gocloud.dev/blob"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
+	"github.com/pulsarpoint/pulsarcatalog/internal/github"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
@@ -45,6 +46,10 @@ type Config struct {
 	// SecurityScheduleOff (PC_SECURITY_SCHEDULE=off, a development stack): the tick starts no
 	// security list by itself; with Security set, "Import now" still imports one.
 	SecurityScheduleOff bool
+
+	// NucleiRemote reads a Nuclei source's repository (serve's opens the source's sealed token);
+	// nil: the Nuclei jobs are off, "Import now" included.
+	NucleiRemote func(store.NucleiSource) (github.Remote, error)
 
 	// BackupBlocked says why the backup bucket may not be used now ("" when it may): serve's
 	// says so when it is a publish target's bucket (readers read it; the dumps hold password and

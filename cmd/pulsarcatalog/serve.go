@@ -87,7 +87,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	// target on its own. The registry poll runs with it (an import makes a version). The backup has a
 	// goroutine of its own: a long pg_dump never holds back a make. So do the security lists' imports
 	// (each daily, one after another), and after them the build of the names for search when the
-	// CVE list or NVD changed: a long import never holds back publishing.
+	// CVE list or NVD changed, and the Nuclei sources' imports: a long import never holds back publishing.
 	var jobs sync.WaitGroup
 	jobs.Add(4)
 	go func() {
@@ -109,7 +109,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		defer jobs.Done()
 		sched.Security(ctx)
 		sched.SecurityNames(ctx)
-		periodic(ctx, periodicEvery, sched.Security, sched.SecurityNames)
+		sched.Nuclei(ctx)
+		periodic(ctx, periodicEvery, sched.Security, sched.SecurityNames, sched.Nuclei)
 	}()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
@@ -181,7 +182,8 @@ var securitySources = schedule.DefaultSecuritySources
 func openSchedules(ctx context.Context, cfg *config.Config, st *store.Store, svc *catalog.Service, logf func(string, ...any), restart func()) (*schedule.Schedules, func()) {
 	sc := schedule.Config{Store: st, Catalog: svc, Clock: time.Now, Logf: logf,
 		DatabaseURL: cfg.DatabaseURL, BackupPrefix: cfg.BackupPrefix, Restart: restart,
-		Security: securitySources(), SecurityScheduleOff: !cfg.SecuritySchedule}
+		Security: securitySources(), SecurityScheduleOff: !cfg.SecuritySchedule,
+		NucleiRemote: svc.ResolveNucleiRemote}
 	if sc.SecurityScheduleOff {
 		logf("the security lists' daily import is off (PC_SECURITY_SCHEDULE=off); Import now still imports one")
 	}

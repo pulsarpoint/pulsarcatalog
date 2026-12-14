@@ -42,6 +42,20 @@ func (s *Store) TryLockSchedule(ctx context.Context, name string) (l *SessionLoc
 	return s.lockSession(ctx, key, true)
 }
 
+// nucleiSourceLock is the key of the session lock of one source's import.
+func nucleiSourceLock(id int32) int64 { return lockNucleiSources<<32 | int64(uint32(id)) }
+
+// TryLockNucleiSource takes the session lock of one Nuclei source's import without waiting:
+// taken is false when another server (or another run) holds it. See TryLockSchedule.
+func (s *Store) TryLockNucleiSource(ctx context.Context, id int32) (l *SessionLock, taken bool, err error) {
+	return s.lockSession(ctx, nucleiSourceLock(id), true)
+}
+
+// NucleiSourceLockHeld says whether some session holds the lock of the source's import.
+func (s *Store) NucleiSourceLockHeld(ctx context.Context, id int32) (bool, error) {
+	return s.advisoryHeld(ctx, nucleiSourceLock(id))
+}
+
 // ScheduleRun is the record of one schedule's last run; a zero time is "never".
 type ScheduleRun struct {
 	Name         string

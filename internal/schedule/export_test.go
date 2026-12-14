@@ -25,3 +25,6 @@ func SetExploitDetailsCap(n int) (restore func()) {
 	maxExploitDetailsBytes = n
 	return func() { maxExploitDetailsBytes = old }
 }
+
+// NucleiDue is nucleiDue.
+var NucleiDue = nucleiDue

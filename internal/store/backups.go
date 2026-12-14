@@ -96,6 +96,11 @@ func (s *Store) ScheduleLockHeld(ctx context.Context, name string) (bool, error)
 	if !ok {
 		return false, ErrUnknownSchedule
 	}
+	return s.advisoryHeld(ctx, key)
+}
+
+// advisoryHeld says whether some session holds the advisory lock of key in this database.
+func (s *Store) advisoryHeld(ctx context.Context, key int64) (bool, error) {
 	var held bool
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted
 		AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
