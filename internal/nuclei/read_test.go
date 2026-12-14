@@ -1,0 +1,407 @@
+package nuclei
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"testing"
+)
+
+type member struct {
+	name     string
+	body     string
+	typeflag byte
+}
+
+// pack writes the members as a gzipped tar in memory.
+func pack(t *testing.T, members ...member) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, m := range members {
+		h := &tar.Header{Name: m.name, Typeflag: m.typeflag, Mode: 0o644}
+		if h.Typeflag == 0 {
+			h.Typeflag = tar.TypeReg
+		}
+		if h.Typeflag == tar.TypeReg {
+			h.Size = int64(len(m.body))
+		}
+		if h.Typeflag == tar.TypeSymlink {
+			h.Linkname = "target"
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if h.Typeflag == tar.TypeReg {
+			if _, err := tw.Write([]byte(m.body)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// lyingArchive is a good first member and a second whose header declares size bytes and has no
+// body.
+func lyingArchive(t *testing.T, size int64) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: "root/http/a.yaml", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(good("a")))}); err != nil {
+		t.Fatal(err)
+	}
+	tw.Write([]byte(good("a")))
+	if err := tw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	blk := make([]byte, 512)
+	copy(blk, "root/http/b.yaml")
+	copy(blk[100:], "0000644\x00")
+	copy(blk[108:], "0000000\x00")
+	copy(blk[116:], "0000000\x00")
+	blk[124] = 0x80
+	for i := 0; i < 8; i++ {
+		blk[135-i] = byte(size >> (8 * i))
+	}
+	copy(blk[136:], "00000000000\x00")
+	blk[156] = '0'
+	copy(blk[257:], "ustar\x0000")
+	for i := 148; i < 156; i++ {
+		blk[i] = ' '
+	}
+	sum := 0
+	for _, b := range blk {
+		sum += int(b)
+	}
+	copy(blk[148:], fmt.Sprintf("%06o\x00 ", sum))
+	gz.Write(blk)
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func good(id string) string {
+	return "id: " + id + "\ninfo:\n  name: n\n  severity: low\n"
+}
+
+type fakeSink struct {
+	templates []Template
+	batches   []int
+	files     []File
+	err       error
+}
+
+func (s *fakeSink) Templates(ts []Template) error {
+	if s.err != nil {
+		return s.err
+	}
+	s.batches = append(s.batches, len(ts))
+	s.templates = append(s.templates, ts...)
+	return nil
+}
+
+func (s *fakeSink) File(f File) error {
+	if s.err != nil {
+		return s.err
+	}
+	s.files = append(s.files, f)
+	return nil
+}
+
+func readArchive(t *testing.T, data []byte, opt Options) (Report, *fakeSink, error) {
+	t.Helper()
+	s := &fakeSink{}
+	rep, err := Read(bytes.NewReader(data), opt, s)
+	return rep, s, err
+}
+
+var helperOpt = Options{HelperFolders: []string{"helpers/"}}
+
+func TestTemplatesHelpersAndLicence(t *testing.T) {
+	data := pack(t,
+		member{name: "root/", typeflag: tar.TypeDir},
+		member{name: "root/http/a.yaml", body: good("a")},
+		member{name: "root/helpers/payloads/a.txt", body: "x\ny\n"},
+		member{name: "root/LICENSE.md", body: "MIT"},
+		member{name: "root/README.md", body: "hi"},
+		member{name: "root/profiles/p.yml", body: "name: p\ntags: a\n"},
+	)
+	rep, s, err := readArchive(t, data, helperOpt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Templates != 1 || rep.Helpers != 1 || rep.OtherYAML != 1 || rep.Skipped != 0 || len(rep.Rejected) != 0 {
+		t.Fatalf("report %+v", rep)
+	}
+	if len(s.templates) != 1 || s.templates[0].Path != "http/a.yaml" {
+		t.Fatalf("templates %+v", s.templates)
+	}
+	if len(s.files) != 2 {
+		t.Fatalf("files %+v", s.files)
+	}
+	h, l := s.files[0], s.files[1]
+	if h.Kind != "helper" || h.Path != "helpers/payloads/a.txt" || string(h.Content) != "x\ny\n" || len(h.SHA256) != 64 {
+		t.Fatalf("helper %+v", h)
+	}
+	if l.Kind != "licence" || l.Path != "LICENSE.md" || string(l.Content) != "MIT" {
+		t.Fatalf("licence %+v", l)
+	}
+}
+
+func TestAFolder(t *testing.T) {
+	data := pack(t,
+		member{name: "root/nuclei-templates/2003/x.yaml", body: good("x")},
+		member{name: "root/src/y.yaml", body: good("y")},
+		member{name: "root/LICENSE", body: "MIT"},
+	)
+	rep, s, err := readArchive(t, data, Options{Folder: "nuclei-templates/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Templates != 1 || len(s.templates) != 1 || s.templates[0].Path != "2003/x.yaml" {
+		t.Fatalf("report %+v templates %+v", rep, s.templates)
+	}
+	if len(s.files) != 1 || s.files[0].Kind != "licence" || s.files[0].Path != "LICENSE" {
+		t.Fatalf("files %+v", s.files)
+	}
+}
+
+func TestATemplateInAHelperFolderIsATemplate(t *testing.T) {
+	data := pack(t, member{name: "root/helpers/t.yaml", body: good("t")})
+	rep, s, err := readArchive(t, data, helperOpt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Templates != 1 || rep.Helpers != 0 || len(s.files) != 0 || len(s.templates) != 1 {
+		t.Fatalf("report %+v files %+v", rep, s.files)
+	}
+}
+
+func TestANonTemplateYAMLInAHelperFolderIsAHelper(t *testing.T) {
+	data := pack(t,
+		member{name: "root/http/a.yaml", body: good("a")},
+		member{name: "root/helpers/list.yaml", body: "- a\n- b\n"},
+	)
+	rep, s, err := readArchive(t, data, helperOpt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Helpers != 1 || rep.OtherYAML != 0 || len(s.files) != 1 || s.files[0].Path != "helpers/list.yaml" {
+		t.Fatalf("report %+v files %+v", rep, s.files)
+	}
+}
+
+func TestTheIgnoreListIsRead(t *testing.T) {
+	data := pack(t,
+		member{name: "root/http/a.yaml", body: good("a")},
+		member{name: "root/.nuclei-ignore", body: "tags:\n  - dos\n  - fuzz\nfiles:\n  - http/a.yaml\n"},
+	)
+	rep, _, err := readArchive(t, data, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(rep.IgnoreTags, ",") != "dos,fuzz" || strings.Join(rep.IgnoreFiles, ",") != "http/a.yaml" {
+		t.Fatalf("report %+v", rep)
+	}
+	// In a folder, the file at the repository root is not the folder's.
+	data = pack(t,
+		member{name: "root/nuclei-templates/a.yaml", body: good("a")},
+		member{name: "root/.nuclei-ignore", body: "tags: [x]\n"},
+		member{name: "root/nuclei-templates/.nuclei-ignore", body: "tags: [y]\n"},
+	)
+	rep, _, err = readArchive(t, data, Options{Folder: "nuclei-templates/"})
+	if err != nil || strings.Join(rep.IgnoreTags, ",") != "y" {
+		t.Fatalf("report %+v err %v", rep, err)
+	}
+}
+
+func TestAnIgnoreFileThatDoesNotParseIsRejected(t *testing.T) {
+	data := pack(t,
+		member{name: "root/a.yaml", body: good("a")},
+		member{name: "root/.nuclei-ignore", body: "tags: [\n"},
+	)
+	rep, _, err := readArchive(t, data, Options{})
+	if err != nil || len(rep.IgnoreTags) != 0 || len(rep.IgnoreFiles) != 0 || len(rep.Rejected) != 1 || rep.Rejected[0].Path != ".nuclei-ignore" {
+		t.Fatalf("report %+v err %v", rep, err)
+	}
+}
+
+func TestRejectedFilesAreNamed(t *testing.T) {
+	data := pack(t,
+		member{name: "root/a.yaml", body: good("a")},
+		member{name: "root/broken.yaml", body: "id: [\n"},
+		member{name: "root/badid.yaml", body: "id: 'bad id!'\ninfo:\n  name: x\n"},
+	)
+	rep, s, err := readArchive(t, data, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.templates) != 1 || len(rep.Rejected) != 2 {
+		t.Fatalf("report %+v", rep)
+	}
+	got := map[string]string{}
+	for _, r := range rep.Rejected {
+		if r.Why == "" {
+			t.Fatalf("no reason: %+v", r)
+		}
+		got[r.Path] = r.Why
+	}
+	if got["broken.yaml"] == "" || got["badid.yaml"] == "" {
+		t.Fatalf("rejected %+v", rep.Rejected)
+	}
+}
+
+func TestLinksAndClimbingPathsAreSkipped(t *testing.T) {
+	data := pack(t,
+		member{name: "root/a.yaml", body: good("a")},
+		member{name: "root/link.yaml", typeflag: tar.TypeSymlink},
+		member{name: "root/../x.yaml", body: good("x")},
+		member{name: "/abs.yaml", body: good("abs")},
+	)
+	rep, s, err := readArchive(t, data, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Skipped != 3 || len(s.templates) != 1 || s.templates[0].Path != "a.yaml" {
+		t.Fatalf("report %+v", rep)
+	}
+}
+
+func TestTheSecondFileOfAPathIsSkipped(t *testing.T) {
+	data := pack(t,
+		member{name: "root/http/a.yaml", body: good("a")},
+		member{name: "root/http/a.yaml", body: good("b")},
+	)
+	rep, s, err := readArchive(t, data, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Skipped != 1 || len(s.templates) != 1 || s.templates[0].ID != "a" {
+		t.Fatalf("report %+v", rep)
+	}
+}
+
+func TestALyingSizeIsRefused(t *testing.T) {
+	_, _, err := readArchive(t, lyingArchive(t, math.MaxInt64), Options{})
+	if err == nil || !strings.Contains(err.Error(), "unpacked bytes") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestEachLimit(t *testing.T) {
+	big := good("big") + "# " + strings.Repeat("x", 100) + "\n"
+	set := func(t *testing.T, p any, v int64) {
+		t.Helper()
+		switch p := p.(type) {
+		case *int64:
+			o := *p
+			*p = v
+			t.Cleanup(func() { *p = o })
+		case *int:
+			o := *p
+			*p = int(v)
+			t.Cleanup(func() { *p = o })
+		}
+	}
+	t.Run("archive", func(t *testing.T) {
+		set(t, &maxArchive, 40)
+		_, _, err := readArchive(t, pack(t, member{name: "root/a.yaml", body: big}), Options{})
+		if err == nil || !strings.Contains(err.Error(), "40 packed bytes") {
+			t.Fatalf("err %v", err)
+		}
+	})
+	t.Run("unpacked", func(t *testing.T) {
+		set(t, &maxUnpacked, 50)
+		_, _, err := readArchive(t, pack(t, member{name: "root/a.yaml", body: big}), Options{})
+		if err == nil || !strings.Contains(err.Error(), "50 unpacked bytes") {
+			t.Fatalf("err %v", err)
+		}
+	})
+	t.Run("files", func(t *testing.T) {
+		set(t, &maxFiles, 2)
+		data := pack(t,
+			member{name: "root/a.yaml", body: good("a")},
+			member{name: "root/README.md", body: "x"},
+			member{name: "root/link", typeflag: tar.TypeSymlink},
+		)
+		_, _, err := readArchive(t, data, Options{})
+		if err == nil || !strings.Contains(err.Error(), "more than 2 files") {
+			t.Fatalf("err %v", err)
+		}
+	})
+	t.Run("template", func(t *testing.T) {
+		set(t, &maxTemplate, 60)
+		rep, s, err := readArchive(t, pack(t,
+			member{name: "root/a.yaml", body: good("a")},
+			member{name: "root/big.yaml", body: big}), Options{})
+		if err != nil || len(s.templates) != 1 || len(rep.Rejected) != 1 || rep.Rejected[0].Path != "big.yaml" {
+			t.Fatalf("report %+v err %v", rep, err)
+		}
+	})
+	t.Run("helper", func(t *testing.T) {
+		set(t, &maxHelper, 5)
+		rep, s, err := readArchive(t, pack(t,
+			member{name: "root/a.yaml", body: good("a")},
+			member{name: "root/helpers/small.txt", body: "ok"},
+			member{name: "root/helpers/large.txt", body: "0123456789"}), helperOpt)
+		if err != nil || len(s.files) != 1 || len(rep.Rejected) != 1 || rep.Rejected[0].Path != "helpers/large.txt" {
+			t.Fatalf("report %+v err %v", rep, err)
+		}
+	})
+}
+
+func TestAnArchiveCutShortIsRefused(t *testing.T) {
+	data := pack(t, member{name: "root/a.yaml", body: good("a")})
+	if _, _, err := readArchive(t, data[:len(data)-20], Options{}); err == nil {
+		t.Fatal("no error")
+	}
+}
+
+func TestAnArchiveWithNoTemplateIsRefused(t *testing.T) {
+	data := pack(t, member{name: "root/README.md", body: "x"})
+	_, _, err := readArchive(t, data, Options{})
+	if err == nil || err.Error() != "no template in the archive" {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestTemplatesArriveInBatches(t *testing.T) {
+	var ms []member
+	for i := 0; i < 1201; i++ {
+		ms = append(ms, member{name: fmt.Sprintf("root/t/%d.yaml", i), body: good(fmt.Sprintf("t%d", i))})
+	}
+	rep, s, err := readArchive(t, pack(t, ms...), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Templates != 1201 || fmt.Sprint(s.batches) != "[500 500 201]" {
+		t.Fatalf("templates %d batches %v", rep.Templates, s.batches)
+	}
+}
+
+func TestASinkErrorIsReturned(t *testing.T) {
+	boom := errors.New("boom")
+	data := pack(t, member{name: "root/a.yaml", body: good("a")})
+	_, err := Read(bytes.NewReader(data), Options{}, &fakeSink{err: boom})
+	if !errors.Is(err, boom) {
+		t.Fatalf("err %v", err)
+	}
+	data = pack(t, member{name: "root/a.yaml", body: good("a")}, member{name: "root/LICENSE", body: "x"})
+	_, err = Read(bytes.NewReader(data), Options{}, &fakeSink{err: boom})
+	if !errors.Is(err, boom) {
+		t.Fatalf("err %v", err)
+	}
+}

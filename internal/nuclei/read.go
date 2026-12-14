@@ -1,0 +1,272 @@
+package nuclei
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"errors"
+	"fmt"
+	"io"
+	"path"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/security"
+)
+
+// The limits are four times what was measured on 2026-12-14. The archive of
+// topscoder/nuclei-wordfence-cve is 15,321,226 bytes packed and 150,290,065 bytes in 95,487 files
+// unpacked; the largest template is http/technologies/wordpress/plugins/wordpress-plugin-detect.yaml
+// of the official set, 10,079,081 bytes; the largest helper file is
+// helpers/wordlists/wordpress-plugins.txt, 2,056,013 bytes. Variables so a test can lower them.
+// maxUnpacked is the sum of the sizes of the members that are read or rejected for their size;
+// maxFiles counts every member but directories. A licence file is held to maxHelper.
+var (
+	maxArchive  int64 = 4 * 15_321_226  // packed bytes
+	maxUnpacked int64 = 4 * 150_290_065 // sum of the sizes of the members
+	maxFiles          = 4 * 95_487
+	maxTemplate int64 = 4 * 10_079_081
+	maxHelper   int64 = 4 * 2_056_013
+)
+
+// batchSize is the most templates one call of Sink.Templates gets.
+const batchSize = 500
+
+// File is a helper or licence file, kept as it is.
+type File struct {
+	Path, Kind, SHA256 string // Kind: "helper" | "licence"
+	Content            []byte
+}
+
+// Options say what in the archive is a template.
+type Options struct {
+	Folder        string   // "" or "a/b/": only files under it are templates and helpers; paths are stored relative to it
+	HelperFolders []string // relative to Folder, each ends "/"
+}
+
+// Sink takes what Read finds. An error from it ends the read.
+type Sink interface {
+	Templates([]Template) error // called with at most 500 at a time
+	File(File) error
+}
+
+// Report counts what Read met.
+type Report struct {
+	Templates, Helpers, OtherYAML, Skipped int
+	Rejected                               []Rejected // every file that could not be kept
+	IgnoreTags                             []string   // of <Folder>.nuclei-ignore, when present
+	IgnoreFiles                            []string
+}
+
+// Rejected is a file that could not be kept, and why.
+type Rejected struct{ Path, Why string }
+
+const ignoreName = ".nuclei-ignore"
+
+// Read walks a tar.gz as GitHub serves it (one top folder). It reads to the end of the gzip
+// stream, so an archive cut short is an error. Nothing is written to disk.
+func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
+	var rep Report
+	packed := security.NewCapReader(body, maxArchive,
+		fmt.Errorf("the archive is over the cap of %d packed bytes", maxArchive))
+	gz, err := gzip.NewReader(packed)
+	if err != nil {
+		return rep, fmt.Errorf("nuclei: not a gzip archive: %w", err)
+	}
+	tr := tar.NewReader(gz)
+
+	var batch []Template
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		err := sink.Templates(batch)
+		batch = nil
+		if err != nil {
+			return fmt.Errorf("nuclei: %w", err)
+		}
+		return nil
+	}
+
+	seen := map[string]bool{}
+	var files int
+	var unpacked int64
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil && !errors.Is(err, tar.ErrInsecurePath) {
+			return rep, fmt.Errorf("nuclei: %w", err)
+		}
+		switch hdr.Typeflag {
+		case tar.TypeDir, tar.TypeXGlobalHeader, tar.TypeXHeader:
+			continue
+		}
+		files++
+		if files > maxFiles {
+			return rep, fmt.Errorf("nuclei: the archive has more than %d files", maxFiles)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			rep.Skipped++
+			continue
+		}
+		rel, ok := inside(hdr.Name)
+		if !ok {
+			rep.Skipped++
+			continue
+		}
+		stored, kind := classify(rel, opt)
+		if kind == kindNone {
+			continue
+		}
+		if seen[stored] {
+			rep.Skipped++
+			continue
+		}
+		seen[stored] = true
+
+		// The size is the archive's claim and may be any int64: compare before adding.
+		if hdr.Size < 0 || hdr.Size > maxUnpacked-unpacked {
+			return rep, fmt.Errorf("nuclei: the archive is over the cap of %d unpacked bytes", maxUnpacked)
+		}
+		unpacked += hdr.Size
+		limit := maxHelper
+		if kind == kindTemplate {
+			limit = maxTemplate
+		}
+		if hdr.Size > limit {
+			rep.Rejected = append(rep.Rejected, Rejected{stored, fmt.Sprintf("over the cap of %d bytes", limit)})
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(tr, hdr.Size+1))
+		if err != nil {
+			return rep, fmt.Errorf("nuclei: %w", err)
+		}
+		if int64(len(data)) != hdr.Size {
+			return rep, fmt.Errorf("nuclei: %s: the member is not the size its header says", stored)
+		}
+
+		switch kind {
+		case kindIgnore:
+			var ig struct {
+				Tags  []string `yaml:"tags"`
+				Files []string `yaml:"files"`
+			}
+			if err := yaml.Unmarshal(data, &ig); err != nil {
+				rep.Rejected = append(rep.Rejected, Rejected{stored, err.Error()})
+				continue
+			}
+			rep.IgnoreTags, rep.IgnoreFiles = ig.Tags, ig.Files
+		case kindLicence:
+			if err := sink.File(newFile(stored, "licence", data)); err != nil {
+				return rep, fmt.Errorf("nuclei: %w", err)
+			}
+		case kindHelper, kindTemplate:
+			if kind == kindTemplate || isYAML(stored) {
+				t, err := Parse(stored, data, opt.HelperFolders)
+				switch {
+				case err == nil:
+					rep.Templates++
+					batch = append(batch, t)
+					if len(batch) == batchSize {
+						if err := flush(); err != nil {
+							return rep, err
+						}
+					}
+					continue
+				case !errors.Is(err, ErrNotATemplate):
+					rep.Rejected = append(rep.Rejected, Rejected{stored, err.Error()})
+					continue
+				case kind == kindTemplate:
+					rep.OtherYAML++
+					continue
+				}
+			}
+			rep.Helpers++
+			if err := sink.File(newFile(stored, "helper", data)); err != nil {
+				return rep, fmt.Errorf("nuclei: %w", err)
+			}
+		}
+	}
+	// The rest of the gzip stream (its trailer) tells whether the archive was cut short.
+	if _, err := io.Copy(io.Discard, gz); err != nil {
+		return rep, fmt.Errorf("nuclei: %w", err)
+	}
+	if err := flush(); err != nil {
+		return rep, err
+	}
+	if rep.Templates == 0 {
+		return rep, errors.New("no template in the archive")
+	}
+	return rep, nil
+}
+
+type kind int
+
+const (
+	kindNone kind = iota
+	kindTemplate
+	kindHelper
+	kindLicence
+	kindIgnore
+)
+
+// inside returns the name below the archive's top folder; false for a name that is absolute,
+// climbs, or has nothing below the top folder.
+func inside(name string) (string, bool) {
+	if strings.HasPrefix(name, "/") {
+		return "", false
+	}
+	for _, part := range strings.Split(name, "/") {
+		if part == ".." {
+			return "", false
+		}
+	}
+	_, rel, found := strings.Cut(name, "/")
+	if !found || rel == "" {
+		return "", false
+	}
+	return rel, true
+}
+
+func isYAML(p string) bool {
+	return strings.HasSuffix(p, ".yaml") || strings.HasSuffix(p, ".yml")
+}
+
+// classify says what a file at rel (below the top folder) is, and the path it is stored under.
+func classify(rel string, opt Options) (string, kind) {
+	if strings.HasPrefix(rel, opt.Folder) {
+		p := rel[len(opt.Folder):]
+		if p == ignoreName {
+			return p, kindIgnore
+		}
+		inHelpers := false
+		for _, h := range opt.HelperFolders {
+			if strings.HasPrefix(p, h) {
+				inHelpers = true
+				break
+			}
+		}
+		switch {
+		case isYAML(p):
+			if inHelpers {
+				return p, kindHelper // a template there is still a template: Read tries Parse
+			}
+			return p, kindTemplate
+		case inHelpers:
+			return p, kindHelper
+		}
+	}
+	if !strings.Contains(rel, "/") {
+		switch strings.ToUpper(strings.TrimSuffix(rel, path.Ext(rel))) {
+		case "LICENSE", "LICENCE", "NOTICE", "COPYING":
+			return rel, kindLicence
+		}
+	}
+	return "", kindNone
+}
+
+func newFile(p, kind string, data []byte) File {
+	return File{Path: p, Kind: kind, SHA256: hexSHA(data), Content: data}
+}
