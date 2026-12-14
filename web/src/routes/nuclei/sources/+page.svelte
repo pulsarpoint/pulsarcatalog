@@ -9,7 +9,7 @@
 	import { Badge } from '#lib/components/ui/badge';
 	import { Button } from '#lib/components/ui/button';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
-	import { importLine, nucleiHref, nucleiFiltersFromURL, waitingLine } from '#lib/nuclei.js';
+	import { importLine, nucleiHref, nucleiFiltersFromURL, removeLine, waitingLine } from '#lib/nuclei.js';
 	import type { NucleiSource, NucleiSources } from '#lib/types.js';
 
 	let { data } = $props();
@@ -36,12 +36,19 @@
 	// the sheet: a new source (editing null) or an existing one
 	let sheetOpen = $state(false);
 	let editing = $state<NucleiSource | null>(null);
+	// what the sheet opened with: the polls replace v, never these
+	let editRevision = $state(0);
 	function openSheet(s: NucleiSource | null) {
-		editing = s;
+		editing = s ? ($state.snapshot(s) as NucleiSource) : null;
+		editRevision = v.revision;
 		sheetOpen = true;
 	}
 
+	// one request at a time per source: a double click sends one
+	let inflight = $state<Record<number, boolean>>({});
 	async function startImport(s: NucleiSource, body: { confirm_commit?: string; newest?: boolean } = {}) {
+		if (inflight[s.id]) return;
+		inflight[s.id] = true;
 		actionError = '';
 		message = '';
 		try {
@@ -51,6 +58,8 @@
 		} catch (e) {
 			actionError = e instanceof ApiError ? e.message : 'The import could not be started.';
 			if (e instanceof ApiError && e.status === 409) await reload();
+		} finally {
+			inflight[s.id] = false;
 		}
 	}
 
@@ -128,12 +137,12 @@
 					<a class="text-primary hover:underline" href={listHref(s.slug, 'workflow')}>{num(s.counts.workflow ?? 0)} workflows</a>
 				</p>
 				{#if s.stopped}
-					<NucleiStopped stopped={s.stopped} busy={!!s.run?.running} error={actionError} onapply={(commit) => startImport(s, { confirm_commit: commit })} />
+					<NucleiStopped stopped={s.stopped} busy={!!s.run?.running || !!inflight[s.id]} error={actionError} onapply={(commit) => startImport(s, { confirm_commit: commit })} />
 				{/if}
 				<div class="flex flex-wrap gap-2">
-					<Button variant="outline" size="sm" disabled={!!s.run?.running} onclick={() => startImport(s)}>Import now</Button>
+					<Button variant="outline" size="sm" disabled={!!s.run?.running || !!inflight[s.id]} onclick={() => startImport(s)}>Import now</Button>
 					{#if s.waiting}
-						<Button variant="outline" size="sm" disabled={!!s.run?.running} onclick={() => startImport(s, { newest: true })}>Import the newest instead</Button>
+						<Button variant="outline" size="sm" disabled={!!s.run?.running || !!inflight[s.id]} onclick={() => startImport(s, { newest: true })}>Import the newest instead</Button>
 					{/if}
 					<Button variant="outline" size="sm" onclick={() => openSheet(s)}>Edit</Button>
 					<Button
@@ -141,7 +150,7 @@
 						size="sm"
 						onclick={() => {
 							removeError = '';
-							removing = s;
+							removing = $state.snapshot(s) as NucleiSource;
 						}}>Remove…</Button
 					>
 				</div>
@@ -156,7 +165,7 @@
 <NucleiSourceSheet
 	open={sheetOpen}
 	source={editing}
-	revision={v.revision}
+	revision={editRevision}
 	machineKey={v.machine_key}
 	onclose={() => (sheetOpen = false)}
 	onsaved={async () => {
@@ -180,8 +189,6 @@
 	onconfirm={remove}
 	onclose={() => (removing = null)}
 >
-	<p>
-		{num(removing?.counts.published ?? 0)} published {(removing?.counts.published ?? 0) === 1 ? 'template leaves' : 'templates leave'} with it.
-	</p>
+	<p>{removeLine(removing?.publishing ?? false, removing?.counts.published ?? 0)}</p>
 	<p>Every decision made for this source is removed with it and does not come back if the source is added again.</p>
 </ConfirmDialog>

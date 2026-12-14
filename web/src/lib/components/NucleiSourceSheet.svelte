@@ -2,6 +2,7 @@
 	// The settings of a Nuclei source in a sheet with an explicit Save. A new source is added at once; for an
 	// existing one a preview of what the new rules do to what is published is asked for first, and the Save
 	// is confirmed with it. The token is typed in a password field and never read back.
+	import { untrack } from 'svelte';
 	import { api, ApiError } from '#lib/api.js';
 	import Sheet from '#lib/components/Sheet.svelte';
 	import { Button } from '#lib/components/ui/button';
@@ -41,23 +42,36 @@
 	let error = $state('');
 	// after the preview of a save: the line to confirm with ('' when nothing changes in what is published)
 	let confirming = $state<string | null>(null);
+	// what the sheet opened with, taken in the statement that copies the form: the source, the revision a save is
+	// bound to and the token state. Nothing the sheet sends or shows reads the props after that, so a poll or a
+	// reload of the page cannot rebind a save to a newer revision than the form was made from.
+	let opened = $state<{ source: NucleiSource | null; revision: number } | null>(null);
 	let wasOpen = false;
 	$effect(() => {
-		// a sheet opens with the source's settings (never its token) and nothing typed
 		if (open && !wasOpen) {
-			form = sourceForm(source ?? undefined);
+			const snap = untrack(() => ({ source: source ? ($state.snapshot(source) as NucleiSource) : null, revision }));
+			opened = snap;
+			form = sourceForm(snap.source ?? undefined); // never filled with a token
 			tried = false;
 			error = '';
 			confirming = null;
 		}
+		if (!open && wasOpen) clear();
 		wasOpen = open;
 	});
+	// a token typed does not stay in the page's state once the sheet is closed or saved
+	function clear() {
+		form = sourceForm();
+		opened = null;
+		confirming = null;
+	}
 
 	const formError = $derived(sourceFormError(form));
-	const token = $derived(source?.token ?? 'none');
+	const token = $derived(opened?.source?.token ?? 'none');
 
 	function fail(e: unknown, fallback: string) {
 		if (e instanceof ApiError && e.status === 409) {
+			clear();
 			onconflict(e.message);
 			return;
 		}
@@ -71,11 +85,14 @@
 		busy = true;
 		error = '';
 		try {
-			if (!source) {
+			const at = opened;
+			if (!at) return;
+			if (!at.source) {
 				await api.addNucleiSource(sourceBody(form));
+				clear();
 				onsaved();
 			} else {
-				const p = await api.previewNucleiSource(source.id, sourceBody(form, revision));
+				const p = await api.previewNucleiSource(at.source.id, sourceBody(form, at.revision));
 				confirming = p.published_now === p.published_then ? '' : previewLine(p.published_now, p.published_then);
 			}
 		} catch (e) {
@@ -86,11 +103,13 @@
 	}
 
 	async function confirm() {
-		if (busy || !source) return;
+		const at = opened;
+		if (busy || !at?.source) return;
 		busy = true;
 		error = '';
 		try {
-			await api.saveNucleiSource(source.id, sourceBody(form, revision));
+			await api.saveNucleiSource(at.source.id, sourceBody(form, at.revision));
+			clear();
 			onsaved();
 		} catch (e) {
 			confirming = null;
@@ -105,10 +124,10 @@
 	}
 </script>
 
-<Sheet {open} title={source ? 'Edit ' + source.name : 'Add a source'} {onclose}>
-	{#if confirming !== null && source}
+<Sheet {open} title={opened?.source ? 'Edit ' + opened.source.name : 'Add a source'} {onclose}>
+	{#if confirming !== null && opened?.source}
 		<div class="space-y-4 text-sm">
-			<p>Save the settings of {source.name}?</p>
+			<p>Save the settings of {opened.source.name}?</p>
 			<p class="text-muted-foreground">{confirming || 'Nothing changes in what is published.'}</p>
 			{#if error}<p class="text-destructive" role="alert">{error}</p>{/if}
 			<div class="flex justify-end gap-2">

@@ -310,3 +310,22 @@ export function stoppedReport(report: Record<string, unknown>): { lines: string[
 	const total = typeof report.rejected_total === 'number' ? report.rejected_total : 0;
 	return { lines, paths, more: Math.max(0, total - paths.length) };
 }
+
+/** Allow is offered unless the template is a workflow or an allow already publishes it; a held template with an allow that no longer matches can be allowed again. */
+export function canAllow(t: NucleiTemplate): boolean {
+	return t.state !== 'workflow' && !(t.state === 'published' && t.decision?.kind === 'allow');
+}
+
+export function canDisallow(t: NucleiTemplate): boolean {
+	return t.decision?.kind !== 'disallow';
+}
+
+export function canReset(t: NucleiTemplate): boolean {
+	return t.decision !== null;
+}
+
+/** The first sentence of the removal of a source: what leaves with it (nothing is published while the source does not publish). */
+export function removeLine(publishing: boolean, published: number): string {
+	if (!publishing) return 'No templates of this source are published now.';
+	return `${num(published)} published ${published === 1 ? 'template leaves' : 'templates leave'} with it.`;
+}

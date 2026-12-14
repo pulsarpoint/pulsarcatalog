@@ -4,7 +4,7 @@
 	import { Badge } from '#lib/components/ui/badge';
 	import { Button } from '#lib/components/ui/button';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
-	import { reasonLabel, referenceLink, seenOfTemplate, signatureLabel, stateLabel, templateHref } from '#lib/nuclei.js';
+	import { canAllow, canDisallow, canReset, reasonLabel, referenceLink, seenOfTemplate, signatureLabel, stateLabel, templateHref } from '#lib/nuclei.js';
 
 	let { data } = $props();
 
@@ -87,9 +87,9 @@
 				<p class="text-muted-foreground">No one has decided on this id; the source's rules give the state.</p>
 			{/if}
 			<div class="flex flex-wrap gap-2">
-				<Button variant="outline" disabled={busy || t.state === 'workflow' || t.decision?.kind === 'allow'} onclick={() => decide('allow')}>Allow</Button>
-				<Button variant="outline" disabled={busy || t.decision?.kind === 'disallow'} onclick={() => decide('disallow')}>Disallow</Button>
-				<Button variant="outline" disabled={busy || !t.decision} onclick={() => decide('reset')}>Back to the source's rules</Button>
+				<Button variant="outline" disabled={busy || !canAllow(t)} onclick={() => decide('allow')}>Allow</Button>
+				<Button variant="outline" disabled={busy || !canDisallow(t)} onclick={() => decide('disallow')}>Disallow</Button>
+				<Button variant="outline" disabled={busy || !canReset(t)} onclick={() => decide('reset')}>Back to the source's rules</Button>
 			</div>
 			{#if error}<p class="text-destructive" role="alert">{error}</p>{/if}
 			<p class="text-xs text-muted-foreground">The check last changed {when(t.check_changed_at)}.</p>

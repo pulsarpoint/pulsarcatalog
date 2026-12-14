@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
 	allowLeavesOut,
+	canAllow,
+	canDisallow,
+	canReset,
+	removeLine,
 	decidedLine,
 	filterBody,
 	filterWords,
@@ -330,5 +334,38 @@ describe('the report of a stopped import', () => {
 	});
 	it('survives an empty report', () => {
 		expect(stoppedReport({})).toEqual({ lines: [], paths: [], more: 0 });
+	});
+});
+
+
+const tpl = (state: string, decision: 'allow' | 'disallow' | null) =>
+	({ state, decision: decision ? { kind: decision, by: 'a', at: '' } : null }) as unknown as NucleiTemplate;
+
+describe('which decisions a template page offers', () => {
+	it('allows unless it is a workflow or already published by an allow', () => {
+		expect(canAllow(tpl('held', 'allow'))).toBe(true); // an allow that no longer matches: look again and allow again
+		expect(canAllow(tpl('published', 'allow'))).toBe(false);
+		expect(canAllow(tpl('published', null))).toBe(true);
+		expect(canAllow(tpl('disallowed', 'disallow'))).toBe(true);
+		expect(canAllow(tpl('held', null))).toBe(true);
+		expect(canAllow(tpl('workflow', null))).toBe(false);
+	});
+	it('disallows unless it is disallowed by a person; resets only with a decision', () => {
+		expect(canDisallow(tpl('disallowed', 'disallow'))).toBe(false);
+		expect(canDisallow(tpl('held', 'allow'))).toBe(true);
+		expect(canDisallow(tpl('held', null))).toBe(true);
+		expect(canReset(tpl('held', null))).toBe(false);
+		expect(canReset(tpl('held', 'allow'))).toBe(true);
+	});
+});
+
+describe('the first sentence of the removal of a source', () => {
+	it('counts the published templates when the source publishes', () => {
+		expect(removeLine(true, 16)).toBe('16 published templates leave with it.');
+		expect(removeLine(true, 1)).toBe('1 published template leaves with it.');
+		expect(removeLine(true, 0)).toBe('0 published templates leave with it.');
+	});
+	it('says none is published when it does not', () => {
+		expect(removeLine(false, 16)).toBe('No templates of this source are published now.');
 	});
 });

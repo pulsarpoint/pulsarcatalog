@@ -13,7 +13,8 @@
 	}: { stopped: { commit: string; report: Record<string, unknown> }; busy: boolean; error: string; onapply: (commit: string) => void } = $props();
 
 	const r = $derived(stoppedReport(stopped.report));
-	let asking = $state(false);
+	// the commit the open dialog shows: taken when it opened, and the one it confirms
+	let asking = $state<string | null>(null);
 </script>
 
 <div class="space-y-2 rounded-md border p-3 text-sm">
@@ -31,20 +32,21 @@
 		</ul>
 		{#if r.more > 0}<p class="text-xs text-muted-foreground">{r.more.toLocaleString('en-US')} more are not listed.</p>{/if}
 	{/if}
-	<Button variant="outline" size="sm" disabled={busy} onclick={() => (asking = true)}>Apply this import</Button>
+	<Button variant="outline" size="sm" disabled={busy} onclick={() => (asking = stopped.commit)}>Apply this import</Button>
 </div>
 
 <ConfirmDialog
-	open={asking}
+	open={asking !== null}
 	title="Apply this import"
 	action="Apply"
 	{busy}
 	{error}
 	onconfirm={() => {
-		onapply(stopped.commit);
-		asking = false;
+		if (asking === null) return;
+		onapply(asking);
+		asking = null;
 	}}
-	onclose={() => (asking = false)}
+	onclose={() => (asking = null)}
 >
-	<p>The templates that are stored now are replaced by what commit {stopped.commit.slice(0, 7)} holds. The ones it lost are gone from the list.</p>
+	<p>The templates that are stored now are replaced by what commit {(asking ?? stopped.commit).slice(0, 7)} holds. The ones it lost are gone from the list.</p>
 </ConfirmDialog>

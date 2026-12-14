@@ -50,6 +50,13 @@
 	let busy = $state(false);
 	let error = $state('');
 	let result = $state('');
+	// the result of a decision belongs to the list it was made on: another filter or page clears it (a reload of the same list does not)
+	let shownKey: string | null = null;
+	$effect(() => {
+		const key = nucleiHref(data.filters, data.list.page);
+		if (shownKey !== null && key !== shownKey) result = '';
+		shownKey = key;
+	});
 	async function decide() {
 		if (!acting) return;
 		const action = acting;
