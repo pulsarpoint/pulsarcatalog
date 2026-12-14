@@ -241,16 +241,18 @@ func (s *Schedules) readNuclei(ctx context.Context, src store.NucleiSource, ask 
 }
 
 // notKeptNamed is how many files not kept the result text names; the rest are counted.
-const notKeptNamed = 5
+// shownRunes is the most runes of a path and of a reason in it: the text is stored and read by
+// the Sources page on every poll, and an archive's path may be of any length.
+const notKeptNamed, shownRunes = 5, 200
 
-// notKeptNames names the first files not kept in path order, each with its reason (without the
-// path that a reason of nuclei.Parse starts with), and counts the others.
+// notKeptNames names the first files not kept in path order, each with its reason, both cut to
+// shownRunes, and counts the others.
 func notKeptNames(files []nuclei.Rejected) string {
 	files = slices.Clone(files)
 	slices.SortFunc(files, func(a, b nuclei.Rejected) int { return strings.Compare(a.Path, b.Path) })
 	var names []string
 	for _, f := range files[:min(len(files), notKeptNamed)] {
-		names = append(names, f.Path+" ("+f.Why+")")
+		names = append(names, nuclei.Cut(f.Path, shownRunes)+" ("+nuclei.Cut(f.Why, shownRunes)+")")
 	}
 	text := strings.Join(names, ", ")
 	if more := len(files) - len(names); more > 0 {

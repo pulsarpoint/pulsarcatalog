@@ -533,3 +533,55 @@ func TestAnIgnoreEntryWithNULIsDropped(t *testing.T) {
 		t.Errorf("rejected %+v", rep.Rejected)
 	}
 }
+
+// A reason is built from what a file holds (its id, its keys, the parser's own text), and is
+// stored, shown and kept in a stopped import's report: each value from the file is cut, and the
+// whole reason is held to MaxReasonRunes, whatever the file holds.
+func TestAReasonIsBoundedWhateverTheFileHolds(t *testing.T) {
+	big := strings.Repeat("é x", 1<<20/4) // over 1 MB, not a valid id
+	// the key is a YAML explicit key ("? "): a plain one is limited to 1,024 characters
+	data := pack(t,
+		member{name: "root/a.yaml", body: good("a")},
+		member{name: "root/id.yaml", body: "id: '" + big + "'\ninfo:\n  name: x\n"},
+		member{name: "root/key.yaml", body: "id: k\ninfo:\n  name: x\n? k" + strings.Repeat("y", 1<<20) + "\n: {1: x}\n"},
+	)
+	rep, _, err := readArchive(t, data, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Rejected) != 2 {
+		t.Fatalf("rejected %d", len(rep.Rejected))
+	}
+	for _, r := range rep.Rejected {
+		if n := utf8.RuneCountInString(r.Why); n > MaxReasonRunes || !utf8.ValidString(r.Why) {
+			t.Errorf("%s: a reason of %d runes", r.Path, n)
+		}
+		if !strings.Contains(r.Why, "…") {
+			t.Errorf("%s: the cut is not marked: %.300s", r.Path, r.Why)
+		}
+	}
+	got := map[string]string{}
+	for _, r := range rep.Rejected {
+		got[r.Path] = r.Why
+	}
+	if !strings.HasPrefix(got["id.yaml"], "bad template id ") || !strings.HasSuffix(got["key.yaml"], ": a map key is not a string") {
+		t.Errorf("the reasons lost what they say: %.300q / %.300q", got["id.yaml"], got["key.yaml"])
+	}
+}
+
+func TestCutKeepsRunesWhole(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		n    int
+		want string
+	}{
+		{"abc", 3, "abc"},
+		{"abcd", 3, "ab…"},
+		{"ééé", 2, "é…"},
+		{"", 5, ""},
+	} {
+		if got := Cut(c.in, c.n); got != c.want {
+			t.Errorf("Cut(%q, %d) = %q, want %q", c.in, c.n, got, c.want)
+		}
+	}
+}

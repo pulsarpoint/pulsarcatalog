@@ -69,8 +69,31 @@ type Report struct {
 	IgnoreFiles                            []string
 }
 
-// Rejected is a file that could not be kept, and why.
+// Rejected is a file that could not be kept, and why. Why holds at most MaxReasonRunes runes;
+// Path is the file's whole path (a caller that shows it cuts it).
 type Rejected struct{ Path, Why string }
+
+// MaxReasonRunes is the most runes of a Rejected's Why: the values from the file in it are cut
+// first (quotedRunes), this bounds the whole.
+const MaxReasonRunes = 500
+
+// Cut is s with at most n runes (n > 0): when longer, its first n-1 runes and "…".
+func Cut(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	i, k := 0, 0
+	for i = range s {
+		if k == n-1 {
+			break
+		}
+		k++
+	}
+	return s[:i] + "…"
+}
+
+// rejected is the Rejected of path for why, its reason held to MaxReasonRunes.
+func rejected(path, why string) Rejected { return Rejected{path, Cut(why, MaxReasonRunes)} }
 
 const ignoreName = ".nuclei-ignore"
 
@@ -145,7 +168,7 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 		}
 		seen[stored] = true
 		if why := unstorable(stored); why != "" {
-			rep.Rejected = append(rep.Rejected, Rejected{strconv.Quote(stored), why})
+			rep.Rejected = append(rep.Rejected, rejected(strconv.Quote(stored), why))
 			continue
 		}
 		limit := maxHelper
@@ -153,7 +176,7 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 			limit = maxTemplate
 		}
 		if hdr.Size > limit {
-			rep.Rejected = append(rep.Rejected, Rejected{stored, fmt.Sprintf("over the cap of %d bytes", limit)})
+			rep.Rejected = append(rep.Rejected, rejected(stored, fmt.Sprintf("over the cap of %d bytes", limit)))
 			continue
 		}
 		data, err := io.ReadAll(io.LimitReader(tr, hdr.Size+1))
@@ -161,7 +184,7 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 			return rep, fmt.Errorf("nuclei: %w", err)
 		}
 		if int64(len(data)) != hdr.Size {
-			return rep, fmt.Errorf("nuclei: %s: the member is not the size its header says", stored)
+			return rep, fmt.Errorf("nuclei: %s: the member is not the size its header says", Cut(stored, quotedRunes))
 		}
 
 		switch kind {
@@ -171,7 +194,7 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 				Files []string `yaml:"files"`
 			}
 			if err := yaml.Unmarshal(data, &ig); err != nil {
-				rep.Rejected = append(rep.Rejected, Rejected{stored, err.Error()})
+				rep.Rejected = append(rep.Rejected, rejected(stored, err.Error()))
 				continue
 			}
 			var tagsLost, filesLost bool
@@ -179,7 +202,7 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 			rep.IgnoreFiles, filesLost = withoutNUL(ig.Files)
 			if tagsLost || filesLost {
 				// Postgres refuses U+0000 in text; the other entries still hold what the source asks for.
-				rep.Rejected = append(rep.Rejected, Rejected{stored, "an entry holding U+0000 was dropped"})
+				rep.Rejected = append(rep.Rejected, rejected(stored, "an entry holding U+0000 was dropped"))
 			}
 		case kindLicence:
 			if err := sink.File(newFile(stored, "licence", data)); err != nil {
@@ -200,7 +223,7 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 					continue
 				case !errors.Is(err, ErrNotATemplate):
 					// Parse names the path first; the report shows "path: why", so it is not repeated
-					rep.Rejected = append(rep.Rejected, Rejected{stored, strings.TrimPrefix(err.Error(), stored+": ")})
+					rep.Rejected = append(rep.Rejected, rejected(stored, strings.TrimPrefix(err.Error(), stored+": ")))
 					continue
 				case kind == kindTemplate:
 					rep.OtherYAML++

@@ -55,7 +55,13 @@ var otherKnownKeys = map[string]bool{
 
 var severities = map[string]bool{"info": true, "low": true, "medium": true, "high": true, "critical": true, "unknown": true}
 
-// Parse reads one file. helperFolders are the source's (each ends "/").
+// quotedRunes is the most runes of one value from a file (an id, a key, the YAML parser's text)
+// that an error of Parse quotes: a reason is stored and shown, and a file may hold an id of
+// megabytes. Cut marks what it drops.
+const quotedRunes = 200
+
+// Parse reads one file. helperFolders are the source's (each ends "/"). Its error starts with
+// path; every value from the file in it is cut to quotedRunes.
 func Parse(path string, data []byte, helperFolders []string) (Template, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc any
@@ -63,14 +69,14 @@ func Parse(path string, data []byte, helperFolders []string) (Template, error) {
 		if errors.Is(err, io.EOF) {
 			return Template{}, ErrNotATemplate
 		}
-		return Template{}, fmt.Errorf("%s: %w", path, err)
+		return Template{}, fmt.Errorf("%s: %s", path, Cut(err.Error(), quotedRunes))
 	}
 	var extra any
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		if err == nil {
 			return Template{}, fmt.Errorf("%s: more than one YAML document", path)
 		}
-		return Template{}, fmt.Errorf("%s: %w", path, err)
+		return Template{}, fmt.Errorf("%s: %s", path, Cut(err.Error(), quotedRunes))
 	}
 	top, ok := doc.(map[string]any)
 	if !ok {
@@ -91,7 +97,7 @@ func Parse(path string, data []byte, helperFolders []string) (Template, error) {
 	for k, v := range top {
 		w.nul = w.nul || strings.ContainsRune(k, 0) // a top-level key lands in UnknownKeys
 		if err := w.walk(v, k == "info"); err != nil {
-			return Template{}, fmt.Errorf("%s: %s: %w", path, k, err)
+			return Template{}, fmt.Errorf("%s: %s: %w", path, Cut(k, quotedRunes), err)
 		}
 	}
 	if !infoIsMap {
@@ -103,13 +109,13 @@ func Parse(path string, data []byte, helperFolders []string) (Template, error) {
 
 	id, isString := idValue.(string)
 	if !isString || !idPattern.MatchString(id) {
-		return Template{}, fmt.Errorf("%s: bad template id %q", path, fmt.Sprint(idValue))
+		return Template{}, fmt.Errorf("%s: bad template id %q", path, Cut(fmt.Sprint(idValue), quotedRunes))
 	}
 	t.ID = id
 
 	infoJSON, err := json.Marshal(info)
 	if err != nil {
-		return Template{}, fmt.Errorf("%s: info: %w", path, err)
+		return Template{}, fmt.Errorf("%s: info: %s", path, Cut(err.Error(), quotedRunes))
 	}
 	t.Info = infoJSON
 
@@ -121,7 +127,7 @@ func Parse(path string, data []byte, helperFolders []string) (Template, error) {
 	}
 	body, err := json.Marshal(bodyMap)
 	if err != nil {
-		return Template{}, fmt.Errorf("%s: %w", path, err)
+		return Template{}, fmt.Errorf("%s: %s", path, Cut(err.Error(), quotedRunes))
 	}
 	t.Body = hexSHA(body)
 	t.SHA256 = hexSHA(data)

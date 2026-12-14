@@ -28,3 +28,8 @@ func SetExploitDetailsCap(n int) (restore func()) {
 
 // NucleiDue is nucleiDue.
 var NucleiDue = nucleiDue
+
+// NotKeptNames is notKeptNames; NotKeptNamed and ShownRunes are its bounds.
+var NotKeptNames = notKeptNames
+
+const NotKeptNamed, ShownRunes = notKeptNamed, shownRunes

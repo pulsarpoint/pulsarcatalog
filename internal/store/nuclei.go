@@ -32,8 +32,10 @@ const (
 	lockNucleiMake = 7050244
 )
 
-// stoppedPaths is how many rejected paths the report of a stopped import names.
-const stoppedPaths = 200
+// stoppedPaths is how many rejected paths the report of a stopped import names; stoppedRunes
+// the most runes of each path and of each reason in it (it is stored and shown, and an
+// archive's path may be of any length).
+const stoppedPaths, stoppedRunes = 200, 200
 
 // keepRows is how many unchanged templates one statement of a read's end names.
 const keepRows = 5000
@@ -317,7 +319,7 @@ func (s *Store) writeNucleiRead(ctx context.Context, w NucleiWrite, read func(nu
 	if counts.RejectedKept > 0 && !w.Confirm {
 		stop := &nucleiStop{Commit: w.Commit, Counts: counts, Rejected: []nucleiStopRejected{}, RejectedTotal: len(rep.Rejected)}
 		for _, r := range rep.Rejected[:min(len(rep.Rejected), stoppedPaths)] {
-			stop.Rejected = append(stop.Rejected, nucleiStopRejected{r.Path, r.Why})
+			stop.Rejected = append(stop.Rejected, nucleiStopRejected{nuclei.Cut(r.Path, stoppedRunes), nuclei.Cut(r.Why, stoppedRunes)})
 		}
 		return counts, stop, nil
 	}

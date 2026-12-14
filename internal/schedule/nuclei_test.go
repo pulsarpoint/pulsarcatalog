@@ -12,8 +12,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/github"
+	"github.com/pulsarpoint/pulsarcatalog/internal/nuclei"
 	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
@@ -302,6 +304,23 @@ func TestTheResultTextNamesTheFilesNotKept(t *testing.T) {
 		"http/f.yaml (U+0000 in info or a kept text) and 2 more"
 	if run := n.run(); run.Error != "" || run.Result != want {
 		t.Fatalf("run %+v\nlog %s", run, n.log.String())
+	}
+}
+
+// A path is as long as the archive makes it and a reason up to nuclei.MaxReasonRunes: the
+// result text, stored and read by the Sources page on every poll, cuts each to ShownRunes, so
+// the names of five files take at most 5 x (2 x 200 + 5) runes (" (", ")", ", ") and the count of the rest.
+func TestTheResultTextIsBounded(t *testing.T) {
+	var files []nuclei.Rejected
+	for _, c := range "abcdefg" {
+		files = append(files, nuclei.Rejected{Path: string(c) + strings.Repeat("é", 1<<20), Why: strings.Repeat("w", 1<<20)})
+	}
+	text := schedule.NotKeptNames(files)
+	if n := utf8.RuneCountInString(text); n > schedule.NotKeptNamed*(2*schedule.ShownRunes+5)+len(" and 2 more") || !strings.HasSuffix(text, " and 2 more") {
+		t.Fatalf("%d runes: %.300s", n, text)
+	}
+	if !strings.HasPrefix(text, "aéé") || strings.Count(text, "…") != 10 {
+		t.Errorf("the cuts are not marked: %.300s", text)
 	}
 }
 
