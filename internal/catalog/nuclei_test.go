@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -321,5 +322,88 @@ func TestAFailedMakeIsTriedAgain(t *testing.T) {
 	}
 	if _, _, _, ok := e.archiveOf(); ok {
 		t.Error("an archive was made")
+	}
+}
+
+func (e *env) pendingNuclei() bool {
+	e.t.Helper()
+	p, err := e.st.TakeNucleiPending(e.t.Context())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return p
+}
+
+func TestADisallowBetweenTheReadAndTheSaveIsNotStored(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	calls := 0
+	defer catalog.SetNucleiAfterSet(func() {
+		calls++
+		if calls == 1 {
+			e.decideNuclei("cves/a.yaml", "disallow")
+		}
+	})()
+	if !e.make(svc) {
+		t.Fatal("nothing made")
+	}
+	_, paths, _, ok := e.archiveOf()
+	if !ok || calls != 2 || strings.Join(paths, " ") != "LICENSE PULSARCATALOG-NOTICE.txt cves/b.yaml" {
+		t.Errorf("calls %d, %q", calls, paths)
+	}
+}
+
+func TestSwitchingPublishingOffBetweenTheReadAndTheSaveStoresNothing(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	defer catalog.SetNucleiAfterSet(func() { e.publishing(false, "") })()
+	e.make(svc)
+	if _, _, _, ok := e.archiveOf(); ok {
+		t.Error("an archive for a source whose publishing is off")
+	}
+}
+
+func TestAnImportBetweenTheReadAndTheSaveGivesTheNewArchive(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	calls := 0
+	defer catalog.SetNucleiAfterSet(func() {
+		calls++
+		if calls == 1 {
+			e.importNuclei("c2", []nuclei.Template{nucleiTemplate("cves/a.yaml", "id: a\n", "helpers/a.txt"), nucleiTemplate("cves/b.yaml", "id: b\n")},
+				[]nuclei.File{nucleiHelper("helpers/a.txt", "A"), {Path: "LICENSE", Kind: "licence", SHA256: sumOf("MIT2"), Content: []byte("MIT2")}})
+		}
+	})()
+	e.make(svc)
+	if _, _, files, ok := e.archiveOf(); !ok || files["LICENSE"] != "MIT2" || files["cves/a.yaml"] == "" {
+		t.Errorf("%q %v", files, ok)
+	}
+}
+
+func TestAMakeThatKeepsBeingOvertakenGivesUpAfterThree(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	e.make(svc)
+	before, _, _, _ := e.archiveOf()
+	e.publishing(true, "a note the stored archive lacks")
+	e.pendingNuclei()
+	calls := 0
+	defer catalog.SetNucleiAfterSet(func() {
+		calls++
+		e.publishing(true, fmt.Sprintf("note %d", calls)) // a change on every try
+	})()
+	made, err := svc.MakeNuclei(t.Context())
+	if err != nil || made || calls != 3 {
+		t.Errorf("made %v, err %v, tries %d", made, err, calls)
+	}
+	if after, _, _, _ := e.archiveOf(); after != before {
+		t.Errorf("%+v, was %+v", after, before)
+	}
+	if !e.pendingNuclei() {
+		t.Error("pending is not set")
 	}
 }

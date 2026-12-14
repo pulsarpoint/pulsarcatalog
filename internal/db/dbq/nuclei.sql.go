@@ -837,6 +837,24 @@ func (q *Queries) ListNucleiTemplates(ctx context.Context, arg ListNucleiTemplat
 	return items, nil
 }
 
+const nucleiCounters = `-- name: NucleiCounters :one
+SELECT revision, imports FROM nuclei_state
+`
+
+type NucleiCountersRow struct {
+	Revision int64
+	Imports  int64
+}
+
+// The two counters of what an archive is made from: the revision (a decision, a change of a
+// source's rules or switches, a source added or removed) and the count of applied imports.
+func (q *Queries) NucleiCounters(ctx context.Context) (NucleiCountersRow, error) {
+	row := q.db.QueryRowContext(ctx, nucleiCounters)
+	var i NucleiCountersRow
+	err := row.Scan(&i.Revision, &i.Imports)
+	return i, err
+}
+
 const nucleiDecisions = `-- name: NucleiDecisions :many
 SELECT source_id, template_id, decision, fingerprint, to_jsonb(reasons) AS reasons
 FROM nuclei_decisions
@@ -1318,7 +1336,8 @@ func (q *Queries) RaiseNucleiRevision(ctx context.Context) error {
 const saveNucleiArchive = `-- name: SaveNucleiArchive :execrows
 INSERT INTO sec_nuclei_archives (source_id, sha256, bytes, list_sha256, templates, data, made_at)
 SELECT s.id, $1::text, $2::bigint, $3::text, $4::int, $5::bytea, $6::timestamptz
-FROM nuclei_sources s WHERE s.id = $7::int
+FROM nuclei_sources s JOIN nuclei_state st ON st.revision = $7::bigint AND st.imports = $8::bigint
+WHERE s.id = $9::int AND s.publishing
 ON CONFLICT (source_id) DO UPDATE SET sha256 = EXCLUDED.sha256, bytes = EXCLUDED.bytes, list_sha256 = EXCLUDED.list_sha256,
     templates = EXCLUDED.templates, data = EXCLUDED.data, made_at = EXCLUDED.made_at
 `
@@ -1330,10 +1349,14 @@ type SaveNucleiArchiveParams struct {
 	Templates  int32
 	Data       []byte
 	MadeAt     time.Time
+	Revision   int64
+	Imports    int64
 	SourceID   int32
 }
 
-// The archive of a source replaces the one before; a source that is gone takes none.
+// The archive of a source replaces the one before, but only when no decision, change of a source
+// or import has happened since the counters were read, and the source is there with publishing
+// on: an archive row is only ever stored for the decisions and imports it was read under.
 func (q *Queries) SaveNucleiArchive(ctx context.Context, arg SaveNucleiArchiveParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, saveNucleiArchive,
 		arg.Sha256,
@@ -1342,6 +1365,8 @@ func (q *Queries) SaveNucleiArchive(ctx context.Context, arg SaveNucleiArchivePa
 		arg.Templates,
 		arg.Data,
 		arg.MadeAt,
+		arg.Revision,
+		arg.Imports,
 		arg.SourceID,
 	)
 	if err != nil {

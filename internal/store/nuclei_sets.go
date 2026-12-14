@@ -82,14 +82,31 @@ func (s *Store) NucleiArchiveData(ctx context.Context, sourceID int32) (data []b
 	return data, true, nil
 }
 
-// SaveNucleiArchive keeps data as the archive of a.SourceID, in place of the one before. A
-// source removed meanwhile takes none (not an error: the make is over for it).
-func (s *Store) SaveNucleiArchive(ctx context.Context, a NucleiArchive, data []byte) error {
-	return s.inNucleiTx(ctx, func(q *dbq.Queries) error {
-		_, err := q.SaveNucleiArchive(ctx, dbq.SaveNucleiArchiveParams{SourceID: a.SourceID, Sha256: a.SHA256, Bytes: a.Bytes,
-			ListSha256: a.ListSHA256, Templates: int32(a.Templates), Data: data, MadeAt: a.MadeAt.UTC().Truncate(time.Millisecond)})
+// NucleiCounters reads, in one statement, the revision (raised by a decision, a change of a
+// source and a source added or removed) and the count of applied imports: what an archive is
+// made under.
+func (s *Store) NucleiCounters(ctx context.Context) (revision, imports int64, err error) {
+	r, err := s.q.NucleiCounters(ctx)
+	if err != nil {
+		return 0, 0, db.CleanError(err)
+	}
+	return r.Revision, r.Imports, nil
+}
+
+// SaveNucleiArchive keeps data as the archive of a.SourceID, in place of the one before, under
+// lockNuclei and only when the revision and the imports count are still the ones the archive
+// was read under (NucleiCounters, read before the source's row and files) and the source is
+// there with publishing on: an archive row is only ever stored for the decisions and imports it
+// was read under. saved is false, with no error, when it was refused.
+func (s *Store) SaveNucleiArchive(ctx context.Context, a NucleiArchive, data []byte, revision, imports int64) (saved bool, err error) {
+	err = s.inNucleiTx(ctx, func(q *dbq.Queries) error {
+		n, err := q.SaveNucleiArchive(ctx, dbq.SaveNucleiArchiveParams{SourceID: a.SourceID, Sha256: a.SHA256, Bytes: a.Bytes,
+			ListSha256: a.ListSHA256, Templates: int32(a.Templates), Data: data, MadeAt: a.MadeAt.UTC().Truncate(time.Millisecond),
+			Revision: revision, Imports: imports})
+		saved = n > 0
 		return db.CleanError(err)
 	})
+	return saved, err
 }
 
 // RemoveNucleiArchive deletes a source's archive; gone says whether there was one.

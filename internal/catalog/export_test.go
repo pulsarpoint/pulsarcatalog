@@ -20,3 +20,10 @@ func SetBeforeTargetsRead(f func()) (reset func()) {
 	beforeTargetsRead = f
 	return func() { beforeTargetsRead = nil }
 }
+
+// SetNucleiAfterSet installs the seam called after a make has read a source's set and before
+// it saves the archive; the returned function removes it.
+func SetNucleiAfterSet(f func()) (reset func()) {
+	nucleiAfterSet = f
+	return func() { nucleiAfterSet = nil }
+}

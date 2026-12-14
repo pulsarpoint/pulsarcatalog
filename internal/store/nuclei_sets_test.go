@@ -156,15 +156,20 @@ func TestAnArchiveRowIsKeptAndReplaced(t *testing.T) {
 	if _, ok, err := s.NucleiArchiveData(t.Context(), 2); ok || err != nil {
 		t.Fatalf("%v %v", ok, err)
 	}
-	// a source without data takes no row, and does not fail
-	h := sha256.Sum256([]byte("one"))
-	a := NucleiArchive{SourceID: 2, SHA256: hex.EncodeToString(h[:]), ListSHA256: "list1", Bytes: 3, Templates: 4, MadeAt: t0}
-	if err := s.SaveNucleiArchive(t.Context(), a, []byte("one")); err != nil {
+	src, _ := s.NucleiSource(t.Context(), 2)
+	src.Publishing = true
+	if err := s.SaveNucleiSource(t.Context(), src, true, revisionOf(t, s)); err != nil {
 		t.Fatal(err)
 	}
+	rev, imports, _ := s.NucleiCounters(t.Context())
+	h := sha256.Sum256([]byte("one"))
+	a := NucleiArchive{SourceID: 2, SHA256: hex.EncodeToString(h[:]), ListSHA256: "list1", Bytes: 3, Templates: 4, MadeAt: t0}
+	if ok, err := s.SaveNucleiArchive(t.Context(), a, []byte("one"), rev, imports); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
 	a.SHA256, a.ListSHA256, a.Bytes, a.Templates = "sha2", "list2", 4, 5
-	if err := s.SaveNucleiArchive(t.Context(), a, []byte("two!")); err != nil {
-		t.Fatal(err)
+	if ok, err := s.SaveNucleiArchive(t.Context(), a, []byte("two!"), rev, imports); err != nil || !ok {
+		t.Fatal(ok, err)
 	}
 	rows, err := s.NucleiArchives(t.Context())
 	if err != nil || len(rows) != 1 || !rows[0].MadeAt.Equal(a.MadeAt) || rows[0].SHA256 != a.SHA256 || rows[0].ListSHA256 != a.ListSHA256 || rows[0].Bytes != a.Bytes || rows[0].Templates != a.Templates {
@@ -181,8 +186,8 @@ func TestAnArchiveRowIsKeptAndReplaced(t *testing.T) {
 		t.Fatalf("again: %v %v", gone, err)
 	}
 	// a source removed meanwhile: nothing is written, no error
-	if err := s.SaveNucleiArchive(t.Context(), NucleiArchive{SourceID: 99, MadeAt: t0}, []byte("x")); err != nil {
-		t.Fatal(err)
+	if ok, err := s.SaveNucleiArchive(t.Context(), NucleiArchive{SourceID: 99, MadeAt: t0}, []byte("x"), rev, imports); err != nil || ok {
+		t.Fatal(ok, err)
 	}
 	if n := countRows(t, s, `SELECT count(*) FROM sec_nuclei_archives`); n != 0 {
 		t.Errorf("%d rows", n)
@@ -211,5 +216,60 @@ func TestPendingIsTakenOnce(t *testing.T) {
 	importInto(t, s, 2, "c1", t0, feed([]nuclei.Template{tmpl("a.yaml", "b1", "id: a\n")}, nil, nuclei.Report{}))
 	if !take() {
 		t.Error("an import sets pending")
+	}
+}
+
+func TestSavingAnArchiveIsRefusedWhenSomethingMoved(t *testing.T) {
+	s := newStore(t)
+	importInto(t, s, 2, "c1", t0, feed([]nuclei.Template{tmpl("a.yaml", "b1", "id: a\n")}, nil, nuclei.Report{}))
+	decide(t, s, 2, "a.yaml", "allow")
+	src, _ := s.NucleiSource(t.Context(), 2)
+	src.Publishing = true
+	if err := s.SaveNucleiSource(t.Context(), src, true, revisionOf(t, s)); err != nil {
+		t.Fatal(err)
+	}
+	a := NucleiArchive{SourceID: 2, SHA256: "s", ListSHA256: "l", Bytes: 1, Templates: 1, MadeAt: t0}
+	save := func(rev, imports int64, a NucleiArchive) bool {
+		t.Helper()
+		ok, err := s.SaveNucleiArchive(t.Context(), a, []byte("x"), rev, imports)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	rev, imports, err := s.NucleiCounters(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if save(rev-1, imports, a) || save(rev, imports-1, a) || save(rev+1, imports, a) {
+		t.Error("saved under other counters")
+	}
+	if save(rev, imports, NucleiArchive{SourceID: 99, MadeAt: t0}) {
+		t.Error("saved for a source that is not there")
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM sec_nuclei_archives`); n != 0 {
+		t.Fatalf("%d rows", n)
+	}
+	if !save(rev, imports, a) {
+		t.Fatal("refused under the current counters")
+	}
+	decide(t, s, 2, "a.yaml", "disallow") // raises the revision
+	if save(rev, imports, a) {
+		t.Error("saved under an older revision")
+	}
+	rev, imports, _ = s.NucleiCounters(t.Context())
+	importInto(t, s, 2, "c2", t0, feed([]nuclei.Template{tmpl("a.yaml", "b1", "id: a\n")}, nil, nuclei.Report{}))
+	if save(rev, imports, a) {
+		t.Error("saved under an older imports count")
+	}
+	rev, imports, _ = s.NucleiCounters(t.Context())
+	src, _ = s.NucleiSource(t.Context(), 2)
+	src.Publishing = false
+	if err := s.SaveNucleiSource(t.Context(), src, true, rev); err != nil {
+		t.Fatal(err)
+	}
+	rev, imports, _ = s.NucleiCounters(t.Context())
+	if save(rev, imports, a) {
+		t.Error("saved for a source with publishing off")
 	}
 }

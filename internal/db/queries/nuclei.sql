@@ -351,11 +351,19 @@ SELECT source_id, sha256, list_sha256, bytes, templates, made_at FROM sec_nuclei
 -- name: GetNucleiArchiveData :one
 SELECT data FROM sec_nuclei_archives WHERE source_id = @source_id::int;
 
--- The archive of a source replaces the one before; a source that is gone takes none.
+-- The two counters of what an archive is made from: the revision (a decision, a change of a
+-- source's rules or switches, a source added or removed) and the count of applied imports.
+-- name: NucleiCounters :one
+SELECT revision, imports FROM nuclei_state;
+
+-- The archive of a source replaces the one before, but only when no decision, change of a source
+-- or import has happened since the counters were read, and the source is there with publishing
+-- on: an archive row is only ever stored for the decisions and imports it was read under.
 -- name: SaveNucleiArchive :execrows
 INSERT INTO sec_nuclei_archives (source_id, sha256, bytes, list_sha256, templates, data, made_at)
 SELECT s.id, @sha256::text, @bytes::bigint, @list_sha256::text, @templates::int, @data::bytea, @made_at::timestamptz
-FROM nuclei_sources s WHERE s.id = @source_id::int
+FROM nuclei_sources s JOIN nuclei_state st ON st.revision = @revision::bigint AND st.imports = @imports::bigint
+WHERE s.id = @source_id::int AND s.publishing
 ON CONFLICT (source_id) DO UPDATE SET sha256 = EXCLUDED.sha256, bytes = EXCLUDED.bytes, list_sha256 = EXCLUDED.list_sha256,
     templates = EXCLUDED.templates, data = EXCLUDED.data, made_at = EXCLUDED.made_at;
 
