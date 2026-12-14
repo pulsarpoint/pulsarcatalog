@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 	"github.com/pulsarpoint/pulsarcatalog/internal/nuclei"
@@ -353,6 +354,33 @@ func lost(t *testing.T, s *Store, confirm bool) (NucleiCounts, error) {
 		nuclei.Report{Rejected: []nuclei.Rejected{{Path: "b.yaml", Why: "not YAML"}, {Path: "new.yaml", Why: "no id"}}}))
 }
 
+// A stopped import's report is stored and read by the Sources page: each of its paths and
+// reasons is cut to stoppedRunes, however long the archive's path or the reason.
+func TestAStoppedReportIsBounded(t *testing.T) {
+	s := newStore(t)
+	kept := "http/" + strings.Repeat("é", 1000) + ".yaml" // a stored path: the key's index holds a few kilobytes
+	mustWrite(t, s, "c1", t0, feed([]nuclei.Template{tmpl("a.yaml", "ba", "a"), tmpl(kept, "bk", "k")}, nil, nuclei.Report{}))
+	long := strings.Repeat("w", 1<<20)
+	_, err := writeRead(t, s, "c2", t0.Add(time.Hour), false, feed([]nuclei.Template{tmpl("a.yaml", "ba", "a")}, nil,
+		nuclei.Report{Rejected: []nuclei.Rejected{{Path: kept, Why: long}, {Path: strings.Repeat("p", 1<<20), Why: long}}}))
+	if !errors.Is(err, ErrNucleiStopped) {
+		t.Fatalf("err %v", err)
+	}
+	src, _ := s.NucleiSource(t.Context(), 2)
+	var stop nucleiStop
+	if err := json.Unmarshal(src.StoppedReport, &stop); err != nil || len(stop.Rejected) != 2 {
+		t.Fatalf("report %v %.300s", err, src.StoppedReport)
+	}
+	for _, r := range stop.Rejected {
+		if utf8.RuneCountInString(r.Path) > stoppedRunes || utf8.RuneCountInString(r.Why) > stoppedRunes || !strings.HasSuffix(r.Why, "…") {
+			t.Errorf("not cut: %d and %d runes", utf8.RuneCountInString(r.Path), utf8.RuneCountInString(r.Why))
+		}
+	}
+	if len(src.StoppedReport) > 2*2*stoppedRunes*4+1000 {
+		t.Errorf("a report of %d bytes", len(src.StoppedReport))
+	}
+}
+
 func TestALostTemplateStopsTheImport(t *testing.T) {
 	s := newStore(t)
 	counts, err := lost(t, s, false)
@@ -425,13 +453,19 @@ func TestTheNucleiLocksAreDistinct(t *testing.T) {
 	}
 }
 
-// The list's statements on 20,000 templates (queries/nuclei.sql, ListNucleiTemplates): in the
-// generic plan a prepared statement falls to (sequential scans off, so a plan that can use an
-// index does) the list sorts only the keys of the matches and reads the page's rows by
-// sec_nuclei_templates' key, and no statement unnests a template's tags for the tag filter; in
-// the custom plans of the first runs the tag and CVE filters read their GIN indexes. A
-// decision's facts (NucleiFactsOfIDs) and a template's page (ListNucleiAlso) read the templates
-// of an id through sec_nuclei_templates_template.
+// The statements of the list and of a decision on 20,000 templates, with the planner's own
+// settings. Pinned: in the generic plan a prepared statement falls to, the list (queries/
+// nuclei.sql, ListNucleiTemplates) reads the page's rows by sec_nuclei_templates' key after the
+// limit, and neither the list nor the state counts unnest a template's tags; in the custom plans
+// of the first runs the tag and CVE filters read their GIN indexes in the list, the state counts
+// and the two statements of an allow or disallow by filter (NucleiFilterTemplates,
+// CountNucleiTemplates); a decision's facts (NucleiFactsOfIDs) and a template's page
+// (ListNucleiAlso) read the templates of an id through sec_nuclei_templates_template, generic
+// plan included, with no walk of the table.
+//
+// Not pinned: how the generic plan finds the matching keys. A generic plan cannot know which
+// filters are empty, so it walks sec_nuclei_templates for them (a Seq Scan, as measured on the
+// real data, task 14); only the shape after the limit is the statement's own.
 func TestTemplatesUseIndexesInAGenericPlan(t *testing.T) {
 	s := newStore(t)
 	ctx := t.Context()
@@ -449,10 +483,8 @@ func TestTemplatesUseIndexesInAGenericPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	for _, q := range []string{`SET enable_seqscan = off`, `ANALYZE sec_nuclei_templates`} {
-		if _, err := c.ExecContext(ctx, q); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := c.ExecContext(ctx, `ANALYZE sec_nuclei_templates`); err != nil {
+		t.Fatal(err)
 	}
 	pl := &genericPlans{c: c, t: t}
 	ps := &Store{db: s.db, q: dbq.New(pl)}
@@ -491,8 +523,8 @@ func TestTemplatesUseIndexesInAGenericPlan(t *testing.T) {
 			t.Errorf("%s: the page's rows are not read by their key:\n%s", tc.name, list)
 		}
 		for what, p := range map[string]string{"list": list, "counts": counts} {
-			if strings.Contains(p, "unnest g") || strings.Contains(p, "Seq Scan on sec_nuclei_templates") {
-				t.Errorf("%s: the %s's generic plan unnests the tags or walks the table:\n%s", tc.name, what, p)
+			if strings.Contains(p, "unnest g") { // the tags (the reason filter unnests the reasons, "unnest r")
+				t.Errorf("%s: the %s's generic plan unnests the tags:\n%s", tc.name, what, p)
 			}
 		}
 	}
@@ -504,7 +536,15 @@ func TestTemplatesUseIndexesInAGenericPlan(t *testing.T) {
 		{"a CVE", "sec_nuclei_templates_cves", NucleiFilter{CVE: "cve-2023-10007"}},
 	} {
 		list, counts := plans("force_custom_plan", tc.f, 1)
-		for what, p := range map[string]string{"list": list, "counts": counts} {
+		// the allow or disallow of everything the filter matches reads the matches and counts them
+		pl.plans = nil
+		if _, err := ps.q.NucleiFilterTemplates(ctx, dbq.NucleiFilterTemplatesParams(tc.f.params())); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ps.q.CountNucleiTemplates(ctx, tc.f.params()); err != nil {
+			t.Fatal(err)
+		}
+		for what, p := range map[string]string{"list": list, "counts": counts, "filter": pl.plans[0], "count": pl.plans[1]} {
 			if !strings.Contains(p, tc.index) {
 				t.Errorf("%s: the %s's custom plan does not read %s:\n%s", tc.name, what, tc.index, p)
 			}
