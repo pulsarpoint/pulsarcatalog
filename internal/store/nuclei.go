@@ -237,11 +237,14 @@ func (s *Store) WriteNucleiRead(ctx context.Context, w NucleiWrite, read func(nu
 }
 
 // nucleiStop is the report of an import that waits for a person.
+// PublishedLeaving counts the published templates the import would take from the targets
+// (CountNucleiPublishedLeaving); a report stored before it was counted has none.
 type nucleiStop struct {
-	Commit        string               `json:"commit"`
-	Counts        NucleiCounts         `json:"counts"`
-	Rejected      []nucleiStopRejected `json:"rejected"`
-	RejectedTotal int                  `json:"rejected_total"`
+	Commit           string               `json:"commit"`
+	Counts           NucleiCounts         `json:"counts"`
+	Rejected         []nucleiStopRejected `json:"rejected"`
+	RejectedTotal    int                  `json:"rejected_total"`
+	PublishedLeaving int64                `json:"published_leaving"`
 }
 
 type nucleiStopRejected struct {
@@ -303,6 +306,9 @@ func (s *Store) writeNucleiRead(ctx context.Context, w NucleiWrite, read func(nu
 	}
 	if counts.RejectedKept > 0 && !w.Confirm {
 		stop := &nucleiStop{Commit: w.Commit, Counts: counts, Rejected: []nucleiStopRejected{}, RejectedTotal: len(rep.Rejected)}
+		if stop.PublishedLeaving, err = q.CountNucleiPublishedLeaving(ctx, id); err != nil {
+			return NucleiCounts{}, nil, db.CleanError(err)
+		}
 		for _, r := range rep.Rejected[:min(len(rep.Rejected), stoppedPaths)] {
 			stop.Rejected = append(stop.Rejected, nucleiStopRejected{nuclei.Cut(r.Path, stoppedRunes), nuclei.Cut(r.Why, stoppedRunes)})
 		}

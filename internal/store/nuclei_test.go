@@ -1166,3 +1166,41 @@ func TestAKeptPathThePathRuleNowRefusesStopsTheImport(t *testing.T) {
 		t.Errorf("paths %.80s", got)
 	}
 }
+
+// F6 of the final review: a stopped import's report counts the published templates that would
+// leave the targets: the rejected ones that were kept and the gone ones, published, of a source
+// that publishes (none while it does not: the targets get nothing of it).
+func TestAStopReportCountsThePublishedTemplatesThatLeave(t *testing.T) {
+	s := newStore(t)
+	mustWrite(t, s, "c1", t0, feed([]nuclei.Template{tmpl("a.yaml", "ba", "a"), tmpl("b.yaml", "bb", "b"), tmpl("c.yaml", "bc", "c"),
+		tmpl("d.yaml", "bd", "d")}, nil, nuclei.Report{}))
+	for _, p := range []string{"a.yaml", "b.yaml", "c.yaml"} {
+		decide(t, s, 2, p, "allow")
+	}
+	leaving := func(commit string) any {
+		t.Helper()
+		// b (published) and d (held) are rejected, c (published) is gone, a stays
+		_, err := writeRead(t, s, commit, t0.Add(time.Hour), false, feed([]nuclei.Template{tmpl("a.yaml", "ba", "a")}, nil,
+			nuclei.Report{Rejected: []nuclei.Rejected{{Path: "b.yaml", Why: "not YAML"}, {Path: "d.yaml", Why: "not YAML"}}}))
+		if !errors.Is(err, ErrNucleiStopped) {
+			t.Fatalf("%s: %v", commit, err)
+		}
+		src, _ := s.NucleiSource(t.Context(), 2)
+		var stop map[string]any
+		if err := json.Unmarshal(src.StoppedReport, &stop); err != nil {
+			t.Fatal(err)
+		}
+		return stop["published_leaving"]
+	}
+	if got := leaving("c2"); got != float64(0) {
+		t.Errorf("a source that does not publish: %v", got)
+	}
+	src, _ := s.NucleiSource(t.Context(), 2)
+	src.Publishing = true
+	if err := s.SaveNucleiSource(t.Context(), src, true, revisionOf(t, s)); err != nil {
+		t.Fatal(err)
+	}
+	if got := leaving("c3"); got != float64(2) {
+		t.Errorf("a source that publishes: %v, want 2 (b rejected, c gone)", got)
+	}
+}

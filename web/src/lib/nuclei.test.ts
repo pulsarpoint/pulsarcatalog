@@ -338,6 +338,12 @@ describe('the report of a stopped import', () => {
 	it('survives an empty report', () => {
 		expect(stoppedReport({})).toEqual({ lines: [], paths: [], more: 0 });
 	});
+	it('says how many published templates would leave the targets', () => {
+		expect(stoppedReport({ published_leaving: 2 }).lines).toEqual(['2 published templates would leave the targets']);
+		expect(stoppedReport({ published_leaving: 1 }).lines).toEqual(['1 published template would leave the targets']);
+		expect(stoppedReport({ published_leaving: 0 }).lines).toEqual(['No published template would leave the targets']);
+		expect(stoppedReport({ published_leaving: '3' }).lines).toEqual([]); // a report stored before it was counted has none
+	});
 });
 
 

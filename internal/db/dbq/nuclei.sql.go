@@ -47,6 +47,23 @@ func (q *Queries) CountCVENucleiTemplates(ctx context.Context, cve string) (int6
 	return count, err
 }
 
+const countNucleiPublishedLeaving = `-- name: CountNucleiPublishedLeaving :one
+SELECT count(*) FROM sec_nuclei_templates t JOIN nuclei_sources src ON src.id = t.source_id
+WHERE t.source_id = $1::int AND src.publishing AND t.state = 'published'
+    AND NOT EXISTS (SELECT 1 FROM sec_nuclei_staged_templates s WHERE s.source_id = t.source_id AND s.path = t.path)
+`
+
+// A stopped import's report: how many published templates of the source would leave the targets
+// were it applied, the live ones it did not stage (the rejected ones that were kept and the gone
+// ones). None while the source does not publish: the targets get nothing of it then. The states
+// are read without lockNuclei: a decision meanwhile moves the count, which is a report's.
+func (q *Queries) CountNucleiPublishedLeaving(ctx context.Context, sourceID int32) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countNucleiPublishedLeaving, sourceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countNucleiTemplatePaths = `-- name: CountNucleiTemplatePaths :one
 SELECT count(*) FROM sec_nuclei_templates t
 WHERE t.source_id = $1::int

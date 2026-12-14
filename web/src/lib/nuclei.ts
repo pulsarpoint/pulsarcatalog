@@ -297,7 +297,7 @@ export function nucleiSortHead(f: NucleiFilters, col: 'id' | 'changed'): { order
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** The report of a stopped import as lines of text and the listed paths with their reasons; more is how many paths the report does not list. */
+/** The report of a stopped import as lines of text (the counts, and how many published templates would leave the targets) and the listed paths with their reasons; more is how many paths the report does not list. */
 export function stoppedReport(report: Record<string, unknown>): { lines: string[]; paths: { path: string; why: string }[]; more: number } {
 	const c = isObject(report.counts) ? report.counts : {};
 	const n = (k: string) => (typeof c[k] === 'number' ? (c[k] as number) : 0);
@@ -312,6 +312,11 @@ export function stoppedReport(report: Record<string, unknown>): { lines: string[
 	add('gone', (v) => `${v} gone`);
 	add('rejected', (v) => `${v} rejected` + (n('rejected_kept') > 0 ? `, ${num(n('rejected_kept'))} of them templates that were kept before` : ''));
 	add('helpers', (v) => `${v} helper files`);
+	// counted when the import stopped (a report stored before that has none); 0 for a source that does not publish
+	if (typeof report.published_leaving === 'number') {
+		const leaving = report.published_leaving;
+		lines.push(leaving > 0 ? `${plural(leaving, 'published template', 'published templates')} would leave the targets` : 'No published template would leave the targets');
+	}
 	const paths: { path: string; why: string }[] = [];
 	if (Array.isArray(report.rejected)) {
 		for (const r of report.rejected) {

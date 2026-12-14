@@ -113,6 +113,15 @@ WHERE t.source_id = @source_id::int
         OR (jsonb_array_length(@path_sha256s::jsonb) > 0
             AND encode(sha256(convert_to(t.path, 'UTF8')), 'hex') IN (SELECT jsonb_array_elements_text(@path_sha256s::jsonb))));
 
+-- A stopped import's report: how many published templates of the source would leave the targets
+-- were it applied, the live ones it did not stage (the rejected ones that were kept and the gone
+-- ones). None while the source does not publish: the targets get nothing of it then. The states
+-- are read without lockNuclei: a decision meanwhile moves the count, which is a report's.
+-- name: CountNucleiPublishedLeaving :one
+SELECT count(*) FROM sec_nuclei_templates t JOIN nuclei_sources src ON src.id = t.source_id
+WHERE t.source_id = @source_id::int AND src.publishing AND t.state = 'published'
+    AND NOT EXISTS (SELECT 1 FROM sec_nuclei_staged_templates s WHERE s.source_id = t.source_id AND s.path = t.path);
+
 -- The difference is worked out before lockNuclei, and only written under it. The live rows of a
 -- source are written by an import of that source alone (decisions and a source's rules write
 -- state and reasons, which no statement here compares), and two imports of a source are kept
