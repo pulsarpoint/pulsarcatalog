@@ -254,3 +254,24 @@ func TestAnIDOverTheCapIsRefused(t *testing.T) {
 		t.Errorf("the error quotes the id whole: %d bytes", len(err.Error()))
 	}
 }
+
+// A template that names more helper paths than maxHelperNames is refused: the fingerprints of
+// an import join every name with every staged helper file (F7 of the final review).
+func TestHelperNamesOverTheCapAreRefused(t *testing.T) {
+	names := func(n int) string {
+		var b strings.Builder
+		b.WriteString("id: t\ninfo:\n  name: x\nhttp:\n  - payloads:\n      p:\n")
+		for i := range n {
+			b.WriteString("        - helpers/f" + strings.Repeat("x", i) + ".txt\n")
+		}
+		return b.String()
+	}
+	tpl, err := Parse("t.yaml", []byte(names(maxHelperNames)), []string{"helpers/"})
+	if err != nil || len(tpl.Helpers) != maxHelperNames {
+		t.Fatalf("%d names: %v %v", maxHelperNames, tpl.Helpers, err)
+	}
+	_, err = Parse("t.yaml", []byte(names(maxHelperNames+1)), []string{"helpers/"})
+	if err == nil || !strings.Contains(err.Error(), "over the cap") {
+		t.Fatalf("%d names: %v", maxHelperNames+1, err)
+	}
+}

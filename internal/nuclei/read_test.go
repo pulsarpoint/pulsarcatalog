@@ -235,17 +235,6 @@ func TestTheIgnoreListIsRead(t *testing.T) {
 	}
 }
 
-func TestAnIgnoreFileThatDoesNotParseIsRejected(t *testing.T) {
-	data := pack(t,
-		member{name: "root/a.yaml", body: good("a")},
-		member{name: "root/.nuclei-ignore", body: "tags: [\n"},
-	)
-	rep, _, err := readArchive(t, data, Options{})
-	if err != nil || len(rep.IgnoreTags) != 0 || len(rep.IgnoreFiles) != 0 || len(rep.Rejected) != 1 || rep.Rejected[0].Path != ".nuclei-ignore" {
-		t.Fatalf("report %+v err %v", rep, err)
-	}
-}
-
 func TestRejectedFilesAreNamed(t *testing.T) {
 	data := pack(t,
 		member{name: "root/a.yaml", body: good("a")},
@@ -726,6 +715,59 @@ func TestAPathOverTheCapIsNotKeptWhole(t *testing.T) {
 	}
 	if n := len(rep.Rejected[0].Path); n > 4*quotedRunes+2 {
 		t.Errorf("the rejection holds a path of %d bytes", n)
+	}
+}
+
+// F7 of the final review: a batch of templates is bound in bytes as well as in number; a
+// template over the bound comes alone.
+func TestABatchIsBoundInBytes(t *testing.T) {
+	o := maxBatchBytes
+	maxBatchBytes = 2 * len(good("t0"))
+	defer func() { maxBatchBytes = o }()
+	big := good("big") + "# " + strings.Repeat("x", 100) + "\n"
+	var ms []member
+	for i := range 5 {
+		ms = append(ms, member{name: fmt.Sprintf("root/t/%d.yaml", i), body: good(fmt.Sprintf("t%d", i))})
+	}
+	ms = append(ms, member{name: "root/t/big.yaml", body: big}, member{name: "root/t/z.yaml", body: good("tz")})
+	rep, s, err := readArchive(t, pack(t, ms...), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Templates != 7 || fmt.Sprint(s.batches) != "[2 2 1 1 1]" {
+		t.Fatalf("templates %d batches %v", rep.Templates, s.batches)
+	}
+}
+
+// M10 of the final review: a .nuclei-ignore that is there and cannot be read fails the read, the
+// error naming the file: the source keeps its last read and its lists (empty lists would publish
+// what the file holds back).
+func TestAnIgnoreFileThatCannotBeReadFailsTheRead(t *testing.T) {
+	for name, c := range map[string]struct {
+		body   string
+		folder string
+		cap    int64
+	}{
+		"does not parse": {body: "tags: [\n"},
+		"not lists":      {body: "tags: dos\n"},
+		"over the cap":   {body: "tags: [dos, fuzz]\n", cap: 5},
+		"in a folder":    {body: "tags: [\n", folder: "nuclei-templates/"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if c.cap > 0 {
+				o := maxHelper
+				maxHelper = c.cap
+				defer func() { maxHelper = o }()
+			}
+			data := pack(t,
+				member{name: "root/" + c.folder + "a.yaml", body: good("a")},
+				member{name: "root/" + c.folder + ".nuclei-ignore", body: c.body},
+			)
+			_, _, err := readArchive(t, data, Options{Folder: c.folder})
+			if err == nil || !strings.Contains(err.Error(), c.folder+".nuclei-ignore") {
+				t.Fatalf("err %v", err)
+			}
+		})
 	}
 }
 

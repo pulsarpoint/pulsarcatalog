@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"sync/atomic"
+	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 )
@@ -45,6 +46,10 @@ type Store struct {
 	// beforeNucleiLock, when set (only by tests), is called inside WriteNucleiRead's transaction
 	// right before it takes lockNuclei, to see what is left staged for the lock.
 	beforeNucleiLock func(tx *sql.Tx)
+
+	// nucleiReadTimeout, when set (only by tests), is the cap of each statement of an import
+	// before lockNuclei; 0 is nucleiReadTimeoutDefault.
+	nucleiReadTimeout time.Duration
 
 	// nucleiWait is how long a write of the Nuclei templates waits for lockNuclei before it
 	// answers ErrNucleiWriting, in nanoseconds; 0 is nucleiWaitDefault. SetNucleiWait shortens it

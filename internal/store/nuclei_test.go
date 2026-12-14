@@ -1204,3 +1204,60 @@ func TestAStopReportCountsThePublishedTemplatesThatLeave(t *testing.T) {
 		t.Errorf("a source that publishes: %v, want 2 (b rejected, c gone)", got)
 	}
 }
+
+// F7(b) of the final review: a statement of an import before lockNuclei that runs past the cap
+// (statement_timeout) fails the import with an error that says so, and leaves nothing staged or
+// stored. Here the import's ANALYZE waits for a lock another transaction holds on the staging.
+func TestAnImportThatRunsPastItsCapBeforeTheLockFails(t *testing.T) {
+	s := newStore(t)
+	mustWrite(t, s, "c1", t0, feed([]nuclei.Template{tmpl("a.yaml", "ba", "a")}, nil, nuclei.Report{}))
+	s.nucleiReadTimeout = 200 * time.Millisecond
+	tx, err := s.db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(t.Context(), `LOCK TABLE sec_nuclei_staged_templates IN SHARE UPDATE EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second) // bounds the run without a cap
+	defer cancel()
+	src, _ := s.NucleiSource(ctx, 2)
+	_, err = s.WriteNucleiRead(ctx, NucleiWrite{Source: src, Commit: "c2", At: t0.Add(time.Hour)},
+		feed([]nuclei.Template{tmpl("a.yaml", "ba", "a"), tmpl("b.yaml", "bb", "b")}, nil, nuclei.Report{}))
+	if err == nil || ctx.Err() != nil || !strings.Contains(err.Error(), "statement_timeout") || !strings.Contains(err.Error(), "nothing was stored") {
+		t.Fatalf("err %v (ctx %v)", err, ctx.Err())
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, s, `SELECT (SELECT count(*) FROM sec_nuclei_staged_templates) + (SELECT count(*) FROM sec_nuclei_staged_contents)
+		+ (SELECT count(*) FROM sec_nuclei_staged_files)`); n != 0 {
+		t.Errorf("%d staged rows left", n)
+	}
+	if got := paths(t, s); got != "a.yaml" {
+		t.Errorf("paths %s", got)
+	}
+	if src, _ := s.NucleiSource(t.Context(), 2); src.ImportedCommit != "c1" {
+		t.Errorf("the source's commit %q", src.ImportedCommit)
+	}
+}
+
+// F7(b): the cap is the import's before lockNuclei only: the writes under the lock run with the
+// setting back at its default.
+func TestTheCapIsResetBeforeTheLock(t *testing.T) {
+	s := newStore(t)
+	s.nucleiReadTimeout = 200 * time.Millisecond
+	reached := false
+	s.beforeNucleiLock = func(tx *sql.Tx) {
+		reached = true
+		var same bool
+		if err := tx.QueryRowContext(t.Context(), `SELECT setting = reset_val FROM pg_settings WHERE name = 'statement_timeout'`).Scan(&same); err != nil || !same {
+			t.Errorf("statement_timeout at the lock is not the default: %v %v", same, err)
+		}
+	}
+	mustWrite(t, s, "c1", t0, feed([]nuclei.Template{tmpl("a.yaml", "ba", "a")}, nil, nuclei.Report{}))
+	if !reached {
+		t.Error("the hook before the lock was not reached")
+	}
+}

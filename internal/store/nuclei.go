@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 	"github.com/pulsarpoint/pulsarcatalog/internal/nuclei"
@@ -252,7 +253,26 @@ type nucleiStopRejected struct {
 	Why  string `json:"why"`
 }
 
-func (s *Store) writeNucleiRead(ctx context.Context, w NucleiWrite, read func(nuclei.Sink) (nuclei.Report, error)) (NucleiCounts, *nucleiStop, error) {
+// nucleiReadTimeoutDefault caps each statement of an import before lockNuclei (SET LOCAL
+// statement_timeout): the source's lock and the staging tables' are held meanwhile, and a
+// statement that hangs would hold them, and the next imports, without end. Four times the
+// longest pre-lock phase in the measured imports (Task 15's phase logs, 2026-12-14: the batches
+// staged by WordPress's read again, StageNucleiContents, 15.5 s in all, an upper bound for one of
+// its statements; an ANALYZE took at most 9.5 s).
+const nucleiReadTimeoutDefault = 4 * 15_501 * time.Millisecond
+
+// pastTheCap says, of an error of an import before lockNuclei, that a statement ran past the
+// cap (Postgres' query_canceled while ctx is live): nothing was stored, the transaction is rolled
+// back with the staged rows.
+func pastTheCap(ctx context.Context, err error, limit time.Duration) error {
+	var pe *pgconn.PgError
+	if ctx.Err() == nil && errors.As(err, &pe) && pe.Code == "57014" {
+		return fmt.Errorf("a statement of the import ran past its cap of %s before the write (statement_timeout), so nothing was stored: %w", limit, err)
+	}
+	return err
+}
+
+func (s *Store) writeNucleiRead(ctx context.Context, w NucleiWrite, read func(nuclei.Sink) (nuclei.Report, error)) (_ NucleiCounts, _ *nucleiStop, err error) {
 	tx, err := s.db.BeginTx(ctx, nil) // READ COMMITTED: each statement under the lock sees what committed while the archive streamed
 	if err != nil {
 		return NucleiCounts{}, nil, db.CleanError(err)
@@ -268,6 +288,21 @@ func (s *Store) writeNucleiRead(ctx context.Context, w NucleiWrite, read func(nu
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockNucleiStaging<<32|int64(uint32(id))); err != nil {
 		return NucleiCounts{}, nil, db.CleanError(err)
 	}
+	// Each statement up to lockNuclei is capped (nucleiReadTimeoutDefault); the setting is back
+	// at its default before the lock, for the writes under it.
+	limit := s.nucleiReadTimeout
+	if limit <= 0 {
+		limit = nucleiReadTimeoutDefault
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`SET LOCAL statement_timeout = %d`, max(limit.Milliseconds(), 1))); err != nil {
+		return NucleiCounts{}, nil, db.CleanError(err)
+	}
+	capped := true
+	defer func() {
+		if capped && err != nil {
+			err = pastTheCap(ctx, err, limit)
+		}
+	}()
 	sink := &nucleiSink{ctx: ctx, q: q, source: id}
 	rep, err := read(sink)
 	if err != nil {
@@ -332,6 +367,10 @@ func (s *Store) writeNucleiRead(ctx context.Context, w NucleiWrite, read func(nu
 	}
 
 	// 3. Under lockNuclei: the difference is written, then the states of every source.
+	if _, err := tx.ExecContext(ctx, `SET LOCAL statement_timeout TO DEFAULT`); err != nil {
+		return NucleiCounts{}, nil, db.CleanError(err)
+	}
+	capped = false
 	if s.beforeNucleiLock != nil {
 		s.beforeNucleiLock(tx)
 	}

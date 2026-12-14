@@ -69,6 +69,11 @@ var (
 	// longest is 57). A key of the tables' indexes holds at most 2,704 bytes: a longer id failed
 	// the whole import.
 	maxIDBytes = 4 * 126
+	// maxHelperNames is the most helper paths one template may name: the most of a real template
+	// is 2 (official, http/fuzzing/header-command-injection.yaml; 263 of official's 14,754 name one
+	// or two, none of WordPress's 95,454 names any). An import's fingerprints join every name with
+	// every staged helper file, while the import holds its source's lock and the staging tables'.
+	maxHelperNames = 4 * 2
 )
 
 // Parse reads one file. helperFolders are the source's (each ends "/"). Its error starts with
@@ -126,6 +131,9 @@ func Parse(path string, data []byte, helperFolders []string) (Template, error) {
 		return Template{}, fmt.Errorf("%s: the template id is %d bytes, over the cap of %d", path, len(id), maxIDBytes)
 	}
 	t.ID = id
+	if len(w.helpers) > maxHelperNames {
+		return Template{}, fmt.Errorf("%s: it names %d helper paths, over the cap of %d", path, len(w.helpers), maxHelperNames)
+	}
 
 	infoJSON, err := json.Marshal(info)
 	if err != nil {

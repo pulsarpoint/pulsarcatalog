@@ -439,6 +439,30 @@ func TestASavedCommitThatIsGone(t *testing.T) {
 	}
 }
 
+// M10 of the final review: a .nuclei-ignore that is there and cannot be read fails the read, with
+// an error that names the file: the source keeps its last read and its lists (empty lists would
+// publish what the file holds back).
+func TestAnIgnoreFileThatCannotBeReadKeepsTheLastRead(t *testing.T) {
+	n := newNucRig(t, nil)
+	ignore := "tags: [dos]\nfiles:\n  - http/b.yaml\n"
+	n.g.set(sha1c, map[string][]byte{sha1c: nucArchive(t, sha1c, map[string]string{"http/a.yaml": nucGood("a"), "http/b.yaml": nucGood("b"),
+		".nuclei-ignore": ignore})})
+	if run := n.now(schedule.NucleiAsk{Newest: true}); run.Error != "" {
+		t.Fatalf("the first read: %+v", run)
+	}
+	n.g.set(sha2c, map[string][]byte{sha2c: nucArchive(t, sha2c, map[string]string{"http/a.yaml": nucGood("a"), "http/b.yaml": nucGood("b"),
+		".nuclei-ignore": "tags: [dos\n"})})
+	run := n.now(schedule.NucleiAsk{Newest: true})
+	if !strings.Contains(run.Error, ".nuclei-ignore") {
+		t.Errorf("run %+v", run)
+	}
+	src := n.source()
+	if src.ImportedCommit != sha1c || src.Read.Commit != sha1c || strings.Join(src.Read.IgnoreTags, ",") != "dos" ||
+		strings.Join(src.Read.IgnoreFiles, ",") != "http/b.yaml" {
+		t.Fatalf("the source's read: %s %+v", src.ImportedCommit, src.Read)
+	}
+}
+
 func TestAStoppedImportAndItsConfirmation(t *testing.T) {
 	n := newNucRig(t, func(s *store.NucleiSource) { s.AutoImport = true })
 	n.g.set(sha1c, map[string][]byte{sha1c: nucArchive(t, sha1c, map[string]string{"http/a.yaml": nucGood("a"), "http/b.yaml": nucGood("b")})})

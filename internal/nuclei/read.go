@@ -41,6 +41,15 @@ var (
 // batchSize is the most templates one call of Sink.Templates gets.
 const batchSize = 500
 
+// maxBatchBytes is the most bytes of templates one call of Sink.Templates gets, unless one
+// template alone is over it (it then comes alone): the sink holds the batch two or three times
+// more (the rows as JSON, the content as base64, the driver's copy), and a template may be of
+// maxTemplate bytes. 16 MiB, not four times a measure: the largest batch of 500 in the real
+// archives, measured 2026-12-14, is 11,912,240 bytes (official, the batch that holds its 10 MB
+// template; WordPress's largest is 989,554), so no real read is cut into more batches by it.
+// A variable so a test can lower it. Helper and licence files are handed over one at a time.
+var maxBatchBytes = 16 << 20
+
 // maxPathBytes is the most bytes of a stored path (the path rule, unstorable). The longest
 // stored path of the real archives, measured 2026-12-14, is 136 bytes (WordPress,
 // 2024/CVE-2024-29798-gratisfaction_…-1f2135ab-ef76-4539-81ad-51abc4e051ce.yaml; official's 88);
@@ -126,12 +135,13 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 	tr := tar.NewReader(gz)
 
 	var batch []Template
+	var batchBytes int
 	flush := func() error {
 		if len(batch) == 0 {
 			return nil
 		}
 		err := sink.Templates(batch)
-		batch = nil
+		batch, batchBytes = nil, 0
 		if err != nil {
 			return fmt.Errorf("nuclei: %w", err)
 		}
@@ -194,6 +204,9 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 			limit = maxTemplate
 		}
 		if hdr.Size > limit {
+			if kind == kindIgnore {
+				return rep, fmt.Errorf("nuclei: %s is over the cap of %d bytes and cannot be read; nothing was replaced", rel, limit)
+			}
 			rep.Rejected = append(rep.Rejected, rejected(stored, stored, fmt.Sprintf("over the cap of %d bytes", limit)))
 			continue
 		}
@@ -211,9 +224,10 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 				Tags  []string `yaml:"tags"`
 				Files []string `yaml:"files"`
 			}
+			// A file that is there and cannot be read fails the read: empty lists would publish what
+			// it holds back. The source keeps its last read and its lists.
 			if err := yaml.Unmarshal(data, &ig); err != nil {
-				rep.Rejected = append(rep.Rejected, rejected(stored, stored, err.Error()))
-				continue
+				return rep, fmt.Errorf("nuclei: %s cannot be read, so nothing was replaced: %s", rel, Cut(err.Error(), quotedRunes))
 			}
 			// An entry Postgres refuses (U+0000) or that is no path of the source is dropped; the
 			// other entries still hold what the source asks for.
@@ -242,7 +256,12 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 				switch {
 				case err == nil:
 					rep.Templates++
-					batch = append(batch, t)
+					if len(batch) > 0 && batchBytes+len(t.Content) > maxBatchBytes {
+						if err := flush(); err != nil {
+							return rep, err
+						}
+					}
+					batch, batchBytes = append(batch, t), batchBytes+len(t.Content)
 					if len(batch) == batchSize {
 						if err := flush(); err != nil {
 							return rep, err
