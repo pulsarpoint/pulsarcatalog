@@ -401,7 +401,9 @@ DELETE FROM schedule_runs WHERE name LIKE 'nuclei-source-%';
 -- The CTE is a fence: the matching rows are found through the index first, then sorted. Without it
 -- the planner walks the table's key to avoid the sort and reads every row for the filter.
 WITH t AS MATERIALIZED (
-    SELECT * FROM sec_nuclei_templates WHERE cve_ids @> ARRAY[@cve::text]
+    SELECT source_id, path, template_id, name, severity, runs, tags, state, reasons, check_changed_at, changed_in_read,
+        signature_line, verified
+    FROM sec_nuclei_templates WHERE cve_ids @> ARRAY[@cve::text]
 )
 SELECT t.source_id, s.slug, s.name AS source_name, s.publishing, t.path, t.template_id, t.name, t.severity,
     to_jsonb(t.runs) AS runs, to_jsonb(t.tags) AS tags, t.state, to_jsonb(t.reasons) AS reasons,

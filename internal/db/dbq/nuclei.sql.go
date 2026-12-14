@@ -530,7 +530,9 @@ func (q *Queries) KeepNucleiCheckTimes(ctx context.Context, arg KeepNucleiCheckT
 
 const listCVENucleiTemplates = `-- name: ListCVENucleiTemplates :many
 WITH t AS MATERIALIZED (
-    SELECT source_id, path, template_id, name, severity, authors, tags, cve_ids, verified, runs, unknown_keys, workflow, signature_line, sha256, body, helpers, missing_helpers, fingerprint, bytes, check_changed_at, changed_in_read, state, reasons FROM sec_nuclei_templates WHERE cve_ids @> ARRAY[$3::text]
+    SELECT source_id, path, template_id, name, severity, runs, tags, state, reasons, check_changed_at, changed_in_read,
+        signature_line, verified
+    FROM sec_nuclei_templates WHERE cve_ids @> ARRAY[$3::text]
 )
 SELECT t.source_id, s.slug, s.name AS source_name, s.publishing, t.path, t.template_id, t.name, t.severity,
     to_jsonb(t.runs) AS runs, to_jsonb(t.tags) AS tags, t.state, to_jsonb(t.reasons) AS reasons,

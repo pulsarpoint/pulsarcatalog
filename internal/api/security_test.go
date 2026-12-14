@@ -15,6 +15,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/nuclei"
 	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
 // securityPage is the part of GET /api/imports the security lists need.
@@ -718,10 +719,24 @@ func TestTemplatesDoNotMoveTheLevel(t *testing.T) {
 		nucTmpl("http/version-only.yaml", "version-only", "id: version-only\n", func(tp *nuclei.Template) { name(tp); tp.Tags = []string{"tech"} }),
 		nucTmpl("http/kev-check.yaml", "kev-check", "id: kev-check\n", func(tp *nuclei.Template) { name(tp); tp.Tags = []string{"KEV", "intrusive"} }),
 	}, nil)
+	// a source an administrator added, with markup in its name; it does not publish
+	const privateName = "Private <b>set</b>"
+	privID, err := e.st.AddNucleiSource(t.Context(), store.NucleiSource{Slug: "private-set", Name: privateName, RunsMode: "hold_listed",
+		DefaultPublish: true, HelperFolders: []string{"helpers/"}, UpdatedBy: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.nucImport(privID, nucCommit, []nuclei.Template{
+		nucTmpl("private/own-check.yaml", "own-check", "id: own-check\n", name),
+	}, nil)
 	e.nucImport(2, nucCommit, []nuclei.Template{
 		nucTmpl("cves/2025/wp-check.yaml", "wp-check", "id: wp-check\n", func(tp *nuclei.Template) { name(tp); tp.Verified = false }),
 	}, nil)
 
+	// the stored level is rebuilt after the import: the templates must not feed it
+	if err := e.st.RebuildExploitLevels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	cvesAfter, listsAfter := read()
 	if !reflect.DeepEqual(cvesBefore, cvesAfter) {
 		t.Errorf("a CVE's answer changed:\n before %v\n after  %v", cvesBefore, cvesAfter)
@@ -757,10 +772,13 @@ func TestTemplatesDoNotMoveTheLevel(t *testing.T) {
 		if it.SourceName == "" || it.State == "" {
 			t.Errorf("an item without its source's name or state: %+v", it)
 		}
+		if it.Slug == "private-set" && (it.SourceName != privateName || it.Publishing || it.State != "published") {
+			t.Errorf("the added source's template: %+v", it)
+		}
 	}
-	// by source, then template id
-	if want := []string{"official:kev-check", "official:version-only", "wordpress:wp-check"}; !reflect.DeepEqual(got, want) ||
-		d.Nuclei.Total != 3 || d.Nuclei.Page != 1 || d.Nuclei.HasMore {
+	// by source (the order they were added), then template id
+	if want := []string{"official:kev-check", "official:version-only", "wordpress:wp-check", "private-set:own-check"}; !reflect.DeepEqual(got, want) ||
+		d.Nuclei.Total != 4 || d.Nuclei.Page != 1 || d.Nuclei.HasMore {
 		t.Errorf("nuclei items %v (total %d, page %d, more %v), want %v", got, d.Nuclei.Total, d.Nuclei.Page, d.Nuclei.HasMore, want)
 	}
 	if d.ExploitLevel != 0 || len(d.ExploitSources) != 0 {
