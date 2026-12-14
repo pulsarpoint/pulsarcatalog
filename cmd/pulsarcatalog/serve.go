@@ -337,13 +337,20 @@ func periodic(ctx context.Context, every time.Duration, jobs ...func(context.Con
 // and behind (in the background, each on its own: a target that failed is tried again here).
 // Then the Nuclei templates: their archives are made while a change waits, and pushed to every
 // target that is on and takes them (in the background, each on its own; a push makes what is
-// still pending first, and pushes nothing when that fails).
+// still pending first, and pushes nothing when that fails). While an import is being written
+// (store.ErrNucleiWriting) neither is done in this round: one line says so, nothing is recorded
+// on a target, and the next tick does both.
 func publishTick(svc *catalog.Service, logf func(string, ...any)) func(context.Context) {
 	return func(ctx context.Context) {
 		mergeUnmergedLogged(ctx, svc, logf)
 		makeLogged(ctx, svc.MakeIfPending, logf)
 		svc.StartPushAll(true)
-		if _, err := svc.MakeNucleiIfPending(ctx); err != nil {
+		_, err := svc.MakeNucleiIfPending(ctx)
+		switch {
+		case errors.Is(err, store.ErrNucleiWriting):
+			logf("the Nuclei templates are made and pushed at the next tick: an import is being written")
+			return
+		case err != nil:
 			logf("making the Nuclei template archives failed, retried every %s while a change waits: %v", periodicEvery, err)
 		}
 		svc.StartNucleiPushAll()

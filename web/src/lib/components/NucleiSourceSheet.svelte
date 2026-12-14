@@ -9,7 +9,7 @@
 	import { Checkbox } from '#lib/components/ui/checkbox';
 	import { Input } from '#lib/components/ui/input';
 	import { Label } from '#lib/components/ui/label';
-	import { previewLine, sourceBody, sourceForm, sourceFormError, type SourceForm } from '#lib/nuclei.js';
+	import { looksAgain, previewLine, sourceBody, sourceForm, sourceFormError, type SourceForm } from '#lib/nuclei.js';
 	import type { NucleiSource } from '#lib/types.js';
 
 	let {
@@ -30,7 +30,7 @@
 		onclose: () => void;
 		/** The change was made: the page loads its data again. */
 		onsaved: () => void;
-		/** The answer was a 409: the sheet closes, the page shows the text and loads its data again. */
+		/** The answer was a 409 that is not an import being written: the sheet closes, the page shows the text and loads its data again. (While an import is written the sheet stays open with the text, to be saved again.) */
 		onconflict: (message: string) => void;
 	} = $props();
 
@@ -70,7 +70,7 @@
 	const token = $derived(opened?.source?.token ?? 'none');
 
 	function fail(e: unknown, fallback: string) {
-		if (e instanceof ApiError && e.status === 409) {
+		if (e instanceof ApiError && looksAgain(e)) {
 			clear();
 			onconflict(e.message);
 			return;

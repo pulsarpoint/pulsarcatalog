@@ -1033,3 +1033,38 @@ func TestASourceRemovedWhileItsArchiveStreams(t *testing.T) {
 		t.Errorf("%d staged rows", n)
 	}
 }
+
+// While an import is being written (lockNuclei held by another session), a decision waits at
+// most nucleiWait, then says so, and nothing is written.
+func TestADecisionSaysWhenAnImportIsBeingWritten(t *testing.T) {
+	s := newStore(t)
+	mustWrite(t, s, "c1", t0, feed([]nuclei.Template{tmpl("a.yaml", "ba", "a")}, nil, nuclei.Report{}))
+	seen := seenOne(t, s, 2, "a.yaml")
+	rev := revisionOf(t, s)
+	c, err := s.db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.ExecContext(t.Context(), `SELECT pg_advisory_lock($1)`, lockNuclei); err != nil {
+		t.Fatal(err)
+	}
+	s.SetNucleiWait(50 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := s.DecideNucleiTemplate(ctx, 2, "a.yaml", "allow", seen, "ann", t0); !errors.Is(err, ErrNucleiWriting) {
+		t.Fatalf("a decision while an import is written: %v", err)
+	}
+	if _, err := c.ExecContext(t.Context(), `SELECT pg_advisory_unlock($1)`, lockNuclei); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM nuclei_decisions`); n != 0 || revisionOf(t, s) != rev {
+		t.Errorf("written: %d decisions, revision %d (was %d)", n, revisionOf(t, s), rev)
+	}
+	wantState(t, s, 2, "a.yaml", "held", "new")
+	// once the import is written, the same decision goes through
+	if err := s.DecideNucleiTemplate(t.Context(), 2, "a.yaml", "allow", seen, "ann", t0); err != nil {
+		t.Fatal(err)
+	}
+	wantState(t, s, 2, "a.yaml", "published", "")
+}

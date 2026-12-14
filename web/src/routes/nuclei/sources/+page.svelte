@@ -9,7 +9,7 @@
 	import { Badge } from '#lib/components/ui/badge';
 	import { Button } from '#lib/components/ui/button';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
-	import { importLine, nucleiHref, nucleiFiltersFromURL, removeLine, waitingLine } from '#lib/nuclei.js';
+	import { importLine, looksAgain, nucleiHref, nucleiFiltersFromURL, removeLine, waitingLine } from '#lib/nuclei.js';
 	import type { NucleiSource, NucleiSources } from '#lib/types.js';
 
 	let { data } = $props();
@@ -77,7 +77,7 @@
 			await reload();
 		} catch (e) {
 			removeError = e instanceof ApiError ? e.message : 'The source could not be removed.';
-			if (e instanceof ApiError && e.status === 409) await reload();
+			if (e instanceof ApiError && looksAgain(e)) await reload();
 		} finally {
 			removeBusy = false;
 		}

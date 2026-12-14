@@ -28,6 +28,11 @@ const (
 	staleSourceText   = "The sources or the decisions changed since you opened this page. Look again."
 )
 
+// writingText is the 409 of a write that waited for an import being written longer than the
+// store waits (store.ErrNucleiWriting); its code is busy, not conflict: what the person looked at
+// has not changed, nothing was written, and the same request can be sent again.
+const writingText = "An import is being written. Try again in a moment."
+
 // nucleiFilterOf reads the list's query: source, state, reason, severity, runs, tag, folder, cve,
 // q, changed (1 is on), sort, dir.
 func nucleiFilterOf(q url.Values) store.NucleiFilter {
@@ -209,7 +214,8 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any, emptyOK bool, tex
 }
 
 // nucleiRefusal answers an error of a decision or a change of a source, and says whether it
-// was one. stale is the text of the 409 for a stale look.
+// was one. stale is the text of the 409 for a stale look; an import being written is a 409 too,
+// with the code busy.
 func nucleiRefusal(w http.ResponseWriter, err error, stale string) bool {
 	var bad *catalog.BadNucleiSourceError
 	switch {
@@ -217,6 +223,8 @@ func nucleiRefusal(w http.ResponseWriter, err error, stale string) bool {
 		return false
 	case errors.Is(err, store.ErrNucleiStale):
 		httpx.WriteErr(w, http.StatusConflict, "conflict", stale)
+	case errors.Is(err, store.ErrNucleiWriting):
+		httpx.WriteErr(w, http.StatusConflict, "busy", writingText)
 	case errors.Is(err, store.ErrNucleiWorkflow):
 		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "A workflow cannot be allowed.")
 	case errors.Is(err, store.ErrBadFilter):

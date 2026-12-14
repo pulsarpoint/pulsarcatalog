@@ -304,6 +304,9 @@ func (s *Service) makeNuclei(ctx context.Context) (made bool, err error) {
 		if err != nil {
 			errs = append(errs, fmt.Errorf("nuclei source %s: %w", listed.Slug, err))
 		}
+		if errors.Is(err, store.ErrNucleiWriting) {
+			break // the next source would wait as long: the next round makes them
+		}
 	}
 	return made, errors.Join(errs...)
 }

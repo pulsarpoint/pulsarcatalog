@@ -179,9 +179,13 @@ const errNucleiNotMade = "the template archives could not be made, so nothing wa
 
 // notMade records a make that failed (err) as the template error of every target that is on and
 // takes the templates, as the ruling has it: nothing is pushed in that round, to any of them.
-// It returns the error recorded.
+// It returns the error recorded. An import being written (store.ErrNucleiWriting) is no failure:
+// nothing is recorded, and the next round makes and pushes what waits.
 func (s *Service) notMade(ctx context.Context, err error) error {
 	err = fmt.Errorf("%s: %w", errNucleiNotMade, err)
+	if errors.Is(err, store.ErrNucleiWriting) {
+		return err
+	}
 	targets, lerr := s.st.EnabledNucleiTargets(ctx)
 	if lerr != nil {
 		return fmt.Errorf("%w (reading the targets to record it on: %v)", err, lerr)
@@ -384,7 +388,8 @@ func (s *Service) StartNucleiPush(id int32) {
 // StartNucleiPushAll starts, in the background, a template push of every target that is on and
 // takes them, each on its own, and returns at once. What is pending is made first: when that
 // fails, nothing is pushed in this round and the failure is recorded as the template error of
-// each of those targets (the next make that works, and its push, clear it).
+// each of those targets (the next make that works, and its push, clear it); an import being
+// written is logged once and recorded nowhere.
 func (s *Service) StartNucleiPushAll() {
 	ctx := s.background()
 	if ctx == nil || ctx.Err() != nil {

@@ -183,7 +183,8 @@ func (s *Store) TakeNucleiPending(ctx context.Context) (pending bool, err error)
 	return pending, err
 }
 
-// SetNucleiPending says that the archives wait to be made.
+// SetNucleiPending says that the archives wait to be made. It waits for an import being written
+// as long as it takes: a make that failed must not lose what it was to make.
 func (s *Store) SetNucleiPending(ctx context.Context) error {
-	return s.inNucleiTx(ctx, func(q *dbq.Queries) error { return db.CleanError(q.SetNucleiPending(ctx)) })
+	return s.inNucleiTxWaiting(ctx, func(q *dbq.Queries) error { return db.CleanError(q.SetNucleiPending(ctx)) })
 }

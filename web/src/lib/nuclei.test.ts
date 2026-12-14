@@ -10,6 +10,7 @@ import {
 	decidedLine,
 	filterBody,
 	filterWords,
+	looksAgain,
 	nucleiSortHead,
 	stoppedReport,
 	importLine,
@@ -381,5 +382,19 @@ describe('a CVE’s templates card', () => {
 		expect(cveTemplateBadges({ verified: true, tags: [] })).toEqual(['verified by its author']);
 		expect(cveTemplateBadges({ verified: true, tags: ['CVE', 'KEV', 'Passive'] })).toEqual(['verified by its author', 'passive', 'kev']);
 		expect(cveTemplateBadges({ verified: false, tags: ['vkev', 'Intrusive', 'passive', 'PASSIVE'] })).toEqual(['passive', 'intrusive', 'vkev']);
+	});
+});
+
+describe('what a refused write makes a page do', () => {
+	it('loads again what it saw when it is stale (or another 409 says what changed)', () => {
+		expect(looksAgain({ status: 409, code: 'conflict' })).toBe(true);
+	});
+	it('keeps what it shows while an import is being written: the same request can be sent again', () => {
+		expect(looksAgain({ status: 409, code: 'busy' })).toBe(false);
+	});
+	it('keeps it for any other answer', () => {
+		for (const [status, code] of [[400, 'bad_request'], [404, 'not_found'], [500, 'internal'], [0, 'network']] as const) {
+			expect(looksAgain({ status, code })).toBe(false);
+		}
 	});
 });

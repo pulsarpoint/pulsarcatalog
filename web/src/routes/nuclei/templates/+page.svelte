@@ -11,7 +11,7 @@
 	import { Label } from '#lib/components/ui/label';
 	import * as Table from '#lib/components/ui/table';
 	import {
-		allowLeavesOut, decidedLine, filterBody, filterWords, nucleiHref, nucleiSortHead, reasonLabel, seenOfList, stateLabel, templateHref,
+		allowLeavesOut, decidedLine, filterBody, filterWords, looksAgain, nucleiHref, nucleiSortHead, reasonLabel, seenOfList, stateLabel, templateHref,
 		type NucleiFilters
 	} from '#lib/nuclei.js';
 
@@ -70,8 +70,9 @@
 			await invalidateAll();
 		} catch (e) {
 			error = e instanceof ApiError ? e.message : 'The decision could not be made.';
-			if (e instanceof ApiError && e.status === 409) {
-				// the dialog closes: the list is shown as it is now, and the person decides again on what they see
+			if (e instanceof ApiError && looksAgain(e)) {
+				// the dialog closes: the list is shown as it is now, and the person decides again on what they see (an import being
+				// written keeps the dialog open with its text: the same list can be confirmed again)
 				acting = null;
 				result = '';
 				await invalidateAll();

@@ -1140,3 +1140,68 @@ func TestAFailedMakeOfOnePushIsRecordedOnEveryTarget(t *testing.T) {
 		t.Errorf("a target that takes no templates: %+v", n)
 	}
 }
+
+// holdNuclei holds lockNuclei on a session of its own, as an import being written does, until
+// the function it returns is called.
+func (e *env) holdNuclei() (release func()) {
+	e.t.Helper()
+	c, err := e.d.Conn(e.t.Context())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := c.ExecContext(e.t.Context(), `SELECT pg_advisory_lock(7050241)`); err != nil {
+		e.t.Fatal(err)
+	}
+	return func() {
+		if _, err := c.ExecContext(e.t.Context(), `SELECT pg_advisory_unlock(7050241)`); err != nil {
+			e.t.Error(err)
+		}
+		c.Close()
+	}
+}
+
+// An import being written (it holds lockNuclei past the store's wait) is not a failure of the
+// make or of a push: nothing is recorded on a target, what waits to be made still waits, a round
+// of pushes says so once, and the next round makes and pushes it.
+func TestAnImportBeingWrittenIsNotAFailure(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	bg, stop := context.WithCancel(t.Context())
+	svc.Background(bg)
+	t.Cleanup(func() { stop(); svc.Wait() })
+	e.seedArchive()
+	a, b := e.addNuclei(svc, "r2"), e.addNuclei(svc, "rustfs")
+	svc.Wait() // the pushes a new target starts
+	pointers := map[string]string{}
+	for _, name := range []string{"r2", "rustfs"} {
+		_, pointers[name] = e.nucleiPointerIn(name)
+	}
+	e.decideNuclei("cves/b.yaml", "disallow") // a change waits to be made
+	e.st.SetNucleiWait(50 * time.Millisecond)
+	release := e.holdNuclei()
+	if _, err := svc.MakeNucleiIfPending(t.Context()); !errors.Is(err, store.ErrNucleiWriting) {
+		t.Errorf("the make: %v", err)
+	}
+	if r := svc.PushNuclei(t.Context(), a); r.Outcome != catalog.Failed || !errors.Is(r.Err, store.ErrNucleiWriting) {
+		t.Errorf("a push: %+v", r)
+	}
+	before := e.logged()
+	svc.StartNucleiPushAll()
+	svc.Wait()
+	if round := strings.TrimPrefix(e.logged(), before); strings.Count(round, "\n") != 1 || !strings.Contains(round, "an import is being written") {
+		t.Errorf("the round of pushes logged: %q", round)
+	}
+	for _, name := range []string{"r2", "rustfs"} {
+		if n := e.nucleiTarget(name); n.err != "" {
+			t.Errorf("%s: %+v", name, n)
+		}
+		if _, raw := e.nucleiPointerIn(name); raw != pointers[name] {
+			t.Errorf("%s: a pointer was written", name)
+		}
+	}
+	release()
+	e.pushNuclei(svc, b, catalog.Pushed)
+	if _, paths, _, _ := e.archiveOf(); slices.Contains(paths, "cves/b.yaml") {
+		t.Errorf("the archive made after the import was written: %v", paths)
+	}
+}

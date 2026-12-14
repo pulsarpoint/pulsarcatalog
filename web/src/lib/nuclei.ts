@@ -340,3 +340,12 @@ export function removeLine(publishing: boolean, published: number): string {
 	if (!publishing) return 'No templates of this source are published now.';
 	return `${num(published)} published ${published === 1 ? 'template leaves' : 'templates leave'} with it.`;
 }
+
+/**
+ * Whether a refused write makes the page load again what it showed: a 409 says what the person looked at changed (or, for
+ * a source, that something else holds it). A 409 with the code "busy" (an import is being written) does not: nothing changed,
+ * nothing was written, and the page keeps what it shows and the text of the answer, so the same request can be sent again.
+ */
+export function looksAgain(e: { status: number; code: string }): boolean {
+	return e.status === 409 && e.code !== 'busy';
+}

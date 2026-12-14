@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -135,5 +136,89 @@ func TestATickMergesAnImportWhoseMergeFailed(t *testing.T) {
 	var np publish.NucleiPointer
 	if err := json.Unmarshal(raw, &np); err != nil || np.Format != publish.NucleiFormat || len(np.Sources) != 0 {
 		t.Fatalf("%s: %v", raw, err)
+	}
+}
+
+// While an import is being written (it holds the templates' lock past the store's wait) the
+// tick neither makes nor pushes the templates, says so in one line, and records no failure on
+// a target; the next tick makes and pushes them.
+func TestATickWhileAnImportIsWrittenWaitsForTheNext(t *testing.T) {
+	ctx := t.Context()
+	d, err := db.Open(ctx, dbtest.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	st := store.New(d)
+	dir := t.TempDir()
+	open := func() *blob.Bucket {
+		b, err := fileblob.OpenBucket(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	key, err := secret.ParseKey(strings.Repeat("0a", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	var logs bytes.Buffer
+	logf := func(f string, a ...any) { // the tick's lines and the service's (its pushes run in the background)
+		mu.Lock()
+		defer mu.Unlock()
+		fmt.Fprintf(&logs, f+"\n", a...)
+	}
+	logged := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return logs.String()
+	}
+	svc := catalog.New(st, func() time.Time { return now }, catalog.WithKey(key), catalog.WithLog(logf),
+		catalog.WithOpener(func(publish.S3) (*blob.Bucket, error) { return open(), nil }))
+	bg, stop := context.WithCancel(ctx)
+	svc.Background(bg)
+	t.Cleanup(func() { stop(); svc.Wait() })
+	if _, err := svc.AddTarget(ctx, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "catalog",
+		AccessKey: "a", SecretKey: "s"}, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ExecContext(ctx, `UPDATE publish_targets SET enabled = true, nuclei = true`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetNucleiPending(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st.SetNucleiWait(50 * time.Millisecond)
+	c, err := d.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.ExecContext(ctx, `SELECT pg_advisory_lock(7050241)`); err != nil { // as an import being written holds it
+		t.Fatal(err)
+	}
+	publishTick(svc, logf)(ctx)
+	svc.Wait()
+	if n := strings.Count(logged(), "an import is being written"); n != 1 {
+		t.Errorf("%d lines say an import is being written; log %q", n, logged())
+	}
+	var errText string
+	if err := d.QueryRowContext(ctx, `SELECT nuclei_error FROM publish_targets`).Scan(&errText); err != nil || errText != "" {
+		t.Errorf("the target's template error %q (%v)", errText, err)
+	}
+	bk := open()
+	defer bk.Close()
+	if ok, _ := bk.Exists(ctx, publish.NucleiLatestKey); ok {
+		t.Error("templates were pushed while the import was written")
+	}
+	if _, err := c.ExecContext(ctx, `SELECT pg_advisory_unlock(7050241)`); err != nil {
+		t.Fatal(err)
+	}
+	publishTick(svc, logf)(ctx)
+	svc.Wait()
+	if ok, _ := bk.Exists(ctx, publish.NucleiLatestKey); !ok {
+		t.Errorf("the next tick pushed no templates; log %q", logged())
 	}
 }

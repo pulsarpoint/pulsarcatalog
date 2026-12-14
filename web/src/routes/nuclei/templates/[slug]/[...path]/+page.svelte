@@ -4,7 +4,7 @@
 	import { Badge } from '#lib/components/ui/badge';
 	import { Button } from '#lib/components/ui/button';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
-	import { canAllow, canDisallow, canReset, reasonLabel, referenceLink, seenOfTemplate, signatureLabel, stateLabel, templateHref } from '#lib/nuclei.js';
+	import { canAllow, canDisallow, canReset, looksAgain, reasonLabel, referenceLink, seenOfTemplate, signatureLabel, stateLabel, templateHref } from '#lib/nuclei.js';
 
 	let { data } = $props();
 
@@ -47,7 +47,8 @@
 			await invalidateAll();
 		} catch (e) {
 			error = e instanceof ApiError ? e.message : 'The decision could not be made.';
-			if (e instanceof ApiError && e.status === 409) await invalidateAll();
+			// stale: the page shows the template as it is now; an import being written: it stays, to be sent again
+			if (e instanceof ApiError && looksAgain(e)) await invalidateAll();
 		} finally {
 			busy = false;
 		}

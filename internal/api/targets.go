@@ -278,7 +278,8 @@ func (s *Server) pushNucleiAll(w http.ResponseWriter, r *http.Request) {
 
 // publishNucleiAnyway answers POST /api/publish-targets/{id}/nuclei/publish-anyway: {ok: true};
 // the decisions' revision is raised above the one the target holds and its templates are pushed.
-// A target that is not marked ahead is a 409. The log line names the signed-in user.
+// A target that is not marked ahead is a 409, and so is an import being written (code busy). The
+// log line names the signed-in user.
 func (s *Server) publishNucleiAnyway(w http.ResponseWriter, r *http.Request) {
 	id, ok := targetID(w, r)
 	if !ok {
@@ -290,6 +291,8 @@ func (s *Server) publishNucleiAnyway(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such publish target")
 	case errors.Is(err, catalog.ErrNucleiNotAhead):
 		httpx.WriteErr(w, http.StatusConflict, "conflict", "This target does not hold newer decisions than this database: there is nothing to confirm.")
+	case errors.Is(err, store.ErrNucleiWriting):
+		httpx.WriteErr(w, http.StatusConflict, "busy", writingText)
 	case err != nil:
 		slog.Error("publish anyway failed", "err", err)
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not raise the decisions' revision")

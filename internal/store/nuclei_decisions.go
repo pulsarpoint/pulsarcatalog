@@ -21,6 +21,10 @@ import (
 // longer what is stored.
 var ErrNucleiStale = errors.New("what was decided on has changed; look again")
 
+// ErrNucleiWriting is returned, with nothing written, when an import held lockNuclei for longer
+// than a write of this feature waits for it.
+var ErrNucleiWriting = errors.New("an import is being written")
+
 // ErrNucleiWorkflow is returned for an allow of a workflow: a workflow is never published.
 var ErrNucleiWorkflow = errors.New("a workflow cannot be allowed")
 
@@ -368,15 +372,55 @@ func (s *Store) PreviewNucleiRules(ctx context.Context, v NucleiSource) (now, th
 	return now, then, nil
 }
 
-// inNucleiTx runs fn in a transaction under lockNuclei, taken before anything is read.
+// nucleiWaitDefault is how long a write of the Nuclei templates (a decision, a source's save,
+// add or removal, "Publish anyway", the make's writes) waits for lockNuclei while an import holds
+// it: within the 22 s the HTTP server gives an answer, with room for the write itself.
+const nucleiWaitDefault = 10 * time.Second
+
+// SetNucleiWait sets how long a write of the Nuclei templates waits for an import being written
+// before it answers ErrNucleiWriting. Tests shorten it; serve keeps nucleiWaitDefault.
+func (s *Store) SetNucleiWait(d time.Duration) { s.nucleiWait = d }
+
+// inNucleiTx runs fn in a transaction under lockNuclei, taken before anything is read. The lock
+// is waited for at most nucleiWait (SET LOCAL lock_timeout, then the setting is back to its
+// default for fn): when an import holds it longer, the error is ErrNucleiWriting and nothing is
+// written.
 func (s *Store) inNucleiTx(ctx context.Context, fn func(q *dbq.Queries) error) error {
+	return s.nucleiTx(ctx, true, fn)
+}
+
+// inNucleiTxWaiting is inNucleiTx with no limit on the wait: for a write that must not be lost
+// to an import (the make setting pending again after it failed).
+func (s *Store) inNucleiTxWaiting(ctx context.Context, fn func(q *dbq.Queries) error) error {
+	return s.nucleiTx(ctx, false, fn)
+}
+
+func (s *Store) nucleiTx(ctx context.Context, bounded bool, fn func(q *dbq.Queries) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return db.CleanError(err)
 	}
 	defer tx.Rollback()
+	if bounded {
+		wait := s.nucleiWait
+		if wait <= 0 {
+			wait = nucleiWaitDefault
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`SET LOCAL lock_timeout = %d`, max(wait.Milliseconds(), 1))); err != nil {
+			return db.CleanError(err)
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockNuclei); err != nil {
+		var pe *pgconn.PgError
+		if bounded && errors.As(err, &pe) && pe.Code == "55P03" { // lock_not_available: lock_timeout ran out
+			return ErrNucleiWriting
+		}
 		return db.CleanError(err)
+	}
+	if bounded {
+		if _, err := tx.ExecContext(ctx, `SET LOCAL lock_timeout TO DEFAULT`); err != nil {
+			return db.CleanError(err)
+		}
 	}
 	if err := fn(s.q.WithTx(tx)); err != nil {
 		return err

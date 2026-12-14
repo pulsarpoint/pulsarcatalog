@@ -965,3 +965,76 @@ func TestNucleiRoutesNeedAnAdmin(t *testing.T) {
 		t.Errorf("%+v", a.Sources)
 	}
 }
+
+// While an import is being written (it holds the templates' lock past the store's wait), every
+// route that writes a decision, a source or "Publish anyway" answers 409 with the code busy, not
+// conflict (the page shows the text and does not load again what it saw), and writes nothing.
+func TestAnImportBeingWrittenIs409(t *testing.T) {
+	e := newEnv(t)
+	c := e.withNuclei()
+	takes := e.addTarget(c, nucTargetBody("takes", true, true))
+	e.cat.Wait()
+	ctx := t.Context()
+	rev, err := e.st.NucleiRevision(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.d.ExecContext(ctx, `UPDATE publish_targets SET nuclei_ahead = $1 WHERE id = $2`, rev+5, takes); err != nil {
+		t.Fatal(err)
+	}
+	const path = "tech/a b.yaml"
+	p := e.nucPage(c, "wordpress", path)
+	list := e.nucList(c, "?source=wordpress")
+	a, _ := e.nucSources(c)
+	e.st.SetNucleiWait(50 * time.Millisecond)
+	conn, err := e.d.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(7050241)`); err != nil { // as an import being written holds it
+		t.Fatal(err)
+	}
+	for _, rt := range []struct {
+		name string
+		do   func() *httptest.ResponseRecorder
+	}{
+		{"decide", func() *httptest.ResponseRecorder {
+			return e.nucDecideSeen(c, "wordpress", path, "allow", p.Revision, p.Fingerprint, p.Kinds)
+		}},
+		{"decide-all", func() *httptest.ResponseRecorder {
+			return e.nucDecideAll(c, map[string]any{"source": "wordpress"}, "allow", seenOf(list))
+		}},
+		{"add", func() *httptest.ResponseRecorder {
+			return e.do("POST", "/api/nuclei/sources", nucSourceBody(nil), "", c)
+		}},
+		{"save", func() *httptest.ResponseRecorder {
+			return e.do("PUT", "/api/nuclei/sources/2", nucSourceBody(map[string]any{"slug": nil, "name": "Renamed", "seen_revision": a.Revision}), "", c)
+		}},
+		{"remove", func() *httptest.ResponseRecorder { return e.do("DELETE", "/api/nuclei/sources/2", "", "", c) }},
+		{"publish anyway", func() *httptest.ResponseRecorder {
+			return e.do("POST", fmt.Sprintf("/api/publish-targets/%d/nuclei/publish-anyway", takes), "", "", c)
+		}},
+	} {
+		w := rt.do()
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"busy"`) ||
+			!strings.Contains(w.Body.String(), "An import is being written. Try again in a moment.") {
+			t.Errorf("%s: %d %s", rt.name, w.Code, w.Body)
+		}
+	}
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock(7050241)`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := e.d.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM nuclei_decisions) * 100 + (SELECT count(*) FROM nuclei_sources) * 10
+		+ (SELECT count(*) FROM nuclei_sources WHERE name = 'Renamed')`).Scan(&n); err != nil || n != 20 {
+		t.Errorf("written: %d (%v)", n, err)
+	}
+	if now, _ := e.st.NucleiRevision(ctx); now != rev {
+		t.Errorf("revision %d, want %d", now, rev)
+	}
+	// once the import is written, the same decision goes through
+	if w := e.nucDecideSeen(c, "wordpress", path, "allow", p.Revision, p.Fingerprint, p.Kinds); w.Code != 200 {
+		t.Errorf("after: %d %s", w.Code, w.Body)
+	}
+}
