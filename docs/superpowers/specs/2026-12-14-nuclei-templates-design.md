@@ -242,8 +242,11 @@ are three separate choices, each made by a person.
 
 A new source added by an admin starts as the WordPress column does.
 
-Changing "nobody decided" to publish, switching publishing on, and changing an always-held list
-each show, before the Save, how many templates would start or stop being published.
+Changing "nobody decided" to publish, switching publishing on or off, and changing an
+always-held list each show, before the Save, how many templates would start or stop being
+published. The count is of what the targets get: a source with publishing off has none published,
+so switching it on counts all of its published templates as starting, and switching it off all
+of them as stopping.
 
 Removing a source asks for confirmation, says how many published templates leave with it, and
 removes its templates and decisions.
@@ -259,6 +262,20 @@ removes its templates and decisions.
   was read with.
 - The archive is read as a stream. An entry that is not a regular file, or whose path climbs
   out of the archive, is skipped. Nothing is unpacked to disk and nothing is run.
+- **The path rule.** A file whose stored path is not valid UTF-8, holds U+0000, a control
+  character (Unicode Cc) or a backslash, or is over 1,024 bytes is rejected by name, whatever it
+  is (a template, a helper file, a licence file): the report shows the path quoted and cut, and
+  a rejected path that was kept before is matched by the sha256 of its path and counts in the
+  stop rule below. No path that breaks the rule is kept whole. The longest path of the real
+  sources, measured, is 136 bytes (WordPress; official's 88), and none breaks the rule. The
+  archive's fingerprints rely on it: no stored path holds a newline.
+- Caps of what one template may say, each four times the largest measured: an id of at most
+  504 bytes (the longest real one is 126), at most 8 helper paths named (the most a real
+  template names is 2). Templates are handed to the database in batches of at most 500 and at
+  most 16 MiB (the largest real batch is 11.9 MB, the one holding official's 10 MB template).
+- Each statement of an import before it takes the lock decisions take is capped at 62 s (four
+  times the longest measured phase, 15.5 s): one that runs longer fails the import, which
+  stores nothing and leaves nothing staged.
 - A `.yaml` or `.yml` file whose top level has `id` and `info` is a template, in whatever
   folder it lies, a helper folder included. Other YAML files (profiles, CI files) are not, and
   are only counted.
@@ -270,7 +287,11 @@ removes its templates and decisions.
   (`^([a-zA-Z0-9]+[-_])*[a-zA-Z0-9]+$`), a file over the limit.
 - Files under the helper folders that are not templates are helper files, kept with their exact
   bytes. The licence files at the source's root are kept too.
-- The source's `.nuclei-ignore`, when it has one, is read: its tags and its files.
+- The source's `.nuclei-ignore`, when it has one, is read: its tags and its files. One that is
+  there and cannot be read (it does not parse, or is over the limit) fails the read with an error
+  that names it: the source keeps its last read and its lists, since empty lists would publish
+  what the file holds back. An entry holding U+0000, or a file entry that breaks the path rule
+  or is no clean relative path, is dropped and named in the report; the other entries hold.
 - Two fingerprints per template: the sha256 of the file, and a **fingerprint of the check**:
   the sha256 of the parsed template without its `info` block, written in one fixed form, plus
   the sha256 of every helper file it names. A helper file is named when a text value anywhere
@@ -293,8 +314,10 @@ removes its templates and decisions.
   holds no template, or when a file that was kept as a template by the last import can no
   longer be kept (it does not parse, its id is bad, it is over the limit). This is the rule the
   Wappalyzer sync already follows. "Import now" then shows the report (rejected, gone, new,
-  changed in the check, changed only in `info`, and how many published templates would leave)
-  and applies that same commit only after a person confirms it. An import with no template is
+  changed in the check, changed only in `info`, and how many published templates would leave
+  the targets: the rejected ones that were kept and the gone ones, counted when the import
+  stopped, none for a source with publishing off) and applies that same commit only after a
+  person confirms it. An import with no template is
   never applied.
 - Templates a source has simply removed are gone with the import and are counted in its
   report. No threshold decides that "too many" are gone *(my call: there is no measured figure
@@ -411,7 +434,9 @@ Rules:
 - A new archive is made for a source when the list of (path, file sha256) it would hold
   differs from the last one made: after an import, and after a decision or a change of the
   source's rules or switches (picked up by the five-minute tick, or at once by "Publish
-  templates now"). A change that touches only the pointer (a source's name, its licence note)
+  templates now"). What waits to be made is cleared only once every archive is made, and only
+  when nothing asked for a make meanwhile: a make that fails, or is cut off by a crash or a
+  restart, leaves it waiting, and the next tick makes it. A change that touches only the pointer (a source's name, its licence note)
   writes a new pointer and leaves the archive as it is.
 - The newest archive of each source is kept in Postgres, so every target gets the same bytes.
 - A push of one target runs under a lock of that target, the same for the tick and the button,
@@ -420,7 +445,9 @@ Rules:
   revision above the database's, the database is older than what was published (a restore):
   nothing is written or deleted there, and the page says so. A person looks at the decisions
   and presses "Publish anyway", which raises the database's revision above the target's. A
-  disallow made after the backup is therefore not undone silently.
+  disallow made after the backup is therefore not undone silently. A restore also leaves a
+  floor on every target (see Backup and restore): a pointer above it is ahead too, even once
+  later decisions have raised the database's revision past it.
 - Otherwise the push uploads the archives the target lacks, checks that it still holds the
   lock, writes the pointer, and records what the target now holds. A failure is recorded on
   that target and holds back nothing else: not the catalogue's push, not another target.
@@ -441,7 +468,9 @@ Rules:
 
 A disallow therefore reaches every switched-on target that answers within five minutes, or at
 once with the button; a target that does not answer is shown as holding the older revision.
-How soon a scanner stops using the template is project 3's reading interval.
+How soon a scanner stops using the template is project 3's reading interval. A target that is
+switched off, or no longer takes the templates, keeps the pointer it holds: the Publishing page
+says which revision it still holds and that later decisions do not reach it.
 
 ### Backup and restore
 
@@ -459,6 +488,14 @@ Sources page says so; "Import the newest instead" is a person's choice.
 
 The archives made afterwards may differ in bytes from the ones the targets hold, and are then
 pushed once under their new names.
+
+A restore sets the restored decisions' revision as a floor on every target, switched on or
+off, taking the templates or not. While a target's floor is set, a pointer on it above the
+floor is handled as ahead, even when decisions made after the restore have raised the
+database's revision past the pointer's: the pointer may hold a disallow made after the backup,
+and a push would undo it. A person checks and presses "Publish anyway". The floor is cleared
+when a push writes the target's pointer and records it, and when "Publish anyway" completes; a
+pointer at or below the floor, none or one that cannot be read is handled as before.
 
 ## Tests that must exist
 

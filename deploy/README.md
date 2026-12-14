@@ -122,7 +122,8 @@ and by its Push now button.
   needs read, write and list under its prefix as above, and delete under `v1/nuclei/archives/`
   only. Without the delete right nothing fails: the old archives stay, and the page counts those
   it could not delete. A target switched off (or whose box is unticked) keeps its last pointer
-  and archives, and later decisions do not reach it: to withdraw templates from its readers,
+  and archives, and later decisions do not reach it (the Publishing page says which revision it
+  still holds): to withdraw templates from its readers,
   switch the source's publishing off and push while the target is still on (or switch it on
   again for that push), or remove the objects in the bucket by hand. A reader needs GET of
   `v1/nuclei/latest.json` and `v1/nuclei/archives/*`, and no list. What a reader is told: load
@@ -336,6 +337,13 @@ Docker, the service started as `serve` with an empty environment):
   under `v1/nuclei/archives/` described under publish targets above; without it the old archives
   stay. A decision reaches the targets at the next five-minute tick (or at once with "Publish
   templates now").
+- A `.nuclei-ignore` that is in the source and cannot be read (it does not parse, or is over
+  the limit) fails the import with an error naming the file: the source keeps its last read and
+  its lists until the file is fixed.
+- A file whose path holds a control character or a backslash, is not UTF-8 or is over 1,024
+  bytes is rejected by name (none of the real sources has one; their longest path is 136
+  bytes). Each statement of an import before it takes the decisions' lock is capped at 62 s; one
+  that runs longer fails the import, which stores nothing.
 - A stopped import (it would lose templates kept before) of a source with the automatic import
   on is tried again every hour until a person applies or leaves it: each try downloads the
   archive again (10.6 MB for official, 15.3 MB for WordPress, about 250 and 370 MB a day) and
@@ -417,6 +425,12 @@ done about it by hand. What keeps a version number from being given twice with o
   Publishing page names it; switch it off or remove it to go on without it.
 - A version file is only written when the target does not hold that number yet (it is looked
   at first, and written with If-None-Match as well), and `latest.json` never moves back.
+- The Nuclei templates: a restore from the Backups page sets the restored decisions' revision as
+  a floor on every target, on or off. A target whose `v1/nuclei/latest.json` names a revision
+  above the floor may hold a disallow made after the backup, so it is shown as ahead and nothing
+  is written there, even once decisions made after the restore have raised the revision past
+  it. Look at the decisions, then press "Publish anyway" on that target. The floor is cleared by
+  the first push that writes the target's pointer, and by "Publish anyway".
 
 The limit: after a restore done outside the admin page (by hand, below), a target that is
 switched off, removed or unreachable when the targets are checked is not accounted for. Its
