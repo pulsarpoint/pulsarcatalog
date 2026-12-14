@@ -221,7 +221,7 @@ export type ImportList = {
 	sources: { source: string; import: ImportView | null }[];
 	/** The registry poll: whether its bucket is set up (never its address) and its last check (null when never). */
 	registry: { configured: boolean; check: BackupRun | null };
-	/** The five security lists, or none when the jobs are off on this process. */
+	/** The eight security lists, or none when the jobs are off on this process. */
 	security: SecurityFeed[];
 	/** Whether the service imports the lists by itself once a day (false with PC_SECURITY_SCHEDULE=off: only Import now). */
 	security_scheduled: boolean;

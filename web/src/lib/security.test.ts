@@ -14,16 +14,20 @@ const list = (security: SecurityFeed[], names: SecurityNames = neverBuilt): Impo
 const at = (t: string) => t.slice(11, 16);
 
 describe('the security list cards', () => {
-	it('are the five lists in the server’s order, with their titles and sources', () => {
-		const cards = feedCards(list(['cvelist', 'nvd', 'kev', 'epss', 'eol'].map((n) => feed(n as SecurityFeedName, null))), at);
-		expect(cards.map((c) => c.feed)).toEqual(['cvelist', 'nvd', 'kev', 'epss', 'eol']);
-		expect(cards.map((c) => c.title)).toEqual(['CVE list', 'NVD', 'CISA KEV', 'EPSS', 'End of life']);
+	it('are the eight lists in the server’s order, with their titles and sources', () => {
+		const all: SecurityFeedName[] = ['cvelist', 'nvd', 'kev', 'epss', 'eol', 'exploitdb', 'metasploit', 'pocgithub'];
+		const cards = feedCards(list(all.map((n) => feed(n, null))), at);
+		expect(cards.map((c) => c.feed)).toEqual(all);
+		expect(cards.map((c) => c.title)).toEqual(['CVE list', 'NVD', 'CISA KEV', 'EPSS', 'End of life', 'Exploit-DB', 'Metasploit', 'PoC-in-GitHub']);
 		expect(cards.map((c) => c.from)).toEqual([
 			'cve.org, the archive of midnight UTC',
 			'nvd.nist.gov, the yearly files',
 			'Known exploited vulnerabilities',
 			'Probability of exploitation, FIRST',
-			'endoflife.date'
+			'endoflife.date',
+			'Public exploits, exploit-database on GitLab',
+			'Modules of the Metasploit Framework',
+			'Repositories that claim a proof of concept'
 		]);
 	});
 	it('include the three exploit lists, each with a card', () => {
@@ -44,11 +48,27 @@ describe('the security list cards', () => {
 			]),
 			at
 		);
-		expect(ok.line).toBe('Last run 10:00: 412 entries. · last read 10:01');
-		expect(failed.line).toBe('The import of 10:00 failed: the download broke. · last read 10:01');
+		expect(ok.line).toBe('Last run 10:00: 412 entries. Last read 10:01.');
+		expect(failed.line).toBe('The import of 10:00 failed: the download broke. Last read 10:01.');
 		expect(never.line).toBe('Last run 10:00: 412 entries.');
-		expect(running.line).toBe('Importing since 10:00. · last read 09:00');
-		expect(never.line).not.toContain('last read');
+		expect(running.line).toBe('Importing since 10:00. Last read 09:00.');
+		expect(never.line).not.toContain('Last read');
+	});
+	it('give the last read a sentence of its own after the longest wait for data, and after a run cut off or none', () => {
+		const read = (r: BackupRun | null) => ({ ...feed('kev', r), checked_at: '2026-12-10T10:01:00Z' });
+		const [ok, failed, cut, none] = feedCards(
+			list([
+				read(run({ finished_at: '2026-12-10T10:01:00Z', result: '412 entries; longest wait for data 307 ms' })),
+				read(run({ finished_at: '2026-12-11T11:01:00Z', error: 'the download broke', result: 'longest wait for data 1,307 ms' })),
+				read(run({})),
+				read(null)
+			]),
+			at
+		);
+		expect(ok.line).toBe('Last run 10:00: 412 entries; longest wait for data 307 ms. Last read 10:01.');
+		expect(failed.line).toBe('The import of 10:00 failed: the download broke. The longest wait for data was 1,307 ms. Last read 10:01.');
+		expect(cut.line).toBe('The import of 10:00 was cut off by a stop of the service. Last read 10:01.');
+		expect(none.line).toBe('Not imported yet. Last read 10:01.');
 	});
 	it('say each state in the registry check’s wording, and disable only the running one', () => {
 		const cards = feedCards(
@@ -470,6 +490,8 @@ describe('a CVE’s page address', () => {
 		expect(cveHref('CVE-2024-6387', 1, 1, 1)).toBe('/vulnerabilities/CVE-2024-6387?gpage=1');
 		expect(cveHref('CVE-2024-6387', 3, 2, 4)).toBe('/vulnerabilities/CVE-2024-6387?mpage=3&apage=2&gpage=4');
 		expect(cveHref('CVE-2024-6387', 3, 1, 0)).toBe('/vulnerabilities/CVE-2024-6387?mpage=3');
+		// "Show first 10" of the paged GitHub view: the short view, the other lists' pages kept
+		expect(cveHref('CVE-2024-6387', 3, 2, 0)).toBe('/vulnerabilities/CVE-2024-6387?mpage=3&apage=2');
 	});
 	it('reads a page number, 1 when it is missing or junk', () => {
 		expect(pageParam(new URL('http://x/?mpage=4'), 'mpage')).toBe(4);

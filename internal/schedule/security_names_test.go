@@ -264,7 +264,7 @@ func TestBuildNowWhileBuildingIsBusy(t *testing.T) {
 	}
 }
 
-// The tick builds once after all five lists: a day on which the CVE list and NVD both changed
+// The tick builds once after all eight lists: a day on which the CVE list and NVD both changed
 // costs one build, and the lists' own runs build nothing.
 func TestTheTickBuildsOnceAfterBothLists(t *testing.T) {
 	sr := newSecRig(t)
@@ -417,7 +417,7 @@ func TestAnImportNowOfKEVBuildsNoNames(t *testing.T) {
 	}
 }
 
-// A restore forgets the names' run with the five lists' runs.
+// A restore forgets the names' run with the eight lists' runs.
 func TestARestoreClearsTheNamesRun(t *testing.T) {
 	rr := newRestoreRig(t)
 	ctx := t.Context()

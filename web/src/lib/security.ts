@@ -47,7 +47,7 @@ export function feedCards(list: ImportList, when: (t: string) => string): FeedCa
 	return list.security.map((f) => ({
 		feed: f.feed,
 		...names[f.feed],
-		line: runLine(f.run, when, IMPORT_WORDS) + (f.checked_at ? ` · last read ${when(f.checked_at)}` : ''),
+		line: runLine(f.run, when, IMPORT_WORDS) + (f.checked_at ? ` Last read ${when(f.checked_at)}.` : ''),
 		failed: runFailed(f.run),
 		disabled: f.run?.running ? 'This import is running.' : ''
 	}));
