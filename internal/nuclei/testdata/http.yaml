@@ -1,0 +1,23 @@
+id: CVE-2024-3400
+info:
+  name: Example HTTP check
+  author: alice,bob
+  severity: High
+  description: An example.
+  reference:
+    - https://example.com/helpers/payloads/a.txt
+  classification:
+    cve-id: cve-2024-3400
+    epss-score: 0.5
+  metadata:
+    verified: true
+  tags: cve,cve2024,rce
+# a comment
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/x"
+    matchers:
+      - type: word
+        words:
+          - "vulnerable"

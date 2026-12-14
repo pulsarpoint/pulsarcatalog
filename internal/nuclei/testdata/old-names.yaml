@@ -1,0 +1,12 @@
+id: old-names
+info:
+  name: Old names
+  author: erin
+  severity: medium
+requests:
+  - method: GET
+    path:
+      - "{{BaseURL}}"
+network:
+  - host:
+      - "{{Hostname}}"

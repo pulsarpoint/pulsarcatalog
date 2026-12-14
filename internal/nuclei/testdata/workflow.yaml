@@ -1,0 +1,7 @@
+id: a-workflow
+info:
+  name: A workflow
+  author: dave
+  severity: info
+workflows:
+  - template: http.yaml

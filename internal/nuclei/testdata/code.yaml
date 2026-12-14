@@ -1,0 +1,10 @@
+id: code-check
+info:
+  name: A code check
+  author: carol
+  severity: low
+code:
+  - engine:
+      - sh
+    source: echo hi
+# digest: 4a0a00473045022100aa:bbbb

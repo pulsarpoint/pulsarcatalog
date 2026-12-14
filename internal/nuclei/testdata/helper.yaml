@@ -1,0 +1,13 @@
+id: uses-helper
+info:
+  name: Uses a helper
+  author: frank
+  severity: low
+  reference:
+    - helpers/payloads/a.txt
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}"
+    payloads:
+      p: helpers/payloads/a.txt
