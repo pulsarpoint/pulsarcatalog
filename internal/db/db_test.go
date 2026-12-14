@@ -322,3 +322,33 @@ func TestTheIconCountsMigrationCountsTheNewestVersion(t *testing.T) {
 		t.Errorf("counts %q", got)
 	}
 }
+
+// 0028 starts each list read before it as checked at its last import (the last change is a
+// time it was read well), so a CVE's page does not say "never" for KEV after the upgrade; the
+// CVE list stays unchecked: its records carry no SSVC until they are read again.
+func TestTheExploitsMigrationChecksTheListsReadBefore(t *testing.T) {
+	dsn := dbtest.NewEmpty(t)
+	if err := db.MigrateTo(t.Context(), dsn, 27); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.ExecContext(t.Context(), `INSERT INTO sec_feeds (name, version, imported_at) VALUES
+		('kev', 'k1', '2026-12-01T10:00:00.123Z'), ('eol', 'e1', '2026-12-02T11:00:00Z'), ('cvelist', 'c1', '2026-12-03T12:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := d.QueryRowContext(t.Context(), `SELECT string_agg(name || ':' || (checked_at IS NOT DISTINCT FROM imported_at) || ':' ||
+		(checked_at IS NULL), ' ' ORDER BY name) FROM sec_feeds`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "cvelist:false:true eol:true:false kev:true:false" {
+		t.Errorf("checked: %q", got)
+	}
+}
