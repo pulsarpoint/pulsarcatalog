@@ -155,6 +155,47 @@ type NmapEntry struct {
 	IgnoreNote          string
 }
 
+type NucleiDecision struct {
+	SourceID    int32
+	TemplateID  string
+	Decision    string
+	Fingerprint string
+	Reasons     []string
+	DecidedBy   string
+	DecidedAt   time.Time
+}
+
+type NucleiSource struct {
+	ID             int32
+	Slug           string
+	Name           string
+	Repository     string
+	Branch         string
+	Folder         string
+	GithubToken    []byte
+	AutoImport     bool
+	Publishing     bool
+	DefaultPublish bool
+	RunsMode       string
+	Runs           []string
+	HoldTags       []string
+	HoldFolders    []string
+	HelperFolders  []string
+	LicenceNote    string
+	ImportedCommit string
+	ImportedAt     sql.NullTime
+	StoppedCommit  string
+	StoppedReport  *json.RawMessage
+	UpdatedBy      string
+	UpdatedAt      time.Time
+}
+
+type NucleiState struct {
+	Only     bool
+	Revision int64
+	Pending  bool
+}
+
 type Product struct {
 	Key               string
 	IdentityKey       string
@@ -302,21 +343,28 @@ type PublishState struct {
 }
 
 type PublishTarget struct {
-	ID            int32
-	Name          string
-	Endpoint      string
-	EndpointKey   string
-	Region        string
-	Bucket        string
-	Prefix        string
-	AccessKey     []byte
-	SecretKey     []byte
-	Enabled       bool
-	PushedVersion int64
-	PushedAt      sql.NullTime
-	LastError     string
-	UpdatedBy     string
-	UpdatedAt     time.Time
+	ID                  int32
+	Name                string
+	Endpoint            string
+	EndpointKey         string
+	Region              string
+	Bucket              string
+	Prefix              string
+	AccessKey           []byte
+	SecretKey           []byte
+	Enabled             bool
+	PushedVersion       int64
+	PushedAt            sql.NullTime
+	LastError           string
+	UpdatedBy           string
+	UpdatedAt           time.Time
+	Nuclei              bool
+	NucleiRevision      int64
+	NucleiPointer       string
+	NucleiPushedAt      sql.NullTime
+	NucleiError         string
+	NucleiAhead         int64
+	NucleiCleanupFailed int32
 }
 
 type PublishTargetIcon struct {
@@ -531,6 +579,69 @@ type SecNamesBuild struct {
 	BuiltAt        time.Time
 	Rule           int32
 	Counts         json.RawMessage
+}
+
+type SecNucleiArchive struct {
+	SourceID   int32
+	Sha256     string
+	Bytes      int64
+	ListSha256 string
+	Templates  int32
+	Data       []byte
+	MadeAt     time.Time
+}
+
+type SecNucleiContent struct {
+	SourceID int32
+	Path     string
+	Content  []byte
+	Info     json.RawMessage
+}
+
+type SecNucleiFile struct {
+	SourceID int32
+	Path     string
+	Kind     string
+	Sha256   string
+	Bytes    int32
+	Content  []byte
+}
+
+type SecNucleiRead struct {
+	SourceID      int32
+	Commit        string
+	Folder        string
+	HelperFolders []string
+	IgnoreTags    []string
+	IgnoreFiles   []string
+	ReadAt        time.Time
+	Counts        json.RawMessage
+}
+
+type SecNucleiTemplate struct {
+	SourceID       int32
+	Path           string
+	TemplateID     string
+	Name           string
+	Severity       string
+	Authors        []string
+	Tags           []string
+	CveIds         []string
+	Verified       bool
+	Runs           []string
+	UnknownKeys    []string
+	Workflow       bool
+	SignatureLine  bool
+	Sha256         string
+	Body           string
+	Helpers        []string
+	MissingHelpers []string
+	Fingerprint    string
+	Bytes          int32
+	CheckChangedAt time.Time
+	ChangedInRead  bool
+	State          string
+	Reasons        []string
 }
 
 type SecNvd struct {

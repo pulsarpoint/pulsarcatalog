@@ -352,3 +352,44 @@ func TestTheExploitsMigrationChecksTheListsReadBefore(t *testing.T) {
 		t.Errorf("checked: %q", got)
 	}
 }
+
+// 0029 seeds the two sources; going down removes its tables and the import runs it recorded,
+// and up again brings the seeds back.
+func TestTheNucleiMigrationGoesDownAndUp(t *testing.T) {
+	dsn := dbtest.NewEmpty(t)
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.ExecContext(t.Context(), `INSERT INTO schedule_runs (name) VALUES ('nuclei-source-1'), ('backup')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MigrateTo(t.Context(), dsn, 28); err != nil {
+		t.Fatal(err)
+	}
+	var runs string
+	var tables int
+	if err := d.QueryRowContext(t.Context(), `SELECT string_agg(name, ' ') FROM schedule_runs`).Scan(&runs); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_tables WHERE tablename LIKE '%nuclei%'`).Scan(&tables); err != nil {
+		t.Fatal(err)
+	}
+	if runs != "backup" || tables != 0 {
+		t.Errorf("after down: runs %q, nuclei tables %d", runs, tables)
+	}
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := d.QueryRowContext(t.Context(), `SELECT string_agg(slug || ':' || name, ' ' ORDER BY id) FROM nuclei_sources`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "official:Official wordpress:WordPress (Wordfence)" {
+		t.Errorf("sources %q", got)
+	}
+}

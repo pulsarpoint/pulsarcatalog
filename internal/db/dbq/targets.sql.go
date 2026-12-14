@@ -129,7 +129,7 @@ func (q *Queries) NotePublishTarget(ctx context.Context, arg NotePublishTargetPa
 }
 
 const publishTarget = `-- name: PublishTarget :one
-SELECT id, name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, pushed_version, pushed_at, last_error, updated_by, updated_at FROM publish_targets WHERE id = $1
+SELECT id, name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, pushed_version, pushed_at, last_error, updated_by, updated_at, nuclei, nuclei_revision, nuclei_pointer, nuclei_pushed_at, nuclei_error, nuclei_ahead, nuclei_cleanup_failed FROM publish_targets WHERE id = $1
 `
 
 func (q *Queries) PublishTarget(ctx context.Context, id int32) (PublishTarget, error) {
@@ -151,6 +151,13 @@ func (q *Queries) PublishTarget(ctx context.Context, id int32) (PublishTarget, e
 		&i.LastError,
 		&i.UpdatedBy,
 		&i.UpdatedAt,
+		&i.Nuclei,
+		&i.NucleiRevision,
+		&i.NucleiPointer,
+		&i.NucleiPushedAt,
+		&i.NucleiError,
+		&i.NucleiAhead,
+		&i.NucleiCleanupFailed,
 	)
 	return i, err
 }
@@ -216,7 +223,7 @@ func (q *Queries) PublishTargetPushed(ctx context.Context, arg PublishTargetPush
 }
 
 const publishTargetsPage = `-- name: PublishTargetsPage :many
-SELECT id, name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, pushed_version, pushed_at, last_error, updated_by, updated_at FROM publish_targets ORDER BY name COLLATE "C", id LIMIT $1 OFFSET $2
+SELECT id, name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, pushed_version, pushed_at, last_error, updated_by, updated_at, nuclei, nuclei_revision, nuclei_pointer, nuclei_pushed_at, nuclei_error, nuclei_ahead, nuclei_cleanup_failed FROM publish_targets ORDER BY name COLLATE "C", id LIMIT $1 OFFSET $2
 `
 
 type PublishTargetsPageParams struct {
@@ -250,6 +257,13 @@ func (q *Queries) PublishTargetsPage(ctx context.Context, arg PublishTargetsPage
 			&i.LastError,
 			&i.UpdatedBy,
 			&i.UpdatedAt,
+			&i.Nuclei,
+			&i.NucleiRevision,
+			&i.NucleiPointer,
+			&i.NucleiPushedAt,
+			&i.NucleiError,
+			&i.NucleiAhead,
+			&i.NucleiCleanupFailed,
 		); err != nil {
 			return nil, err
 		}
