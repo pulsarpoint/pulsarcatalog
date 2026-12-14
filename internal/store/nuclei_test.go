@@ -1093,3 +1093,57 @@ func TestTheWaitCanBeSetWhileWritesRun(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A row whose only difference from the archive is a column other than the file's sha256 and the
+// fingerprint (its name, the order of its tags, its tag keys) is written again by a read of the
+// same set: the prune before the lock and the update under it test the same columns. The rows
+// with no difference keep the transaction that wrote them.
+func TestEveryReadFilledColumnIsComparedNotOnlyTheSHA(t *testing.T) {
+	s := newStore(t)
+	set := feed([]nuclei.Template{tmpl("named.yaml", "bn", "n"), tmpl("tagged.yaml", "bt", "t"), tmpl("keyed.yaml", "bk", "k"),
+		tmpl("same.yaml", "bs", "s")}, nil, nuclei.Report{})
+	mustWrite(t, s, "c1", t0, set)
+	mustWrite(t, s, "c1", t0.Add(time.Minute), set) // the flags of the first read fall
+	read := func(path string) string {
+		t.Helper()
+		var got string
+		if err := s.db.QueryRowContext(t.Context(), `SELECT name || '|' || array_to_string(tags, ',') || '|' || array_to_string(tag_keys, ',')
+			FROM sec_nuclei_templates WHERE source_id = 2 AND path = $1`, path).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	want := map[string]string{}
+	for _, p := range []string{"named.yaml", "tagged.yaml", "keyed.yaml", "same.yaml"} {
+		want[p] = read(p)
+	}
+	for _, stmt := range []string{
+		`UPDATE sec_nuclei_templates SET name = 'renamed by hand' WHERE source_id = 2 AND path = 'named.yaml'`,
+		`UPDATE sec_nuclei_templates SET tags = ARRAY(SELECT x FROM unnest(tags) WITH ORDINALITY AS u(x, i) ORDER BY i DESC) WHERE source_id = 2 AND path = 'tagged.yaml'`,
+		`UPDATE sec_nuclei_templates SET tag_keys = '{}' WHERE source_id = 2 AND path = 'keyed.yaml'`,
+	} {
+		if _, err := s.db.ExecContext(t.Context(), stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := map[string]string{}
+	for p := range want {
+		before[p] = xminOf(t, s, "sec_nuclei_templates", p)
+	}
+	if read("tagged.yaml") == want["tagged.yaml"] {
+		t.Fatal("the tags were not reordered")
+	}
+	counts := mustWrite(t, s, "c1", t0.Add(time.Hour), set)
+	if counts.ChangedCheck != 0 || counts.ChangedInfo != 0 || counts.New != 0 || counts.Gone != 0 {
+		t.Errorf("counts %+v", counts)
+	}
+	for p, w := range want {
+		if got := read(p); got != w {
+			t.Errorf("%s: %q, the archive says %q", p, got, w)
+		}
+		rewritten := xminOf(t, s, "sec_nuclei_templates", p) != before[p]
+		if rewritten != (p != "same.yaml") {
+			t.Errorf("%s: written again %v", p, rewritten)
+		}
+	}
+}
