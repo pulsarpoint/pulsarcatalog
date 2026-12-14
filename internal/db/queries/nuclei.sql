@@ -312,6 +312,9 @@ WHERE source_id IN (SELECT jsonb_array_elements_text(@source_ids::jsonb)::int)
         OR template_id IN (SELECT jsonb_array_elements_text(@template_ids::jsonb)));
 
 -- rows: [{"source_id", "path", "state", "reasons"}]
+-- state and reasons only, never a column a read fills nor changed_in_read: an import reads its
+-- source's rows before lockNuclei (WriteNucleiRead), which holds only while nothing but an import
+-- of the source writes those (TestOnlyAnImportWritesTheRowsItReadsBeforeTheLock).
 -- name: SetNucleiStates :exec
 UPDATE sec_nuclei_templates t SET state = r.state, reasons = ARRAY(SELECT jsonb_array_elements_text(r.reasons))
 FROM jsonb_to_recordset(@rows::jsonb) AS r(source_id int, path text, state text, reasons jsonb)

@@ -75,6 +75,12 @@ CREATE TABLE sec_nuclei_reads (
 -- One row per template file: the facts, never the content (sec_nuclei_contents) so a list does
 -- not read it. body is the fingerprint of the check without info or helpers (nuclei.Parse);
 -- fingerprint adds the helpers' hashes; state and reasons are set by the rebuild of the states.
+-- Only an import of the source writes the other columns, and the rows of this table and of the
+-- two below: an import reads its source's rows before it takes lockNuclei (the counts, the gone
+-- paths, the prune of what did not change; store.WriteNucleiRead), which holds only while no
+-- other statement writes them. The rebuild of the states (SetNucleiStates) writes state and
+-- reasons only; a source's removal deletes the rows by cascade under lockNuclei, which the import
+-- then sees. TestOnlyAnImportWritesTheRowsItReadsBeforeTheLock fails on any other writer.
 CREATE TABLE sec_nuclei_templates (
     source_id        INTEGER NOT NULL REFERENCES nuclei_sources (id) ON DELETE CASCADE,
     path             TEXT NOT NULL,
@@ -111,7 +117,8 @@ CREATE INDEX sec_nuclei_templates_cves ON sec_nuclei_templates USING gin (cve_id
 -- the list's tag filter reads "tag_keys @> ARRAY[lower(tag)]" (queries/nuclei.sql)
 CREATE INDEX sec_nuclei_templates_tags ON sec_nuclei_templates USING gin (tag_keys);
 
--- The file's bytes and its info block, apart from the facts.
+-- The file's bytes and its info block, apart from the facts. Written by an import of the source
+-- only (see sec_nuclei_templates).
 CREATE TABLE sec_nuclei_contents (
     source_id INTEGER NOT NULL REFERENCES nuclei_sources (id) ON DELETE CASCADE,
     path      TEXT NOT NULL,
@@ -120,7 +127,8 @@ CREATE TABLE sec_nuclei_contents (
     PRIMARY KEY (source_id, path)
 );
 
--- Helper and licence files, as the source has them.
+-- Helper and licence files, as the source has them. Written by an import of the source only
+-- (see sec_nuclei_templates).
 CREATE TABLE sec_nuclei_files (
     source_id INTEGER NOT NULL REFERENCES nuclei_sources (id) ON DELETE CASCADE,
     path      TEXT NOT NULL,

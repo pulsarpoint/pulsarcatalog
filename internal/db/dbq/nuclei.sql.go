@@ -1852,6 +1852,9 @@ WHERE t.source_id = r.source_id AND t.path = r.path
 `
 
 // rows: [{"source_id", "path", "state", "reasons"}]
+// state and reasons only, never a column a read fills nor changed_in_read: an import reads its
+// source's rows before lockNuclei (WriteNucleiRead), which holds only while nothing but an import
+// of the source writes those (TestOnlyAnImportWritesTheRowsItReadsBeforeTheLock).
 func (q *Queries) SetNucleiStates(ctx context.Context, rows json.RawMessage) error {
 	_, err := q.db.ExecContext(ctx, setNucleiStates, rows)
 	return err
