@@ -93,6 +93,19 @@ func newNucGitHub(t *testing.T) *nucGitHub {
 	return g
 }
 
+// remote is the fake GitHub as a source's remote (a source with a token sends one).
+func (g *nucGitHub) remote(src store.NucleiSource) (github.Remote, error) {
+	token := ""
+	if src.SealedToken != nil {
+		token = "secret-token"
+	}
+	rem, err := github.NewRemote(src.Repository, src.Branch, token)
+	if err != nil {
+		return github.Remote{}, err
+	}
+	return rem.WithEndpoints(g.srv.URL, g.srv.URL)
+}
+
 func (g *nucGitHub) set(head string, archives map[string][]byte) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -134,17 +147,7 @@ func newNucRig(t *testing.T, edit func(*store.NucleiSource)) *nucRig {
 	r := newRig(t)
 	g := newNucGitHub(t)
 	cfg := r.config(r.st)
-	cfg.NucleiRemote = func(src store.NucleiSource) (github.Remote, error) {
-		token := ""
-		if src.SealedToken != nil {
-			token = "secret-token"
-		}
-		rem, err := github.NewRemote(src.Repository, src.Branch, token)
-		if err != nil {
-			return github.Remote{}, err
-		}
-		return rem.WithEndpoints(g.srv.URL, g.srv.URL)
-	}
+	cfg.NucleiRemote = g.remote
 	src := store.NucleiSource{Slug: "mine", Name: "Mine", Repository: nucRepo, Branch: "main", RunsMode: "hold_listed",
 		Runs: []string{"code"}, HelperFolders: []string{"helpers/"}}
 	if edit != nil {

@@ -10,16 +10,21 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"gocloud.dev/blob"
+	"gocloud.dev/blob/fileblob"
 
+	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
+	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
+	"github.com/pulsarpoint/pulsarcatalog/internal/secret"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
@@ -667,5 +672,338 @@ func TestARestoreLeavesTheSecurityListsToTheNextTick(t *testing.T) {
 	}
 	if _, ok, err := st.ScheduleRun(ctx, "registry"); err != nil || !ok {
 		t.Errorf("the registry's run is gone: %v %v", ok, err)
+	}
+}
+
+// nucRestore is a restore rig with one Nuclei source (no automatic import, publishing on) on a
+// fake GitHub, and a catalogue that pushes to directories as the targets' buckets.
+type nucRestore struct {
+	*restoreRig
+	g       *nucGitHub
+	id      int32
+	buckets string // the directory the targets' buckets are in
+	svc     *catalog.Service
+}
+
+const nucRestoreKey = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+
+// the files of the first commit: a is to be allowed, b disallowed, c runs code (held), d is left
+const (
+	nucCode = "id: c\ninfo:\n  name: n\n  severity: low\ncode:\n  - engine: [sh]\n    source: echo\n"
+)
+
+func nucFirstCommit() map[string]string {
+	return map[string]string{"http/a.yaml": nucGood("a"), "http/b.yaml": nucGood("b"), "code/c.yaml": nucCode, "http/d.yaml": nucGood("d")}
+}
+
+func newNucRestore(t *testing.T) *nucRestore {
+	t.Helper()
+	n := &nucRestore{restoreRig: newRestoreRig(t), g: newNucGitHub(t), buckets: t.TempDir()}
+	n.cfg.NucleiRemote = n.g.remote
+	n.use(n.st)
+	id, err := n.st.AddNucleiSource(t.Context(), store.NucleiSource{Slug: "mine", Name: "Mine", Repository: nucRepo, Branch: "main",
+		RunsMode: "hold_listed", Runs: []string{"code"}, Publishing: true, LicenceNote: "MIT"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.id = id
+	n.g.set(sha1c, map[string][]byte{sha1c: nucArchive(t, sha1c, nucFirstCommit())})
+	return n
+}
+
+// use points the schedules and the catalogue at st (the rig's store, or the restored database's).
+func (n *nucRestore) use(st *store.Store) {
+	n.t.Helper()
+	key, err := secret.ParseKey(nucRestoreKey)
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	open := func(s3 publish.S3) (*blob.Bucket, error) {
+		return fileblob.OpenBucket(filepath.Join(n.buckets, s3.Bucket), &fileblob.Options{CreateDir: true})
+	}
+	n.svc = catalog.New(st, n.clk.now, catalog.WithKey(key), catalog.WithOpener(open), catalog.WithLog(n.log.logf))
+	n.cfg.Store, n.cfg.Catalog = st, n.svc
+	n.s = schedule.New(n.cfg)
+}
+
+// importNow is "Import now" of the source, run to its end.
+func (n *nucRestore) importNow() schedule.Run {
+	n.t.Helper()
+	work, err := n.s.StartNuclei(n.t.Context(), n.id, schedule.NucleiAsk{}, "goran")
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	work()
+	runs, err := n.s.NucleiRuns(n.t.Context())
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	return runs[n.id]
+}
+
+func (n *nucRestore) decide(path, action string) {
+	n.t.Helper()
+	d, err := n.st.NucleiTemplate(n.t.Context(), "mine", path)
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	rev, err := n.st.NucleiRevision(n.t.Context())
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	seen := store.NucleiSeen{Revision: rev, Fingerprint: d.Fingerprint, Reasons: d.Kinds}
+	if err := n.st.DecideNucleiTemplate(n.t.Context(), n.id, path, action, seen, "ann", n.clk.now()); err != nil {
+		n.t.Fatalf("%s %s: %v", action, path, err)
+	}
+}
+
+func (n *nucRestore) revision() int64 {
+	n.t.Helper()
+	r, err := n.st.NucleiRevision(n.t.Context())
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	return r
+}
+
+func (n *nucRestore) source() store.NucleiSource {
+	n.t.Helper()
+	src, err := n.st.NucleiSource(n.t.Context(), n.id)
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	return src
+}
+
+// failedImport is an "Import now" of the branch's newest commit, which cannot be downloaded:
+// its run row records the failure, as a restored row would delay the next run by an hour.
+func (n *nucRestore) failedImport() {
+	n.t.Helper()
+	n.g.set(sha2c, nil)
+	if r := n.importNow(); r.Error == "" {
+		n.t.Fatalf("the import of a commit that is not there did not fail: %+v", r)
+	}
+}
+
+// states is every template's state and reasons, by path.
+func (n *nucRestore) states() map[string]string {
+	n.t.Helper()
+	rows, _, err := n.st.NucleiTemplates(n.t.Context(), store.NucleiFilter{}, 1)
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, r := range rows {
+		out[r.Path] = r.State + " " + strings.Join(r.Reasons, ",")
+	}
+	return out
+}
+
+// archive is the source's stored archive.
+func (n *nucRestore) archive() store.NucleiArchive {
+	n.t.Helper()
+	rows, err := n.st.NucleiArchives(n.t.Context())
+	if err != nil || len(rows) != 1 {
+		n.t.Fatalf("archives %+v: %v", rows, err)
+	}
+	return rows[0]
+}
+
+// decisions is the rows of nuclei_decisions, in text.
+func (n *nucRestore) decisions() string {
+	n.t.Helper()
+	rows, err := n.d.QueryContext(n.t.Context(), `SELECT source_id, template_id, decision, decided_by FROM nuclei_decisions ORDER BY 1, 2`)
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id int32
+		var tpl, dec, by string
+		if err := rows.Scan(&id, &tpl, &dec, &by); err != nil {
+			n.t.Fatal(err)
+		}
+		out = append(out, fmt.Sprintf("%d %s %s %s", id, tpl, dec, by))
+	}
+	return strings.Join(out, "; ")
+}
+
+// makeAndPush is what the tick does after the imports: the archives are made while a change
+// waits, and the target's templates are pushed.
+func (n *nucRestore) makeAndPush(target int32) catalog.PushResult {
+	n.t.Helper()
+	if _, err := n.svc.MakeNucleiIfPending(n.t.Context()); err != nil {
+		n.t.Fatal(err)
+	}
+	return n.svc.PushNuclei(n.t.Context(), target)
+}
+
+// restore restores name and moves the rig onto the restored database.
+func (n *nucRestore) restore(name string) {
+	n.t.Helper()
+	run, err := n.s.StartRestore(n.t.Context(), name, "owner")
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	run()
+	if n.restarts != 1 {
+		n.t.Fatalf("no swap; log: %s", n.log.String())
+	}
+	n.d, n.st = openStore(n.t, n.dsn)
+	n.use(n.st)
+}
+
+// bucket is everything in the target's bucket, by key.
+func (n *nucRestore) bucket(name string) map[string]string {
+	n.t.Helper()
+	bk, err := fileblob.OpenBucket(filepath.Join(n.buckets, name), &fileblob.Options{CreateDir: true})
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	defer bk.Close()
+	out := map[string]string{}
+	it := bk.List(nil)
+	for {
+		o, err := it.Next(n.t.Context())
+		if err != nil {
+			break
+		}
+		b, err := bk.ReadAll(n.t.Context(), o.Key)
+		if err != nil {
+			n.t.Fatal(err)
+		}
+		out[o.Key] = string(b)
+	}
+	return out
+}
+
+// A restore brings the sources with their commits and the decisions, and not the templates: each
+// imported source waits, and no restored run row delays its reading.
+func TestARestoreMakesEverySourceWait(t *testing.T) {
+	n := newNucRestore(t)
+	ctx := t.Context()
+	if r := n.importNow(); r.Error != "" || !strings.HasPrefix(r.Result, "4 templates") {
+		t.Fatalf("%+v", r)
+	}
+	n.decide("http/a.yaml", "allow")
+	n.decide("http/b.yaml", "disallow")
+	revision, decisions := n.revision(), n.decisions()
+	if revision == 0 || decisions == "" {
+		t.Fatalf("no decisions: %d %q", revision, decisions)
+	}
+	if _, ok, _ := n.st.ScheduleRun(ctx, "nuclei-source-"+fmt.Sprint(n.id)); !ok {
+		t.Fatal("the import left no run row to restore")
+	}
+	n.restore(n.backup(n.s))
+	src := n.source()
+	if src.HasData || src.ImportedCommit != sha1c {
+		t.Errorf("source: data %v, commit %q", src.HasData, src.ImportedCommit)
+	}
+	if got := n.decisions(); got != decisions {
+		t.Errorf("decisions %q, want %q", got, decisions)
+	}
+	if got := n.revision(); got != revision {
+		t.Errorf("revision %d, want %d", got, revision)
+	}
+	if got := n.count(`SELECT count(*) FROM schedule_runs WHERE name LIKE 'nuclei-source-%'`); got != 0 {
+		t.Errorf("%d restored run rows of the sources", got)
+	}
+}
+
+// The tick reads the saved commit (the branch having moved on) and the same decisions give the
+// same states and the same archive, byte for byte.
+func TestAfterARestoreTheSameDecisionsGiveTheSameList(t *testing.T) {
+	n := newNucRestore(t)
+	n.importNow()
+	n.decide("http/a.yaml", "allow")
+	n.decide("http/b.yaml", "disallow")
+	n.failedImport() // the run row of a failure within the hour: a restored one would hold the re-read back
+	if _, err := n.svc.MakeNucleiIfPending(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	states, archive := n.states(), n.archive()
+	if len(states) != 4 || !strings.HasPrefix(states["http/a.yaml"], "published") || !strings.HasPrefix(states["http/b.yaml"], "disallowed") ||
+		!strings.HasPrefix(states["code/c.yaml"], "held") {
+		t.Fatalf("the states before the backup do not differ enough to prove anything: %v", states)
+	}
+	n.restore(n.backup(n.s))
+	// the branch moved on, and the commit after the saved one holds other files
+	n.g.set(sha3c, map[string][]byte{sha2c: nucArchive(t, sha2c, map[string]string{"http/a.yaml": nucGood("a"), "http/z.yaml": nucGood("z")}),
+		sha3c: nucArchive(t, sha3c, map[string]string{"http/z.yaml": nucGood("z")})})
+	hits, heads := n.g.archiveHits(sha1c), n.g.headHits()
+	n.s.Nuclei(t.Context())
+	if got := n.g.archiveHits(sha1c); got != hits+1 || n.g.archiveHits(sha3c) != 0 || n.g.headHits() != heads {
+		t.Fatalf("archive of the saved commit %d (was %d), of the newest %d, head reads %d (was %d); log: %s", got, hits, n.g.archiveHits(sha3c), n.g.headHits(), heads, n.log.String())
+	}
+	if src := n.source(); !src.HasData || src.ImportedCommit != sha1c {
+		t.Fatalf("source: data %v, commit %q", src.HasData, src.ImportedCommit)
+	}
+	if _, err := n.svc.MakeNucleiIfPending(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := n.states(); !reflect.DeepEqual(got, states) {
+		t.Errorf("states %v, before the backup %v", got, states)
+	}
+	if got := n.archive(); got.ListSHA256 != archive.ListSHA256 || got.SHA256 != archive.SHA256 || got.Templates != archive.Templates {
+		t.Errorf("archive %+v, before the backup %+v", got, archive)
+	}
+}
+
+// A target that received newer decisions after the backup is not written to by the archives a
+// restore makes again: it is ahead, and says so.
+func TestARestoreDoesNotUndoADisallow(t *testing.T) {
+	n := newNucRestore(t)
+	ctx := t.Context()
+	n.importNow()
+	n.decide("http/a.yaml", "allow")
+	n.decide("http/d.yaml", "allow")
+	n.failedImport()
+	target, err := n.svc.AddTarget(ctx, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Region: "auto", Bucket: "r2",
+		AccessKey: "access", SecretKey: "secret", Enabled: true, Nuclei: true}, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := n.makeAndPush(target); r.Outcome != catalog.Pushed {
+		t.Fatalf("%+v", r)
+	}
+	backedUp := n.revision()
+	name := n.backup(n.s) // A is allowed
+	n.decide("http/a.yaml", "disallow")
+	if r := n.makeAndPush(target); r.Outcome != catalog.Pushed || r.Version != n.revision() || n.revision() <= backedUp {
+		t.Fatalf("%+v at revision %d (backup %d)", r, n.revision(), backedUp)
+	}
+	held := n.bucket("r2")
+	pointer := held[publish.NucleiLatestKey]
+	if pointer == "" {
+		t.Fatalf("the bucket holds no pointer: %d objects", len(held))
+	}
+	n.restore(name)
+	if got := n.revision(); got != backedUp {
+		t.Fatalf("revision after the restore %d, backup's %d", got, backedUp)
+	}
+	n.g.set(sha3c, map[string][]byte{sha3c: nucArchive(t, sha3c, map[string]string{"http/z.yaml": nucGood("z")})})
+	n.s.Nuclei(ctx) // the tick: the saved commit is read again
+	if src := n.source(); !src.HasData || src.ImportedCommit != sha1c {
+		t.Fatalf("source: data %v, commit %q; log: %s", src.HasData, src.ImportedCommit, n.log.String())
+	}
+	if got := n.revision(); got != backedUp {
+		t.Fatalf("the re-read moved the revision to %d, the backup's is %d", got, backedUp)
+	}
+	r := n.makeAndPush(target)
+	if r.Outcome != catalog.Ahead || r.Version != backedUp+1 {
+		t.Fatalf("%+v, want ahead of the backup's revision %d", r, backedUp)
+	}
+	if mine := n.archive(); strings.Contains(pointer, mine.SHA256) {
+		t.Fatalf("the archive made from the restored decisions is the one with A disallowed")
+	}
+	// again after another tick
+	n.clk.add(time.Hour)
+	n.s.Nuclei(ctx)
+	if r := n.makeAndPush(target); r.Outcome != catalog.Ahead {
+		t.Fatalf("second tick: %+v", r)
+	}
+	if got := n.bucket("r2"); !reflect.DeepEqual(got, held) {
+		t.Fatalf("the target was written to: %d objects, were %d", len(got), len(held))
 	}
 }

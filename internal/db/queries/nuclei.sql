@@ -386,3 +386,8 @@ SELECT revision, pending FROM nuclei_state;
 -- the archives are made again.
 -- name: RaiseNucleiRevisionAbove :one
 UPDATE nuclei_state SET revision = GREATEST(revision, @above::bigint) + 1, pending = true RETURNING revision;
+
+-- A restore forgets the runs of every source (the dump holds the commits and not the templates,
+-- so each source waits and is read again at once; a restored failed run must not delay it).
+-- name: DeleteNucleiRuns :exec
+DELETE FROM schedule_runs WHERE name LIKE 'nuclei-source-%';

@@ -690,3 +690,9 @@ func (s *Store) NucleiTemplate(ctx context.Context, slug, path string) (NucleiDe
 	}
 	return d, nil
 }
+
+// DeleteNucleiRuns removes the schedule records of every Nuclei source (a restore: each
+// source then waits and is read again at once).
+func (s *Store) DeleteNucleiRuns(ctx context.Context) error {
+	return db.CleanError(s.q.DeleteNucleiRuns(ctx))
+}

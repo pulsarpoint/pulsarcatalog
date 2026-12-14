@@ -300,7 +300,8 @@ func (r *restoreRun) check(ctx context.Context, workDSN string) error {
 // restores row, the live database's record of the backup (the dump's is of the moment it was
 // taken), the live backup settings (a dump's keep or "off" must not prune the shared bucket
 // or stop the backups) and the restore's own run, finished; no run of a security list (the dump
-// leaves the lists' rows out, so each is imported at the next tick); the live newest published version
+// leaves the lists' rows out, so each is imported at the next tick) and none of a Nuclei source (each
+// waits with its saved commit and is read again at the next tick); the live newest published version
 // (or the live floor, when higher) as the restored database's version floor, with pending set,
 // so no number at or below the live newest is made again, whatever a target that is off or down
 // holds; and signs everybody out (the dump's sessions are not the people's of now).
@@ -344,6 +345,9 @@ func (r *restoreRun) record(ctx context.Context, workDSN string) error {
 		if err := ws.DeleteScheduleRun(ctx, securityName(f)); err != nil {
 			return err
 		}
+	}
+	if err := ws.DeleteNucleiRuns(ctx); err != nil { // the sources wait for their saved commits: no run may delay that
+		return err
 	}
 	if err := ws.DeleteScheduleRun(ctx, securityNamesName); err != nil { // nor the names: built once the lists are back
 		return err

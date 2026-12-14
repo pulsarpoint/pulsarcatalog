@@ -114,6 +114,17 @@ func (q *Queries) DeleteNucleiRead(ctx context.Context, sourceID int32) error {
 	return err
 }
 
+const deleteNucleiRuns = `-- name: DeleteNucleiRuns :exec
+DELETE FROM schedule_runs WHERE name LIKE 'nuclei-source-%'
+`
+
+// A restore forgets the runs of every source (the dump holds the commits and not the templates,
+// so each source waits and is read again at once; a restored failed run must not delay it).
+func (q *Queries) DeleteNucleiRuns(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteNucleiRuns)
+	return err
+}
+
 const deleteNucleiSource = `-- name: DeleteNucleiSource :execrows
 DELETE FROM nuclei_sources WHERE id = $1
 `
