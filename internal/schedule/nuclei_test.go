@@ -281,7 +281,26 @@ func TestTheResultTextCountsAndSeparates(t *testing.T) {
 	n.clk.add(25 * time.Hour)
 	n.s.Nuclei(t.Context())
 	run := n.run()
-	if run.Error != "" || run.Result != "2 templates: 1 new, 1 changed, 0 changed in info only, 0 gone; 1 file not kept" {
+	if run.Error != "" || run.Result != "2 templates: 1 new, 1 changed, 0 changed in info only, 0 gone; 1 file not kept: http/c.yaml (U+0000 in info or a kept text)" {
+		t.Fatalf("run %+v\nlog %s", run, n.log.String())
+	}
+}
+
+// The text names the first files not kept, each with its reason, and counts the rest: the
+// applied import's report is the only place an administrator learns which files those were.
+func TestTheResultTextNamesTheFilesNotKept(t *testing.T) {
+	n := newNucRig(t, func(s *store.NucleiSource) { s.AutoImport = true })
+	files := map[string]string{"http/a.yaml": nucGood("a")}
+	for _, c := range []string{"b", "c", "d", "e", "f", "g", "h"} {
+		files["http/"+c+".yaml"] = nucBad(c)
+	}
+	n.g.set(sha1c, map[string][]byte{sha1c: nucArchive(t, sha1c, files)})
+	n.s.Nuclei(t.Context())
+	want := "1 template: 1 new, 0 changed, 0 changed in info only, 0 gone; 7 files not kept: " +
+		"http/b.yaml (U+0000 in info or a kept text), http/c.yaml (U+0000 in info or a kept text), " +
+		"http/d.yaml (U+0000 in info or a kept text), http/e.yaml (U+0000 in info or a kept text), " +
+		"http/f.yaml (U+0000 in info or a kept text) and 2 more"
+	if run := n.run(); run.Error != "" || run.Result != want {
 		t.Fatalf("run %+v\nlog %s", run, n.log.String())
 	}
 }
@@ -429,7 +448,7 @@ func TestAStoppedImportAndItsConfirmation(t *testing.T) {
 	}
 
 	run = n.now(schedule.NucleiAsk{ConfirmCommit: sha2c})
-	if run.Error != "" || run.Result != "1 template: 0 new, 0 changed, 0 changed in info only, 1 gone; 1 file not kept" {
+	if run.Error != "" || run.Result != "1 template: 0 new, 0 changed, 0 changed in info only, 1 gone; 1 file not kept: http/a.yaml (U+0000 in info or a kept text)" {
 		t.Fatalf("confirmed: %+v\n%s", run, n.log.String())
 	}
 	if src := n.source(); src.ImportedCommit != sha2c || src.StoppedCommit != "" || src.Read.Commit != sha2c {

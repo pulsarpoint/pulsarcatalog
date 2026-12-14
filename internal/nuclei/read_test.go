@@ -9,6 +9,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 type member struct {
@@ -263,6 +264,10 @@ func TestRejectedFilesAreNamed(t *testing.T) {
 		if r.Why == "" {
 			t.Fatalf("no reason: %+v", r)
 		}
+		// the report shows "path: why", so the reason does not name the path again
+		if strings.Contains(r.Why, r.Path) {
+			t.Errorf("the reason repeats the path: %+v", r)
+		}
 		got[r.Path] = r.Why
 	}
 	if got["broken.yaml"] == "" || got["badid.yaml"] == "" {
@@ -492,7 +497,7 @@ func TestAPathTheDatabaseRefusesIsRejected(t *testing.T) {
 		if len(s.templates) != 1 || len(rep.Rejected) != 1 || !strings.Contains(rep.Rejected[0].Why, why) {
 			t.Fatalf("%q: report %+v", name, rep)
 		}
-		if strings.ContainsAny(rep.Rejected[0].Path, "\x00\xff") || !strings.HasPrefix(rep.Rejected[0].Path, `"`) {
+		if p := rep.Rejected[0].Path; strings.ContainsRune(p, 0) || !utf8.ValidString(p) || !strings.HasPrefix(rep.Rejected[0].Path, `"`) {
 			t.Fatalf("%q: the path is not made safe: %q", name, rep.Rejected[0].Path)
 		}
 	}

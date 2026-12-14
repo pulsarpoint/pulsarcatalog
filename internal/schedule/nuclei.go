@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/nuclei"
@@ -16,7 +17,10 @@ import (
 const (
 	// nucleiRetry is the wait after a run that failed or was cut off: a policy choice, as
 	// securityRetry is, to stay inside GitHub's request limits and spare repeated archive
-	// downloads, not a measured limit.
+	// downloads, not a measured limit. A stopped import of a source with an automatic import is
+	// such a run, read again every hour until a person applies or leaves it: measured 2026-12-14,
+	// one try is 10,563,285 bytes and about 5 s holding the decisions' lock for official,
+	// 15,321,226 bytes and 25 to 40 s for WordPress (about 250 MB and 370 MB a day).
 	nucleiRetry = 1 * time.Hour
 	// nucleiEvery is the interval of a source with an automatic import.
 	nucleiEvery = 24 * time.Hour
@@ -231,7 +235,26 @@ func (s *Schedules) readNuclei(ctx context.Context, src store.NucleiSource, ask 
 	text := fmt.Sprintf("%s: %s new, %s changed, %s changed in info only, %s gone", count(counts.Templates, "template", "templates"),
 		number(counts.New), number(counts.ChangedCheck), number(counts.ChangedInfo), number(counts.Gone))
 	if counts.Rejected > 0 {
-		text += "; " + count(counts.Rejected, "file", "files") + " not kept"
+		text += "; " + count(counts.Rejected, "file", "files") + " not kept: " + notKeptNames(counts.NotKept)
 	}
 	return text, nil
+}
+
+// notKeptNamed is how many files not kept the result text names; the rest are counted.
+const notKeptNamed = 5
+
+// notKeptNames names the first files not kept in path order, each with its reason (without the
+// path that a reason of nuclei.Parse starts with), and counts the others.
+func notKeptNames(files []nuclei.Rejected) string {
+	files = slices.Clone(files)
+	slices.SortFunc(files, func(a, b nuclei.Rejected) int { return strings.Compare(a.Path, b.Path) })
+	var names []string
+	for _, f := range files[:min(len(files), notKeptNamed)] {
+		names = append(names, f.Path+" ("+f.Why+")")
+	}
+	text := strings.Join(names, ", ")
+	if more := len(files) - len(names); more > 0 {
+		text += " and " + number(more) + " more"
+	}
+	return text
 }

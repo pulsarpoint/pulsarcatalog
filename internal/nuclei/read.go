@@ -20,7 +20,10 @@ import (
 // topscoder/nuclei-wordfence-cve is 15,321,226 bytes packed and 150,290,065 bytes in 95,487 files
 // unpacked; the largest template is http/technologies/wordpress/plugins/wordpress-plugin-detect.yaml
 // of the official set, 10,079,081 bytes; the largest helper file is
-// helpers/wordlists/wordpress-plugins.txt, 2,056,013 bytes. Variables so a test can lower them.
+// helpers/wordlists/wordpress-plugins.txt, 2,056,013 bytes. The real imports of task 14 (official
+// 129694c, 14,755 templates, 292 helper files; WordPress 31913f9, 95,454 templates, 150,072,416
+// bytes of them) met the same largest template and helper file: every figure is a quarter of its
+// cap, none within 25% of it. Variables so a test can lower them.
 // maxUnpacked is the sum of the sizes of every member's body, read or not (the tar reader
 // decompresses a body it skips), so a member that is no template, a duplicate or a bad name counts
 // too; maxFiles counts every header but pax global headers. A licence file is held to maxHelper.
@@ -196,7 +199,8 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 					}
 					continue
 				case !errors.Is(err, ErrNotATemplate):
-					rep.Rejected = append(rep.Rejected, Rejected{stored, err.Error()})
+					// Parse names the path first; the report shows "path: why", so it is not repeated
+					rep.Rejected = append(rep.Rejected, Rejected{stored, strings.TrimPrefix(err.Error(), stored+": ")})
 					continue
 				case kind == kindTemplate:
 					rep.OtherYAML++
