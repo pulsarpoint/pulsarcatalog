@@ -43,7 +43,8 @@ type PushResult struct {
 	Version int64 // the version pushed, or found (Ahead: the version the target names)
 	Err     error // Failed only
 
-	quiet bool // Unreadable, and already noted: not logged again
+	quiet         bool // Unreadable, and already noted: not logged again
+	cleanupFailed int  // a template push: the old archives its cleanup could not delete
 }
 
 // Line says the result in one line, naming the target by its name only.
@@ -172,19 +173,32 @@ func (s *Service) openTarget(ctx context.Context, id int32) (tg *target, r PushR
 		tg.r.Outcome = Off
 		return nil, tg.r, true
 	}
-	access, sk, ok := s.keys(t)
+	b, ok, err := s.openBucket(t)
 	if !ok {
 		tg.r.Outcome = Unreadable
 		changed, err := s.st.NotePublishTarget(ctx, id, errUnreadableKeys.Error())
 		tg.r.quiet = err == nil && !changed
 		return nil, tg.r, true
 	}
-	b, err := s.open(publish.S3{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, AccessKey: access, SecretKey: sk})
 	if err != nil {
-		return nil, tg.fail(errors.New("opening its bucket failed")), true
+		return nil, tg.fail(err), true
 	}
-	tg.b = publish.Prefixed(b, t.Prefix)
+	tg.b = b
 	return tg, PushResult{}, false
+}
+
+// openBucket opens target t's bucket at its prefix; ok is false when its keys do not open with
+// the machine's key. The error names no endpoint, bucket or key.
+func (s *Service) openBucket(t store.PublishTarget) (b *blob.Bucket, ok bool, err error) {
+	access, sk, ok := s.keys(t)
+	if !ok {
+		return nil, false, nil
+	}
+	b, err = s.open(publish.S3{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, AccessKey: access, SecretKey: sk})
+	if err != nil {
+		return nil, true, errors.New("opening its bucket failed")
+	}
+	return publish.Prefixed(b, t.Prefix), true, nil
 }
 
 // fail records a push's failure (when the target is still where the push read it) and returns

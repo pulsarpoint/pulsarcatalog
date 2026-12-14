@@ -19,6 +19,7 @@ type TargetInput struct {
 	Name, Endpoint, Region, Bucket, Prefix string
 	AccessKey, SecretKey                   string
 	Enabled                                bool
+	Nuclei                                 bool // the target takes the Nuclei templates
 }
 
 // The refusals of a save. Their texts are shown as they are: none repeats an endpoint, a
@@ -45,7 +46,7 @@ func hasControl(s string) bool { return strings.ContainsFunc(s, unicode.IsContro
 // trailing slash, the prefix as publish.CleanPrefix gives it. newTarget asks for both keys.
 func (s *Service) clean(in TargetInput, newTarget bool) (store.PublishTarget, error) {
 	t := store.PublishTarget{Name: strings.TrimSpace(in.Name), Endpoint: strings.TrimRight(strings.TrimSpace(in.Endpoint), "/"),
-		Region: strings.TrimSpace(in.Region), Bucket: strings.TrimSpace(in.Bucket), Enabled: in.Enabled}
+		Region: strings.TrimSpace(in.Region), Bucket: strings.TrimSpace(in.Bucket), Enabled: in.Enabled, Nuclei: in.Nuclei}
 	if t.Name == "" || hasControl(t.Name) {
 		return t, bad("Give the target a name (one line of text).")
 	}
@@ -86,8 +87,8 @@ func (s *Service) clean(in TargetInput, newTarget bool) (store.PublishTarget, er
 	return t, nil
 }
 
-// AddTarget adds a target and returns its id; when it is on, its first push starts in the
-// background. Refused: no machine key (ErrNoSecretKey), a field as typed (*BadTargetError),
+// AddTarget adds a target and returns its id; when it is on, its first push (and, when it takes
+// them, its first template push) starts in the background. Refused: no machine key (ErrNoSecretKey), a field as typed (*BadTargetError),
 // the backup bucket (ErrBackupBucket), a name or a place another target has.
 func (s *Service) AddTarget(ctx context.Context, in TargetInput, by string) (int32, error) {
 	if s.key == nil {
@@ -104,15 +105,18 @@ func (s *Service) AddTarget(ctx context.Context, in TargetInput, by string) (int
 	}
 	if t.Enabled {
 		s.StartPush(id)
+		if t.Nuclei {
+			s.StartNucleiPush(id)
+		}
 	}
 	return id, nil
 }
 
 // EditTarget saves an edit of target id, refused as AddTarget is (store.ErrNotFound when
 // there is no such target); a key left empty keeps the stored one, but keys that do not open
-// with this machine's key are entered both again. When the target is on, a push starts in the
-// background (a target switched on gets the newest version); switched off, the first make no
-// longer waits for its check.
+// with this machine's key are entered both again. When the target is on, a push (and a template
+// push, when it takes them) starts in the background (a target switched on gets the newest
+// version); switched off, the first make no longer waits for its check.
 func (s *Service) EditTarget(ctx context.Context, id int32, in TargetInput, by string) error {
 	if s.key == nil {
 		return ErrNoSecretKey
@@ -134,6 +138,9 @@ func (s *Service) EditTarget(ctx context.Context, id int32, in TargetInput, by s
 	}
 	if t.Enabled {
 		s.StartPush(id)
+		if t.Nuclei {
+			s.StartNucleiPush(id)
+		}
 	} else {
 		s.checked(id) // the first make no longer waits for its check
 	}

@@ -375,3 +375,14 @@ DELETE FROM sec_nuclei_archives WHERE source_id = @source_id::int;
 -- name: TakeNucleiPending :one
 WITH old AS (SELECT pending FROM nuclei_state FOR UPDATE)
 UPDATE nuclei_state SET pending = false FROM old RETURNING old.pending::boolean AS pending;
+
+-- What a template push reads with the sources and the archives (one read-only transaction): the
+-- revision, and whether a change waits to be made (the archives are then not those of the
+-- revision).
+-- name: NucleiPublishState :one
+SELECT revision, pending FROM nuclei_state;
+
+-- "Publish anyway": the revision is raised above the one a target holds (never lowered), and
+-- the archives are made again.
+-- name: RaiseNucleiRevisionAbove :one
+UPDATE nuclei_state SET revision = GREATEST(revision, @above::bigint) + 1, pending = true RETURNING revision;

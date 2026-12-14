@@ -2,19 +2,26 @@
 -- pg_locks there (sqlc does not know the view).
 
 -- name: InsertPublishTarget :one
-INSERT INTO publish_targets (name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, updated_by, updated_at)
-VALUES (@name, @endpoint, @endpoint_key, @region, @bucket, @prefix, @access_key, @secret_key, @enabled, @updated_by, @updated_at)
+INSERT INTO publish_targets (name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, nuclei, updated_by, updated_at)
+VALUES (@name, @endpoint, @endpoint_key, @region, @bucket, @prefix, @access_key, @secret_key, @enabled, @nuclei, @updated_by, @updated_at)
 RETURNING id;
 
 -- An edit: a key left out (NULL) keeps the stored one. A target moved to another place
--- (endpoint, bucket or prefix) holds no version there yet: its state starts again.
+-- (endpoint, bucket or prefix) holds no version and no templates there yet: its state, the
+-- catalogue's and the templates', starts again.
 -- name: UpdatePublishTarget :execrows
 UPDATE publish_targets SET name = @name, endpoint = @endpoint, endpoint_key = @endpoint_key, region = @region, bucket = @bucket, prefix = @prefix,
     access_key = COALESCE(sqlc.narg(access_key)::bytea, access_key), secret_key = COALESCE(sqlc.narg(secret_key)::bytea, secret_key),
-    enabled = @enabled, updated_by = @updated_by, updated_at = @updated_at,
+    enabled = @enabled, nuclei = @nuclei, updated_by = @updated_by, updated_at = @updated_at,
     pushed_version = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN pushed_version ELSE 0 END,
     pushed_at = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN pushed_at END,
-    last_error = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN last_error ELSE '' END
+    last_error = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN last_error ELSE '' END,
+    nuclei_revision = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN nuclei_revision ELSE 0 END,
+    nuclei_pointer = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN nuclei_pointer ELSE '' END,
+    nuclei_pushed_at = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN nuclei_pushed_at END,
+    nuclei_error = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN nuclei_error ELSE '' END,
+    nuclei_ahead = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN nuclei_ahead ELSE 0 END,
+    nuclei_cleanup_failed = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN nuclei_cleanup_failed ELSE 0 END
 WHERE id = @id;
 
 -- name: DeletePublishTarget :execrows
@@ -49,3 +56,35 @@ WHERE id = @id AND endpoint_key = @endpoint_key AND bucket = @bucket AND prefix 
 -- A note on the target (its keys do not open); no row when the note is there already.
 -- name: NotePublishTarget :execrows
 UPDATE publish_targets SET last_error = @last_error WHERE id = @id AND last_error <> @last_error;
+
+-- Every target that is on and takes the templates, by name.
+-- name: EnabledNucleiTargets :many
+SELECT id, name FROM publish_targets WHERE enabled AND nuclei ORDER BY name COLLATE "C", id;
+
+-- The target holds the templates' pointer (the text as written) at revision: nuclei_pushed_at
+-- moves only when the pointer is new to it; the error is cleared. Only while the target is where
+-- the push read it.
+-- name: NucleiTargetPushed :execrows
+UPDATE publish_targets SET nuclei_pushed_at = CASE WHEN nuclei_pointer = @pointer THEN COALESCE(nuclei_pushed_at, @at) ELSE @at END,
+    nuclei_revision = @revision, nuclei_pointer = @pointer, nuclei_cleanup_failed = @cleanup_failed, nuclei_error = ''
+WHERE id = @id AND endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix;
+
+-- A template push's failure, only while the target is where the push read it.
+-- name: NucleiTargetFailed :execrows
+UPDATE publish_targets SET nuclei_error = @nuclei_error
+WHERE id = @id AND endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix;
+
+-- The target's pointer names a decisions' revision above the database's: marked, only while
+-- the target is where the push read it and the database's revision is still below it (a
+-- "Publish anyway" that committed meanwhile is not undone).
+-- name: NucleiTargetAhead :execrows
+UPDATE publish_targets SET nuclei_ahead = @revision
+WHERE id = @id AND endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix
+    AND (SELECT revision FROM nuclei_state) < @revision;
+
+-- The ahead mark of a target, its row locked for the "Publish anyway" that clears it.
+-- name: LockNucleiTargetAhead :one
+SELECT nuclei_ahead FROM publish_targets WHERE id = $1 FOR UPDATE;
+
+-- name: ClearNucleiTargetAhead :exec
+UPDATE publish_targets SET nuclei_ahead = 0 WHERE id = $1;

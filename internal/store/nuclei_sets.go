@@ -29,6 +29,53 @@ func (s *Store) TryLockNucleiMake(ctx context.Context) (l *SessionLock, taken bo
 	return s.lockSession(ctx, lockNucleiMake, true)
 }
 
+// LockNucleiMake waits for the session lock of making the archives (a template push makes
+// what is pending, and reads what it pushes, while it holds it); the wait ends with ctx.
+func (s *Store) LockNucleiMake(ctx context.Context) (*SessionLock, error) {
+	l, _, err := s.lockSession(ctx, lockNucleiMake, false)
+	return l, err
+}
+
+// NucleiPublish is what a template push builds its pointer from, read in one view of the
+// database: the decisions' revision, whether a change waits to be made (the archives are then
+// not those of the revision), the sources in id order and the archive of each source that has
+// one.
+type NucleiPublish struct {
+	Revision int64
+	Pending  bool
+	Sources  []NucleiSource
+	Archives map[int32]NucleiArchive
+}
+
+// NucleiPublishView reads a NucleiPublish in one read-only transaction: a decision or an import
+// that commits meanwhile is wholly in or wholly out.
+func (s *Store) NucleiPublishView(ctx context.Context) (NucleiPublish, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return NucleiPublish{}, db.CleanError(err)
+	}
+	defer tx.Rollback()
+	q := s.q.WithTx(tx)
+	st, err := q.NucleiPublishState(ctx)
+	if err != nil {
+		return NucleiPublish{}, db.CleanError(err)
+	}
+	sources, err := nucleiSourcesWith(ctx, q)
+	if err != nil {
+		return NucleiPublish{}, err
+	}
+	rows, err := q.ListNucleiArchives(ctx)
+	if err != nil {
+		return NucleiPublish{}, db.CleanError(err)
+	}
+	v := NucleiPublish{Revision: st.Revision, Pending: st.Pending, Sources: sources, Archives: make(map[int32]NucleiArchive, len(rows))}
+	for _, r := range rows {
+		v.Archives[r.SourceID] = NucleiArchive{SourceID: r.SourceID, SHA256: r.Sha256, ListSHA256: r.ListSha256, Bytes: r.Bytes,
+			Templates: int(r.Templates), MadeAt: r.MadeAt}
+	}
+	return v, db.CleanError(tx.Commit())
+}
+
 // NucleiSetFiles delivers, in path order (byte order), what the archive of source sourceID
 // holds: the templates in state published; the helper files those templates name (a folder
 // named gives every file under it); the licence files; and NoticeName with the licence note

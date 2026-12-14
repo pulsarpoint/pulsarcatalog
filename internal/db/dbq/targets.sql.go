@@ -11,6 +11,15 @@ import (
 	"time"
 )
 
+const clearNucleiTargetAhead = `-- name: ClearNucleiTargetAhead :exec
+UPDATE publish_targets SET nuclei_ahead = 0 WHERE id = $1
+`
+
+func (q *Queries) ClearNucleiTargetAhead(ctx context.Context, id int32) error {
+	_, err := q.db.ExecContext(ctx, clearNucleiTargetAhead, id)
+	return err
+}
+
 const countPublishTargets = `-- name: CountPublishTargets :one
 SELECT count(*) FROM publish_targets
 `
@@ -32,6 +41,39 @@ func (q *Queries) DeletePublishTarget(ctx context.Context, id int32) (int64, err
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const enabledNucleiTargets = `-- name: EnabledNucleiTargets :many
+SELECT id, name FROM publish_targets WHERE enabled AND nuclei ORDER BY name COLLATE "C", id
+`
+
+type EnabledNucleiTargetsRow struct {
+	ID   int32
+	Name string
+}
+
+// Every target that is on and takes the templates, by name.
+func (q *Queries) EnabledNucleiTargets(ctx context.Context) ([]EnabledNucleiTargetsRow, error) {
+	rows, err := q.db.QueryContext(ctx, enabledNucleiTargets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EnabledNucleiTargetsRow{}
+	for rows.Next() {
+		var i EnabledNucleiTargetsRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const enabledPublishTargets = `-- name: EnabledPublishTargets :many
@@ -70,8 +112,8 @@ func (q *Queries) EnabledPublishTargets(ctx context.Context) ([]EnabledPublishTa
 
 const insertPublishTarget = `-- name: InsertPublishTarget :one
 
-INSERT INTO publish_targets (name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, updated_by, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+INSERT INTO publish_targets (name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, nuclei, updated_by, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 RETURNING id
 `
 
@@ -85,6 +127,7 @@ type InsertPublishTargetParams struct {
 	AccessKey   []byte
 	SecretKey   []byte
 	Enabled     bool
+	Nuclei      bool
 	UpdatedBy   string
 	UpdatedAt   time.Time
 }
@@ -102,12 +145,25 @@ func (q *Queries) InsertPublishTarget(ctx context.Context, arg InsertPublishTarg
 		arg.AccessKey,
 		arg.SecretKey,
 		arg.Enabled,
+		arg.Nuclei,
 		arg.UpdatedBy,
 		arg.UpdatedAt,
 	)
 	var id int32
 	err := row.Scan(&id)
 	return id, err
+}
+
+const lockNucleiTargetAhead = `-- name: LockNucleiTargetAhead :one
+SELECT nuclei_ahead FROM publish_targets WHERE id = $1 FOR UPDATE
+`
+
+// The ahead mark of a target, its row locked for the "Publish anyway" that clears it.
+func (q *Queries) LockNucleiTargetAhead(ctx context.Context, id int32) (int64, error) {
+	row := q.db.QueryRowContext(ctx, lockNucleiTargetAhead, id)
+	var nuclei_ahead int64
+	err := row.Scan(&nuclei_ahead)
+	return nuclei_ahead, err
 }
 
 const notePublishTarget = `-- name: NotePublishTarget :execrows
@@ -122,6 +178,102 @@ type NotePublishTargetParams struct {
 // A note on the target (its keys do not open); no row when the note is there already.
 func (q *Queries) NotePublishTarget(ctx context.Context, arg NotePublishTargetParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, notePublishTarget, arg.LastError, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const nucleiTargetAhead = `-- name: NucleiTargetAhead :execrows
+UPDATE publish_targets SET nuclei_ahead = $1
+WHERE id = $2 AND endpoint_key = $3 AND bucket = $4 AND prefix = $5
+    AND (SELECT revision FROM nuclei_state) < $1
+`
+
+type NucleiTargetAheadParams struct {
+	Revision    int64
+	ID          int32
+	EndpointKey string
+	Bucket      string
+	Prefix      string
+}
+
+// The target's pointer names a decisions' revision above the database's: marked, only while
+// the target is where the push read it and the database's revision is still below it (a
+// "Publish anyway" that committed meanwhile is not undone).
+func (q *Queries) NucleiTargetAhead(ctx context.Context, arg NucleiTargetAheadParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, nucleiTargetAhead,
+		arg.Revision,
+		arg.ID,
+		arg.EndpointKey,
+		arg.Bucket,
+		arg.Prefix,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const nucleiTargetFailed = `-- name: NucleiTargetFailed :execrows
+UPDATE publish_targets SET nuclei_error = $1
+WHERE id = $2 AND endpoint_key = $3 AND bucket = $4 AND prefix = $5
+`
+
+type NucleiTargetFailedParams struct {
+	NucleiError string
+	ID          int32
+	EndpointKey string
+	Bucket      string
+	Prefix      string
+}
+
+// A template push's failure, only while the target is where the push read it.
+func (q *Queries) NucleiTargetFailed(ctx context.Context, arg NucleiTargetFailedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, nucleiTargetFailed,
+		arg.NucleiError,
+		arg.ID,
+		arg.EndpointKey,
+		arg.Bucket,
+		arg.Prefix,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const nucleiTargetPushed = `-- name: NucleiTargetPushed :execrows
+UPDATE publish_targets SET nuclei_pushed_at = CASE WHEN nuclei_pointer = $1 THEN COALESCE(nuclei_pushed_at, $2) ELSE $2 END,
+    nuclei_revision = $3, nuclei_pointer = $1, nuclei_cleanup_failed = $4, nuclei_error = ''
+WHERE id = $5 AND endpoint_key = $6 AND bucket = $7 AND prefix = $8
+`
+
+type NucleiTargetPushedParams struct {
+	Pointer       string
+	At            sql.NullTime
+	Revision      int64
+	CleanupFailed int32
+	ID            int32
+	EndpointKey   string
+	Bucket        string
+	Prefix        string
+}
+
+// The target holds the templates' pointer (the text as written) at revision: nuclei_pushed_at
+// moves only when the pointer is new to it; the error is cleared. Only while the target is where
+// the push read it.
+func (q *Queries) NucleiTargetPushed(ctx context.Context, arg NucleiTargetPushedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, nucleiTargetPushed,
+		arg.Pointer,
+		arg.At,
+		arg.Revision,
+		arg.CleanupFailed,
+		arg.ID,
+		arg.EndpointKey,
+		arg.Bucket,
+		arg.Prefix,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -281,11 +433,17 @@ func (q *Queries) PublishTargetsPage(ctx context.Context, arg PublishTargetsPage
 const updatePublishTarget = `-- name: UpdatePublishTarget :execrows
 UPDATE publish_targets SET name = $1, endpoint = $2, endpoint_key = $3, region = $4, bucket = $5, prefix = $6,
     access_key = COALESCE($7::bytea, access_key), secret_key = COALESCE($8::bytea, secret_key),
-    enabled = $9, updated_by = $10, updated_at = $11,
+    enabled = $9, nuclei = $10, updated_by = $11, updated_at = $12,
     pushed_version = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN pushed_version ELSE 0 END,
     pushed_at = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN pushed_at END,
-    last_error = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN last_error ELSE '' END
-WHERE id = $12
+    last_error = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN last_error ELSE '' END,
+    nuclei_revision = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN nuclei_revision ELSE 0 END,
+    nuclei_pointer = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN nuclei_pointer ELSE '' END,
+    nuclei_pushed_at = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN nuclei_pushed_at END,
+    nuclei_error = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN nuclei_error ELSE '' END,
+    nuclei_ahead = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN nuclei_ahead ELSE 0 END,
+    nuclei_cleanup_failed = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN nuclei_cleanup_failed ELSE 0 END
+WHERE id = $13
 `
 
 type UpdatePublishTargetParams struct {
@@ -298,13 +456,15 @@ type UpdatePublishTargetParams struct {
 	AccessKey   []byte
 	SecretKey   []byte
 	Enabled     bool
+	Nuclei      bool
 	UpdatedBy   string
 	UpdatedAt   time.Time
 	ID          int32
 }
 
 // An edit: a key left out (NULL) keeps the stored one. A target moved to another place
-// (endpoint, bucket or prefix) holds no version there yet: its state starts again.
+// (endpoint, bucket or prefix) holds no version and no templates there yet: its state, the
+// catalogue's and the templates', starts again.
 func (q *Queries) UpdatePublishTarget(ctx context.Context, arg UpdatePublishTargetParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, updatePublishTarget,
 		arg.Name,
@@ -316,6 +476,7 @@ func (q *Queries) UpdatePublishTarget(ctx context.Context, arg UpdatePublishTarg
 		arg.AccessKey,
 		arg.SecretKey,
 		arg.Enabled,
+		arg.Nuclei,
 		arg.UpdatedBy,
 		arg.UpdatedAt,
 		arg.ID,

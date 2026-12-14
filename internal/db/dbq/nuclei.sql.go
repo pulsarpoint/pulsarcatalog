@@ -1068,6 +1068,25 @@ func (q *Queries) NucleiImports(ctx context.Context) (int64, error) {
 	return imports, err
 }
 
+const nucleiPublishState = `-- name: NucleiPublishState :one
+SELECT revision, pending FROM nuclei_state
+`
+
+type NucleiPublishStateRow struct {
+	Revision int64
+	Pending  bool
+}
+
+// What a template push reads with the sources and the archives (one read-only transaction): the
+// revision, and whether a change waits to be made (the archives are then not those of the
+// revision).
+func (q *Queries) NucleiPublishState(ctx context.Context) (NucleiPublishStateRow, error) {
+	row := q.db.QueryRowContext(ctx, nucleiPublishState)
+	var i NucleiPublishStateRow
+	err := row.Scan(&i.Revision, &i.Pending)
+	return i, err
+}
+
 const nucleiRevision = `-- name: NucleiRevision :one
 SELECT revision FROM nuclei_state
 `
@@ -1331,6 +1350,19 @@ UPDATE nuclei_state SET revision = revision + 1, pending = true
 func (q *Queries) RaiseNucleiRevision(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, raiseNucleiRevision)
 	return err
+}
+
+const raiseNucleiRevisionAbove = `-- name: RaiseNucleiRevisionAbove :one
+UPDATE nuclei_state SET revision = GREATEST(revision, $1::bigint) + 1, pending = true RETURNING revision
+`
+
+// "Publish anyway": the revision is raised above the one a target holds (never lowered), and
+// the archives are made again.
+func (q *Queries) RaiseNucleiRevisionAbove(ctx context.Context, above int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, raiseNucleiRevisionAbove, above)
+	var revision int64
+	err := row.Scan(&revision)
+	return revision, err
 }
 
 const saveNucleiArchive = `-- name: SaveNucleiArchive :execrows

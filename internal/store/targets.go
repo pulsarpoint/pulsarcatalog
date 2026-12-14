@@ -22,8 +22,8 @@ const lockPushTargets = 7050221
 func lockPushTarget(id int32) int64 { return lockPushTargets<<32 | int64(uint32(id)) }
 
 // PublishTarget is a row of publish_targets. AccessKey and SecretKey are the sealed values
-// (internal/secret); on an edit, nil keeps the stored one. Running is set by PublishTargets
-// only: the target's push lock is held.
+// (internal/secret); on an edit, nil keeps the stored one. Running and NucleiRunning are set by
+// PublishTargets only: the target's push lock, or its template push lock, is held.
 type PublishTarget struct {
 	ID                                     int32
 	Name, Endpoint, Region, Bucket, Prefix string
@@ -35,6 +35,20 @@ type PublishTarget struct {
 	UpdatedBy                              string
 	UpdatedAt                              time.Time
 	Running                                bool
+
+	// The Nuclei templates: Nuclei says the target takes them. NucleiRevision and NucleiPointer
+	// are the decisions' revision and the pointer's text it was last found or left holding,
+	// NucleiPushedAt when that pointer was written. NucleiAhead is the revision of a pointer
+	// found above the database's (0: none): nothing is pushed until "Publish anyway".
+	// NucleiCleanupFailed counts the old archives the last cleanup could not delete.
+	Nuclei              bool
+	NucleiRevision      int64
+	NucleiPointer       string
+	NucleiPushedAt      time.Time // zero: never
+	NucleiError         string
+	NucleiAhead         int64
+	NucleiCleanupFailed int
+	NucleiRunning       bool
 }
 
 // The refusals of a save that are the person's to fix.
@@ -62,7 +76,7 @@ func targetSaveError(err error) error {
 func (s *Store) InsertPublishTarget(ctx context.Context, t PublishTarget) (int32, error) {
 	id, err := s.q.InsertPublishTarget(ctx, dbq.InsertPublishTargetParams{Name: t.Name, Endpoint: t.Endpoint,
 		EndpointKey: config.EndpointKey(t.Endpoint), Region: t.Region,
-		Bucket: t.Bucket, Prefix: t.Prefix, AccessKey: t.AccessKey, SecretKey: t.SecretKey, Enabled: t.Enabled,
+		Bucket: t.Bucket, Prefix: t.Prefix, AccessKey: t.AccessKey, SecretKey: t.SecretKey, Enabled: t.Enabled, Nuclei: t.Nuclei,
 		UpdatedBy: t.UpdatedBy, UpdatedAt: t.UpdatedAt.UTC().Truncate(time.Millisecond)})
 	if err != nil {
 		return 0, targetSaveError(err)
@@ -71,8 +85,9 @@ func (s *Store) InsertPublishTarget(ctx context.Context, t PublishTarget) (int32
 }
 
 // UpdatePublishTarget saves an edit of target t.ID: a nil key keeps the stored one, and a
-// target moved to another place (endpoint, bucket or prefix) starts with no version pushed and
-// no icon object recorded: the new place holds nothing. ErrNotFound when there is no such
+// target moved to another place (endpoint, bucket or prefix) starts with no version pushed, no
+// icon object recorded and nothing of the templates recorded (no pointer, error, ahead mark or
+// count): the new place holds nothing. ErrNotFound when there is no such
 // target; ErrTargetNameUsed or ErrTargetPlaceUsed as for an insert.
 //
 // The target's row is locked first: a push's record of an icon (TargetIconPushed, which reads
@@ -95,7 +110,7 @@ func (s *Store) UpdatePublishTarget(ctx context.Context, t PublishTarget) error 
 	}
 	n, err := q.UpdatePublishTarget(ctx, dbq.UpdatePublishTargetParams{ID: t.ID, Name: t.Name, Endpoint: t.Endpoint,
 		EndpointKey: key, Region: t.Region,
-		Bucket: t.Bucket, Prefix: t.Prefix, AccessKey: t.AccessKey, SecretKey: t.SecretKey, Enabled: t.Enabled,
+		Bucket: t.Bucket, Prefix: t.Prefix, AccessKey: t.AccessKey, SecretKey: t.SecretKey, Enabled: t.Enabled, Nuclei: t.Nuclei,
 		UpdatedBy: t.UpdatedBy, UpdatedAt: t.UpdatedAt.UTC().Truncate(time.Millisecond)})
 	if err != nil {
 		return targetSaveError(err)
@@ -127,7 +142,9 @@ func (s *Store) DeletePublishTarget(ctx context.Context, id int32) error {
 func targetFrom(r dbq.PublishTarget) PublishTarget {
 	return PublishTarget{ID: r.ID, Name: r.Name, Endpoint: r.Endpoint, Region: r.Region, Bucket: r.Bucket, Prefix: r.Prefix,
 		AccessKey: r.AccessKey, SecretKey: r.SecretKey, Enabled: r.Enabled, PushedVersion: r.PushedVersion, PushedAt: r.PushedAt.Time,
-		LastError: r.LastError, UpdatedBy: r.UpdatedBy, UpdatedAt: r.UpdatedAt}
+		LastError: r.LastError, UpdatedBy: r.UpdatedBy, UpdatedAt: r.UpdatedAt,
+		Nuclei: r.Nuclei, NucleiRevision: r.NucleiRevision, NucleiPointer: r.NucleiPointer, NucleiPushedAt: r.NucleiPushedAt.Time,
+		NucleiError: r.NucleiError, NucleiAhead: r.NucleiAhead, NucleiCleanupFailed: int(r.NucleiCleanupFailed)}
 }
 
 // PublishTarget reads one target; ErrNotFound when there is none.
@@ -142,8 +159,9 @@ func (s *Store) PublishTarget(ctx context.Context, id int32) (PublishTarget, err
 	return targetFrom(r), nil
 }
 
-// PublishTargets reads one page of the targets by name, each with whether its push runs (its
-// push lock is held by some session of this database), and whether another page follows.
+// PublishTargets reads one page of the targets by name, each with whether its push and its
+// template push run (their locks are held by some session of this database), and whether
+// another page follows.
 func (s *Store) PublishTargets(ctx context.Context, page int64) ([]PublishTarget, bool, error) {
 	page = Page(page)
 	rows, err := s.q.PublishTargetsPage(ctx, dbq.PublishTargetsPageParams{Limit: PageSize + 1, Offset: int32((page - 1) * PageSize)})
@@ -154,23 +172,28 @@ func (s *Store) PublishTargets(ctx context.Context, page int64) ([]PublishTarget
 	if more {
 		rows = rows[:PageSize]
 	}
-	running, err := s.pushesRunning(ctx)
+	running, err := s.pushesRunning(ctx, lockPushTargets)
+	if err != nil {
+		return nil, false, err
+	}
+	nuclei, err := s.pushesRunning(ctx, lockNucleiPushes)
 	if err != nil {
 		return nil, false, err
 	}
 	out := make([]PublishTarget, len(rows))
 	for i, r := range rows {
 		out[i] = targetFrom(r)
-		out[i].Running = running[r.ID]
+		out[i].Running, out[i].NucleiRunning = running[r.ID], nuclei[r.ID]
 	}
 	return out, more, nil
 }
 
-// pushesRunning reads the ids whose push lock is held in this database.
-func (s *Store) pushesRunning(ctx context.Context) (map[int32]bool, error) {
+// pushesRunning reads the ids whose lock of the class (lockPushTargets, lockNucleiPushes) is
+// held in this database.
+func (s *Store) pushesRunning(ctx context.Context, class int64) (map[int32]bool, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT objid::bigint FROM pg_locks WHERE locktype = 'advisory' AND granted
 		AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-		AND classid::bigint = $1 AND objsubid = 1`, int64(lockPushTargets))
+		AND classid::bigint = $1 AND objsubid = 1`, class)
 	if err != nil {
 		return nil, db.CleanError(err)
 	}
@@ -248,4 +271,81 @@ func (s *Store) LockPushTarget(ctx context.Context, id int32) (*SessionLock, err
 // of that target runs (in this process or another).
 func (s *Store) TryLockPushTarget(ctx context.Context, id int32) (l *SessionLock, taken bool, err error) {
 	return s.lockSession(ctx, lockPushTarget(id), true)
+}
+
+// TryLockNucleiPush takes the target's template push lock without waiting: taken is false when
+// a template push of that target runs (in this process or another). It is not the target's
+// push lock: the catalogue's push and the templates' never wait for each other.
+func (s *Store) TryLockNucleiPush(ctx context.Context, id int32) (l *SessionLock, taken bool, err error) {
+	return s.lockSession(ctx, lockNucleiPushes<<32|int64(uint32(id)), true)
+}
+
+// EnabledNucleiTargets reads every target that is on and takes the templates, by name.
+func (s *Store) EnabledNucleiTargets(ctx context.Context) ([]TargetRef, error) {
+	rows, err := s.q.EnabledNucleiTargets(ctx)
+	if err != nil {
+		return nil, db.CleanError(err)
+	}
+	out := make([]TargetRef, len(rows))
+	for i, r := range rows {
+		out[i] = TargetRef{ID: r.ID, Name: r.Name}
+	}
+	return out, nil
+}
+
+// NucleiTargetPushed records that target t holds pointer (its text as written) at the
+// decisions' revision, with the count of old archives its cleanup could not delete, and clears
+// its template error; nuclei_pushed_at moves to at only when the pointer is new to it. recorded
+// is false when the target is no longer where t says (an edit moved it) or is gone.
+func (s *Store) NucleiTargetPushed(ctx context.Context, t PublishTarget, revision int64, pointer string, cleanupFailed int, at time.Time) (bool, error) {
+	n, err := s.q.NucleiTargetPushed(ctx, dbq.NucleiTargetPushedParams{ID: t.ID, EndpointKey: config.EndpointKey(t.Endpoint), Bucket: t.Bucket,
+		Prefix: t.Prefix, Revision: revision, Pointer: pointer, CleanupFailed: int32(cleanupFailed),
+		At: sql.NullTime{Time: at.UTC().Truncate(time.Millisecond), Valid: true}})
+	return n > 0, db.CleanError(err)
+}
+
+// NucleiTargetFailed records a template push's failure on target t, even when ctx has ended,
+// unless the target is no longer where t says. The text names no endpoint, bucket or key. The
+// catalogue's last error is not touched.
+func (s *Store) NucleiTargetFailed(ctx context.Context, t PublishTarget, lastError string) (bool, error) {
+	n, err := s.q.NucleiTargetFailed(context.WithoutCancel(ctx), dbq.NucleiTargetFailedParams{ID: t.ID, EndpointKey: config.EndpointKey(t.Endpoint),
+		Bucket: t.Bucket, Prefix: t.Prefix, NucleiError: lastError})
+	return n > 0, db.CleanError(err)
+}
+
+// NucleiTargetAhead marks target t as holding the decisions' revision, above the database's:
+// its templates are not pushed until PublishNucleiAnyway. Nothing is marked when the target is
+// no longer where t says, or when the database's revision is no longer below revision.
+func (s *Store) NucleiTargetAhead(ctx context.Context, t PublishTarget, revision int64) (bool, error) {
+	n, err := s.q.NucleiTargetAhead(context.WithoutCancel(ctx), dbq.NucleiTargetAheadParams{ID: t.ID, EndpointKey: config.EndpointKey(t.Endpoint),
+		Bucket: t.Bucket, Prefix: t.Prefix, Revision: revision})
+	return n > 0, db.CleanError(err)
+}
+
+// ErrNucleiNotAhead is PublishNucleiAnyway's refusal of a target that is not marked ahead.
+var ErrNucleiNotAhead = errors.New("this target does not hold newer decisions than this database")
+
+// PublishNucleiAnyway raises the decisions' revision above the one target id was found holding
+// (never lowering it), clears the target's ahead mark and sets the archives to be made, in one
+// transaction under lockNuclei. ahead is the target's revision, revision the database's now.
+// ErrNotFound when there is no such target; ErrNucleiNotAhead when it is not marked.
+func (s *Store) PublishNucleiAnyway(ctx context.Context, id int32) (ahead, revision int64, err error) {
+	err = s.inNucleiTx(ctx, func(q *dbq.Queries) error {
+		var err error
+		ahead, err = q.LockNucleiTargetAhead(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return db.CleanError(err)
+		}
+		if ahead == 0 {
+			return ErrNucleiNotAhead
+		}
+		if revision, err = q.RaiseNucleiRevisionAbove(ctx, ahead); err != nil {
+			return db.CleanError(err)
+		}
+		return db.CleanError(q.ClearNucleiTargetAhead(ctx, id))
+	})
+	return ahead, revision, err
 }

@@ -4,17 +4,24 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/nuclei"
+	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -67,7 +74,13 @@ func nucleiHelper(path, content string) nuclei.File {
 // importNuclei reads templates and files into the WordPress source, as an import does.
 func (e *env) importNuclei(commit string, tpls []nuclei.Template, files []nuclei.File) {
 	e.t.Helper()
-	src, err := e.st.NucleiSource(e.t.Context(), wordpress)
+	e.importInto(wordpress, commit, tpls, files)
+}
+
+// importInto reads templates and files into source id, as an import does.
+func (e *env) importInto(id int32, commit string, tpls []nuclei.Template, files []nuclei.File) {
+	e.t.Helper()
+	src, err := e.st.NucleiSource(e.t.Context(), id)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -89,7 +102,13 @@ func (e *env) importNuclei(commit string, tpls []nuclei.Template, files []nuclei
 
 func (e *env) decideNuclei(path, action string) {
 	e.t.Helper()
-	d, err := e.st.NucleiTemplate(e.t.Context(), "wordpress", path)
+	e.decideIn(wordpress, "wordpress", path, action)
+}
+
+// decideIn decides about the template at path of source id (slug).
+func (e *env) decideIn(id int32, slug, path, action string) {
+	e.t.Helper()
+	d, err := e.st.NucleiTemplate(e.t.Context(), slug, path)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -98,7 +117,7 @@ func (e *env) decideNuclei(path, action string) {
 		e.t.Fatal(err)
 	}
 	seen := store.NucleiSeen{Revision: rev, Fingerprint: d.Fingerprint, Reasons: d.Kinds}
-	if err := e.st.DecideNucleiTemplate(e.t.Context(), wordpress, path, action, seen, "ann", now); err != nil {
+	if err := e.st.DecideNucleiTemplate(e.t.Context(), id, path, action, seen, "ann", now); err != nil {
 		e.t.Fatalf("%s %s: %v", action, path, err)
 	}
 }
@@ -106,11 +125,17 @@ func (e *env) decideNuclei(path, action string) {
 // publishing switches the WordPress source's publishing and sets its licence note.
 func (e *env) publishing(on bool, note string) {
 	e.t.Helper()
-	src, err := e.st.NucleiSource(e.t.Context(), wordpress)
+	e.saveSource(wordpress, func(src *store.NucleiSource) { src.Publishing, src.LicenceNote = on, note })
+}
+
+// saveSource changes source id's settings with change, as a person's save does.
+func (e *env) saveSource(id int32, change func(*store.NucleiSource)) {
+	e.t.Helper()
+	src, err := e.st.NucleiSource(e.t.Context(), id)
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	src.Publishing, src.LicenceNote = on, note
+	change(&src)
 	rev, err := e.st.NucleiRevision(e.t.Context())
 	if err != nil {
 		e.t.Fatal(err)
@@ -405,5 +430,641 @@ func TestAMakeThatKeepsBeingOvertakenGivesUpAfterThree(t *testing.T) {
 	}
 	if !e.pendingNuclei() {
 		t.Error("pending is not set")
+	}
+}
+
+// addNuclei adds an enabled target named name, on the bucket of the same name, that takes the
+// templates.
+func (e *env) addNuclei(svc *catalog.Service, name string) int32 {
+	e.t.Helper()
+	id, err := svc.AddTarget(e.t.Context(), catalog.TargetInput{Name: name, Endpoint: "https://s3.example", Region: "auto", Bucket: name,
+		AccessKey: "access-" + name, SecretKey: "secret-" + name, Enabled: true, Nuclei: true}, "owner")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return id
+}
+
+// nucleiPointerIn reads the template pointer in the bucket named name, and its text.
+func (e *env) nucleiPointerIn(name string) (publish.NucleiPointer, string) {
+	e.t.Helper()
+	raw, err := e.bucket(name).ReadAll(e.t.Context(), publish.NucleiLatestKey)
+	if err != nil {
+		e.t.Fatalf("%s: %v", publish.NucleiLatestKey, err)
+	}
+	var p publish.NucleiPointer
+	if err := json.Unmarshal(raw, &p); err != nil {
+		e.t.Fatal(err)
+	}
+	return p, string(raw)
+}
+
+// archivesIn lists the archive keys in the bucket named name.
+func (e *env) archivesIn(name string) []string {
+	e.t.Helper()
+	var out []string
+	for _, k := range keys(e.t, e.bucket(name)) {
+		if strings.HasPrefix(k, publish.NucleiArchivesPrefix) {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// nucleiTarget is what the database records of a target's templates.
+type nucleiTarget struct {
+	revision, ahead int64
+	pointer, err    string
+	cleanupFailed   int
+	pushedAt        sql.NullTime
+}
+
+func (e *env) nucleiTarget(name string) nucleiTarget {
+	e.t.Helper()
+	var n nucleiTarget
+	if err := e.d.QueryRowContext(e.t.Context(), `SELECT nuclei_revision, nuclei_ahead, nuclei_pointer, nuclei_error, nuclei_cleanup_failed,
+		nuclei_pushed_at FROM publish_targets WHERE name = $1`, name).Scan(&n.revision, &n.ahead, &n.pointer, &n.err, &n.cleanupFailed, &n.pushedAt); err != nil {
+		e.t.Fatal(err)
+	}
+	return n
+}
+
+func (e *env) revision() int64 {
+	e.t.Helper()
+	r, err := e.st.NucleiRevision(e.t.Context())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return r
+}
+
+// pushNuclei pushes the templates to target id and wants outcome.
+func (e *env) pushNuclei(svc *catalog.Service, id int32, want catalog.Outcome) catalog.PushResult {
+	e.t.Helper()
+	r := svc.PushNuclei(e.t.Context(), id)
+	if r.Outcome != want {
+		e.t.Fatalf("push of %d: %+v, want %s", id, r, want)
+	}
+	return r
+}
+
+func TestAPushOfTemplates(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	id := e.addNuclei(svc, "r2")
+	r := e.pushNuclei(svc, id, catalog.Pushed)
+	row, _, _, ok := e.archiveOf() // the push made what was pending
+	if !ok {
+		t.Fatal("no archive was made")
+	}
+	data, _, err := e.st.NucleiArchiveData(t.Context(), wordpress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := publish.NucleiArchiveKey(row.SHA256)
+	if w := e.hook("r2").written(); strings.Join(w, " ") != key+" "+publish.NucleiLatestKey {
+		t.Fatalf("written %v", w)
+	}
+	if got, err := e.bucket("r2").ReadAll(t.Context(), key); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("the archive is not the database's bytes: %v", err)
+	}
+	p, raw := e.nucleiPointerIn("r2")
+	want := publish.NucleiPointer{Format: publish.NucleiFormat, MadeAt: "2026-12-07T10:00:00.123Z", DecisionsRevision: e.revision(),
+		Sources: []publish.NucleiPointerSource{{Slug: "wordpress", Name: "WordPress (Wordfence)", Repository: "topscoder/nuclei-wordfence-cve",
+			Commit: "c1", LicenceNote: "MIT, see LICENSE", Archive: key, SHA256: row.SHA256, Bytes: row.Bytes, Templates: 2}}}
+	if !reflect.DeepEqual(p, want) || r.Version != want.DecisionsRevision {
+		t.Fatalf("%+v\nwant %+v (%+v)", p, want, r)
+	}
+	if n := e.nucleiTarget("r2"); n.revision != want.DecisionsRevision || n.pointer != raw || n.err != "" || n.cleanupFailed != 0 ||
+		!n.pushedAt.Valid || !n.pushedAt.Time.Equal(now) {
+		t.Fatalf("%+v", n)
+	}
+	// nothing changed: nothing written
+	e.pushNuclei(svc, id, catalog.UpToDate)
+	if w := e.hook("r2").written(); len(w) != 2 {
+		t.Fatalf("written %v", w)
+	}
+	// the catalogue's own keys are not touched
+	if ks := keys(t, e.bucket("r2")); strings.Join(ks, " ") != key+" "+publish.NucleiLatestKey {
+		t.Fatalf("%v", ks)
+	}
+}
+
+func TestATargetWithoutTheSwitchGetsNothing(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	e.storeImport(batch("a", "Nginx"))
+	if _, err := svc.Make(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	plain := e.add(svc, "plain", "")
+	e.pushNuclei(svc, plain, catalog.Off)
+	if r := svc.Push(t.Context(), plain); r.Outcome != catalog.Pushed {
+		t.Fatalf("the catalogue's push: %+v", r)
+	}
+	// a target that takes templates but is switched off gets nothing either
+	off := e.addNuclei(svc, "off")
+	if err := svc.EditTarget(t.Context(), off, catalog.TargetInput{Name: "off", Endpoint: "https://s3.example", Bucket: "off", Nuclei: true}, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	e.pushNuclei(svc, off, catalog.Off)
+	for _, name := range []string{"plain", "off"} {
+		for _, k := range keys(t, e.bucket(name)) {
+			if strings.HasPrefix(k, "v1/nuclei/") {
+				t.Errorf("%s holds %s", name, k)
+			}
+		}
+	}
+}
+
+func TestATargetSwitchedOnLaterGetsTheSameBytes(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	first := e.addNuclei(svc, "first")
+	later := e.add(svc, "later", "")
+	e.pushNuclei(svc, first, catalog.Pushed)
+	e.pushNuclei(svc, later, catalog.Off)
+	if err := svc.EditTarget(t.Context(), later, catalog.TargetInput{Name: "later", Endpoint: "https://s3.example", Bucket: "later",
+		Enabled: true, Nuclei: true}, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	e.pushNuclei(svc, later, catalog.Pushed)
+	a, b := e.archivesIn("first"), e.archivesIn("later")
+	if len(a) != 1 || !slices.Equal(a, b) {
+		t.Fatalf("%v %v", a, b)
+	}
+	x, _ := e.bucket("first").ReadAll(t.Context(), a[0])
+	y, _ := e.bucket("later").ReadAll(t.Context(), b[0])
+	p, _ := e.nucleiPointerIn("first")
+	q, _ := e.nucleiPointerIn("later")
+	if !bytes.Equal(x, y) || !reflect.DeepEqual(p, q) {
+		t.Fatalf("other bytes or pointers: %+v %+v", p, q)
+	}
+}
+
+func TestThePointerComesAfterItsArchives(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	e.seedOfficial()
+	id := e.addNuclei(svc, "r2")
+	// an archive that cannot be written: no pointer
+	e.hook("r2").set(func(key string) error {
+		if strings.HasPrefix(key, publish.NucleiArchivesPrefix) {
+			return errors.New("the bucket refused")
+		}
+		return nil
+	}, nil)
+	e.pushNuclei(svc, id, catalog.Failed)
+	if ok, _ := e.bucket("r2").Exists(t.Context(), publish.NucleiLatestKey); ok {
+		t.Fatal("a pointer without its archives")
+	}
+	if n := e.nucleiTarget("r2"); n.err == "" || n.revision != 0 || n.pointer != "" {
+		t.Fatalf("%+v", n)
+	}
+	e.hook("r2").set(nil, nil)
+	e.pushNuclei(svc, id, catalog.Pushed)
+	w := e.hook("r2").written()
+	if len(w) != 3 || w[2] != publish.NucleiLatestKey || !strings.HasPrefix(w[0], publish.NucleiArchivesPrefix) ||
+		!strings.HasPrefix(w[1], publish.NucleiArchivesPrefix) {
+		t.Fatalf("written %v", w)
+	}
+	if n := e.nucleiTarget("r2"); n.err != "" {
+		t.Fatalf("the error stayed: %+v", n)
+	}
+}
+
+func TestAFailingTargetHoldsBackNothing(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	e.storeImport(batch("a", "Nginx"))
+	if _, err := svc.Make(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	good := e.addNuclei(svc, "r2")
+	bad := e.addNuclei(svc, "rustfs")
+	e.hook("rustfs").set(func(key string) error {
+		if strings.HasPrefix(key, "v1/nuclei/") {
+			return errors.New("the bucket refused")
+		}
+		return nil
+	}, nil)
+	if r := e.pushNuclei(svc, bad, catalog.Failed); r.Err == nil {
+		t.Fatalf("%+v", r)
+	}
+	e.pushNuclei(svc, good, catalog.Pushed)
+	// the catalogue's push of the failing target is not held back, and neither records on the other
+	if r := svc.Push(t.Context(), bad); r.Outcome != catalog.Pushed {
+		t.Fatalf("the catalogue's push: %+v", r)
+	}
+	if v, last := e.pushed("rustfs"); v != 1 || last != "" {
+		t.Fatalf("the catalogue's state: %d %q", v, last)
+	}
+	n := e.nucleiTarget("rustfs")
+	if n.err == "" || n.revision != 0 {
+		t.Fatalf("%+v", n)
+	}
+	for _, s := range []string{"s3.example", "rustfs", "access-", "secret-"} {
+		if strings.Contains(n.err, s) {
+			t.Errorf("the error names %q: %s", s, n.err)
+		}
+	}
+	if n := e.nucleiTarget("r2"); n.err != "" || n.revision == 0 {
+		t.Fatalf("%+v", n)
+	}
+}
+
+func TestOnePushOfATargetAtATime(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	id := e.addNuclei(svc, "r2")
+	reached, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	e.hook("r2").set(nil, func(_ context.Context, key string) error {
+		if key == publish.NucleiLatestKey {
+			once.Do(func() { close(reached); <-release })
+		}
+		return nil
+	})
+	first := make(chan catalog.PushResult, 1)
+	go func() { first <- svc.PushNuclei(t.Context(), id) }()
+	<-reached
+	if r := svc.PushNuclei(t.Context(), id); r.Outcome != catalog.Busy || r.Name != "r2" {
+		t.Errorf("a second push: %+v", r)
+	}
+	close(release)
+	if r := <-first; r.Outcome != catalog.Pushed {
+		t.Fatalf("the first push: %+v", r)
+	}
+}
+
+// killNucleiPushLock ends the session holding a target's template push lock.
+func (e *env) killNucleiPushLock() {
+	if n := e.count(`SELECT count(*) FROM (SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted
+		AND classid::bigint = 7050243 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())) x`); n != 1 {
+		e.t.Errorf("%d push lock sessions ended", n)
+	}
+}
+
+func TestALostLockWritesNoPointerAndDeletesNothing(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	id := e.addNuclei(svc, "r2")
+	// lost while an archive is written: no pointer
+	e.hook("r2").set(func(key string) error {
+		if strings.HasPrefix(key, publish.NucleiArchivesPrefix) {
+			e.killNucleiPushLock()
+		}
+		return nil
+	}, nil)
+	e.pushNuclei(svc, id, catalog.Failed)
+	if ok, _ := e.bucket("r2").Exists(t.Context(), publish.NucleiLatestKey); ok {
+		t.Fatal("a pointer was written after the lock was lost")
+	}
+	e.hook("r2").set(nil, nil)
+	e.pushNuclei(svc, id, catalog.Pushed)
+	e.decideNuclei("cves/a.yaml", "disallow")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	before := e.archivesIn("r2")
+	// lost while the pointer is written: nothing is deleted
+	e.publishing(true, "MIT, a third note")
+	e.hook("r2").set(func(key string) error {
+		if key == publish.NucleiLatestKey {
+			e.killNucleiPushLock()
+		}
+		return nil
+	}, nil)
+	deleted := 0
+	e.hook("r2").mu.Lock()
+	e.hook("r2").delete = func(string) error { deleted++; return nil }
+	e.hook("r2").mu.Unlock()
+	e.pushNuclei(svc, id, catalog.Failed)
+	after := e.archivesIn("r2")
+	if deleted != 0 || len(before) != 2 || len(after) != 3 {
+		t.Fatalf("deleted %d; before %v, after %v", deleted, before, after)
+	}
+}
+
+func TestCleanup(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	id := e.addNuclei(svc, "r2")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	first := e.archivesIn("r2")
+	e.decideNuclei("cves/a.yaml", "disallow")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	second := e.archivesIn("r2")
+	if len(first) != 1 || len(second) != 2 || !slices.Contains(second, first[0]) {
+		t.Fatalf("the replaced pointer's archive is gone: %v %v", first, second)
+	}
+	e.publishing(true, "MIT, a third note")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	third := e.archivesIn("r2")
+	p, _ := e.nucleiPointerIn("r2")
+	if len(third) != 2 || slices.Contains(third, first[0]) || !slices.Contains(third, p.Sources[0].Archive) {
+		t.Fatalf("%v %v %v", first, second, third)
+	}
+	if n := e.nucleiTarget("r2"); n.cleanupFailed != 0 || n.err != "" {
+		t.Fatalf("%+v", n)
+	}
+}
+
+func TestAPushThatChangesNothingDeletesNothing(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	id := e.addNuclei(svc, "r2")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	stray := publish.NucleiArchiveKey(sumOf("an old archive"))
+	if err := e.bucket("r2").WriteAll(t.Context(), stray, []byte("x"), nil); err != nil {
+		t.Fatal(err)
+	}
+	e.pushNuclei(svc, id, catalog.UpToDate)
+	if ok, _ := e.bucket("r2").Exists(t.Context(), stray); !ok {
+		t.Fatal("a push that changed nothing deleted")
+	}
+	// the next push that changes the pointer deletes it
+	e.decideNuclei("cves/a.yaml", "disallow")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	if ok, _ := e.bucket("r2").Exists(t.Context(), stray); ok {
+		t.Fatal("the stray archive stayed")
+	}
+}
+
+func TestAFailedDeleteIsCounted(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	id := e.addNuclei(svc, "r2")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	first := e.archivesIn("r2")
+	e.decideNuclei("cves/a.yaml", "disallow")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	e.publishing(true, "MIT, a third note")
+	h := e.hook("r2")
+	h.mu.Lock()
+	h.delete = func(string) error { return errDenied }
+	h.mu.Unlock()
+	e.pushNuclei(svc, id, catalog.Pushed)
+	if n := e.nucleiTarget("r2"); n.cleanupFailed != 1 || n.err != "" || n.revision != e.revision() {
+		t.Fatalf("%+v", n)
+	}
+	if ok, _ := e.bucket("r2").Exists(t.Context(), first[0]); !ok {
+		t.Fatal("deleted")
+	}
+	// a listing that fails is one failed cleanup
+	h.mu.Lock()
+	h.delete, h.list = nil, func() error { return errDenied }
+	h.mu.Unlock()
+	e.decideNuclei("cves/b.yaml", "disallow")
+	e.decideNuclei("cves/a.yaml", "allow")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	if n := e.nucleiTarget("r2"); n.cleanupFailed != 1 || n.err != "" {
+		t.Fatalf("%+v", n)
+	}
+	h.mu.Lock()
+	h.list = nil
+	h.mu.Unlock()
+	e.decideNuclei("cves/b.yaml", "allow")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	if n := e.nucleiTarget("r2"); n.cleanupFailed != 0 {
+		t.Fatalf("%+v", n)
+	}
+	if ok, _ := e.bucket("r2").Exists(t.Context(), first[0]); ok {
+		t.Fatal("the old archive stayed after a cleanup that could delete")
+	}
+}
+
+func TestANameChangeGivesANewPointerAndTheSameArchive(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	id := e.addNuclei(svc, "r2")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	before, _ := e.nucleiPointerIn("r2")
+	e.saveSource(wordpress, func(src *store.NucleiSource) { src.Name = "Wordfence" })
+	if e.make(svc) {
+		t.Error("a name change made an archive")
+	}
+	e.pushNuclei(svc, id, catalog.Pushed)
+	after, _ := e.nucleiPointerIn("r2")
+	if w := e.hook("r2").written(); len(w) != 3 || w[2] != publish.NucleiLatestKey {
+		t.Fatalf("written %v", w)
+	}
+	if after.Sources[0].Name != "Wordfence" || after.Sources[0].Archive != before.Sources[0].Archive || after.DecisionsRevision <= before.DecisionsRevision {
+		t.Fatalf("%+v, was %+v", after, before)
+	}
+	if ks := e.archivesIn("r2"); len(ks) != 1 {
+		t.Fatalf("%v", ks)
+	}
+}
+
+func TestATargetAhead(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	id := e.addNuclei(svc, "r2")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	backup := e.revision() // the backup is taken here
+	e.decideNuclei("cves/a.yaml", "disallow")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	held, raw := e.nucleiPointerIn("r2")
+	// the backup is restored: A is allowed again and the revision is the backup's
+	e.decideNuclei("cves/a.yaml", "allow")
+	e.exec(`UPDATE nuclei_state SET revision = $1`, backup)
+	before := keys(t, e.bucket("r2"))
+	if r := e.pushNuclei(svc, id, catalog.Ahead); r.Version != held.DecisionsRevision {
+		t.Fatalf("%+v", r)
+	}
+	if _, again := e.nucleiPointerIn("r2"); again != raw || !slices.Equal(keys(t, e.bucket("r2")), before) {
+		t.Fatal("the target was written to")
+	}
+	if n := e.nucleiTarget("r2"); n.ahead != held.DecisionsRevision {
+		t.Fatalf("%+v", n)
+	}
+	// marked: the next push reads nothing
+	reads := 0
+	e.hook("r2").set(nil, func(context.Context, string) error { reads++; return nil })
+	e.pushNuclei(svc, id, catalog.Ahead)
+	if reads != 0 {
+		t.Fatalf("%d reads", reads)
+	}
+	e.hook("r2").set(nil, nil)
+	if err := svc.PublishNucleiAnyway(t.Context(), id, "ann"); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.revision(); r != held.DecisionsRevision+1 {
+		t.Fatalf("revision %d", r)
+	}
+	e.pushNuclei(svc, id, catalog.Pushed)
+	p, _ := e.nucleiPointerIn("r2")
+	if p.DecisionsRevision != held.DecisionsRevision+1 || p.Sources[0].Templates != 2 {
+		t.Fatalf("%+v", p)
+	}
+	if n := e.nucleiTarget("r2"); n.ahead != 0 || n.err != "" {
+		t.Fatalf("%+v", n)
+	}
+	if err := svc.PublishNucleiAnyway(t.Context(), id, "ann"); !errors.Is(err, catalog.ErrNucleiNotAhead) {
+		t.Fatalf("a target that is not ahead: %v", err)
+	}
+	if !strings.Contains(e.logged(), "ann") {
+		t.Fatalf("the log does not name who pressed it: %s", e.logged())
+	}
+}
+
+// seedOfficial imports a template into the official source, allows it and switches its
+// publishing on.
+func (e *env) seedOfficial() {
+	e.t.Helper()
+	e.importInto(1, "o1", []nuclei.Template{nucleiTemplate("http/x.yaml", "id: x\n")}, nil)
+	e.decideIn(1, "official", "http/x.yaml", "allow")
+	e.saveSource(1, func(src *store.NucleiSource) { src.Publishing, src.LicenceNote = true, "MIT" })
+}
+
+func TestAWaitingSourceKeepsItsEntry(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedOfficial()
+	e.seedArchive()
+	id := e.addNuclei(svc, "r2")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	p, _ := e.nucleiPointerIn("r2")
+	if len(p.Sources) != 2 || p.Sources[0].Slug != "official" || p.Sources[1].Slug != "wordpress" {
+		t.Fatalf("%+v", p)
+	}
+	official := p.Sources[0]
+	// the official source waits to be read again (a restore brought back its row, not its data)
+	for _, table := range []string{"sec_nuclei_archives", "sec_nuclei_contents", "sec_nuclei_templates", "sec_nuclei_files", "sec_nuclei_reads"} {
+		e.exec(`DELETE FROM ` + table + ` WHERE source_id = 1`)
+	}
+	e.decideNuclei("cves/a.yaml", "disallow")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	p, _ = e.nucleiPointerIn("r2")
+	if len(p.Sources) != 2 || p.Sources[0] != official || p.Sources[1].Templates != 1 || p.DecisionsRevision != e.revision() {
+		t.Fatalf("%+v", p)
+	}
+	if ok, _ := e.bucket("r2").Exists(t.Context(), official.Archive); !ok {
+		t.Fatal("the waiting source's archive is gone")
+	}
+	// a target with no pointer gets no entry for it
+	fresh := e.addNuclei(svc, "fresh")
+	e.pushNuclei(svc, fresh, catalog.Pushed)
+	if q, _ := e.nucleiPointerIn("fresh"); len(q.Sources) != 1 || q.Sources[0].Slug != "wordpress" {
+		t.Fatalf("%+v", q)
+	}
+	// switching its publishing off withdraws it
+	e.saveSource(1, func(src *store.NucleiSource) { src.Publishing = false })
+	e.pushNuclei(svc, id, catalog.Pushed)
+	if p, _ = e.nucleiPointerIn("r2"); len(p.Sources) != 1 || p.Sources[0].Slug != "wordpress" {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestPublishingOffWithdraws(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	id := e.addNuclei(svc, "r2")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	archive := e.archivesIn("r2")
+	e.publishing(false, "MIT, see LICENSE")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	if p, _ := e.nucleiPointerIn("r2"); len(p.Sources) != 0 || !slices.Equal(e.archivesIn("r2"), archive) {
+		t.Fatalf("%+v %v", p, e.archivesIn("r2"))
+	}
+	e.publishing(false, "another note")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	if ks := e.archivesIn("r2"); len(ks) != 0 {
+		t.Fatalf("%v", ks)
+	}
+}
+
+func TestAFailedMakePushesNothing(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	bg, stop := context.WithCancel(t.Context())
+	svc.Background(bg)
+	t.Cleanup(func() { stop(); svc.Wait() })
+	e.seedArchive()
+	a, b := e.addNuclei(svc, "r2"), e.addNuclei(svc, "rustfs")
+	svc.StartNucleiPushAll()
+	svc.Wait()
+	held, raw := e.nucleiPointerIn("r2")
+	// a template Pack refuses (a backslash) fails the make of its source
+	e.importNuclei("c2", []nuclei.Template{nucleiTemplate("cves/a.yaml", "id: a\n", "helpers/a.txt"), nucleiTemplate("cves/b.yaml", "id: b\n"),
+		nucleiTemplate(`cves\c.yaml`, "id: c\n")}, []nuclei.File{nucleiHelper("helpers/a.txt", "A")})
+	e.decideNuclei(`cves\c.yaml`, "allow")
+	e.decideNuclei("cves/a.yaml", "disallow")
+	svc.StartNucleiPushAll()
+	svc.Wait()
+	for _, name := range []string{"r2", "rustfs"} {
+		if n := e.nucleiTarget(name); !strings.Contains(n.err, "could not be made") || n.revision != held.DecisionsRevision {
+			t.Errorf("%s: %+v", name, n)
+		}
+	}
+	if _, again := e.nucleiPointerIn("r2"); again != raw {
+		t.Fatal("a pointer was written")
+	}
+	if r := svc.PushNuclei(t.Context(), a); r.Outcome != catalog.Failed {
+		t.Fatalf("%+v", r)
+	}
+	// the next make that works, and its push, clear it
+	e.decideNuclei(`cves\c.yaml`, "disallow")
+	svc.StartNucleiPushAll()
+	svc.Wait()
+	for _, name := range []string{"r2", "rustfs"} {
+		if n := e.nucleiTarget(name); n.err != "" || n.revision != e.revision() {
+			t.Errorf("%s: %+v", name, n)
+		}
+	}
+	if r := svc.PushNuclei(t.Context(), b); r.Outcome != catalog.UpToDate {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestADecisionDuringThePushesMakeIsInItsPointer(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	id := e.addNuclei(svc, "r2")
+	calls := 0
+	defer catalog.SetNucleiAfterSet(func() {
+		calls++
+		if calls == 1 {
+			e.decideNuclei("cves/a.yaml", "disallow")
+		}
+	})()
+	e.pushNuclei(svc, id, catalog.Pushed)
+	p, _ := e.nucleiPointerIn("r2")
+	if p.DecisionsRevision != e.revision() || p.Sources[0].Templates != 1 {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestAMovedTargetStartsItsTemplatesAgain(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	id := e.addNuclei(svc, "r2")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	e.exec(`UPDATE publish_targets SET nuclei_ahead = 9, nuclei_error = 'x', nuclei_cleanup_failed = 2`)
+	if err := svc.EditTarget(t.Context(), id, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "elsewhere",
+		Enabled: true, Nuclei: true}, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.nucleiTarget("r2"); n != (nucleiTarget{}) {
+		t.Fatalf("%+v", n)
+	}
+	e.pushNuclei(svc, id, catalog.Pushed)
+	if ks := e.archivesIn("elsewhere"); len(ks) != 1 {
+		t.Fatalf("%v", ks)
 	}
 }

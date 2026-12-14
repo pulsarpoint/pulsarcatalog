@@ -277,6 +277,9 @@ type hooks struct {
 
 	// list is called before each listing; an error from it fails the listing
 	list func() error
+
+	// delete is called with each key just before it is deleted; an error from it fails the delete
+	delete func(key string) error
 }
 
 func (h *hooks) set(write func(string) error, read func(context.Context, string) error) {
@@ -370,8 +373,16 @@ func (h *hookBucket) NewTypedWriter(ctx context.Context, key, contentType string
 func (h *hookBucket) Copy(context.Context, string, string, *driver.CopyOptions) error {
 	return errors.New("hookBucket: no copy")
 }
-func (h *hookBucket) Delete(context.Context, string, *driver.DeleteOptions) error {
-	return errors.New("hookBucket: no delete")
+func (h *hookBucket) Delete(ctx context.Context, key string, _ *driver.DeleteOptions) error {
+	h.h.mu.Lock()
+	del := h.h.delete
+	h.h.mu.Unlock()
+	if del != nil {
+		if err := del(key); err != nil {
+			return err
+		}
+	}
+	return h.inner.Delete(ctx, key)
 }
 func (h *hookBucket) SignedURL(context.Context, string, *driver.SignedURLOptions) (string, error) {
 	return "", errors.New("hookBucket: no signed URL")

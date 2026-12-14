@@ -66,7 +66,7 @@ func TestATickMergesAnImportWhoseMergeFailed(t *testing.T) {
 		AccessKey: "a", SecretKey: "s"}, "owner"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.ExecContext(ctx, `UPDATE publish_targets SET enabled = true`); err != nil {
+	if _, err := d.ExecContext(ctx, `UPDATE publish_targets SET enabled = true, nuclei = true`); err != nil {
 		t.Fatal(err)
 	}
 	b.Version = "run-2"
@@ -126,5 +126,14 @@ func TestATickMergesAnImportWhoseMergeFailed(t *testing.T) {
 	}
 	if s.Sources["registry"] != "run-2" {
 		t.Fatalf("the snapshot names the registry's version %q, want run-2", s.Sources["registry"])
+	}
+	// the tick pushes the templates too (no source is published yet: a pointer that names none)
+	svc.Wait()
+	if raw, err = bk.ReadAll(ctx, publish.NucleiLatestKey); err != nil {
+		t.Fatalf("%s: %v; log %q", publish.NucleiLatestKey, err, logs.String())
+	}
+	var np publish.NucleiPointer
+	if err := json.Unmarshal(raw, &np); err != nil || np.Format != publish.NucleiFormat || len(np.Sources) != 0 {
+		t.Fatalf("%s: %v", raw, err)
 	}
 }
