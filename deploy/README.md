@@ -304,11 +304,16 @@ Docker, the service started as `serve` with an empty environment):
 
 - First import: official (14,755 templates, a 10.6 MB archive) 5.4 to 6.8 s, the service's memory
   peaking at 260 to 340 MB; WordPress (95,454 templates, 15.3 MB) 27.8 to 35 s, peaking at 190
-  to 220 MB. A read of a commit already imported takes as long. An import holds the decisions'
-  lock from the download to the commit, so a decision or a "Publish templates now" made while
-  WordPress imports waits up to 41 s; the page's request gives up at 22 s with a broken
-  connection, while the decision is still applied (or refused as stale) when the import ends.
-  Import when nobody is deciding.
+  to 220 MB before the import staged its rows; 8.0 s and 24.4 s with them. A read of a commit
+  already imported takes as long (5.7 s and 25.4 s). An import reads the archive into staging
+  tables and compares it with what is stored without the decisions' lock, and takes the lock
+  only to write what changed: measured, 1.0 s for official's first import and 8.5 s for
+  WordPress's, 0.8 to 1.9 s for a read again (200 templates changed included), and 6.6 s for
+  WordPress's first read again after its first import (every template is written once more
+  then). A decision, a source's save or "Publish anyway" made meanwhile waits for the lock up
+  to 10 s, then answers "An import is being written. Try again in a moment." and writes
+  nothing; "Publish templates now" and the five-minute tick leave the archives for the next
+  tick (one log line, no failure on the targets).
 - Disk: right after the first import of both sources `sec_nuclei_templates` and
   `sec_nuclei_contents` take about 180 MB each (the contents are every template byte for byte,
   188 MB of YAML); after 40 minutes of the measuring run (7 imports, about 29 saves of a source's
@@ -316,8 +321,12 @@ Docker, the service started as `serve` with an empty environment):
   and 499 MB, `sec_nuclei_archives` 26 MB, `sec_nuclei_files` 4 MB, so count on about 1 GB.
   Every import and every change of a source's rules rewrites rows (a change of WordPress's rules
   rewrites up to 95,454 states and takes 2.3 to 6.2 s); vacuum frees the space for later writes
-  but does not give it back to the disk. They are `sec_` tables: backups leave their rows out,
-  and after a restore each source is read again at once.
+  but does not give it back to the disk. A read again writes only what changed (after four
+  reads again of each source the two tables were 277 MB and 176 MB of heap); an import's rows
+  wait in the unlogged `sec_nuclei_staged_*` tables while it runs, which grow while imports
+  follow each other (699 MB after eight in three minutes) and are given back by autovacuum
+  within minutes. They are `sec_` tables: backups leave their rows out, and after a restore
+  each source is read again at once.
 - Push: an archive of official's 11,947 published templates is 5.7 MB and is made and pushed in
   about 2 s; WordPress with all 95,453 published 14.9 MB in 11 s, the service's memory rising
   from 180 to 350 MB while it is made. The pointer is under 1 KB. A target needs the delete right
@@ -327,7 +336,7 @@ Docker, the service started as `serve` with an empty environment):
 - A stopped import (it would lose templates kept before) of a source with the automatic import
   on is tried again every hour until a person applies or leaves it: each try downloads the
   archive again (10.6 MB for official, 15.3 MB for WordPress, about 250 and 370 MB a day) and
-  holds the decisions' lock as long as an import.
+  holds the decisions' lock only to record that it stopped.
 
 ## Backups and restore
 

@@ -207,6 +207,21 @@ type NucleiCounts struct {
 // before the commit. When the read rejects a path that was a template and !w.Confirm, nothing
 // is replaced, the source keeps the commit and the report that wait for a person, and the error
 // is ErrNucleiStopped. ErrNotFound when the source was removed meanwhile.
+//
+// Measured 2026-12-14 (the service on a laptop, Postgres 18.6 in Docker, a copy of the
+// development database, both real sources): the first import of official takes 8.0 s, 1.0 s of
+// it under lockNuclei, the service's memory peaking at 285 MB; the first import of WordPress
+// (95,454 templates) 24.4 s, 8.5 s of it under lockNuclei (the rows inserted 3.5 s, the states
+// of every template worked out and written 4 s, the staged rows deleted 0.5 s), peak 265 MB. A
+// read again of the same commit: official 5.7 s, 0.8 s under the lock; WordPress 25.4 s, 1.6 s
+// under the lock (most of it the states worked out again); with 200 templates changed in the
+// copy beforehand 8.1 s / 0.9 s and 23.1 s / 1.9 s. The first read again after a first import
+// writes every template once more (its flag of a change in the last read falls): 1.8 s under
+// the lock for official, 6.6 s for WordPress. A decision made while the archive streamed
+// answered in 6 to 909 ms; one made while the import held the lock waited for it, 0.9 to 2.6 s
+// on a read again, 7.4 to 7.9 s on WordPress's first read again and 9.3 s on its first import
+// (a write waits at most nucleiWaitDefault, then answers ErrNucleiWriting). Before the staging
+// tables an import held lockNuclei from the download to the commit: 26 to 41 s for WordPress.
 func (s *Store) WriteNucleiRead(ctx context.Context, w NucleiWrite, read func(nuclei.Sink) (nuclei.Report, error)) (NucleiCounts, error) {
 	counts, stop, err := s.writeNucleiRead(ctx, w, read)
 	if err != nil {

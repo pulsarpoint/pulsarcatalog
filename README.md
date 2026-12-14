@@ -71,8 +71,10 @@ byte; PulsarCatalog never runs one. **Nuclei → Templates** lists them with the
 published, held (and why) or disallowed; a person allows or disallows one, or every template a
 filter matches. A source whose publishing is on is packed into one archive, pushed with
 `v1/nuclei/latest.json` to the targets whose "Nuclei templates" box is ticked. On 2026-12-14 the
-two sources held 110,209 templates; the first import took about 6 s (official) and 28 to 35 s
-(WordPress). What the upgrade costs on a server: [deployment](deploy/README.md#nuclei-templates).
+two sources held 110,209 templates; the first import took 6 to 8 s (official) and 24 to 35 s
+(WordPress), and a decision made during an import waits for it at most 10 s (then the page says
+an import is being written). What the upgrade costs on a server:
+[deployment](deploy/README.md#nuclei-templates).
 
 ## Run it in Docker
 

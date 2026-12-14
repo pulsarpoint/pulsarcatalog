@@ -102,9 +102,11 @@ copy of the development database, Postgres 18.6 in Docker on a laptop):
 | Templates kept | 14,755 (14,754 ids) | 95,454 |
 | Files not kept | 1: `http/cves/2021/CVE-2021-32030.yaml`, U+0000 in info or a kept text | none |
 | Helper files kept; paths named by templates | 292; 268 named (241 by templates published by default) | none |
-| First import | 5.4 to 6.8 s; the service's memory 260 to 340 MB at its peak | 27.8 to 35 s; 190 to 220 MB |
-| Read again of the same commit | not timed | 33 to 42 s; 195 to 240 MB |
-| Decisions' lock held by an import | about 5 s | 26 to 41 s |
+| First import | 8.0 s; the service's memory 285 MB at its peak (5.4 to 6.8 s, 260 to 340 MB before the staging tables) | 24.4 s; 265 MB (27.8 to 35 s, 190 to 220 MB before) |
+| Read again of the same commit | 5.7 s; 315 MB | 25.4 s; 308 MB (33 to 42 s before) |
+| Read again, 200 templates changed in the copy first (100 checks, 50 deleted, 50 strangers added) | 8.1 s | 23.1 s |
+| Decisions' lock held by an import | first import 1.0 s; read again 0.8 to 0.9 s, 1.8 s the first time after a first import (about 5 s before) | first import 8.5 s; read again 1.6 to 1.9 s, 6.6 s the first time after a first import (26 to 41 s before) |
+| A decision made during an import | while the archive streams 19 to 657 ms; while the lock is held 0.9 to 2.6 s | while the archive streams 6 to 909 ms; while the lock is held 1.7 to 2.0 s, 7.4 to 7.9 s the first read again, 9.3 s the first import |
 | A decision on one template (idle) | 98 to 238 ms before the index of the ids; 17 and 105 ms after | 75 to 251 ms before the index of the ids; not timed after |
 | Allow by a filter (before the index of the ids) | | allow of 9,146 (critical) 936 ms, its reset 393 ms; 17,889 (high): allow 1,004 ms, disallow 721 ms, reset 777 ms |
 | Change of the source's rules | preview 0.1 to 0.5 s, save 0.4 to 0.7 s | preview 0.7 to 2.6 s, save 2.3 to 6.2 s (86,307 states rewritten) |
@@ -114,13 +116,22 @@ Tables after the first import of both: `sec_nuclei_templates` and `sec_nuclei_co
 180 MB each; 468 MB and 499 MB after 40 minutes of the measuring run (16:07 to 16:45 UTC: 7
 imports, 4 of official of which one stopped and was applied, 3 of WordPress; about 29 saves of
 a source's rules, about 15 of them rewriting 86,307 WordPress states or more; allows and
-decisions). A page of the list by default, over HTTP (32 filters and pairs, 8 runs each): 252
-of 256 runs took 3 to 299 ms; four took over 300 ms: runs 6 to 8 of `severity=critical` (351,
-463, 444 ms) and run 6 of `reason=tag:intrusive` (594 ms). Under `force_generic_plan` (list plus
-state counts, psql) the 300 ms target is not met for seven cases: no filter 284 to 385 ms, no
-filter at page 2000 387 to 409, `source=wordpress` at page 1500 369 to 584, `state=held` 296 to
-610, `reason=runs` 187 to 486, `tag=wordpress` 283 to 327, `sort=changed` at page 2000 363 to
-426; the 25 others took 105 to 296 ms.
+decisions). Once an import stages its rows, a read again writes only what changed: after the
+first import of both and four reads again of each (one with 200 templates changed in the copy
+first), `sec_nuclei_templates` held a 277 MB heap (184 MB after the first imports; the one read
+again that writes every template, its flag of a change in the last read falling, made the
+difference) and `sec_nuclei_contents` 176 MB, and neither grew over the three reads after it.
+The staging tables are empty between imports and grow while imports follow each other (699 MB
+of staged contents' heap after eight imports in three minutes); autovacuum gives the space back
+(the staged templates' and contents' heaps were 0 bytes 80 s after the last import, their TOAST
+and keys 25 MB and 100 MB). A page of the list then, by default over
+HTTP (32 filters and pairs, 11 runs each): 350 of 352 runs took 3 to 227 ms, two 407 and 416 ms
+(no filter). Under `force_generic_plan` (list plus state counts, psql, 10 warm runs each) the
+300 ms target is not met in any run for no filter at page 2000 (285 to 633 ms),
+`source=wordpress` at page 1500 (308 to 439) and `sort=changed` at page 2000 (350 to 391), and in
+1 to 3 of the 10 runs for `source=official`, `source=wordpress`, `state=workflow`,
+`reason=tag:intrusive`, `tag=wordpress` and `source=official` with `state=held` (up to 522 ms);
+the other 281 of 320 runs took 80 to 297 ms.
 
 Every WordPress-set template that was read fetches a plugin's `readme.txt` (or WordPress's own
 pages), takes the version from it and compares: a version check, nothing more.
@@ -261,7 +272,15 @@ removes its templates and decisions.
   official set rewrites `info` by script all the time; an approval tied to the whole file would
   lapse every week for no reason.)*
 - One import replaces the source's templates, helper files and saved commit in one transaction,
-  or changes nothing.
+  or changes nothing. The archive streams into staging tables (unlogged, emptied before the
+  commit) and is compared with what is stored before the import takes the lock decisions take:
+  under that lock only what changed is written and the states are worked out again. Measured on
+  the real sources, a read again of WordPress holds the lock 1.6 to 1.9 s, its first import
+  8.5 s, the first read again after a first import 6.6 s (every template's flag of a change in
+  the last read falls). A decision, a save or "Publish anyway" made while an import holds the
+  lock waits for it up to 10 s, then answers 409 "An import is being written. Try again in a
+  moment." and writes nothing; the five-minute tick then makes and pushes the archives at the
+  next tick, with no failure recorded on the targets.
 - **An import that would lose something is not applied by itself.** An automatic import stops,
   and the source keeps everything it had, when the archive could not be read whole, when it
   holds no template, or when a file that was kept as a template by the last import can no

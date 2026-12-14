@@ -397,19 +397,22 @@ DELETE FROM nuclei_sources WHERE id = $1;
 -- id, case-insensitive) or "changed" (when its check last changed), dir "asc" or "desc"; the
 -- store passes both always. Only the keys of the matching templates are sorted (k); the page's
 -- rows are read by their key after the limit, so the lists and arrays of a row are read for 50
--- rows, not for every match. Measured 2026-12-14 on both real sources (110,209 templates; the
--- table's heap 2 to 4 times its packed size then), a laptop:
---   - by default, the page over HTTP (list and state counts), 8 runs of each of 32 filters and
---     pairs: 252 of 256 runs 3 to 299 ms; four over 300 ms: runs 6, 7 and 8 of severity=critical
---     (351, 463, 444 ms) and run 6 of reason=tag:intrusive (594 ms). Before this statement and
---     its indexes the deep pages took 233 to 599 ms and the first unfiltered page 186 to 477 ms.
---   - under plan_cache_mode = force_generic_plan, list plus state counts of the same run in
---     psql, three warm runs each: the 300 ms target is NOT met for no filter (284 to 385 ms), no
---     filter at page 2000 (387 to 409), source=wordpress at page 1500 (369 to 584), state=held
---     (296 to 610), reason=runs (187 to 486), tag=wordpress (283 to 327) and sort=changed at page
---     2000 (363 to 426); the 25 other filters and pairs took 105 to 296 ms. A generic plan cannot
---     know which filters are empty and walks the table for the keys.
--- The tag and CVE filters read their GIN indexes (tag=xss 10 to 43 ms, cve 4 to 7 ms over
+-- rows, not for every match. Measured 2026-12-14 on both real sources (110,209 templates), a
+-- laptop, after an import stages its rows (the table's heap 277 MB after eight imports; ten warm
+-- runs of each of 32 filters and pairs, first page and deep pages):
+--   - by default, the page over HTTP (list and state counts): 350 of 352 runs 3 to 227 ms, two
+--     over 300 ms (runs 5 and 6 of no filter, 407 and 416 ms); in psql, list plus state counts
+--     of the same run, 319 of 320 runs 1 to 197 ms, one at 312 ms (state=held). Before the
+--     staging tables (heap 2 to 4 times its packed size) 252 of 256 runs over HTTP took 3 to
+--     299 ms, four 351 to 594 ms.
+--   - under plan_cache_mode = force_generic_plan (psql, list plus state counts) the 300 ms
+--     target is NOT met in every run for no filter at page 2000 (285 to 633 ms), source=wordpress
+--     at page 1500 (308 to 439) and sort=changed at page 2000 (350 to 391), and in some runs for
+--     source=official (3 of 10, up to 371), source=wordpress (2, up to 404), state=workflow (1,
+--     522), reason=tag:intrusive (2, up to 432), tag=wordpress (3, up to 341) and
+--     source=official with state=held (1, 408); 281 of the 320 runs took 80 to 297 ms. A generic
+--     plan cannot know which filters are empty and walks the table for the keys.
+-- The tag and CVE filters read their GIN indexes (tag=xss 6 to 15 ms, cve 3 to 7 ms over
 -- HTTP). store.TestTemplatesUseIndexesInAGenericPlan pins what is the statement's own.
 -- KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates, ListNucleiTemplates and NucleiStateCounts
 -- (the last without its state line); the two ORDER BYs of ListNucleiTemplates.
