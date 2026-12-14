@@ -279,9 +279,10 @@ func (p *genericPlans) QueryRowContext(ctx context.Context, q string, a ...any) 
 // Each list statement, and its count, reaches its rows through the intended index or driving
 // table in the generic plan (sequential scans off, so a plan that can use an index does): the
 // two whole-table lists walk their index in order with no sort, a CVE id prefix is a range of
-// the text_pattern_ops index, KEV, exploit evidence and a product start from their own table and
-// reach sec_cves by its key, and vendors and a name start from sec_cve_names' key, with every
-// other filter too; the exploit evidence, a condition of a driven statement, never drives it.
+// the text_pattern_ops index, KEV, exploit evidence (with linked, from the catalogue products'
+// CPEs) and a product start from their own table and reach sec_cves by its key, and vendors and
+// a name start from sec_cve_names' key, with every other filter too; the exploit evidence, a
+// condition of a driven statement, never drives it.
 func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 	st := catalogue(t)
 	p := securityFixture(t, st)
@@ -314,9 +315,18 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 	if _, err := st.BuildSecNames(ctx, at, nil); err != nil {
 		t.Fatal(err)
 	}
-	// a level for every fifth of them, as on the full import (85,650 levels of 426,132 CVEs)
+	// a level for every fifth of them
 	if _, err := st.db.ExecContext(ctx, `INSERT INTO sec_exploit_levels (cve_id, level, sources, entries)
 		SELECT id, 1 + substr(id, 10)::int % 4, '{exploitdb}', 1 FROM sec_cves WHERE id LIKE 'CVE-2023-1%' AND substr(id, 10)::int % 5 = 0`); err != nil {
+		t.Fatal(err)
+	}
+	// 20,000 more published CVEs without a level, their ids between those with one (CVE-2023-100000
+	// sorts after CVE-2023-10000): on 2,003 CVEs a walk of sec_cves costs less than 134 reads of a
+	// CVE by its key, so the planner hashes or merges the whole table where the full import reads
+	// each CVE by its key
+	if _, err := st.db.ExecContext(ctx, `INSERT INTO sec_cves (id, state, published_at, record_hash)
+		SELECT 'CVE-2023-' || (10000 + g / 10) || (g % 10), 'published', '2021-01-01'::timestamptz + g * interval '1 minute', 'h'
+		FROM generate_series(0, 19999) g`); err != nil {
 		t.Fatal(err)
 	}
 	c, err := st.db.Conn(ctx)
@@ -334,6 +344,11 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 	pl := &genericPlans{c: c, t: t}
 	ps := &Store{db: st.db, q: dbq.New(pl)}
 	driven := []string{"sec_cves_published", "sec_epss_score", "~>=~"} // never in a driven statement
+	// the exploit pair joins the levels to the CVEs: the levels by "level >= $1", each CVE by its
+	// key; a walk of sec_cves that probes the levels for each row (the optional form "($1 = 0 OR
+	// EXISTS ...)", a hashed SubPlan) has no read of a CVE by x.cve_id
+	exploitPlan := []string{"on sec_exploit_levels x", "Index Cond: (level >= $1)", "Index Cond: (id = x.cve_id)"}
+	exploitAbsent := append(driven, "sec_cpe_matches", "hashed SubPlan")
 	for _, tc := range []struct {
 		name                string
 		f                   CVEFilter
@@ -355,13 +370,11 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 		{"kev with exploit", CVEFilter{KEV: true, Exploit: 2}, []string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"},
 			[]string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"}, append(driven, "Index Cond: (id = x.cve_id)")},
 		// the generic plan reads "level >= $1" from sec_exploit_levels_level (estimated at a third
-		// of the levels); on the full import it then reads each CVE by its key (security.sql), on
-		// these 2,003 CVEs it hashes them, which costs less than 134 reads by key
-		{"exploit", CVEFilter{Exploit: 2}, []string{"sec_exploit_levels_level", "Index Cond: (level >= $1)"},
-			[]string{"sec_exploit_levels_level", "Index Cond: (level >= $1)"}, append(driven, "sec_cpe_matches")},
-		{"exploit with severity", CVEFilter{Exploit: 3, Severity: "high", Sort: "epss", Dir: "asc"},
-			[]string{"sec_exploit_levels_level", "Index Cond: (level >= $1)"},
-			[]string{"sec_exploit_levels_level", "Index Cond: (level >= $1)"}, append(driven, "sec_cpe_matches")},
+		// of the levels) and each CVE by its key, as on the full import (security.sql). The pin
+		// tells this join from a walk of sec_cves; it cannot tell it from a plain (not optional)
+		// EXISTS over sec_cves, which the planner turns into the same join.
+		{"exploit", CVEFilter{Exploit: 2}, exploitPlan, exploitPlan, exploitAbsent},
+		{"exploit with severity", CVEFilter{Exploit: 3, Severity: "high", Sort: "epss", Dir: "asc"}, exploitPlan, exploitPlan, exploitAbsent},
 		// linked has the exploit statement's linked pair: from the catalogue products' CPEs, each
 		// CVE's level and the CVE by key
 		{"exploit, linked", CVEFilter{Exploit: 2, Linked: true}, []string{"on sec_cpe_matches lm", "on sec_exploit_levels x", "Index Cond: (id = lm.cve_id)"},

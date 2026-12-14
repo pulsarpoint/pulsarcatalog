@@ -449,14 +449,15 @@ WHERE c.state = 'published'
 --     levels 3 and 4 3 to 18. Over 200 ms only at levels 1 and 2, the list's broadest views.
 --   CountCVEsWithExploit: levels 1 and 2 76 to 221, 3 6, 4 3 to 4
 -- Before the split (one statement with "@linked"; estimated 2,568,621 generic, custom 527 to
--- 90,675 without linked and 46,415 to 7,616,220 with it): generic plans read all of sec_exploit_levels (the list a Seq Scan, the
--- count sec_exploit_levels_pkey whole), JIT took 221 to 1,007 ms of each run: levels 1 and 2 615
--- to 1,933 (nine of the sixteen cases had a run over a second; level 2 oldest first under
--- EXPLAIN ANALYZE 2,893, of which 1,007 JIT), levels 3 and 4 257 to 687; level 2 critical 587 to
--- 1,076, critical by severity 544 to 563, linked 564 to 734, unscored 536 to 608, level 4
--- critical and linked 398 to 475; the count 124 to 437, level 2 linked 471 to 519. With JIT
--- switched off (the other way considered: set_config('jit', 'off', true) in a transaction) the
--- same plan took up to 630 (the count up to 418) and kept its estimate of 2.5 million.
+-- 90,675 without linked and 46,415 to 7,616,220 with it): generic plans read all of
+-- sec_exploit_levels (the list a Seq Scan, the count sec_exploit_levels_pkey whole), JIT took
+-- 221 to 1,007 ms of each run: levels 1 and 2 615 to 1,933 (nine of the sixteen cases had a run
+-- over a second; level 2 oldest first under EXPLAIN ANALYZE 2,893, of which 1,007 JIT), levels
+-- 3 and 4 257 to 687; level 2 critical 587 to 1,076, critical by severity 544 to 563, linked 564
+-- to 734, unscored 536 to 608, level 4 critical and linked 398 to 475; the count 124 to 437,
+-- level 2 linked 471 to 519. With JIT switched off (the other way considered:
+-- set_config('jit', 'off', true) in a transaction) the same plan took up to 630 (the count up to
+-- 418) and kept its estimate of 2.5 million.
 -- CVEExploitLevels of a page's 50 ids: 0.1 to 0.4.
 -- name: ListCVEsWithExploit :many
 SELECT c.id, c.published_at, c.title, c.summary,
