@@ -1277,6 +1277,7 @@ func TestARealFailureIsNotHiddenByAnImportBeingWritten(t *testing.T) {
 	held.Wait()
 	svc.StartNucleiPushAll()
 	svc.Wait()
+	held.Wait() // the push's make met an import too: nothing waits for it to end now (F1), so the test does
 	if n := e.nucleiTarget("r2"); !strings.Contains(n.err, "nuclei source official") {
 		t.Errorf("the target recorded %q; the log: %q", n.err, e.logged())
 	}
