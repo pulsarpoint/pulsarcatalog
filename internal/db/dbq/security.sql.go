@@ -246,11 +246,12 @@ type CVEExploitsRow struct {
 // A CVE's rows of the exploit lists but PoC-in-GitHub (Exploit-DB and Metasploit have some tens
 // for a CVE at most, so it is not paged): the strongest level first, then by source, the newest,
 // the id. published is YYYY-MM-DD, ” when the list gave no date.
-// Measured on 2026-12-14 on the full import: the most rows of one CVE outside PoC-in-GitHub is 38
-// (CVE-2006-5911, CVE-2012-1199); the CVE with the most rows of all, CVE-2026-109618 (798 of
-// PoC-in-GitHub, 2 others), and CVE-2021-44228 (481 + 8): CVEByID, CVEExploits, CVEGitHubPoCs
-// (pages 1 and 16) and CountCVEGitHubPoCs each take 0.1 to 2 ms warm under either plan (the
-// first run of a new connection up to 9).
+// Measured on 2026-12-14 on the full import (a copy with no NVD, so sec_nvd was read but empty):
+// the most rows of one CVE outside PoC-in-GitHub is 38 (CVE-2006-5911, CVE-2012-1199); the CVE
+// with the most rows of all, CVE-2026-109618 (798 of PoC-in-GitHub, 2 others), and
+// CVE-2021-44228 (481 + 8): CVEByID, CVEExploits, CVEGitHubPoCs (pages 1 and 16) and
+// CountCVEGitHubPoCs each take 0.1 to 2 ms warm under either plan (the first run of a new
+// connection up to 9).
 func (q *Queries) CVEExploits(ctx context.Context, cveID string) ([]CVEExploitsRow, error) {
 	rows, err := q.db.QueryContext(ctx, cVEExploits, cveID)
 	if err != nil {
@@ -714,18 +715,39 @@ LEFT JOIN sec_nvd n ON n.cve_id = c.id
 WHERE x.level >= $1::int AND c.state = 'published'
   AND ($2::text = '' OR ($2::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $2::text)
-  AND (NOT $3::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
-      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
 `
 
 type CountCVEsWithExploitParams struct {
 	Exploit  int32
 	Severity string
-	Linked   bool
 }
 
 func (q *Queries) CountCVEsWithExploit(ctx context.Context, arg CountCVEsWithExploitParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countCVEsWithExploit, arg.Exploit, arg.Severity, arg.Linked)
+	row := q.db.QueryRowContext(ctx, countCVEsWithExploit, arg.Exploit, arg.Severity)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countCVEsWithExploitLinked = `-- name: CountCVEsWithExploitLinked :one
+SELECT count(*)
+FROM sec_exploit_levels x
+JOIN sec_cves c ON c.id = x.cve_id
+LEFT JOIN sec_nvd n ON n.cve_id = c.id
+WHERE x.level >= $1::int AND c.state = 'published'
+  AND ($2::text = '' OR ($2::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
+      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $2::text)
+  AND EXISTS (SELECT 1 FROM sec_cpe_matches lm
+      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a')
+`
+
+type CountCVEsWithExploitLinkedParams struct {
+	Exploit  int32
+	Severity string
+}
+
+func (q *Queries) CountCVEsWithExploitLinked(ctx context.Context, arg CountCVEsWithExploitLinkedParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countCVEsWithExploitLinked, arg.Exploit, arg.Severity)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -1631,13 +1653,13 @@ type ListCVEsOfProductRow struct {
 // "(@x = ” OR ...)" form on a walk of all of sec_cves: each driving filter has a statement of
 // its own that starts from its table, and the store picks one in a fixed order (vendors or a
 // vendor's product, by the names of sec_cve_names (security_names.sql); a catalogue product; a
-// CVE id prefix; KEV; exploit evidence (a level or stronger, from sec_exploit_levels); else
-// the whole table). Inside a driven statement the other filters are plain conditions over
-// its small set, and every order is a sort of it; the whole-table statements never carry the
-// filters that drive (the store reaches them only when none is set). A CVE
-// id prefix is a range of the text_pattern_ops index (~>=~ @id_from AND ~<~ @id_to): LIKE with a
-// parameter cannot use the index in a generic plan (measured on PG 18; the pattern must be a
-// constant), the range can (internal/store/security_lists_test.go,
+// CVE id prefix; KEV; exploit evidence (a level or stronger, from sec_exploit_levels; with
+// linked, a pair of its own); else the whole table). Inside a driven statement the other
+// filters are plain conditions over its small set, and every order is a sort of it; the
+// whole-table statements never carry the filters that drive (the store reaches them only when
+// none is set). A CVE id prefix is a range of the text_pattern_ops index (~>=~ @id_from AND
+// ~<~ @id_to): LIKE with a parameter cannot use the index in a generic plan (measured on PG 18;
+// the pattern must be a constant), the range can (internal/store/security_lists_test.go,
 // TestCVEsUseIndexesInAGenericPlan).
 //
 // Every list returns the same row: the score and severity are NVD's when NVD has a score, else
@@ -1663,7 +1685,7 @@ type ListCVEsOfProductRow struct {
 //
 // KEEP IN STEP: the SELECT list of every list statement (these and the four of
 // security_names.sql), the WHERE clauses of each list and its count, and the ORDER BY of the
-// six driven list statements (four here, two in security_names.sql).
+// seven driven list statements (five here, two in security_names.sql).
 //
 // Measured on 2026-12-10 on the full import (424,661 published CVEs, 3,275,996 CPE rows, a
 // laptop's Docker Postgres 18), each statement PREPAREd and EXECUTEd warm, in ms: the custom
@@ -1961,22 +1983,19 @@ LEFT JOIN sec_epss e ON e.cve_id = c.id
 WHERE x.level >= $1::int AND c.state = 'published'
   AND ($2::text = '' OR ($2::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $2::text)
-  AND (NOT $3::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
-      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
-ORDER BY (CASE $4::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+ORDER BY (CASE $3::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
         WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
-        * $5::int NULLS LAST,
-    CASE WHEN $4::text = 'cve' THEN substr(c.id, 10)::numeric * $5::int END,
-    CASE WHEN $4::text = 'epss' AND $5::int < 0 THEN e.cve_id WHEN $4::text = 'published' AND $5::int > 0 THEN c.id END,
-    CASE WHEN $4::text = 'epss' AND $5::int > 0 THEN e.cve_id END DESC,
+        * $4::int NULLS LAST,
+    CASE WHEN $3::text = 'cve' THEN substr(c.id, 10)::numeric * $4::int END,
+    CASE WHEN $3::text = 'epss' AND $4::int < 0 THEN e.cve_id WHEN $3::text = 'published' AND $4::int > 0 THEN c.id END,
+    CASE WHEN $3::text = 'epss' AND $4::int > 0 THEN e.cve_id END DESC,
     c.published_at DESC, c.id DESC
-LIMIT $7::int OFFSET $6::int
+LIMIT $6::int OFFSET $5::int
 `
 
 type ListCVEsWithExploitParams struct {
 	Exploit    int32
 	Severity   string
-	Linked     bool
 	Sort       string
 	Sign       int32
 	PageOffset int32
@@ -1997,43 +2016,51 @@ type ListCVEsWithExploitRow struct {
 
 // The CVEs at a level of exploit evidence or stronger (@exploit, 1 to 4), read from
 // sec_exploit_levels and joined to sec_cves by id; a level of a CVE the CVE list does not hold
-// is no row. The generic plan estimates "level >= @exploit" at a third of the levels and reads
-// them all (a scan of sec_exploit_levels, not of sec_exploit_levels_level), then each CVE by
-// its key, and sorts the set as every driven statement does.
+// is no row. Linked (a catalogue product's CVEs) is a pair of its own, ListCVEsWithExploitLinked
+// below: as an optional condition, "(NOT @linked OR EXISTS ...)", it was costed on every row of
+// the generic plan, about 2.5 million, which JIT compiled, and a connection that had run the
+// statement with linked could keep that plan for the runs without it. Each pair has one honest
+// cost now. The generic plan of this one reads sec_exploit_levels_level for "level >=
+// @exploit" (a parallel index-only scan, estimated at a third of the levels), each CVE by its
+// key and sorts; the count, the same without the sort. Neither reaches jit_above_cost.
 //
 // Measured on 2026-12-14 on the full import (the copy described above InsertExploitLevels;
 // 426,132 published CVEs, of them at level 1 or more 84,984, 2 or more 77,582, 3 or more 3,936,
-// 4 1,830; no NVD in the copy, so sec_nvd is read but empty), each statement PREPAREd and
-// EXECUTEd three times warm, in ms (a range: the laptop was busy). Custom plans (plan_cache_mode
-// auto, the first five runs):
+// 4 1,830; no NVD in the copy, so sec_nvd is read but empty), each statement PREPAREd, EXPLAIN
+// EXECUTE for the estimated cost, then EXECUTEd three times warm, in ms (a range: the laptop was
+// busy). Every level, the eight orders, and severity critical and unscored (newest first and
+// by severity). Custom plans (plan_cache_mode auto; estimated 526 to 90,674):
 //
-//	newest first: levels 1 and 2 walk sec_cves_published until a page is full, 2 to 53; levels 3
-//	  and 4 the same walk, longer, 176 to 281 and 114 to 148
-//	every other order (oldest first, severity, epss, cve, each way): levels 1 and 2 hash all of
-//	  sec_cves (a Parallel Seq Scan) with the levels, 173 to 682; levels 3 and 4 read
-//	  sec_exploit_levels_level (a Bitmap Heap Scan), then sec_cves by key, 15 to 89
-//	level 2 with severity=critical 23 to 43 (sorted by severity 107 to 193), with severity
-//	  unscored 292 to 627, with linked 15 to 63; level 4 critical and linked 40 to 68
-//	CountCVEsWithExploit: level 1 55 to 114, 2 49 to 99 (a hash join over an index-only scan of
-//	  sec_cves_published), 3 18 to 32, 4 17 to 21; level 2 critical 125 to 175, linked 416 to 613
+//	newest first: levels 1 and 2 walk sec_cves_published until a page is full, 1 to 5; levels 3
+//	  and 4 the same walk, longer, 54 to 133
+//	every other order: levels 1 and 2 hash all of sec_cves (a Parallel Seq Scan) with the
+//	  levels, 85 to 151; levels 3 and 4 start from sec_exploit_levels_level (a Bitmap or Index
+//	  Only Scan), then sec_cves by key, 6 to 14
+//	severity critical 7 to 76, unscored 113 to 179 (levels 1 and 2); levels 3 and 4 4 to 9
+//	CountCVEsWithExploit (estimated 10,846 to 67,056): level 1 28 to 225 (the first run), 2 30
+//	  to 93 (a hash join over an index-only scan of sec_cves_published), 3 7 to 9, 4 4 to 5;
+//	  critical and unscored 60 to 149
 //
-// Generic plans (force_generic_plan): every case reads all of sec_exploit_levels (a Seq Scan),
-// then sec_cves by key and sec_epss by key, and sorts; the estimated cost (about 2.5 million: the
-// linked EXISTS is costed on every row) makes JIT compile it with full optimisation, 221 to 1,007
-// ms of each run:
+// Generic plans (force_generic_plan; estimated 53,220, the count 52,917):
 //
-//	levels 1 and 2, the eight orders: 616 to 1,933 (a run over a second in nine of the sixteen
-//	  cases; the slowest, level 2 oldest first under EXPLAIN ANALYZE, 2,893 of which 1,007 JIT);
-//	  levels 3 and 4: 257 to 687
-//	CountCVEsWithExploit: level 1 398 to 437, 2 370 to 400, 3 137 to 173, 4 124 to 146 (JIT 104 to
-//	  135); level 2 critical 350 to 425, linked 471 to 519
+//	levels 1 and 2 84 to 248 (the eight orders 115 to 248, critical and unscored 84 to 112);
+//	  levels 3 and 4 3 to 18. Over 200 ms only at levels 1 and 2, the list's broadest views.
+//	CountCVEsWithExploit: levels 1 and 2 76 to 221, 3 6, 4 3 to 4
 //
+// Before the split (one statement with "@linked"; estimated 2,568,621 generic, custom 527 to
+// 90,675 without linked and 46,415 to 7,616,220 with it): generic plans read all of sec_exploit_levels (the list a Seq Scan, the
+// count sec_exploit_levels_pkey whole), JIT took 221 to 1,007 ms of each run: levels 1 and 2 615
+// to 1,933 (nine of the sixteen cases had a run over a second; level 2 oldest first under
+// EXPLAIN ANALYZE 2,893, of which 1,007 JIT), levels 3 and 4 257 to 687; level 2 critical 587 to
+// 1,076, critical by severity 544 to 563, linked 564 to 734, unscored 536 to 608, level 4
+// critical and linked 398 to 475; the count 124 to 437, level 2 linked 471 to 519. With JIT
+// switched off (the other way considered: set_config('jit', 'off', true) in a transaction) the
+// same plan took up to 630 (the count up to 418) and kept its estimate of 2.5 million.
 // CVEExploitLevels of a page's 50 ids: 0.1 to 0.4.
 func (q *Queries) ListCVEsWithExploit(ctx context.Context, arg ListCVEsWithExploitParams) ([]ListCVEsWithExploitRow, error) {
 	rows, err := q.db.QueryContext(ctx, listCVEsWithExploit,
 		arg.Exploit,
 		arg.Severity,
-		arg.Linked,
 		arg.Sort,
 		arg.Sign,
 		arg.PageOffset,
@@ -2046,6 +2073,102 @@ func (q *Queries) ListCVEsWithExploit(ctx context.Context, arg ListCVEsWithExplo
 	items := []ListCVEsWithExploitRow{}
 	for rows.Next() {
 		var i ListCVEsWithExploitRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PublishedAt,
+			&i.Title,
+			&i.Summary,
+			&i.Severity,
+			&i.Score,
+			&i.ScoreSource,
+			&i.Kev,
+			&i.Epss,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCVEsWithExploitLinked = `-- name: ListCVEsWithExploitLinked :many
+SELECT c.id, c.published_at, c.title, c.summary,
+    COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity)::text AS severity,
+    COALESCE(n.cvss_score, c.cvss_score) AS score,
+    (CASE WHEN n.cvss_score IS NOT NULL THEN 'nvd' ELSE c.cvss_source END)::text AS score_source,
+    EXISTS (SELECT 1 FROM sec_kev k WHERE k.cve_id = c.id) AS kev,
+    e.score AS epss
+FROM sec_exploit_levels x
+JOIN sec_cves c ON c.id = x.cve_id
+LEFT JOIN sec_nvd n ON n.cve_id = c.id
+LEFT JOIN sec_epss e ON e.cve_id = c.id
+WHERE x.level >= $1::int AND c.state = 'published'
+  AND ($2::text = '' OR ($2::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
+      OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $2::text)
+  AND EXISTS (SELECT 1 FROM sec_cpe_matches lm
+      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a')
+ORDER BY (CASE $3::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+        WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
+        * $4::int NULLS LAST,
+    CASE WHEN $3::text = 'cve' THEN substr(c.id, 10)::numeric * $4::int END,
+    CASE WHEN $3::text = 'epss' AND $4::int < 0 THEN e.cve_id WHEN $3::text = 'published' AND $4::int > 0 THEN c.id END,
+    CASE WHEN $3::text = 'epss' AND $4::int > 0 THEN e.cve_id END DESC,
+    c.published_at DESC, c.id DESC
+LIMIT $6::int OFFSET $5::int
+`
+
+type ListCVEsWithExploitLinkedParams struct {
+	Exploit    int32
+	Severity   string
+	Sort       string
+	Sign       int32
+	PageOffset int32
+	PageLimit  int32
+}
+
+type ListCVEsWithExploitLinkedRow struct {
+	ID          string
+	PublishedAt sql.NullTime
+	Title       string
+	Summary     string
+	Severity    string
+	Score       sql.NullString
+	ScoreSource string
+	Kev         bool
+	Epss        sql.NullString
+}
+
+// The CVEs at a level of exploit evidence or stronger that are of a catalogue product (linked):
+// ListCVEsWithExploit with linked a plain condition. The planner turns the EXISTS into a join
+// from its small side: the catalogue products' application CPEs (product_cpes, then
+// sec_cpe_matches_product, the distinct CVEs: 3,863 published on the full import, against
+// 77,582 at level 2 or more), then each one's level by sec_exploit_levels_level and the CVE by
+// its key. Measured with ListCVEsWithExploit, the same cases (in ms): custom plans (estimated
+// 2,295 to 3,500) 4 to 23, the count (2,289 to 3,118) 3 to 12; generic plans (2,667; the count
+// 2,658) 7 to 23, the count 7 to 17. Driving from the linked side instead (a DISTINCT subquery
+// of sec_cpe_matches joined to the levels) took the same (7 to 27) with a higher estimate.
+func (q *Queries) ListCVEsWithExploitLinked(ctx context.Context, arg ListCVEsWithExploitLinkedParams) ([]ListCVEsWithExploitLinkedRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCVEsWithExploitLinked,
+		arg.Exploit,
+		arg.Severity,
+		arg.Sort,
+		arg.Sign,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCVEsWithExploitLinkedRow{}
+	for rows.Next() {
+		var i ListCVEsWithExploitLinkedRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.PublishedAt,

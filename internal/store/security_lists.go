@@ -312,9 +312,18 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 		for _, r := range got {
 			rows = append(rows, dbq.ListCVEsRow(r))
 		}
+	case f.Exploit > 0 && f.Linked: // a pair of its own, so that each pair's generic plan has one honest cost (security.sql)
+		got, err := s.q.ListCVEsWithExploitLinked(ctx, dbq.ListCVEsWithExploitLinkedParams{Exploit: int32(f.Exploit),
+			Severity: f.Severity, Sort: sort, Sign: sign, PageLimit: limit, PageOffset: offset})
+		if err != nil {
+			return nil, false, db.CleanError(err)
+		}
+		for _, r := range got {
+			rows = append(rows, dbq.ListCVEsRow(r))
+		}
 	case f.Exploit > 0:
 		got, err := s.q.ListCVEsWithExploit(ctx, dbq.ListCVEsWithExploitParams{Exploit: int32(f.Exploit), Severity: f.Severity,
-			Linked: f.Linked, Sort: sort, Sign: sign, PageLimit: limit, PageOffset: offset})
+			Sort: sort, Sign: sign, PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
 		}
@@ -430,9 +439,10 @@ func (s *Store) CountCVEs(ctx context.Context, f CVEFilter) (int64, error) {
 			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Exploit: int32(f.Exploit)})
 	case f.KEV:
 		n, err = s.q.CountCVEsInKEV(ctx, dbq.CountCVEsInKEVParams{Severity: f.Severity, Linked: f.Linked, Exploit: int32(f.Exploit)})
+	case f.Exploit > 0 && f.Linked:
+		n, err = s.q.CountCVEsWithExploitLinked(ctx, dbq.CountCVEsWithExploitLinkedParams{Exploit: int32(f.Exploit), Severity: f.Severity})
 	case f.Exploit > 0:
-		n, err = s.q.CountCVEsWithExploit(ctx, dbq.CountCVEsWithExploitParams{Exploit: int32(f.Exploit), Severity: f.Severity,
-			Linked: f.Linked})
+		n, err = s.q.CountCVEsWithExploit(ctx, dbq.CountCVEsWithExploitParams{Exploit: int32(f.Exploit), Severity: f.Severity})
 	default:
 		n, err = s.q.CountCVEs(ctx, dbq.CountCVEsParams{Severity: f.Severity, Linked: f.Linked})
 	}

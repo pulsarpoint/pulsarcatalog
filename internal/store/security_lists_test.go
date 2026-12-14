@@ -314,9 +314,9 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 	if _, err := st.BuildSecNames(ctx, at, nil); err != nil {
 		t.Fatal(err)
 	}
-	// a level for every third of them
+	// a level for every fifth of them, as on the full import (85,650 levels of 426,132 CVEs)
 	if _, err := st.db.ExecContext(ctx, `INSERT INTO sec_exploit_levels (cve_id, level, sources, entries)
-		SELECT id, 1 + substr(id, 10)::int % 4, '{exploitdb}', 1 FROM sec_cves WHERE id LIKE 'CVE-2023-1%' AND substr(id, 10)::int % 3 = 0`); err != nil {
+		SELECT id, 1 + substr(id, 10)::int % 4, '{exploitdb}', 1 FROM sec_cves WHERE id LIKE 'CVE-2023-1%' AND substr(id, 10)::int % 5 = 0`); err != nil {
 		t.Fatal(err)
 	}
 	c, err := st.db.Conn(ctx)
@@ -354,14 +354,21 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 		{"kev", CVEFilter{KEV: true}, []string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"}, []string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"}, driven},
 		{"kev with exploit", CVEFilter{KEV: true, Exploit: 2}, []string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"},
 			[]string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"}, append(driven, "Index Cond: (id = x.cve_id)")},
-		// the generic plan estimates "level >= $1" at a third of the rows and reads all of
-		// sec_exploit_levels (here by its key; on 64,697 levels a sequential scan of 7 ms), not
-		// sec_exploit_levels_level: the scan is the cheap part, the reads of sec_cves by key are not
-		{"exploit", CVEFilter{Exploit: 2}, []string{"on sec_exploit_levels x", "Index Cond: (id = x.cve_id)"},
-			[]string{"on sec_exploit_levels x", "Index Cond: (id = x.cve_id)"}, driven},
-		{"exploit with the other filters", CVEFilter{Exploit: 3, Severity: "high", Linked: true, Sort: "epss", Dir: "asc"},
-			[]string{"on sec_exploit_levels x", "Index Cond: (id = x.cve_id)"},
-			[]string{"on sec_exploit_levels x", "Index Cond: (id = x.cve_id)"}, driven},
+		// the generic plan reads "level >= $1" from sec_exploit_levels_level (estimated at a third
+		// of the levels); on the full import it then reads each CVE by its key (security.sql), on
+		// these 2,003 CVEs it hashes them, which costs less than 134 reads by key
+		{"exploit", CVEFilter{Exploit: 2}, []string{"sec_exploit_levels_level", "Index Cond: (level >= $1)"},
+			[]string{"sec_exploit_levels_level", "Index Cond: (level >= $1)"}, append(driven, "sec_cpe_matches")},
+		{"exploit with severity", CVEFilter{Exploit: 3, Severity: "high", Sort: "epss", Dir: "asc"},
+			[]string{"sec_exploit_levels_level", "Index Cond: (level >= $1)"},
+			[]string{"sec_exploit_levels_level", "Index Cond: (level >= $1)"}, append(driven, "sec_cpe_matches")},
+		// linked has the exploit statement's linked pair: from the catalogue products' CPEs, each
+		// CVE's level and the CVE by key
+		{"exploit, linked", CVEFilter{Exploit: 2, Linked: true}, []string{"on sec_cpe_matches lm", "on sec_exploit_levels x", "Index Cond: (id = lm.cve_id)"},
+			[]string{"on sec_cpe_matches lm", "on sec_exploit_levels x", "Index Cond: (id = lm.cve_id)"}, append(driven, "sec_cves_pkey")},
+		{"exploit, linked, with the other filters", CVEFilter{Exploit: 3, Severity: "high", Linked: true, Sort: "epss", Dir: "asc"},
+			[]string{"on sec_cpe_matches lm", "on sec_exploit_levels x", "Index Cond: (id = lm.cve_id)"},
+			[]string{"on sec_cpe_matches lm", "on sec_exploit_levels x", "Index Cond: (id = lm.cve_id)"}, append(driven, "sec_cves_pkey")},
 		{"id prefix with exploit", CVEFilter{Query: "CVE-2023-1", Exploit: 2}, []string{"sec_cves_id_prefix", "Index Cond: ((id ~>=~ $1) AND (id ~<~ $2))"},
 			[]string{"sec_cves_id_prefix", "Index Cond: ((id ~>=~ $1) AND (id ~<~ $2))"}, []string{"sec_cves_published", "sec_epss_score", "Index Cond: (id = x.cve_id)"}},
 		{"product", CVEFilter{Product: p.Key}, []string{"Index Cond: (product_key = $1)", "Index Cond: (id = m.cve_id)"},
@@ -403,7 +410,7 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 		}
 		countAbsent := []string{"Seq Scan on sec_cve_names"}
 		if tc.f.Exploit > 0 {
-			// the exploit filter never makes the count walk the published CVEs
+			// the exploit filter never makes the count walk the published CVEs in a generic plan
 			countAbsent = append(countAbsent, "sec_cves_published")
 		}
 		check("count", pl.plans[0], tc.count, countAbsent)
@@ -667,10 +674,25 @@ func TestTheExploitFilter(t *testing.T) {
 		// KEV drives (xA, xE)
 		{CVEFilter{KEV: true}, []string{xA, xE}},
 		{CVEFilter{KEV: true, Exploit: 1}, []string{xA}},
-		// conditions of the exploit statement (critical: xB, xA; linked: xA, xE, xD); at level 2
-		// the severity leaves out xC, which has no score
+		// a condition of the exploit statement (critical: xB, xA); at level 2 the severity leaves
+		// out xC, which has no score
 		{CVEFilter{Severity: "critical", Exploit: 2}, []string{xB, xA}},
+		// linked (xA, xE, xD) goes through the exploit statement's linked pair: each level, each
+		// order over xA and xD, and severity (xD has no score)
+		{CVEFilter{Linked: true, Exploit: 1}, []string{xA, xD}},
 		{CVEFilter{Linked: true, Exploit: 2}, []string{xA}},
+		{CVEFilter{Linked: true, Exploit: 3}, []string{xA}},
+		{CVEFilter{Linked: true, Exploit: 4}, []string{xA}},
+		{CVEFilter{Linked: true, Exploit: 1, Dir: "asc"}, []string{xD, xA}},
+		{CVEFilter{Linked: true, Exploit: 1, Sort: "severity"}, []string{xA, xD}},
+		{CVEFilter{Linked: true, Exploit: 1, Sort: "severity", Dir: "asc"}, []string{xA, xD}},
+		{CVEFilter{Linked: true, Exploit: 1, Sort: "epss"}, []string{xA, xD}},
+		{CVEFilter{Linked: true, Exploit: 1, Sort: "epss", Dir: "asc"}, []string{xA, xD}},
+		{CVEFilter{Linked: true, Exploit: 1, Sort: "cve"}, []string{xA, xD}},
+		{CVEFilter{Linked: true, Exploit: 1, Sort: "cve", Dir: "asc"}, []string{xD, xA}},
+		{CVEFilter{Linked: true, Exploit: 1, Severity: "critical"}, []string{xA}},
+		{CVEFilter{Linked: true, Exploit: 1, Severity: "unscored"}, []string{xD}},
+		{CVEFilter{Linked: true, Exploit: 2, Severity: "unscored"}, []string{}},
 		// a catalogue product drives (xA, xE, xD)
 		{CVEFilter{Product: p.Key, Exploit: 1}, []string{xA, xD}},
 		{CVEFilter{Product: p.Key, Exploit: 1, Sort: "cve", Dir: "asc"}, []string{xD, xA}},
@@ -710,6 +732,7 @@ func TestTheExploitFilterLeavesOutRejectedCVEs(t *testing.T) {
 		{CVEFilter{Exploit: 1, KEV: true}, []string{xA}},
 		{CVEFilter{Exploit: 1, Query: "CVE-2024"}, []string{xA}},
 		{CVEFilter{Exploit: 1, Query: "CVE-2020"}, []string{}},
+		{CVEFilter{Exploit: 4, Linked: true}, []string{xA}},
 	} {
 		if got := cveIDs(t, st, tc.f); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%+v: %v, want %v", tc.f, got, tc.want)
@@ -722,7 +745,7 @@ func TestTheExploitFilterOnAnEmptyDatabase(t *testing.T) {
 	ctx := t.Context()
 	for _, f := range []CVEFilter{{Exploit: 1}, {Exploit: 4}, {Exploit: 2, Sort: "severity"}, {Exploit: 2, Sort: "epss"},
 		{Exploit: 2, KEV: true}, {Exploit: 2, Query: "CVE-2024"}, {Exploit: 2, Product: "x"}, {Exploit: 2, Vendors: []string{"a"}},
-		{Exploit: 2, VProduct: "b"}} {
+		{Exploit: 2, VProduct: "b"}, {Exploit: 2, Linked: true}, {Exploit: 4, Linked: true, Sort: "epss", Dir: "asc"}} {
 		rows, more, err := st.CVEs(ctx, f, 1)
 		if err != nil || rows == nil || len(rows) != 0 || more {
 			t.Errorf("%+v: %v more %v (%v)", f, rows, more, err)
