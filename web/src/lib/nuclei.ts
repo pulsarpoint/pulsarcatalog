@@ -98,7 +98,7 @@ export function reasonLabel(code: string, names: Record<string, string> = {}): s
 			return 'its id is used by more than one file';
 		case 'id-in': {
 			const name = names[arg] ?? arg;
-			return `${name.charAt(0).toUpperCase()}${name.slice(1)} already has this id`;
+			return `${name} already has this id`;
 		}
 		case 'helper-missing':
 			return `names a helper file that is not there (${arg})`;
@@ -172,12 +172,12 @@ export type SourceForm = {
 	remove_token: boolean;
 };
 
-/** The form of a new source, or of an existing one (its token is never in it). */
+/** The form of a new source starts as the WordPress source does (the design: importing, trusting and distributing are three choices); or of an existing one (its token is never in it). */
 export function sourceForm(s?: NucleiSource): SourceForm {
 	if (!s) {
 		return {
 			isNew: true, slug: '', name: '', repository: '', branch: 'main', folder: '', auto_import: false, publishing: false,
-			default_publish: true, runs_mode: 'hold_unlisted', runs: [], hold_tags: '', hold_folders: '', helper_folders: '',
+			default_publish: false, runs_mode: 'hold_unlisted', runs: ['http'], hold_tags: '', hold_folders: '', helper_folders: 'helpers/',
 			licence_note: '', github_token: '', remove_token: false
 		};
 	}

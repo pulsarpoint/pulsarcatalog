@@ -45,7 +45,7 @@ describe('the labels', () => {
 		['ignore-file', "on the source's ignore list"],
 		['unknown-key:x', 'has a key this version does not know (x)'],
 		['id-shared', 'its id is used by more than one file'],
-		['id-in:official', 'Official already has this id'],
+		['id-in:official', 'official already has this id'],
 		['helper-missing:p', 'names a helper file that is not there (p)'],
 		['changed', 'changed since allowed'],
 		['new-reason:tag:intrusive', 'a new reason since allowed: tag intrusive'],
@@ -58,7 +58,7 @@ describe('the labels', () => {
 
 	it('names the source of id-in by its name, or by its slug', () => {
 		expect(reasonLabel('id-in:official', { official: 'Official' })).toBe('Official already has this id');
-		expect(reasonLabel('id-in:wordpress', { official: 'Official' })).toBe('Wordpress already has this id');
+		expect(reasonLabel('id-in:wordpress', { official: 'Official' })).toBe('wordpress already has this id');
 	});
 
 	it('describes what a preview changes', () => {
@@ -167,9 +167,24 @@ const source = (over: Partial<NucleiSource> = {}): NucleiSource => ({
 });
 
 describe('the form of a source', () => {
-	it('starts empty for a new source', () => {
+	it('starts as the WordPress source does: importing, trusting and distributing are three choices a person makes', () => {
 		const f = sourceForm();
-		expect(f).toMatchObject({ isNew: true, slug: '', name: '', branch: 'main', runs_mode: 'hold_unlisted', github_token: '', remove_token: false });
+		expect(f.isNew).toBe(true);
+		expect(f.slug).toBe('');
+		expect(f.name).toBe('');
+		expect(f.repository).toBe('');
+		expect(f.branch).toBe('main');
+		expect(f.folder).toBe('');
+		expect(f.auto_import).toBe(false);
+		expect(f.publishing).toBe(false);
+		expect(f.default_publish).toBe(false);
+		expect(f.runs_mode).toBe('hold_unlisted');
+		expect(f.runs).toEqual(['http']);
+		expect(f.hold_tags).toBe('');
+		expect(f.hold_folders).toBe('');
+		expect(f.helper_folders).toBe('helpers/');
+		expect(f.github_token).toBe('');
+		expect(f.remove_token).toBe(false);
 	});
 
 	it('is filled from a source, without its token', () => {
@@ -196,10 +211,10 @@ describe('the form of a source', () => {
 	});
 
 	it('sends a new source with every setting and no token it did not get', () => {
-		const f = { ...sourceForm(), slug: 'a', name: ' A ', repository: ' o/r ', hold_tags: 'dos, intrusive\nxss', runs: ['http'] };
+		const f = { ...sourceForm(), slug: 'a', name: ' A ', repository: ' o/r ', hold_tags: 'dos, intrusive\nxss', helper_folders: '' };
 		const b = sourceBody(f);
 		expect(b).toEqual({
-			slug: 'a', name: 'A', repository: 'o/r', branch: 'main', folder: '', auto_import: false, publishing: false, default_publish: true,
+			slug: 'a', name: 'A', repository: 'o/r', branch: 'main', folder: '', auto_import: false, publishing: false, default_publish: false,
 			runs_mode: 'hold_unlisted', runs: ['http'], hold_tags: ['dos', 'intrusive', 'xss'], hold_folders: [], helper_folders: [], licence_note: ''
 		});
 		expect(b).not.toHaveProperty('github_token');
