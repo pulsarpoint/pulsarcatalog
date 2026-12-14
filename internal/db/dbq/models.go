@@ -627,6 +627,7 @@ type SecNucleiTemplate struct {
 	Severity       string
 	Authors        []string
 	Tags           []string
+	TagKeys        []string
 	CveIds         []string
 	Verified       bool
 	Runs           []string

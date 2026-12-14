@@ -43,20 +43,25 @@ DELETE FROM sec_nuclei_files WHERE source_id = $1;
 DELETE FROM sec_nuclei_reads WHERE source_id = $1;
 
 -- rows: [{"path", "template_id", "name", "severity", "authors", "tags", "cve_ids", "verified", "runs",
--- "unknown_keys", "workflow", "signature_line", "sha256", "body", "helpers", "bytes"}] (the lists
--- are JSON arrays, never null). A new template is a change of its check until the read's end
--- says otherwise.
+-- "unknown_keys", "workflow", "signature_line", "sha256", "body", "helpers", "bytes", "fingerprint",
+-- "at", "changed"}] (the lists are JSON arrays, never null). A template that names no helper has
+-- its fingerprint, and whether its check changed, when it is written; one that names a helper has
+-- them from SetNucleiFingerprints and the read's end (a helper file can come after it). Each row
+-- is written once more by the rebuild of the states: a row written four times per import left
+-- sec_nuclei_templates at 4.4 times its live size (359 MB for 81 MB, 2026-12-14), and every list
+-- that reads the table read all of it.
 -- name: InsertNucleiTemplates :exec
-INSERT INTO sec_nuclei_templates (source_id, path, template_id, name, severity, authors, tags, cve_ids, verified, runs,
-    unknown_keys, workflow, signature_line, sha256, body, helpers, bytes, check_changed_at, changed_in_read)
+INSERT INTO sec_nuclei_templates (source_id, path, template_id, name, severity, authors, tags, tag_keys, cve_ids, verified, runs,
+    unknown_keys, workflow, signature_line, sha256, body, helpers, bytes, fingerprint, check_changed_at, changed_in_read)
 SELECT @source_id::int, r.path, r.template_id, r.name, r.severity,
     ARRAY(SELECT jsonb_array_elements_text(r.authors)), ARRAY(SELECT jsonb_array_elements_text(r.tags)),
+    ARRAY(SELECT lower(g) FROM jsonb_array_elements_text(r.tags) AS g),
     ARRAY(SELECT jsonb_array_elements_text(r.cve_ids)), r.verified, ARRAY(SELECT jsonb_array_elements_text(r.runs)),
     ARRAY(SELECT jsonb_array_elements_text(r.unknown_keys)), r.workflow, r.signature_line, r.sha256, r.body,
-    ARRAY(SELECT jsonb_array_elements_text(r.helpers)), r.bytes, @at::timestamptz, true
+    ARRAY(SELECT jsonb_array_elements_text(r.helpers)), r.bytes, r.fingerprint, r.at, r.changed
 FROM jsonb_to_recordset(@rows::jsonb) AS r(path text, template_id text, name text, severity text, authors jsonb,
     tags jsonb, cve_ids jsonb, verified boolean, runs jsonb, unknown_keys jsonb, workflow boolean,
-    signature_line boolean, sha256 text, body text, helpers jsonb, bytes int);
+    signature_line boolean, sha256 text, body text, helpers jsonb, bytes int, fingerprint text, at timestamptz, changed boolean);
 
 -- rows: [{"path", "content" (base64), "info"}]
 -- name: InsertNucleiContents :exec
@@ -71,6 +76,8 @@ VALUES (@source_id, @path, @kind, @sha256, @bytes, @content);
 -- A template's missing helpers (a named path that is no stored helper file and no folder with
 -- one under it) and its fingerprint: sha256 of body, then per named helper in path order
 -- "\n" + path + " " + sha256 of the file (a folder: each file under it; a missing one: path + " missing").
+-- Only the templates that name a helper (282 of 110,209 on 2026-12-14): the others got theirs,
+-- sha256 of body alone (store.bodyFingerprint), when they were written.
 -- name: SetNucleiFingerprints :exec
 WITH entries AS (
     SELECT t.path, h, f.path AS file_path, f.sha256 AS file_sha
@@ -78,7 +85,7 @@ WITH entries AS (
     CROSS JOIN LATERAL unnest(t.helpers) AS h
     LEFT JOIN sec_nuclei_files f ON f.source_id = t.source_id AND f.kind = 'helper'
         AND (f.path = h OR starts_with(f.path, rtrim(h, '/') || '/'))
-    WHERE t.source_id = @source_id::int
+    WHERE t.source_id = @source_id::int AND cardinality(t.helpers) > 0
 ), agg AS (
     SELECT path,
         string_agg(E'\n' || coalesce(file_path, h) || ' ' || coalesce(file_sha, 'missing'), ''
@@ -89,9 +96,10 @@ WITH entries AS (
 UPDATE sec_nuclei_templates t SET
     missing_helpers = coalesce((SELECT a.missing FROM agg a WHERE a.path = t.path), '{}'),
     fingerprint = encode(sha256(convert_to(t.body || coalesce((SELECT a.tail FROM agg a WHERE a.path = t.path), ''), 'UTF8')), 'hex')
-WHERE t.source_id = @source_id::int;
+WHERE t.source_id = @source_id::int AND cardinality(t.helpers) > 0;
 
--- A template whose check did not change keeps the time its check last changed.
+-- A template that names a helper and whose check did not change keeps the time its check last
+-- changed (one without a helper was written with it).
 -- rows: [{"path", "at"}]
 -- name: KeepNucleiCheckTimes :exec
 UPDATE sec_nuclei_templates t SET check_changed_at = r.at, changed_in_read = false
@@ -130,16 +138,19 @@ UPDATE nuclei_state SET imports = imports + 1;
 -- name: RaiseNucleiRevision :exec
 UPDATE nuclei_state SET revision = revision + 1, pending = true;
 
--- What the state of a template is worked out from, for the templates of source_ids (a JSON
--- array of ids) and, when template_ids (a JSON array) is not empty, only those ids. A
--- partition is a whole (source, id): files_with_id counts every file of the source with the
--- id. earlier_slug is the source added first (lowest id) that has the id, when it is not this one.
+-- What the state of a template is worked out from, for every template of source_ids (a JSON
+-- array of ids): a rebuild of whole sources (an import, a change of a source's rules). A
+-- partition is a whole (source, id): files_with_id counts every file of the source with the id.
+-- earlier_slug is the source added first (lowest id) that has the id, when it is not this one:
+-- only sources below the highest of source_ids can be that, so firsts reads those alone (none
+-- for the first source, the 14,755 Official rows for WordPress) and not every row of the table.
+-- A change of WordPress's rules reads all 95,454: 0.7 to 2.6 s for its preview, 2.3 to 6.2 s
+-- for the save with the 86,307 states it rewrites (measured 2026-12-14, a busy laptop).
+-- KEEP IN STEP: the SELECT list of NucleiFacts and NucleiFactsOfIDs.
 -- name: NucleiFacts :many
-WITH wanted AS (
-    SELECT jsonb_array_elements_text(@template_ids::jsonb) AS template_id
-), firsts AS (
+WITH firsts AS (
     SELECT template_id, min(source_id)::int AS source_id FROM sec_nuclei_templates
-    WHERE jsonb_array_length(@template_ids::jsonb) = 0 OR template_id IN (SELECT template_id FROM wanted)
+    WHERE source_id < (SELECT max(v::int) FROM jsonb_array_elements_text(@source_ids::jsonb) AS v)
     GROUP BY template_id
 )
 SELECT t.source_id, t.path, t.template_id, to_jsonb(t.runs) AS runs, to_jsonb(t.tags) AS tags,
@@ -148,10 +159,26 @@ SELECT t.source_id, t.path, t.template_id, to_jsonb(t.runs) AS runs, to_jsonb(t.
     count(*) OVER (PARTITION BY t.source_id, t.template_id) AS files_with_id,
     coalesce(s.slug, '')::text AS earlier_slug
 FROM sec_nuclei_templates t
-JOIN firsts f ON f.template_id = t.template_id
+LEFT JOIN firsts f ON f.template_id = t.template_id
 LEFT JOIN nuclei_sources s ON s.id = f.source_id AND f.source_id < t.source_id
-WHERE t.source_id IN (SELECT jsonb_array_elements_text(@source_ids::jsonb)::int)
-    AND (jsonb_array_length(@template_ids::jsonb) = 0 OR t.template_id IN (SELECT template_id FROM wanted));
+WHERE t.source_id IN (SELECT jsonb_array_elements_text(@source_ids::jsonb)::int);
+
+-- The same for the templates of source_ids with the ids of template_ids (a JSON array, not
+-- empty): a decision. Each file of an id and the earliest source of the id are read through
+-- sec_nuclei_templates_template, never by a walk of the table: one id took 2.4 s as a walk
+-- with a GROUP BY of every id; through the index a decision on one WordPress template takes 75
+-- to 250 ms in all, an allow of 9,146 by a filter 0.4 to 1.0 s (measured 2026-12-14).
+-- KEEP IN STEP: the SELECT list of NucleiFacts and NucleiFactsOfIDs.
+-- name: NucleiFactsOfIDs :many
+SELECT t.source_id, t.path, t.template_id, to_jsonb(t.runs) AS runs, to_jsonb(t.tags) AS tags,
+    to_jsonb(t.unknown_keys) AS unknown_keys, to_jsonb(t.missing_helpers) AS missing_helpers, t.workflow,
+    t.fingerprint, t.state, to_jsonb(t.reasons) AS reasons,
+    count(*) OVER (PARTITION BY t.source_id, t.template_id) AS files_with_id,
+    coalesce((SELECT s.slug FROM nuclei_sources s WHERE s.id = (
+        SELECT min(o.source_id) FROM sec_nuclei_templates o WHERE o.template_id = t.template_id AND o.source_id < t.source_id)), '')::text AS earlier_slug
+FROM sec_nuclei_templates t
+WHERE t.template_id IN (SELECT jsonb_array_elements_text(@template_ids::jsonb))
+    AND t.source_id IN (SELECT jsonb_array_elements_text(@source_ids::jsonb)::int);
 
 -- The decisions about source_ids (a JSON array) and, when template_ids is not empty, those ids.
 -- name: NucleiDecisions :many
@@ -198,9 +225,9 @@ WHERE (@source::text = '' OR s.slug = @source)
     AND (@reason::text = '' OR EXISTS (SELECT 1 FROM unnest(t.reasons) AS r(code) WHERE r.code = @reason OR starts_with(r.code, @reason || ':')))
     AND (@severity::text = '' OR t.severity = @severity)
     AND (@runs::text = '' OR @runs = ANY (t.runs))
-    AND (@tag::text = '' OR EXISTS (SELECT 1 FROM unnest(t.tags) AS g(tag) WHERE lower(g.tag) = lower(@tag)))
+    AND (@tag::text = '' OR t.tag_keys @> ARRAY[lower(@tag)])
     AND (@folder::text = '' OR starts_with(t.path, @folder))
-    AND (@cve::text = '' OR upper(@cve) = ANY (t.cve_ids))
+    AND (@cve::text = '' OR t.cve_ids @> ARRAY[upper(@cve)])
     AND (@query::text = '' OR starts_with(lower(t.template_id), lower(@query)) OR starts_with(lower(t.name), lower(@query)))
     AND (NOT @changed::boolean OR t.changed_in_read);
 
@@ -213,9 +240,9 @@ WHERE (@source::text = '' OR s.slug = @source)
     AND (@reason::text = '' OR EXISTS (SELECT 1 FROM unnest(t.reasons) AS r(code) WHERE r.code = @reason OR starts_with(r.code, @reason || ':')))
     AND (@severity::text = '' OR t.severity = @severity)
     AND (@runs::text = '' OR @runs = ANY (t.runs))
-    AND (@tag::text = '' OR EXISTS (SELECT 1 FROM unnest(t.tags) AS g(tag) WHERE lower(g.tag) = lower(@tag)))
+    AND (@tag::text = '' OR t.tag_keys @> ARRAY[lower(@tag)])
     AND (@folder::text = '' OR starts_with(t.path, @folder))
-    AND (@cve::text = '' OR upper(@cve) = ANY (t.cve_ids))
+    AND (@cve::text = '' OR t.cve_ids @> ARRAY[upper(@cve)])
     AND (@query::text = '' OR starts_with(lower(t.template_id), lower(@query)) OR starts_with(lower(t.name), lower(@query)))
     AND (NOT @changed::boolean OR t.changed_in_read);
 
@@ -245,30 +272,47 @@ DELETE FROM nuclei_sources WHERE id = $1;
 
 -- One page of the list: the facts of a template, never its content. sort is "id" (the template
 -- id, case-insensitive) or "changed" (when its check last changed), dir "asc" or "desc"; the
--- store passes both always.
+-- store passes both always. Only the keys of the matching templates are sorted (k); the page's
+-- rows are read by their key after the limit, so the lists and arrays of a row are read for 50
+-- rows, not for every match. Measured 2026-12-14 on both real sources (110,209 templates), the
+-- page's answer over HTTP, 8 runs of each of 32 filters and pairs: every page 3 to 230 ms but for
+-- three single runs of a busy laptop (299 to 594 ms); before, when every matching row was sorted
+-- whole, the deep pages took 233 to 599 ms and the unfiltered first page 186 to 477 ms. The tag
+-- and CVE filters read their GIN indexes (11 and 5 ms); the generic plans are pinned by
+-- store.TestTemplatesUseIndexesInAGenericPlan.
 -- KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates, ListNucleiTemplates and NucleiStateCounts
--- (the last without its state line).
+-- (the last without its state line); the two ORDER BYs of ListNucleiTemplates.
 -- name: ListNucleiTemplates :many
 SELECT t.source_id, s.slug, t.path, t.template_id, t.name, t.severity, to_jsonb(t.runs) AS runs, to_jsonb(t.tags) AS tags,
     t.state, to_jsonb(t.reasons) AS reasons, t.check_changed_at, t.changed_in_read, t.signature_line, t.verified
-FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
-WHERE (@source::text = '' OR s.slug = @source)
-    AND (@state::text = '' OR t.state = @state)
-    AND (@reason::text = '' OR EXISTS (SELECT 1 FROM unnest(t.reasons) AS r(code) WHERE r.code = @reason OR starts_with(r.code, @reason || ':')))
-    AND (@severity::text = '' OR t.severity = @severity)
-    AND (@runs::text = '' OR @runs = ANY (t.runs))
-    AND (@tag::text = '' OR EXISTS (SELECT 1 FROM unnest(t.tags) AS g(tag) WHERE lower(g.tag) = lower(@tag)))
-    AND (@folder::text = '' OR starts_with(t.path, @folder))
-    AND (@cve::text = '' OR upper(@cve) = ANY (t.cve_ids))
-    AND (@query::text = '' OR starts_with(lower(t.template_id), lower(@query)) OR starts_with(lower(t.name), lower(@query)))
-    AND (NOT @changed::boolean OR t.changed_in_read)
+FROM (
+    SELECT t.source_id, t.path FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
+    WHERE (@source::text = '' OR s.slug = @source)
+        AND (@state::text = '' OR t.state = @state)
+        AND (@reason::text = '' OR EXISTS (SELECT 1 FROM unnest(t.reasons) AS r(code) WHERE r.code = @reason OR starts_with(r.code, @reason || ':')))
+        AND (@severity::text = '' OR t.severity = @severity)
+        AND (@runs::text = '' OR @runs = ANY (t.runs))
+        AND (@tag::text = '' OR t.tag_keys @> ARRAY[lower(@tag)])
+        AND (@folder::text = '' OR starts_with(t.path, @folder))
+        AND (@cve::text = '' OR t.cve_ids @> ARRAY[upper(@cve)])
+        AND (@query::text = '' OR starts_with(lower(t.template_id), lower(@query)) OR starts_with(lower(t.name), lower(@query)))
+        AND (NOT @changed::boolean OR t.changed_in_read)
+    ORDER BY
+        (CASE WHEN @sort::text = 'changed' AND @dir::text = 'asc' THEN t.check_changed_at END) ASC,
+        (CASE WHEN @sort::text = 'changed' AND @dir::text <> 'asc' THEN t.check_changed_at END) DESC,
+        (CASE WHEN @sort::text <> 'changed' AND @dir::text = 'desc' THEN lower(t.template_id) COLLATE "C" END) DESC,
+        (CASE WHEN @sort::text <> 'changed' AND @dir::text <> 'desc' THEN lower(t.template_id) COLLATE "C" END) ASC,
+        t.template_id COLLATE "C", t.source_id, t.path COLLATE "C"
+    LIMIT @page_limit::int OFFSET @page_offset::int
+) k
+JOIN sec_nuclei_templates t ON t.source_id = k.source_id AND t.path = k.path
+JOIN nuclei_sources s ON s.id = t.source_id
 ORDER BY
     (CASE WHEN @sort::text = 'changed' AND @dir::text = 'asc' THEN t.check_changed_at END) ASC,
     (CASE WHEN @sort::text = 'changed' AND @dir::text <> 'asc' THEN t.check_changed_at END) DESC,
     (CASE WHEN @sort::text <> 'changed' AND @dir::text = 'desc' THEN lower(t.template_id) COLLATE "C" END) DESC,
     (CASE WHEN @sort::text <> 'changed' AND @dir::text <> 'desc' THEN lower(t.template_id) COLLATE "C" END) ASC,
-    t.template_id COLLATE "C", t.source_id, t.path COLLATE "C"
-LIMIT @page_limit::int OFFSET @page_offset::int;
+    t.template_id COLLATE "C", t.source_id, t.path COLLATE "C";
 
 -- The list's counts per state: the filter without its state.
 -- KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates, ListNucleiTemplates and NucleiStateCounts
@@ -279,9 +323,9 @@ WHERE (@source::text = '' OR s.slug = @source)
     AND (@reason::text = '' OR EXISTS (SELECT 1 FROM unnest(t.reasons) AS r(code) WHERE r.code = @reason OR starts_with(r.code, @reason || ':')))
     AND (@severity::text = '' OR t.severity = @severity)
     AND (@runs::text = '' OR @runs = ANY (t.runs))
-    AND (@tag::text = '' OR EXISTS (SELECT 1 FROM unnest(t.tags) AS g(tag) WHERE lower(g.tag) = lower(@tag)))
+    AND (@tag::text = '' OR t.tag_keys @> ARRAY[lower(@tag)])
     AND (@folder::text = '' OR starts_with(t.path, @folder))
-    AND (@cve::text = '' OR upper(@cve) = ANY (t.cve_ids))
+    AND (@cve::text = '' OR t.cve_ids @> ARRAY[upper(@cve)])
     AND (@query::text = '' OR starts_with(lower(t.template_id), lower(@query)) OR starts_with(lower(t.name), lower(@query)))
     AND (NOT @changed::boolean OR t.changed_in_read)
 GROUP BY t.state;

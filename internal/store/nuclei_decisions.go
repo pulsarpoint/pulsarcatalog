@@ -44,7 +44,9 @@ func nucleiSaveError(err error) error {
 	return db.CleanError(err)
 }
 
-// stateRows is how many template states, or decisions, one statement writes.
+// stateRows is how many template states, or decisions, one statement writes. Not a cap: a
+// change of WordPress's rules wrote 86,307 states in 18 statements, about 2 s of a 2.3 to 6 s
+// save (measured 2026-12-14).
 const stateRows = 5000
 
 // The actions of a decision. "reset" removes the decision: the template is back to its
@@ -458,9 +460,9 @@ func nucleiFilesOf(ctx context.Context, q *dbq.Queries, sourceIDs []int32, templ
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.NucleiFacts(ctx, dbq.NucleiFactsParams{SourceIds: jsonIDs(sourceIDs), TemplateIds: jsonList(templateIDs)})
+	rows, err := nucleiFacts(ctx, q, sourceIDs, templateIDs)
 	if err != nil {
-		return nil, db.CleanError(err)
+		return nil, err
 	}
 	out := map[nucleiKey][]nucleiFile{}
 	for _, r := range rows {
@@ -574,9 +576,9 @@ func workOutNucleiStates(ctx context.Context, q *dbq.Queries, rules map[int32]nu
 		}
 		decisions[nucleiKey{d.SourceID, d.TemplateID}] = nuclei.Decision{Kind: d.Decision, Fingerprint: d.Fingerprint, Reasons: reasons}
 	}
-	rows, err := q.NucleiFacts(ctx, dbq.NucleiFactsParams{SourceIds: sources, TemplateIds: ids})
+	rows, err := nucleiFacts(ctx, q, sourceIDs, templateIDs)
 	if err != nil {
-		return db.CleanError(err)
+		return err
 	}
 	for _, r := range rows {
 		f, err := nucleiFactsOf(r)
@@ -587,6 +589,25 @@ func workOutNucleiStates(ctx context.Context, q *dbq.Queries, rules map[int32]nu
 		fn(r, state, reasons)
 	}
 	return nil
+}
+
+// nucleiFacts reads what the states of the templates of sourceIDs are worked out from: every
+// template of them (NucleiFacts) or, when templateIDs is not empty, those with these ids
+// (NucleiFactsOfIDs, through the index of the ids).
+func nucleiFacts(ctx context.Context, q *dbq.Queries, sourceIDs []int32, templateIDs []string) ([]dbq.NucleiFactsRow, error) {
+	if len(templateIDs) == 0 {
+		rows, err := q.NucleiFacts(ctx, jsonIDs(sourceIDs))
+		return rows, db.CleanError(err)
+	}
+	rows, err := q.NucleiFactsOfIDs(ctx, dbq.NucleiFactsOfIDsParams{TemplateIds: jsonList(templateIDs), SourceIds: jsonIDs(sourceIDs)})
+	if err != nil {
+		return nil, db.CleanError(err)
+	}
+	out := make([]dbq.NucleiFactsRow, len(rows))
+	for i, r := range rows {
+		out[i] = dbq.NucleiFactsRow(r)
+	}
+	return out, nil
 }
 
 // nucleiRulesBySource is every source's rules, by id.

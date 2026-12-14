@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -184,6 +186,9 @@ type NucleiCounts struct {
 	Rejected     int `json:"rejected"`
 	RejectedKept int `json:"rejected_kept"`
 	Helpers      int `json:"helpers"`
+	// NotKept is every file the read rejected, with its reason, in the order met; the run's
+	// report names them. Not stored.
+	NotKept []nuclei.Rejected `json:"-"`
 }
 
 // nucleiBefore is what a template was before the read.
@@ -198,6 +203,14 @@ type nucleiBefore struct {
 // read rejects a path that was a template and !w.Confirm, nothing is replaced, the source
 // keeps the commit and the report that wait for a person, and the error is ErrNucleiStopped.
 // Before it commits, the states of every source's templates are worked out again.
+//
+// Measured 2026-12-14 (the service on a laptop, Postgres 18 in Docker, both real sources): the
+// first import of official takes 5.4 to 6.8 s and the service's memory peaks at 260 to 340 MB;
+// the first import of WordPress (95,454 templates) 27.8 to 35 s with a peak of 190 to 220 MB, and
+// a read again of the same commit 33 to 42 s (peak 195 to 240 MB). lockNuclei is held from the
+// download to the commit (26 to 41 s for WordPress), so a decision made meanwhile waits that long:
+// longer than the 22 s the HTTP server gives an answer, so the person sees a broken connection
+// while the decision is applied, or refused as stale, once the import commits.
 func (s *Store) WriteNucleiRead(ctx context.Context, w NucleiWrite, read func(nuclei.Sink) (nuclei.Report, error)) (NucleiCounts, error) {
 	counts, stop, err := s.writeNucleiRead(ctx, w, read)
 	if err != nil {
@@ -257,7 +270,7 @@ func (s *Store) writeNucleiRead(ctx context.Context, w NucleiWrite, read func(nu
 		}
 	}
 
-	sink := &nucleiSink{ctx: ctx, q: q, source: id, at: at}
+	sink := &nucleiSink{ctx: ctx, q: q, source: id, at: at, before: before}
 	rep, err := read(sink)
 	if err != nil {
 		return NucleiCounts{}, nil, err
@@ -270,7 +283,7 @@ func (s *Store) writeNucleiRead(ctx context.Context, w NucleiWrite, read func(nu
 		return NucleiCounts{}, nil, db.CleanError(err)
 	}
 
-	counts := NucleiCounts{Templates: sink.templates, Helpers: sink.helpers, Rejected: len(rep.Rejected)}
+	counts := NucleiCounts{Templates: sink.templates, Helpers: sink.helpers, Rejected: len(rep.Rejected), NotKept: rep.Rejected}
 	type keep struct {
 		Path string    `json:"path"`
 		At   time.Time `json:"at"`
@@ -291,7 +304,9 @@ func (s *Store) writeNucleiRead(ctx context.Context, w NucleiWrite, read func(nu
 			counts.ChangedInfo++
 		}
 		kept++
-		unchanged = append(unchanged, keep{r.Path, old.checkedAt})
+		if !r.CheckChangedAt.Equal(old.checkedAt) { // a template with helpers: written with the read's time
+			unchanged = append(unchanged, keep{r.Path, old.checkedAt})
+		}
 	}
 	counts.Gone = len(before) - kept
 	for _, r := range rep.Rejected {
@@ -382,14 +397,23 @@ func jsonList(list []string) json.RawMessage {
 	return b
 }
 
-// nucleiSink writes what a read delivers, a batch at a time.
+// nucleiSink writes what a read delivers, a batch at a time. before is what the source's
+// templates were before the read, by path.
 type nucleiSink struct {
 	ctx       context.Context
 	q         *dbq.Queries
 	source    int32
 	at        time.Time
+	before    map[string]nucleiBefore
 	templates int
 	helpers   int
+}
+
+// bodyFingerprint is the fingerprint of a template that names no helper: the sha256 of its body
+// (SetNucleiFingerprints's form with no helper line).
+func bodyFingerprint(body string) string {
+	sum := sha256.Sum256([]byte(body))
+	return hex.EncodeToString(sum[:])
 }
 
 func (k *nucleiSink) Templates(batch []nuclei.Template) error {
@@ -410,6 +434,9 @@ func (k *nucleiSink) Templates(batch []nuclei.Template) error {
 		Body          string          `json:"body"`
 		Helpers       json.RawMessage `json:"helpers"`
 		Bytes         int             `json:"bytes"`
+		Fingerprint   string          `json:"fingerprint"` // "" for a template with helpers: SetNucleiFingerprints sets it
+		At            time.Time       `json:"at"`          // when its check last changed
+		Changed       bool            `json:"changed"`     // its check changed in this read
 	}
 	type content struct {
 		Path    string          `json:"path"`
@@ -420,7 +447,15 @@ func (k *nucleiSink) Templates(batch []nuclei.Template) error {
 	contents := make([]content, len(batch))
 	for i, t := range batch {
 		rows[i] = row{t.Path, t.ID, t.Name, t.Severity, jsonList(t.Authors), jsonList(t.Tags), jsonList(t.CVEs), t.Verified,
-			jsonList(t.Runs), jsonList(t.UnknownKeys), t.Workflow, t.SignatureLine, t.SHA256, t.Body, jsonList(t.Helpers), len(t.Content)}
+			jsonList(t.Runs), jsonList(t.UnknownKeys), t.Workflow, t.SignatureLine, t.SHA256, t.Body, jsonList(t.Helpers), len(t.Content),
+			"", k.at, true}
+		if len(t.Helpers) == 0 {
+			r := &rows[i]
+			r.Fingerprint = bodyFingerprint(t.Body)
+			if old, had := k.before[t.Path]; had && old.fingerprint == r.Fingerprint {
+				r.At, r.Changed = old.checkedAt, false
+			}
+		}
 		info := t.Info
 		if len(info) == 0 {
 			info = json.RawMessage(`{}`)
@@ -435,7 +470,7 @@ func (k *nucleiSink) Templates(batch []nuclei.Template) error {
 	if err != nil {
 		return err
 	}
-	if err := k.q.InsertNucleiTemplates(k.ctx, dbq.InsertNucleiTemplatesParams{SourceID: k.source, At: k.at, Rows: rowsJSON}); err != nil {
+	if err := k.q.InsertNucleiTemplates(k.ctx, dbq.InsertNucleiTemplatesParams{SourceID: k.source, Rows: rowsJSON}); err != nil {
 		return db.CleanError(err)
 	}
 	if err := k.q.InsertNucleiContents(k.ctx, dbq.InsertNucleiContentsParams{SourceID: k.source, Rows: contentsJSON}); err != nil {

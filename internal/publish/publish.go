@@ -266,7 +266,9 @@ const NucleiArchivesPrefix = "v1/nuclei/archives/"
 const NucleiFormat = "pulsarcatalog-nuclei/v1"
 
 // MaxNucleiPointer is the most ReadNucleiPointer reads of an object (ReadPointer has no bound
-// of its own; the Nuclei pointer is small, a few hundred bytes a source).
+// of its own; the Nuclei pointer is small, a few hundred bytes a source: 479 bytes with official
+// alone and 903 with official (and its licence note) and WordPress, measured 2026-12-14). Not a 4x cap: over a thousand
+// times the measured pointer, so that a source added later never meets it.
 const MaxNucleiPointer = 1 << 20
 
 // NucleiArchiveKey is where the archive of content sha (lowercase hex SHA-256 of the archive's

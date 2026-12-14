@@ -84,6 +84,10 @@ func (s *Store) NucleiPublishView(ctx context.Context) (NucleiPublish, error) {
 // file. templates is how many templates were delivered. The bytes are read in one statement,
 // one view of the database, so an import that commits meanwhile is wholly in or wholly out.
 // The content handed to each is not copied again: it may be kept, and is not to be changed. A source with no data delivers nothing.
+// The statement's rows are all in memory before the first is handed on: measured 2026-12-14, a
+// make and push of WordPress (95,453 templates, an archive of 14,927,266 bytes) took 11 s and
+// raised the service's memory from 180 to 350 MB; official (12,189 files, 5,730,011 bytes) about
+// 2 s, from 140 to 200 MB.
 func (s *Store) NucleiSetFiles(ctx context.Context, sourceID int32, each func(path string, content []byte) error) (templates int, err error) {
 	rows, err := s.q.NucleiSetEntries(ctx, dbq.NucleiSetEntriesParams{SourceID: sourceID, NoticeName: nuclei.NoticeName})
 	if err != nil {

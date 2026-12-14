@@ -26,7 +26,9 @@ const (
 	Codeload = "https://codeload.github.com"
 )
 
-// maxAPIAnswer caps what is read from one small GitHub API answer.
+// maxAPIAnswer caps what is read from one small GitHub API answer: the newest commit of a branch
+// is a list of one entry without files, a few kilobytes. Not a 4x cap and not measured: the
+// imports of 2026-12-14 read it without a figure being kept, and no other request was made.
 const maxAPIAnswer = 1 << 20
 
 // Remote is one branch of one repository, with the token that reads it (if any).

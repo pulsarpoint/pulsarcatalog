@@ -70,13 +70,18 @@ func (s *Server) nucleiTemplates(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		rows, more, err = s.st.NucleiTemplates(ctx, f, page)
 	}
-	var total int64
-	if err == nil {
-		total, err = s.st.CountNucleiTemplates(ctx, f)
-	}
+	// The total is the state counts' (the filter without its state): their state's count, or
+	// their sum. One read of the matching templates fewer than a count of its own (measured with
+	// ListNucleiTemplates in queries/nuclei.sql).
 	var counts map[string]int64
 	if err == nil {
 		counts, err = s.st.NucleiStateCounts(ctx, f)
+	}
+	var total int64
+	for state, n := range counts {
+		if f.State == "" || f.State == state {
+			total += n
+		}
 	}
 	if errors.Is(err, store.ErrBadFilter) {
 		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "a filter is not valid")

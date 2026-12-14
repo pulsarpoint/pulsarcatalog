@@ -83,6 +83,7 @@ CREATE TABLE sec_nuclei_templates (
     severity         TEXT NOT NULL DEFAULT '',
     authors          TEXT[] NOT NULL DEFAULT '{}',
     tags             TEXT[] NOT NULL DEFAULT '{}',
+    tag_keys         TEXT[] NOT NULL DEFAULT '{}', -- tags in lower case: the list's tag filter
     cve_ids          TEXT[] NOT NULL DEFAULT '{}',
     verified         BOOLEAN NOT NULL DEFAULT false,
     runs             TEXT[] NOT NULL DEFAULT '{}',
@@ -102,8 +103,13 @@ CREATE TABLE sec_nuclei_templates (
     PRIMARY KEY (source_id, path)
 );
 CREATE INDEX sec_nuclei_templates_id ON sec_nuclei_templates (source_id, template_id);
--- a CVE's page reads its templates by "cve_ids @> ARRAY[cve]"
+-- a decision reads the files of an id in every source, and the earliest source that has it
+-- (NucleiFactsOfIDs); a template's page the other files with its id (ListNucleiAlso)
+CREATE INDEX sec_nuclei_templates_template ON sec_nuclei_templates (template_id, source_id);
+-- a CVE's page and the list's CVE filter read templates by "cve_ids @> ARRAY[cve]"
 CREATE INDEX sec_nuclei_templates_cves ON sec_nuclei_templates USING gin (cve_ids);
+-- the list's tag filter reads "tag_keys @> ARRAY[lower(tag)]" (queries/nuclei.sql)
+CREATE INDEX sec_nuclei_templates_tags ON sec_nuclei_templates USING gin (tag_keys);
 
 -- The file's bytes and its info block, apart from the facts.
 CREATE TABLE sec_nuclei_contents (

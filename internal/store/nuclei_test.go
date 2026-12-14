@@ -6,10 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 	"github.com/pulsarpoint/pulsarcatalog/internal/nuclei"
 )
 
@@ -132,7 +134,7 @@ func TestAnImportIsStored(t *testing.T) {
 	tpls := []nuclei.Template{tmpl("http/a.yaml", "ba", odd), tmpl("http/b.yaml", "bb", "content b"), tmpl("cves/c.yaml", "bc", "content c")}
 	rep := nuclei.Report{Templates: 3, IgnoreTags: []string{"noisy"}, IgnoreFiles: []string{"http/x.yaml"}}
 	counts := mustWrite(t, s, "c1", t0, feed(tpls, nil, rep))
-	if counts != (NucleiCounts{Templates: 3, New: 3}) {
+	if !reflect.DeepEqual(counts, NucleiCounts{Templates: 3, New: 3}) {
 		t.Errorf("counts %+v", counts)
 	}
 	src, err := s.NucleiSource(t.Context(), 2)
@@ -295,7 +297,7 @@ func TestASecondImportCounts(t *testing.T) {
 		tmpl("c.yaml", "bc", "c-info"), // info only
 		tmpl("e.yaml", "be", "e"),      // new
 	}, nil, nuclei.Report{}))
-	if counts != (NucleiCounts{Templates: 4, New: 1, ChangedCheck: 1, ChangedInfo: 1, Gone: 1}) {
+	if !reflect.DeepEqual(counts, NucleiCounts{Templates: 4, New: 1, ChangedCheck: 1, ChangedInfo: 1, Gone: 1}) {
 		t.Errorf("counts %+v", counts)
 	}
 	for path, want := range map[string]bool{"a.yaml": false, "b.yaml": true, "c.yaml": false, "e.yaml": true} {
@@ -420,5 +422,110 @@ func TestTheNucleiLocksAreDistinct(t *testing.T) {
 	}
 	if lockNuclei != 7050241 {
 		t.Errorf("lockNuclei %d", lockNuclei)
+	}
+}
+
+// The list's statements on 20,000 templates (queries/nuclei.sql, ListNucleiTemplates): in the
+// generic plan a prepared statement falls to (sequential scans off, so a plan that can use an
+// index does) the list sorts only the keys of the matches and reads the page's rows by
+// sec_nuclei_templates' key, and no statement unnests a template's tags for the tag filter; in
+// the custom plans of the first runs the tag and CVE filters read their GIN indexes. A
+// decision's facts (NucleiFactsOfIDs) and a template's page (ListNucleiAlso) read the templates
+// of an id through sec_nuclei_templates_template.
+func TestTemplatesUseIndexesInAGenericPlan(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO sec_nuclei_templates (source_id, path, template_id, name, severity, tags, tag_keys,
+			cve_ids, runs, body, sha256, fingerprint, check_changed_at, changed_in_read, state, reasons)
+		SELECT 1 + g % 2, 'p/' || g || '.yaml', 'id-' || g, 'name ' || g, (ARRAY['info','low','medium','high','critical'])[1 + g % 5],
+			ARRAY['Tag' || (g % 500), 'common'], ARRAY['tag' || (g % 500), 'common'], ARRAY['CVE-2023-' || (10000 + g)],
+			ARRAY['http'], 'b' || g, 's' || g, 'f' || g, now() - g * interval '1 minute', g % 7 = 0,
+			(ARRAY['held','published','disallowed'])[1 + g % 3], ARRAY['new']
+		FROM generate_series(1, 20000) g`); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for _, q := range []string{`SET enable_seqscan = off`, `ANALYZE sec_nuclei_templates`} {
+		if _, err := c.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pl := &genericPlans{c: c, t: t}
+	ps := &Store{db: s.db, q: dbq.New(pl)}
+	plans := func(mode string, f NucleiFilter, page int64) (list, counts string) {
+		t.Helper()
+		if _, err := c.ExecContext(ctx, `SET plan_cache_mode = `+mode); err != nil {
+			t.Fatal(err)
+		}
+		pl.plans = nil
+		if _, _, err := ps.NucleiTemplates(ctx, f, page); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ps.NucleiStateCounts(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+		if len(pl.plans) != 2 {
+			t.Fatalf("%d plans", len(pl.plans))
+		}
+		return pl.plans[0], pl.plans[1]
+	}
+	for _, tc := range []struct {
+		name string
+		f    NucleiFilter
+		page int64
+	}{
+		{"no filter", NucleiFilter{}, 1},
+		{"no filter, a deep page", NucleiFilter{}, 300},
+		{"by change", NucleiFilter{Sort: "changed"}, 1},
+		{"a source and a state", NucleiFilter{Source: "wordpress", State: "held"}, 1},
+		{"a tag", NucleiFilter{Tag: "TAG7"}, 1},
+		{"a CVE", NucleiFilter{CVE: "cve-2023-10007"}, 1},
+		{"a folder and a severity", NucleiFilter{Folder: "p/1", Severity: "high"}, 1},
+	} {
+		list, counts := plans("force_generic_plan", tc.f, tc.page)
+		if !strings.Contains(list, "Index Scan using sec_nuclei_templates_pkey on sec_nuclei_templates t") {
+			t.Errorf("%s: the page's rows are not read by their key:\n%s", tc.name, list)
+		}
+		for what, p := range map[string]string{"list": list, "counts": counts} {
+			if strings.Contains(p, "unnest g") || strings.Contains(p, "Seq Scan on sec_nuclei_templates") {
+				t.Errorf("%s: the %s's generic plan unnests the tags or walks the table:\n%s", tc.name, what, p)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name, index string
+		f           NucleiFilter
+	}{
+		{"a tag", "sec_nuclei_templates_tags", NucleiFilter{Tag: "TAG7"}},
+		{"a CVE", "sec_nuclei_templates_cves", NucleiFilter{CVE: "cve-2023-10007"}},
+	} {
+		list, counts := plans("force_custom_plan", tc.f, 1)
+		for what, p := range map[string]string{"list": list, "counts": counts} {
+			if !strings.Contains(p, tc.index) {
+				t.Errorf("%s: the %s's custom plan does not read %s:\n%s", tc.name, what, tc.index, p)
+			}
+		}
+	}
+
+	// A decision's facts and a template's other files with its id are read by the id, in the
+	// generic plan too.
+	if _, err := c.ExecContext(ctx, `SET plan_cache_mode = force_generic_plan`); err != nil {
+		t.Fatal(err)
+	}
+	pl.plans = nil
+	if _, err := nucleiFacts(ctx, ps.q, []int32{2}, []string{"id-7"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ps.q.ListNucleiAlso(ctx, dbq.ListNucleiAlsoParams{TemplateID: "id-7", SourceID: 2, Path: "p/7.yaml"}); err != nil {
+		t.Fatal(err)
+	}
+	for i, p := range pl.plans {
+		if !strings.Contains(p, "sec_nuclei_templates_template") || strings.Contains(p, "Seq Scan on sec_nuclei_templates") {
+			t.Errorf("statement %d does not read the templates by their id:\n%s", i, p)
+		}
 	}
 }
