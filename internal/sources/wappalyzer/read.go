@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/pulsarpoint/pulsarcatalog/internal/github"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
 
@@ -25,7 +26,7 @@ import (
 // merge). A warning names the entry, its file (relative to src/) and a short reason, never
 // a value of the document. A file that is not valid JSON is an error naming the file.
 func Read(fsys fs.FS, commit string) (source.Batch, []string, error) {
-	if !refRE.MatchString(commit) {
+	if !github.ValidRef(commit) {
 		return source.Batch{}, nil, fmt.Errorf("wappalyzer: commit %q is not 40 lowercase hex characters", commit)
 	}
 	b := source.Batch{Source: source.Wappalyzer, Version: commit}

@@ -8,11 +8,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/http"
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -30,8 +28,6 @@ import (
 // largest real case, so the cap may be lowered to a margin over it.
 var maxUnpacked int64 = 300 << 20
 
-var refRE = regexp.MustCompile(`^[0-9a-f]{40}$`)
-
 // Check verifies access to the selected branch and the start of its archive.
 // A connection test does not unpack the repository or import anything.
 func (r Remote) Check(ctx context.Context) (string, error) {
@@ -41,7 +37,7 @@ func (r Remote) Check(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	resp, err := r.archive(ctx, commit.SHA)
+	resp, err := r.gh.Archive(ctx, commit.SHA)
 	if err != nil {
 		return "", err
 	}
@@ -57,20 +53,9 @@ func (r Remote) Check(ctx context.Context) (string, error) {
 	return commit.SHA, nil
 }
 
-func (r Remote) archive(ctx context.Context, ref string) (*http.Response, error) {
-	if !refRE.MatchString(ref) {
-		return nil, fmt.Errorf("wappalyzer: ref %q is not a 40-character commit sha", ref)
-	}
-	address := r.codeload + "/" + r.Repository + "/tar.gz/" + ref
-	if r.token != "" {
-		address = r.api + "/repos/" + r.Repository + "/tarball/" + ref
-	}
-	return r.get(ctx, address)
-}
-
 // Fetch unpacks only src/ from the selected commit.
 func (r Remote) Fetch(ctx context.Context, ref, dir string) (fs.FS, error) {
-	resp, err := r.archive(ctx, ref)
+	resp, err := r.gh.Archive(ctx, ref)
 	if err != nil {
 		return nil, err
 	}

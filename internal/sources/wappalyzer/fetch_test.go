@@ -250,5 +250,12 @@ func TestNewestStatus(t *testing.T) {
 }
 
 func testRemote(base string) Remote {
-	return Remote{Repository: ForkRepo, Branch: ForkBranch, api: base, codeload: base}
+	r, err := NewRemote(ForkRepo, ForkBranch, "")
+	if err != nil {
+		panic(err)
+	}
+	if r, err = r.WithEndpoints(base, base); err != nil {
+		panic(err)
+	}
+	return r
 }
