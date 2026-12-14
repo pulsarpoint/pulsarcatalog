@@ -186,10 +186,31 @@ Metasploit and PoC-in-GitHub. On a new machine they start at the first
 tick; the Imports page shows each one's last run and starts one by hand ("Import now"). Nothing
 needs setting up: the lists are public and need no key. `PC_SECURITY_SCHEDULE=off` turns only
 the daily import off (the development stack sets it; "Import now" still works); production does
-not set it.
+not set it. Outgoing, the exploit lists add three hosts to the ones the lists already called:
+`gitlab.com` (Exploit-DB), `raw.githubusercontent.com` (Metasploit) and `codeload.github.com`
+(PoC-in-GitHub); a firewall that allows outgoing hosts by name needs all three.
 
 The CVE records already imported get their CISA SSVC assessment with the first CVE list release
 after the upgrade (in practice the next daily run); until then their Exploits card shows no SSVC.
+
+The upgrade that brings the exploit lists (migration 0028) costs once, on top of the daily runs.
+The migration rewrites every row of `sec_cves` (it clears each record's hash), and the first CVE
+list run after it reads every record again and rewrites each one with its affected names and CPE
+rows: on the measuring copy that run took 2 min 21 s and wrote about 2.7 GB of write-ahead log
+(read from the log position, with the copy's other writers included). Measured on 2026-12-14 on a
+copy of the development database after both rewrites (a laptop's Docker Postgres 18.6; the copy
+has no NVD, so `sec_nvd` is empty and `sec_cpe_matches` holds only the records' own CPE rows):
+`sec_cves` 587 MB (319 MB on 2026-12-10) and `sec_cna_affected` 383 MB (233 MB). These sizes
+include the space the two rewrites left behind: vacuum frees it for later writes but does not
+give it back to the disk. The new tables take `sec_exploits` 73 MB and `sec_exploit_levels`
+29 MB.
+
+Each import of an exploit list whose file changed replaces that list's rows and rebuilds the
+levels; PoC-in-GitHub's file changes every day. Measured on 2026-12-14 (the statements in
+rolled-back transactions): the replace writes about 71 MB of write-ahead log for Exploit-DB,
+12 MB for Metasploit and 70 MB for PoC-in-GitHub, and each rebuild of the levels 28 to 40 MB (the
+CVE list's import rebuilds them too), so up to about 310 MB a day when all four change. A run
+whose file did not change writes nothing but its check time and its longest wait.
 
 Every run of the CVE list that finds a new archive (in practice every day: a new one is published
 each midnight) downloads and unpacks it again, so it needs about 1.5 GB of temporary disk in the
@@ -199,23 +220,28 @@ compose file mounts nothing on `/tmp`, so this is the container's writable layer
 Docker disk; a `tmpfs` on `/tmp` would have to hold 1.5 GB of memory. Measured on 2026-12-10: the
 first import of the five older lists took about 4 minutes (NVD 98 s, CVE list 119 s, the three others under
 3 s each); a daily run takes about a minute (the CVE list 51 s, the NVD 16 s for the year that
-changed). The database grows by about 1.5 GB (`sec_cpe_matches` 616 MB, `sec_cves` 319 MB,
+changed). The database grew by about 1.5 GB (`sec_cpe_matches` 616 MB, `sec_cves` 319 MB,
 `sec_cna_affected` 233 MB, `sec_epss` 122 MB, `sec_nvd` 104 MB); each daily EPSS replace writes
-about 145 MB of WAL.
+about 145 MB of WAL. Those were the five older lists alone, before the names for search (below)
+and the exploit lists.
 
 What a first run needs on the machine, in total: about 1.5 GB of temporary disk for the CVE list's
-archive and its inner zip, and about 1.5 GB of database growth (all `sec_` tables together
-1,464,721,408 bytes after the first import), plus the write-ahead log of the first import and the
-service's memory during an import, both not measured. Check the machine's free disk and memory
-before the first deploy that carries the lists.
+archive and its inner zip, and the database growth of all `sec_` tables. On 2026-12-10 the five
+older lists took 1,464,721,408 bytes after their first import. On 2026-12-14 the measuring copy
+above, with the names for search and the exploit lists and after the upgrade's rewrites, held
+1,701,257,216 bytes (1.6 GB) of `sec_` tables without any NVD; NVD adds `sec_nvd` (104 MB on
+2026-12-10) and its CPE rows (`sec_cpe_matches` was 616 MB with them, 187 MB on the copy without),
+so a machine with every list should count on about 2.1 GB. Not measured: the write-ahead log of
+the first import of the five older lists and the service's memory during an import. Check the
+machine's free disk and memory before the first deploy that carries the lists.
 
 A stop of the service during a list's import (a deploy, a restart, a restore's restart) cuts that
 run off: the list keeps what it had written and runs again an hour after the cut-off run started,
 or at once with "Import now" on the Imports page.
 
-Every database a restore keeps (`pc_before_<stamp>`, see below) is now about 1.5 GB larger: it
-holds the lists' rows, which the restored database does not. With the names for search (below) it
-holds another 339 to 568 MB (measured 2026-12-11).
+Every database a restore keeps (`pc_before_<stamp>`, see below) is now about 2.1 GB larger (the
+estimate above, names for search and exploit lists included): it holds the lists' rows, which the
+restored database does not. The names for search alone took 339 to 568 MB (measured 2026-12-11).
 
 Backups leave these rows out (`pg_dump --exclude-table-data=sec_*`: the `sec_` prefix is reserved
 for public feed data that can be imported again), so a dump stays at the size it was (41 MB
