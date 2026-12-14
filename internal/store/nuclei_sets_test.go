@@ -262,7 +262,7 @@ func TestSavingAnArchiveIsRefusedWhenSomethingMoved(t *testing.T) {
 	if save(rev, imports, a) {
 		t.Error("saved under an older imports count")
 	}
-	rev, imports, _ = s.NucleiCounters(t.Context())
+	rev, _, _ = s.NucleiCounters(t.Context())
 	src, _ = s.NucleiSource(t.Context(), 2)
 	src.Publishing = false
 	if err := s.SaveNucleiSource(t.Context(), src, true, rev); err != nil {

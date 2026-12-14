@@ -210,11 +210,6 @@ func (e *env) nucDecideSeen(c *http.Cookie, slug, path, action string, rev int64
 	return e.do("POST", "/api/nuclei/templates/decide", string(body), "", c)
 }
 
-func (e *env) nucState(c *http.Cookie, slug, path string) string {
-	e.t.Helper()
-	return e.nucPage(c, slug, path).State
-}
-
 func TestTheListOnAFreshInstall(t *testing.T) {
 	e := newEnv(t)
 	c := sessionCookie(t, e.login("owner", goodPassword, ""))
