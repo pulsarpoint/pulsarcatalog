@@ -311,7 +311,8 @@ Docker, the service started as `serve` with an empty environment):
   Import when nobody is deciding.
 - Disk: right after the first import of both sources `sec_nuclei_templates` and
   `sec_nuclei_contents` take about 180 MB each (the contents are every template byte for byte,
-  188 MB of YAML); after a day of imports, rule changes and pushes on the copy they took 468 MB
+  188 MB of YAML); after 40 minutes of the measuring run (7 imports, about 29 saves of a source's
+  rules, about 15 of them rewriting 86,307 WordPress states or more, and pushes) they took 468 MB
   and 499 MB, `sec_nuclei_archives` 26 MB, `sec_nuclei_files` 4 MB, so count on about 1 GB.
   Every import and every change of a source's rules rewrites rows (a change of WordPress's rules
   rewrites up to 95,454 states and takes 2.3 to 6.2 s); vacuum frees the space for later writes

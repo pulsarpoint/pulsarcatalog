@@ -907,12 +907,21 @@ type ListNucleiTemplatesRow struct {
 // id, case-insensitive) or "changed" (when its check last changed), dir "asc" or "desc"; the
 // store passes both always. Only the keys of the matching templates are sorted (k); the page's
 // rows are read by their key after the limit, so the lists and arrays of a row are read for 50
-// rows, not for every match. Measured 2026-12-14 on both real sources (110,209 templates), the
-// page's answer over HTTP, 8 runs of each of 32 filters and pairs: every page 3 to 230 ms but for
-// three single runs of a busy laptop (299 to 594 ms); before, when every matching row was sorted
-// whole, the deep pages took 233 to 599 ms and the unfiltered first page 186 to 477 ms. The tag
-// and CVE filters read their GIN indexes (11 and 5 ms); the generic plans are pinned by
-// store.TestTemplatesUseIndexesInAGenericPlan.
+// rows, not for every match. Measured 2026-12-14 on both real sources (110,209 templates; the
+// table's heap 2 to 4 times its packed size then), a laptop:
+//   - by default, the page over HTTP (list and state counts), 8 runs of each of 32 filters and
+//     pairs: 252 of 256 runs 3 to 299 ms; four over 300 ms: runs 6, 7 and 8 of severity=critical
+//     (351, 463, 444 ms) and run 6 of reason=tag:intrusive (594 ms). Before this statement and
+//     its indexes the deep pages took 233 to 599 ms and the first unfiltered page 186 to 477 ms.
+//   - under plan_cache_mode = force_generic_plan, list plus state counts of the same run in
+//     psql, three warm runs each: the 300 ms target is NOT met for no filter (284 to 385 ms), no
+//     filter at page 2000 (387 to 409), source=wordpress at page 1500 (369 to 584), state=held
+//     (296 to 610), reason=runs (187 to 486), tag=wordpress (283 to 327) and sort=changed at page
+//     2000 (363 to 426); the 25 other filters and pairs took 105 to 296 ms. A generic plan cannot
+//     know which filters are empty and walks the table for the keys.
+//
+// The tag and CVE filters read their GIN indexes (tag=xss 10 to 43 ms, cve 4 to 7 ms over
+// HTTP). store.TestTemplatesUseIndexesInAGenericPlan pins what is the statement's own.
 // KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates, ListNucleiTemplates and NucleiStateCounts
 // (the last without its state line); the two ORDER BYs of ListNucleiTemplates.
 func (q *Queries) ListNucleiTemplates(ctx context.Context, arg ListNucleiTemplatesParams) ([]ListNucleiTemplatesRow, error) {
@@ -1151,9 +1160,11 @@ type NucleiFactsOfIDsRow struct {
 
 // The same for the templates of source_ids with the ids of template_ids (a JSON array, not
 // empty): a decision. Each file of an id and the earliest source of the id are read through
-// sec_nuclei_templates_template, never by a walk of the table: one id took 2.4 s as a walk
-// with a GROUP BY of every id; through the index a decision on one WordPress template takes 75
-// to 250 ms in all, an allow of 9,146 by a filter 0.4 to 1.0 s (measured 2026-12-14).
+// sec_nuclei_templates_template, never by a walk of the table. Measured 2026-12-14: one id's
+// facts as a walk with a GROUP BY of every id took 2.4 s under EXPLAIN ANALYZE (the table then
+// 502 MB for 110,209 rows); before the index a decision on one WordPress template took 75 to
+// 251 ms over HTTP and an allow of 9,146 by a filter 936 ms; through it two decisions on
+// official took 17 and 105 ms (a WordPress decision was not timed again).
 // KEEP IN STEP: the SELECT list of NucleiFacts and NucleiFactsOfIDs.
 func (q *Queries) NucleiFactsOfIDs(ctx context.Context, arg NucleiFactsOfIDsParams) ([]NucleiFactsOfIDsRow, error) {
 	rows, err := q.db.QueryContext(ctx, nucleiFactsOfIDs, arg.TemplateIds, arg.SourceIds)
