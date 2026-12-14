@@ -246,6 +246,11 @@ type CVEExploitsRow struct {
 // A CVE's rows of the exploit lists but PoC-in-GitHub (Exploit-DB and Metasploit have some tens
 // for a CVE at most, so it is not paged): the strongest level first, then by source, the newest,
 // the id. published is YYYY-MM-DD, ” when the list gave no date.
+// Measured on 2026-12-14 on the full import: the most rows of one CVE outside PoC-in-GitHub is 38
+// (CVE-2006-5911, CVE-2012-1199); the CVE with the most rows of all, CVE-2026-109618 (798 of
+// PoC-in-GitHub, 2 others), and CVE-2021-44228 (481 + 8): CVEByID, CVEExploits, CVEGitHubPoCs
+// (pages 1 and 16) and CountCVEGitHubPoCs each take 0.1 to 2 ms warm under either plan (the
+// first run of a new connection up to 9).
 func (q *Queries) CVEExploits(ctx context.Context, cveID string) ([]CVEExploitsRow, error) {
 	rows, err := q.db.QueryContext(ctx, cVEExploits, cveID)
 	if err != nil {
@@ -487,9 +492,8 @@ SELECT COALESCE((SELECT (f.counts->>'published')::bigint FROM sec_feeds f WHERE 
     (SELECT count(*) FROM sec_kev kv JOIN sec_cves c ON c.id = kv.cve_id WHERE c.state = 'published')::bigint AS in_kev,
     (SELECT count(*) FROM sec_cves c WHERE c.state = 'published' AND EXISTS (SELECT 1 FROM sec_cpe_matches lm
         JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))::bigint AS linked,
-    (SELECT count(*) FROM sec_exploit_levels x
-        CROSS JOIN LATERAL (SELECT 1 FROM sec_cves c WHERE c.id = x.cve_id AND c.state = 'published' OFFSET 0) p
-        WHERE x.level >= 2)::bigint AS with_exploit
+    (SELECT count(*) FROM sec_exploit_levels x JOIN sec_cves c ON c.id = x.cve_id
+        WHERE x.level >= 2 AND c.state = 'published')::bigint AS with_exploit
 `
 
 type CVESummaryRow struct {
@@ -503,12 +507,15 @@ type CVESummaryRow struct {
 // The page's summary: what the last imports of the CVE list and the NVD counted, and the
 // published CVEs in KEV, of a catalogue product and with a public exploit or stronger (level 2
 // or more; level 1 is an unverified GitHub listing), as the list's filters count them.
-// with_exploit starts from sec_exploit_levels and reads each CVE by its key in a LATERAL
-// subquery that OFFSET 0 keeps from being flattened: written as a join, the planner hashed the
-// levels and read every published id of sec_cves_published instead, in parallel. Measured on
-// 2026-12-14 on made-up data in the tests' Docker Postgres 18 (444,000 CVEs, 424,696 published,
-// 64,697 levels, 24,525 of them 2 or more), warm, EXPLAIN ANALYZE: the join 81 to 87 ms (three
-// processes), this form 74 to 102 ms (one); it grows with the levels, not with the CVEs.
+// with_exploit is a join: the planner hashes the levels and reads the published ids from
+// sec_cves_published (a parallel index-only scan, three processes). Measured on 2026-12-14 on
+// the full import (the copy described above InsertExploitLevels: 77,745 levels of 2 or more, of
+// 426,132 published CVEs), warm, in ms: with_exploit alone as this join 48 to 77, as the form
+// it had before (each level's CVE read by its key in a LATERAL ... OFFSET 0 subquery, one
+// process) 230 to 415; the whole summary, PREPAREd, six runs twice over: 60 to 150 with the
+// join, 338 to 600 with the LATERAL form (its cost, 678,000, made JIT compile it: 91 ms of each
+// run). On made-up data with a third of the levels (24,525) the two had taken about the same
+// (LATERAL 74 to 102, the join 81 to 87), and the LATERAL form was chosen to keep to one process.
 func (q *Queries) CVESummary(ctx context.Context) (CVESummaryRow, error) {
 	row := q.db.QueryRowContext(ctx, cVESummary)
 	var i CVESummaryRow
@@ -818,7 +825,10 @@ const deleteExploitsOfSource = `-- name: DeleteExploitsOfSource :exec
 DELETE FROM sec_exploits WHERE source = $1
 `
 
-// An exploit list replaces only its own rows of sec_exploits.
+// An exploit list replaces only its own rows of sec_exploits. Its plan, measured on 2026-12-14
+// on the full import (33,619 Exploit-DB rows, 3,576 Metasploit, 30,621 PoC-in-GitHub):
+// Metasploit's and PoC-in-GitHub's rows by a Bitmap Index Scan on sec_exploits_source (4 and
+// 42 ms), Exploit-DB's, half the table, by a Seq Scan (69 ms).
 func (q *Queries) DeleteExploitsOfSource(ctx context.Context, source string) error {
 	_, err := q.db.ExecContext(ctx, deleteExploitsOfSource, source)
 	return err
@@ -1072,6 +1082,14 @@ GROUP BY e.cve_id
 // The one place a CVE's level is worked out: the strongest of a KEV entry (4), CISA's SSVC
 // exploitation (active 4, poc 2) and its sec_exploits rows (their own level). entries counts
 // the sec_exploits rows only.
+// Measured on 2026-12-14 on the full import (a copy of the development database, a laptop's
+// Docker Postgres 18.6, 2 CPUs, 128 MB shared_buffers; no NVD in it): 1,825 KEV entries, 51,862
+// records with SSVC poc or active, 67,816 sec_exploits rows give 85,650 levels (1: 7,905; 2:
+// 73,800; 3: 2,115; 4: 1,830). EXPLAIN (ANALYZE, BUFFERS, WAL) in a rolled-back transaction,
+// three runs: DeleteExploitLevels 35 to 52 ms (4.6 to 12 MB of WAL), this statement 480 to 703 ms
+// (23 to 28 MB of WAL); the SSVC records are read by a Bitmap Index Scan on sec_cves_ssvc (51 to
+// 253 ms of it). In the imports' own runs it took 865 ms after the CVE list and 707 ms in
+// Exploit-DB's replace (the Postgres log).
 func (q *Queries) InsertExploitLevels(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, insertExploitLevels)
 	return err
@@ -1982,6 +2000,35 @@ type ListCVEsWithExploitRow struct {
 // is no row. The generic plan estimates "level >= @exploit" at a third of the levels and reads
 // them all (a scan of sec_exploit_levels, not of sec_exploit_levels_level), then each CVE by
 // its key, and sorts the set as every driven statement does.
+//
+// Measured on 2026-12-14 on the full import (the copy described above InsertExploitLevels;
+// 426,132 published CVEs, of them at level 1 or more 84,984, 2 or more 77,582, 3 or more 3,936,
+// 4 1,830; no NVD in the copy, so sec_nvd is read but empty), each statement PREPAREd and
+// EXECUTEd three times warm, in ms (a range: the laptop was busy). Custom plans (plan_cache_mode
+// auto, the first five runs):
+//
+//	newest first: levels 1 and 2 walk sec_cves_published until a page is full, 2 to 53; levels 3
+//	  and 4 the same walk, longer, 176 to 281 and 114 to 148
+//	every other order (oldest first, severity, epss, cve, each way): levels 1 and 2 hash all of
+//	  sec_cves (a Parallel Seq Scan) with the levels, 173 to 682; levels 3 and 4 read
+//	  sec_exploit_levels_level (a Bitmap Heap Scan), then sec_cves by key, 15 to 89
+//	level 2 with severity=critical 23 to 43 (sorted by severity 107 to 193), with severity
+//	  unscored 292 to 627, with linked 15 to 63; level 4 critical and linked 40 to 68
+//	CountCVEsWithExploit: level 1 55 to 114, 2 49 to 99 (a hash join over an index-only scan of
+//	  sec_cves_published), 3 18 to 32, 4 17 to 21; level 2 critical 125 to 175, linked 416 to 613
+//
+// Generic plans (force_generic_plan): every case reads all of sec_exploit_levels (a Seq Scan),
+// then sec_cves by key and sec_epss by key, and sorts; the estimated cost (about 2.5 million: the
+// linked EXISTS is costed on every row) makes JIT compile it with full optimisation, 221 to 1,007
+// ms of each run:
+//
+//	levels 1 and 2, the eight orders: 616 to 1,933 (a run over a second in nine of the sixteen
+//	  cases; the slowest, level 2 oldest first under EXPLAIN ANALYZE, 2,893 of which 1,007 JIT);
+//	  levels 3 and 4: 257 to 687
+//	CountCVEsWithExploit: level 1 398 to 437, 2 370 to 400, 3 137 to 173, 4 124 to 146 (JIT 104 to
+//	  135); level 2 critical 350 to 425, linked 471 to 519
+//
+// CVEExploitLevels of a page's 50 ids: 0.1 to 0.4.
 func (q *Queries) ListCVEsWithExploit(ctx context.Context, arg ListCVEsWithExploitParams) ([]ListCVEsWithExploitRow, error) {
 	rows, err := q.db.QueryContext(ctx, listCVEsWithExploit,
 		arg.Exploit,

@@ -401,7 +401,12 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 		if _, err := ps.CountCVEs(ctx, tc.f); err != nil || len(pl.plans) != 1 {
 			t.Fatalf("%s count: %v, %d plans", tc.name, err, len(pl.plans))
 		}
-		check("count", pl.plans[0], tc.count, []string{"Seq Scan on sec_cve_names"})
+		countAbsent := []string{"Seq Scan on sec_cve_names"}
+		if tc.f.Exploit > 0 {
+			// the exploit filter never makes the count walk the published CVEs
+			countAbsent = append(countAbsent, "sec_cves_published")
+		}
+		check("count", pl.plans[0], tc.count, countAbsent)
 	}
 }
 
@@ -662,8 +667,9 @@ func TestTheExploitFilter(t *testing.T) {
 		// KEV drives (xA, xE)
 		{CVEFilter{KEV: true}, []string{xA, xE}},
 		{CVEFilter{KEV: true, Exploit: 1}, []string{xA}},
-		// conditions of the exploit statement (critical: xB, xA; linked: xA, xE, xD)
-		{CVEFilter{Severity: "critical", Exploit: 4}, []string{xA}},
+		// conditions of the exploit statement (critical: xB, xA; linked: xA, xE, xD); at level 2
+		// the severity leaves out xC, which has no score
+		{CVEFilter{Severity: "critical", Exploit: 2}, []string{xB, xA}},
 		{CVEFilter{Linked: true, Exploit: 2}, []string{xA}},
 		// a catalogue product drives (xA, xE, xD)
 		{CVEFilter{Product: p.Key, Exploit: 1}, []string{xA, xD}},
