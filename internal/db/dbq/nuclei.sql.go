@@ -19,7 +19,7 @@ WHERE ($1::text = '' OR s.slug = $1)
     AND ($3::text = '' OR EXISTS (SELECT 1 FROM unnest(t.reasons) AS r(code) WHERE r.code = $3 OR starts_with(r.code, $3 || ':')))
     AND ($4::text = '' OR t.severity = $4)
     AND ($5::text = '' OR $5 = ANY (t.runs))
-    AND ($6::text = '' OR $6 = ANY (t.tags))
+    AND ($6::text = '' OR EXISTS (SELECT 1 FROM unnest(t.tags) AS g(tag) WHERE lower(g.tag) = lower($6)))
     AND ($7::text = '' OR starts_with(t.path, $7))
     AND ($8::text = '' OR upper($8) = ANY (t.cve_ids))
     AND ($9::text = '' OR starts_with(lower(t.template_id), lower($9)) OR starts_with(lower(t.name), lower($9)))
@@ -41,7 +41,8 @@ type CountNucleiTemplatesParams struct {
 
 // The templates a filter of the list matches (store.NucleiFilter): an empty value does not
 // filter. reason matches a code or the codes that start with it and ":"; query is a prefix of
-// the id or of the name, case-insensitive; folder a prefix of the path.
+// the id or of the name, case-insensitive; tag compares without regard to case, as
+// nuclei.Kinds does; folder a prefix of the path.
 // KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates and the list.
 func (q *Queries) CountNucleiTemplates(ctx context.Context, arg CountNucleiTemplatesParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countNucleiTemplates,
@@ -665,7 +666,7 @@ WHERE ($1::text = '' OR s.slug = $1)
     AND ($3::text = '' OR EXISTS (SELECT 1 FROM unnest(t.reasons) AS r(code) WHERE r.code = $3 OR starts_with(r.code, $3 || ':')))
     AND ($4::text = '' OR t.severity = $4)
     AND ($5::text = '' OR $5 = ANY (t.runs))
-    AND ($6::text = '' OR $6 = ANY (t.tags))
+    AND ($6::text = '' OR EXISTS (SELECT 1 FROM unnest(t.tags) AS g(tag) WHERE lower(g.tag) = lower($6)))
     AND ($7::text = '' OR starts_with(t.path, $7))
     AND ($8::text = '' OR upper($8) = ANY (t.cve_ids))
     AND ($9::text = '' OR starts_with(lower(t.template_id), lower($9)) OR starts_with(lower(t.name), lower($9)))

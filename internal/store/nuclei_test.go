@@ -338,6 +338,9 @@ func TestAFailedReadLeavesTheSourceAsItWas(t *testing.T) {
 	if err := s.db.QueryRowContext(t.Context(), `SELECT count(*) FROM sec_nuclei_contents`).Scan(&n); err != nil || n != 2 {
 		t.Errorf("contents %d %v", n, err)
 	}
+	if n, err := s.NucleiImports(t.Context()); err != nil || n != 1 {
+		t.Errorf("a failed import counted: imports %d %v", n, err)
+	}
 }
 
 // lost reads a second time with b.yaml, a template before, among the rejected files.

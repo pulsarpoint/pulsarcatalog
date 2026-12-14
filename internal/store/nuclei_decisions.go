@@ -122,8 +122,11 @@ func (s *Store) DecideNucleiTemplate(ctx context.Context, sourceID int32, path, 
 
 // DecideNucleiTemplates does the same for every template the filter matches. A workflow is
 // never allowed; an id shared by files with different checks is left out of an allow (an
-// allow is of one check). done and leftOut count template files. An allow of an id records the
-// kinds of every matched file of it. Nothing is written when nothing matches.
+// allow is of one check); and an allow leaves out every template whose id is disallowed in its
+// source, unless f.State is exactly "disallowed" (the person is looking at the disallowed list
+// and undoes those on purpose): a broad allow never quietly undoes a disallow. A disallow and a
+// reset of a list cover every match. done and leftOut count template files. An allow of an id
+// records the kinds of every matched file of it. Nothing is written when nothing matches.
 func (s *Store) DecideNucleiTemplates(ctx context.Context, f NucleiFilter, action string, seen NucleiSeen, by string, now time.Time) (done, leftOut int64, err error) {
 	if err := checkNucleiAction(action); err != nil {
 		return 0, 0, err
@@ -169,7 +172,21 @@ func (s *Store) DecideNucleiTemplates(ctx context.Context, f NucleiFilter, actio
 			if err != nil {
 				return err
 			}
+			disallowed := map[nucleiKey]bool{}
+			if f.State != nuclei.Disallowed {
+				stored, err := q.NucleiDecisions(ctx, dbq.NucleiDecisionsParams{SourceIds: jsonIDs(sourceIDs), TemplateIds: jsonList(templateIDs)})
+				if err != nil {
+					return db.CleanError(err)
+				}
+				for _, d := range stored {
+					disallowed[nucleiKey{d.SourceID, d.TemplateID}] = d.Decision == nucleiDisallow
+				}
+			}
 			for _, k := range keys {
+				if disallowed[k] {
+					leftOut += int64(len(matched[k]))
+					continue
+				}
 				fingerprints := map[string]bool{}
 				for _, file := range files[k] {
 					fingerprints[file.facts.Fingerprint] = true
@@ -218,7 +235,8 @@ func (s *Store) DecideNucleiTemplates(ctx context.Context, f NucleiFilter, actio
 }
 
 // SaveNucleiSource changes a source's settings (keepToken as SaveWappalyzerSettings has it)
-// and works out the states of its templates under them. The slug never changes. A change of
+// and works out the states of its templates under them. The slug never changes: a v.Slug that
+// is not empty and not the stored one is refused with ErrBadInput, nothing written. A change of
 // folder or helper folders is applied by the next import. ErrNucleiStale when the revision is
 // not seenRevision; ErrNotFound when there is no such source.
 func (s *Store) SaveNucleiSource(ctx context.Context, v NucleiSource, keepToken bool, seenRevision int64) error {
@@ -229,6 +247,16 @@ func (s *Store) SaveNucleiSource(ctx context.Context, v NucleiSource, keepToken 
 		}
 		if rev != seenRevision {
 			return ErrNucleiStale
+		}
+		stored, err := q.GetNucleiSource(ctx, v.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return db.CleanError(err)
+		}
+		if v.Slug != "" && v.Slug != stored.Slug {
+			return fmt.Errorf("%w: the slug of a source does not change", ErrBadInput)
 		}
 		n, err := q.UpdateNucleiSource(ctx, dbq.UpdateNucleiSourceParams{Name: v.Name, Repository: v.Repository, Branch: v.Branch,
 			Folder: v.Folder, KeepToken: keepToken, Token: v.SealedToken, AutoImport: v.AutoImport, Publishing: v.Publishing,

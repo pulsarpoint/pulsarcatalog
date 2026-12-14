@@ -55,6 +55,7 @@ func TestTheSevenLines(t *testing.T) {
 			if reasons == nil {
 				t.Error("reasons is nil")
 			}
+			kindsOfReasons(t, tc.r, tc.f, reasons)
 		})
 	}
 }
@@ -70,6 +71,7 @@ func TestAChangedAllowedTemplateIsAlwaysHeld(t *testing.T) {
 				f.Tags = []string{"intrusive"}
 			}
 			state, reasons := Decide(r, Decision{Kind: "allow", Fingerprint: "fp1"}, f)
+			kindsOfReasons(t, r, f, reasons)
 			if state != Held || !slices.Contains(reasons, "changed") {
 				t.Errorf("publish %v kind %v: %s %q", publish, kind, state, reasons)
 			}
@@ -88,6 +90,7 @@ func TestANewReasonSinceAllowed(t *testing.T) {
 	if state != Held || !sameList(reasons, want) {
 		t.Errorf("%s %q, want held %q", state, reasons, want)
 	}
+	kindsOfReasons(t, official, f, reasons)
 	// An allow that recorded a reason that no longer applies still holds.
 	f.Tags = nil
 	if state, reasons := Decide(official, Decision{Kind: "allow", Fingerprint: "fp1", Reasons: []string{"runs:code", "tag:intrusive"}}, f); state != Published {
@@ -160,6 +163,26 @@ func TestADisallowBeatsEverything(t *testing.T) {
 	}
 	if _, reasons := Decide(official, Decision{Kind: "disallow"}, f); !sameList(reasons, []string{"unknown-key:magic"}) {
 		t.Errorf("the kinds beside a disallow: %q", reasons)
+	}
+}
+
+// kindsOfReasons checks that OnlyKinds gives back, from a stored reasons list, the kinds.
+func kindsOfReasons(t *testing.T, r Rules, f Facts, reasons []string) {
+	t.Helper()
+	if got, want := OnlyKinds(reasons), Kinds(r, f); got == nil || !sameList(got, want) {
+		t.Errorf("OnlyKinds(%q) = %q, want %q", reasons, got, want)
+	}
+}
+
+func TestOnlyKinds(t *testing.T) {
+	f := plain()
+	f.FilesWithID = 2
+	for _, d := range []Decision{{}, {Kind: "allow", Fingerprint: "fp1"}, {Kind: "allow", Fingerprint: "other"}, {Kind: "disallow"}} {
+		_, reasons := Decide(official, d, f)
+		kindsOfReasons(t, official, f, reasons)
+	}
+	if got := OnlyKinds([]string{"tag:x", "new", "changed", "other-file", "new-reason:tag:x", "id-shared"}); !sameList(got, []string{"id-shared", "tag:x"}) {
+		t.Errorf("got %q", got)
 	}
 }
 

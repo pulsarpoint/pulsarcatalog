@@ -187,7 +187,8 @@ SELECT template_id FROM sec_nuclei_templates WHERE source_id = $1 AND path = $2;
 
 -- The templates a filter of the list matches (store.NucleiFilter): an empty value does not
 -- filter. reason matches a code or the codes that start with it and ":"; query is a prefix of
--- the id or of the name, case-insensitive; folder a prefix of the path.
+-- the id or of the name, case-insensitive; tag compares without regard to case, as
+-- nuclei.Kinds does; folder a prefix of the path.
 -- KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates and the list.
 -- name: CountNucleiTemplates :one
 SELECT count(*) FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
@@ -196,7 +197,7 @@ WHERE (@source::text = '' OR s.slug = @source)
     AND (@reason::text = '' OR EXISTS (SELECT 1 FROM unnest(t.reasons) AS r(code) WHERE r.code = @reason OR starts_with(r.code, @reason || ':')))
     AND (@severity::text = '' OR t.severity = @severity)
     AND (@runs::text = '' OR @runs = ANY (t.runs))
-    AND (@tag::text = '' OR @tag = ANY (t.tags))
+    AND (@tag::text = '' OR EXISTS (SELECT 1 FROM unnest(t.tags) AS g(tag) WHERE lower(g.tag) = lower(@tag)))
     AND (@folder::text = '' OR starts_with(t.path, @folder))
     AND (@cve::text = '' OR upper(@cve) = ANY (t.cve_ids))
     AND (@query::text = '' OR starts_with(lower(t.template_id), lower(@query)) OR starts_with(lower(t.name), lower(@query)))
@@ -210,7 +211,7 @@ WHERE (@source::text = '' OR s.slug = @source)
     AND (@reason::text = '' OR EXISTS (SELECT 1 FROM unnest(t.reasons) AS r(code) WHERE r.code = @reason OR starts_with(r.code, @reason || ':')))
     AND (@severity::text = '' OR t.severity = @severity)
     AND (@runs::text = '' OR @runs = ANY (t.runs))
-    AND (@tag::text = '' OR @tag = ANY (t.tags))
+    AND (@tag::text = '' OR EXISTS (SELECT 1 FROM unnest(t.tags) AS g(tag) WHERE lower(g.tag) = lower(@tag)))
     AND (@folder::text = '' OR starts_with(t.path, @folder))
     AND (@cve::text = '' OR upper(@cve) = ANY (t.cve_ids))
     AND (@query::text = '' OR starts_with(lower(t.template_id), lower(@query)) OR starts_with(lower(t.name), lower(@query)))

@@ -439,6 +439,32 @@ func TestAFilteredAllow(t *testing.T) {
 	wantState(t, s, 2, "a.yaml", "disallowed", "")
 }
 
+// A broad allow never quietly undoes a person's disallow: only a list of the disallowed
+// templates allows them again.
+func TestAFilteredAllowLeavesADisallowOut(t *testing.T) {
+	s := newStore(t)
+	mustWrite(t, s, "c1", t0, feed([]nuclei.Template{tmpl("dir/a.yaml", "ba", "a"), tmpl("dir/b.yaml", "bb", "b"),
+		tmpl("dir/c.yaml", "bc", "c"), tmpl("other/d.yaml", "bd", "d")}, nil, nuclei.Report{}))
+	decide(t, s, 2, "dir/c.yaml", "disallow")
+	f := NucleiFilter{Folder: "dir/"}
+	done, leftOut, err := s.DecideNucleiTemplates(t.Context(), f, "allow", seenList(t, s, f), "ann", t0)
+	if err != nil || done != 2 || leftOut != 1 {
+		t.Fatalf("done %d left out %d err %v", done, leftOut, err)
+	}
+	wantState(t, s, 2, "dir/a.yaml", "published", "")
+	wantState(t, s, 2, "dir/c.yaml", "disallowed", "")
+	wantState(t, s, 2, "other/d.yaml", "held", "new")
+	if n := countRows(t, s, `SELECT count(*) FROM nuclei_decisions WHERE template_id = 'c' AND decision = 'disallow'`); n != 1 {
+		t.Errorf("the disallow row: %d", n)
+	}
+	f.State = "disallowed"
+	done, leftOut, err = s.DecideNucleiTemplates(t.Context(), f, "allow", seenList(t, s, f), "ann", t0)
+	if err != nil || done != 1 || leftOut != 0 {
+		t.Fatalf("the disallowed list: done %d left out %d err %v", done, leftOut, err)
+	}
+	wantState(t, s, 2, "dir/c.yaml", "published", "")
+}
+
 func TestTheFilter(t *testing.T) {
 	s := newStore(t)
 	mustWrite(t, s, "c1", t0, feed([]nuclei.Template{
@@ -462,7 +488,7 @@ func TestTheFilter(t *testing.T) {
 		{NucleiFilter{}, 3}, {NucleiFilter{Source: "wordpress"}, 3}, {NucleiFilter{Source: "official"}, 0}, {NucleiFilter{Source: "nope"}, 0},
 		{NucleiFilter{State: "held"}, 3}, {NucleiFilter{State: "published"}, 0},
 		{NucleiFilter{Reason: "runs:tcp"}, 1}, {NucleiFilter{Reason: "runs"}, 1}, {NucleiFilter{Reason: "new"}, 2}, {NucleiFilter{Reason: "ru"}, 0},
-		{NucleiFilter{Severity: "critical"}, 1}, {NucleiFilter{Runs: "tcp"}, 1}, {NucleiFilter{Tag: "oast"}, 1},
+		{NucleiFilter{Severity: "critical"}, 1}, {NucleiFilter{Runs: "tcp"}, 1}, {NucleiFilter{Tag: "oast"}, 1}, {NucleiFilter{Tag: "OAST"}, 1},
 		{NucleiFilter{Folder: "http/"}, 2}, {NucleiFilter{Folder: "http/cves/"}, 1}, {NucleiFilter{CVE: "cve-2024-0001"}, 1},
 		{NucleiFilter{Query: "cve-2024"}, 1}, {NucleiFilter{Query: "plugin"}, 1}, {NucleiFilter{Query: "x"}, 0},
 		{NucleiFilter{Changed: true}, 1},
@@ -507,6 +533,26 @@ func TestSavingRulesRebuildsStates(t *testing.T) {
 	}
 }
 
+func TestSavingASourceCannotChangeItsSlug(t *testing.T) {
+	s := newStore(t)
+	src, _ := s.NucleiSource(t.Context(), 2)
+	rev := revisionOf(t, s)
+	src.Slug, src.Name = "other", "renamed"
+	if err := s.SaveNucleiSource(t.Context(), src, true, rev); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("err %v", err)
+	}
+	if got, _ := s.NucleiSource(t.Context(), 2); got.Slug != "wordpress" || got.Name != "WordPress (Wordfence)" || revisionOf(t, s) != rev {
+		t.Errorf("a refused save wrote: %+v", got)
+	}
+	src.Slug = "" // no slug given: the stored one stays
+	if err := s.SaveNucleiSource(t.Context(), src, true, rev); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.NucleiSource(t.Context(), 2); got.Slug != "wordpress" || got.Name != "renamed" {
+		t.Errorf("%+v", got)
+	}
+}
+
 func TestSavingASourceKeepsOrReplacesTheToken(t *testing.T) {
 	s := newStore(t)
 	src, _ := s.NucleiSource(t.Context(), 2)
@@ -539,11 +585,12 @@ func TestPreview(t *testing.T) {
 		tmpl("a.yaml", "ba", "a"), tmpl("b.yaml", "bb", "b"),
 		with(tmpl("odd.yaml", "bo", "o"), func(x *nuclei.Template) { x.UnknownKeys = []string{"magic"} }),
 	}, nil, nuclei.Report{}))
+	decide(t, s, 2, "b.yaml", "allow") // published now, and then
 	rev := revisionOf(t, s)
 	src, _ := s.NucleiSource(t.Context(), 2)
 	src.DefaultPublish = true
 	now, then, err := s.PreviewNucleiRules(t.Context(), src)
-	if err != nil || now != 0 || then != 2 {
+	if err != nil || now != 1 || then != 2 {
 		t.Errorf("now %d then %d err %v", now, then, err)
 	}
 	wantState(t, s, 2, "a.yaml", "held", "new")

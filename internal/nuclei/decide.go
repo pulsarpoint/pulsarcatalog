@@ -154,3 +154,19 @@ func namesFile(entry, path string) bool {
 	}
 	return path == entry || strings.HasPrefix(path, strings.TrimSuffix(entry, "/")+"/")
 }
+
+// OnlyKinds returns, sorted (never nil), the codes of a stored reasons list that are kinds:
+// every code but "new", "changed", "other-file" and "new-reason:…". Since the kinds are stored
+// beside every state, this is what a template's page showed as its kinds.
+func OnlyKinds(reasons []string) []string {
+	out := []string{}
+	for _, c := range reasons {
+		switch {
+		case c == "new", c == "changed", c == "other-file", strings.HasPrefix(c, "new-reason:"):
+		default:
+			out = append(out, c)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
