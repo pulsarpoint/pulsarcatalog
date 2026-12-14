@@ -279,10 +279,34 @@ func (s *Service) makeIfPending(ctx context.Context) (made bool, err error) {
 	made, err = s.makeNuclei(ctx)
 	if err != nil {
 		if perr := s.st.SetNucleiPending(context.WithoutCancel(ctx)); perr != nil {
-			err = errors.Join(err, perr)
+			err = joinFailures(err, perr)
 		}
 	}
 	return made, err
+}
+
+// joinFailures joins errs (nil ones left out) so that the result is store.ErrNucleiWriting only
+// when nothing else failed: joined with a real failure, an import being written would pass for
+// it (errors.Is), and the failure would be neither logged as one nor recorded on the targets. It
+// is then said, not wrapped.
+func joinFailures(errs ...error) error {
+	var real, writing []error
+	for _, err := range errs {
+		switch {
+		case err == nil:
+		case errors.Is(err, store.ErrNucleiWriting):
+			writing = append(writing, err)
+		default:
+			real = append(real, err)
+		}
+	}
+	if len(real) == 0 {
+		return errors.Join(writing...)
+	}
+	for _, w := range writing {
+		real = append(real, errors.New(w.Error()))
+	}
+	return errors.Join(real...)
 }
 
 // nucleiAfterSet is a test seam, nil in production: called after a source's set is read and
@@ -297,29 +321,20 @@ func (s *Service) makeNuclei(ctx context.Context) (made bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	// An import being written is the round's error only when nothing failed for a real reason:
-	// joined with one, it would pass for it (errors.Is), and the failure would be neither
-	// logged as one nor recorded on the targets.
+	// An import being written is the round's error only when nothing failed for a real reason
+	// (joinFailures).
 	var errs []error
-	var writing error
 	for _, listed := range sources {
 		did, err := s.makeNucleiSource(ctx, listed.ID)
 		made = made || did
-		if errors.Is(err, store.ErrNucleiWriting) {
-			writing = fmt.Errorf("nuclei source %s: %w", listed.Slug, err)
-			break // the next source would wait as long: the next round makes them
-		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("nuclei source %s: %w", listed.Slug, err))
 		}
+		if errors.Is(err, store.ErrNucleiWriting) {
+			break // the next source would wait as long: the next round makes them
+		}
 	}
-	if len(errs) == 0 {
-		return made, writing
-	}
-	if writing != nil {
-		errs = append(errs, fmt.Errorf("%v", writing)) // said, not wrapped
-	}
-	return made, errors.Join(errs...)
+	return made, joinFailures(errs...)
 }
 
 // makeNucleiSource makes or removes one source's archive. An archive row is only ever stored

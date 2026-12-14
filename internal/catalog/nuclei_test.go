@@ -1177,7 +1177,7 @@ func TestARealFailureIsNotHiddenByAnImportBeingWritten(t *testing.T) {
 	e.addNuclei(svc, "r2")
 	svc.Wait() // the push a new target starts
 	// official's archive cannot be stored (a real failure); WordPress then meets an import
-	// being written: the make holds back sources one by one, official first
+	// being written (the make takes the sources one by one, official first)
 	if _, err := e.d.ExecContext(t.Context(), `ALTER TABLE sec_nuclei_archives ADD CONSTRAINT no_official CHECK (source_id <> 1) NOT VALID`); err != nil {
 		t.Fatal(err)
 	}
@@ -1206,6 +1206,31 @@ func TestARealFailureIsNotHiddenByAnImportBeingWritten(t *testing.T) {
 	}
 	if calls < 4 {
 		t.Errorf("%d sets read: the second round did not reach WordPress", calls)
+	}
+}
+
+// A make that meets an import being written puts the change back to be made; when that fails
+// for a real reason (the change would not be made at the next tick), the error says so and is
+// not taken for an import being written.
+func TestAFailureToPutTheChangeBackIsNotHiddenByAnImportBeingWritten(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	e.decideNuclei("cves/b.yaml", "disallow") // a change waits to be made
+	// the change can be taken but not put back: a real failure of SetNucleiPending
+	if _, err := e.d.ExecContext(t.Context(), `ALTER TABLE nuclei_state ADD CONSTRAINT never_pending CHECK (NOT pending) NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	e.st.SetNucleiWait(50 * time.Millisecond)
+	var held sync.WaitGroup
+	t.Cleanup(held.Wait)
+	defer catalog.SetNucleiAfterSet(func() { // the set was read: an import is written for 300 ms
+		release := e.holdNuclei()
+		held.Go(func() { time.Sleep(300 * time.Millisecond); release() })
+	})()
+	_, err := svc.MakeNucleiIfPending(t.Context())
+	if err == nil || errors.Is(err, store.ErrNucleiWriting) || !strings.Contains(err.Error(), "never_pending") {
+		t.Errorf("the make: %v", err)
 	}
 }
 
