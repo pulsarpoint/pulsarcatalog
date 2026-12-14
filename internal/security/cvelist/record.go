@@ -29,15 +29,14 @@ type cvssData struct {
 	Vector   string  `json:"vectorString"`
 }
 
+// metric is one entry of a container's metrics. Other is read only for SSVC, and leniently (see
+// ssvc): its shape must never cost the record.
 type metric struct {
-	Other *struct {
-		Type    string          `json:"type"`
-		Content json.RawMessage `json:"content"`
-	} `json:"other"`
-	V40 *cvssData `json:"cvssV4_0"`
-	V31 *cvssData `json:"cvssV3_1"`
-	V30 *cvssData `json:"cvssV3_0"`
-	V20 *cvssData `json:"cvssV2_0"`
+	Other json.RawMessage `json:"other"`
+	V40   *cvssData       `json:"cvssV4_0"`
+	V31   *cvssData       `json:"cvssV3_1"`
+	V30   *cvssData       `json:"cvssV3_0"`
+	V20   *cvssData       `json:"cvssV2_0"`
 }
 
 type affected struct {
@@ -70,9 +69,7 @@ type applicability struct {
 }
 
 type container struct {
-	Provider struct {
-		ShortName string `json:"shortName"`
-	} `json:"providerMetadata"`
+	Provider        json.RawMessage `json:"providerMetadata"` // read leniently, for SSVC only
 	Title           string          `json:"title"`
 	Descriptions    []description   `json:"descriptions"`
 	RejectedReasons []description   `json:"rejectedReasons"`
@@ -100,17 +97,21 @@ type record struct {
 	} `json:"containers"`
 }
 
+// parseTime reads a record's time; "" is no time. A time before year 1 (in UTC) is an error:
+// Go parses year 0000, Postgres refuses it, and one such time would fail its whole batch.
 func parseTime(s string) (time.Time, error) {
 	if s == "" {
 		return time.Time{}, nil
 	}
-	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
-		return t.UTC(), nil
-	}
-	// Some records carry no zone; they are UTC.
-	t, err := time.ParseInLocation("2006-01-02T15:04:05.999999999", s, time.UTC)
+	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {
-		return time.Time{}, err
+		// Some records carry no zone; they are UTC.
+		if t, err = time.ParseInLocation("2006-01-02T15:04:05.999999999", s, time.UTC); err != nil {
+			return time.Time{}, err
+		}
+	}
+	if t = t.UTC(); t.Year() < 1 {
+		return time.Time{}, fmt.Errorf("%q is before year 1", s)
 	}
 	return t, nil
 }
@@ -163,31 +164,54 @@ var ssvcValues = map[string][]string{
 	"technical impact": {"partial", "total"},
 }
 
-// ssvc is the first SSVC metric of the CISA-ADP container. refused says that a value was outside
-// the allowed ones (and left as ""). A timestamp that does not parse leaves At zero.
+// ssvc is the first SSVC metric of the first CISA-ADP container. refused says that a value was
+// outside the allowed ones or not a string (and left as ""), or that the metric's content is
+// there but not an object; the metric's other values are kept, and a later SSVC metric is never read in its
+// place. A timestamp that does not parse, or is before year 1, leaves At zero.
+//
+// Everything here is decoded leniently from the raw JSON: a providerMetadata, a metric's other or
+// its content of an odd shape costs the SSVC assessment at most, never the record.
 func ssvc(adp []container) (s security.SSVC, refused bool) {
 	for i := range adp {
-		if adp[i].Provider.ShortName != "CISA-ADP" {
+		var provider struct {
+			ShortName string `json:"shortName"`
+		}
+		if json.Unmarshal(adp[i].Provider, &provider) != nil || provider.ShortName != "CISA-ADP" {
 			continue
 		}
 		for _, m := range adp[i].Metrics {
-			if m.Other == nil || m.Other.Type != "ssvc" {
+			var other struct {
+				Type    string          `json:"type"`
+				Content json.RawMessage `json:"content"`
+			}
+			if json.Unmarshal(m.Other, &other) != nil || other.Type != "ssvc" {
 				continue
 			}
 			var content struct {
-				Options   []map[string]string `json:"options"`
-				Timestamp string              `json:"timestamp"`
+				Options   []json.RawMessage `json:"options"`
+				Timestamp json.RawMessage   `json:"timestamp"`
 			}
-			if json.Unmarshal(m.Other.Content, &content) != nil {
-				continue
+			if other.Content != nil && json.Unmarshal(other.Content, &content) != nil {
+				return security.SSVC{}, true
 			}
-			for _, opt := range content.Options {
-				for k, v := range opt {
-					key, val := strings.ToLower(k), strings.ToLower(strings.TrimSpace(v))
+			for _, raw := range content.Options {
+				var opt map[string]json.RawMessage
+				if json.Unmarshal(raw, &opt) != nil {
+					refused = true
+					continue
+				}
+				for k, rv := range opt {
+					key := strings.ToLower(k)
 					allowed, known := ssvcValues[key]
 					if !known {
 						continue
 					}
+					var v string
+					if json.Unmarshal(rv, &v) != nil {
+						refused = true
+						continue
+					}
+					val := strings.ToLower(strings.TrimSpace(v))
 					if !slices.Contains(allowed, val) {
 						refused = true
 						continue
@@ -202,7 +226,10 @@ func ssvc(adp []container) (s security.SSVC, refused bool) {
 					}
 				}
 			}
-			s.At, _ = parseTime(content.Timestamp)
+			var ts string
+			if json.Unmarshal(content.Timestamp, &ts) == nil {
+				s.At, _ = parseTime(ts)
+			}
 			return s, refused
 		}
 	}

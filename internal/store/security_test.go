@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -610,5 +611,31 @@ func TestWriteCVEsWritesSSVC(t *testing.T) {
 	}
 	if e, a, i, at = read(); e != "" || a != "" || i != "" || at != nil {
 		t.Fatalf("not cleared: %q %q %q %v", e, a, i, at)
+	}
+}
+
+// A record whose SSVC time is year 0000 is written; Postgres would refuse that time and with it
+// the whole batch.
+func TestWriteCVEsTakesARecordWithAYear0000SSVCTime(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	raw, err := os.ReadFile("../security/testdata/cve/CVE-2024-3400.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := cvelist.Parse([]byte(strings.Replace(string(raw), `"2024-04-17T04:00:13.543064Z"`, `"0000-01-01T00:00:00Z"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteCVEs(ctx, []security.CVE{c}); err != nil {
+		t.Fatal(err)
+	}
+	var e string
+	var at sql.NullTime
+	if err := d.QueryRowContext(ctx, `SELECT ssvc_exploitation, ssvc_at FROM sec_cves WHERE id = 'CVE-2024-3400'`).Scan(&e, &at); err != nil {
+		t.Fatal(err)
+	}
+	if e != "active" || at.Valid {
+		t.Fatalf("%q %v", e, at)
 	}
 }

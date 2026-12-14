@@ -603,3 +603,85 @@ func TestARejectedRecordHasNoSSVC(t *testing.T) {
 		t.Fatalf("ssvc %+v", c.SSVC)
 	}
 }
+
+// An odd shape in a container's providerMetadata or in a metric's other costs the SSVC
+// assessment at most: the record is still read, with its score.
+func TestAnOddSSVCShapeNeverCostsTheRecord(t *testing.T) {
+	base := string(fixture(t, "CVE-2025-1000"))
+	for name, adp := range map[string]string{
+		"other is a string":          `{"providerMetadata":{"shortName":"CISA-ADP"},"metrics":[{"other":"x"}]}`,
+		"other's type is a number":   `{"providerMetadata":{"shortName":"CISA-ADP"},"metrics":[{"other":{"type":7}}]}`,
+		"providerMetadata is a list": `{"providerMetadata":["CISA-ADP"],"metrics":[{"other":{"type":"ssvc","content":{"options":[{"Exploitation":"active"}]}}}]}`,
+		"shortName is a number":      `{"providerMetadata":{"shortName":7}}`,
+		"content is a string":        `{"providerMetadata":{"shortName":"CISA-ADP"},"metrics":[{"other":{"type":"ssvc","content":"x"}}]}`,
+	} {
+		raw := strings.Replace(base, `"adp":[`, `"adp":[`+adp+`,`, 1)
+		if raw == base {
+			t.Fatal("the fixture has no adp list")
+		}
+		c, _, err := Parse([]byte(raw))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if c.CVSSSource != "adp" || c.CVSS.Score != 9.8 {
+			t.Errorf("%s: score %+v %q", name, c.CVSS, c.CVSSSource)
+		}
+		if c.SSVC != (security.SSVC{}) {
+			t.Errorf("%s: ssvc %+v", name, c.SSVC)
+		}
+	}
+}
+
+// A value that is not a string is a refused value; the metric's other values are kept, and a
+// later ssvc metric is not read in its place.
+func TestAnSSVCValueThatIsNotAStringIsRefused(t *testing.T) {
+	raw := strings.Replace(string(fixture(t, "CVE-2024-3400")), `{"Automatable": "yes"}`, `{"Automatable": true}`, 1)
+	raw = strings.Replace(raw, `{"other": {"type": "kev"`,
+		`{"other": {"type": "ssvc", "content": {"options": [{"Exploitation": "poc"}, {"Automatable": "no"}]}}},
+          {"other": {"type": "kev"`, 1)
+	dir := t.TempDir()
+	path := buildArchive(t, dir, map[string]string{"cves/2024/3xxx/CVE-2024-3400.json": raw})
+	var got security.CVE
+	st, err := ReadArchive(t.Context(), path, nil, func(c security.CVE) error { got = c; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SSVC.Exploitation != "active" || got.SSVC.Automatable != "" || got.SSVC.TechnicalImpact != "total" || got.SSVC.At.IsZero() {
+		t.Fatalf("ssvc %+v", got.SSVC)
+	}
+	if st.Records != 1 || st.Refused != 0 || st.SSVC != 1 || st.SSVCRefused != 1 {
+		t.Fatalf("stats %+v", st)
+	}
+}
+
+// Postgres refuses a time before year 1, and one such time would fail the whole batch: in the
+// SSVC metric it is no time, in the record's own dates it refuses the record.
+func TestAYearBeforeOneIsNeverATime(t *testing.T) {
+	fx := string(fixture(t, "CVE-2024-3400"))
+	c, _, err := Parse([]byte(strings.Replace(fx, `"timestamp": "2024-04-17T04:00:13.543064Z"`, `"timestamp": "0000-01-01T00:00:00Z"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.SSVC.At.IsZero() || c.SSVC.Exploitation != "active" {
+		t.Fatalf("ssvc %+v", c.SSVC)
+	}
+	// Year 1 in a zone east of UTC is year 0 in UTC.
+	c, _, err = Parse([]byte(strings.Replace(fx, `"timestamp": "2024-04-17T04:00:13.543064Z"`, `"timestamp": "0001-01-01T00:30:00+01:00"`, 1)))
+	if err != nil || !c.SSVC.At.IsZero() {
+		t.Fatalf("%+v %v", c.SSVC, err)
+	}
+	for _, field := range []string{`"datePublished": "2024-04-12T08:22:41.682Z"`, `"dateUpdated": "2024-08-14T19:22:33.000Z"`} {
+		name := field[:strings.Index(field, ":")]
+		for _, year0 := range []string{name + `: "0000-04-12T08:22:41.682Z"`, name + `: "0000-04-12T08:22:41"`} {
+			if _, _, err := Parse([]byte(strings.Replace(fx, field, year0, 1))); err == nil {
+				t.Errorf("%s: no error", year0)
+			}
+		}
+	}
+	// Year 1 itself is a time Postgres stores.
+	c, _, err = Parse([]byte(strings.Replace(fx, `"2024-04-12T08:22:41.682Z"`, `"0001-01-01T00:00:00Z"`, 1)))
+	if err != nil || c.Published.Year() != 1 {
+		t.Fatalf("%v %v", c.Published, err)
+	}
+}
