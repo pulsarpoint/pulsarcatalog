@@ -56,6 +56,12 @@ func pack(t *testing.T, members ...member) []byte {
 // body.
 func lyingArchive(t *testing.T, size int64) []byte {
 	t.Helper()
+	return lyingArchiveNamed(t, "root/http/b.yaml", size)
+}
+
+// lyingArchiveNamed is lyingArchive with the name of the second member given.
+func lyingArchiveNamed(t *testing.T, name string, size int64) []byte {
+	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
@@ -67,7 +73,7 @@ func lyingArchive(t *testing.T, size int64) []byte {
 		t.Fatal(err)
 	}
 	blk := make([]byte, 512)
-	copy(blk, "root/http/b.yaml")
+	copy(blk, name)
 	copy(blk[100:], "0000644\x00")
 	copy(blk[108:], "0000000\x00")
 	copy(blk[116:], "0000000\x00")
@@ -403,5 +409,105 @@ func TestASinkErrorIsReturned(t *testing.T) {
 	_, err = Read(bytes.NewReader(data), Options{}, &fakeSink{err: boom})
 	if !errors.Is(err, boom) {
 		t.Fatalf("err %v", err)
+	}
+}
+
+func TestAMemberThatIsNotKeptStillCountsItsSize(t *testing.T) {
+	for _, name := range []string{"root/README.md", "root/../x", "root/http/a.yaml", "root/http//b.yaml"} {
+		_, _, err := readArchive(t, lyingArchiveNamed(t, name, math.MaxInt64), Options{})
+		if err == nil || !strings.Contains(err.Error(), "unpacked bytes") {
+			t.Errorf("%s: err %v", name, err)
+		}
+	}
+	o := maxUnpacked
+	maxUnpacked = 200
+	defer func() { maxUnpacked = o }()
+	data := pack(t,
+		member{name: "root/a.yaml", body: good("a")},
+		member{name: "root/README.md", body: strings.Repeat("0", 500)})
+	_, _, err := readArchive(t, data, Options{})
+	if err == nil || !strings.Contains(err.Error(), "200 unpacked bytes") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestPaddingAfterTheArchiveIsCapped(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	tw.WriteHeader(&tar.Header{Name: "root/a.yaml", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(good("a")))})
+	tw.Write([]byte(good("a")))
+	tw.Close()
+	gz.Write(make([]byte, 200_000))
+	gz.Close()
+	o := maxUnpacked
+	maxUnpacked = 5000
+	defer func() { maxUnpacked = o }()
+	_, _, err := readArchive(t, buf.Bytes(), Options{})
+	if err == nil || !strings.Contains(err.Error(), "5000 unpacked bytes") {
+		t.Fatalf("err %v", err)
+	}
+	// An ordinary archive is far inside the allowance.
+	maxUnpacked = 600
+	if _, _, err := readArchive(t, pack(t, member{name: "root/a.yaml", body: good("a")}), Options{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPathsThatAreNotCleanAreSkipped(t *testing.T) {
+	data := pack(t,
+		member{name: "root/http/a.yaml", body: good("a")},
+		member{name: "root//a.yaml", body: good("b")},
+		member{name: "root/http/./a.yaml", body: good("c")},
+		member{name: "root/http//a.yaml", body: good("d")},
+	)
+	rep, s, err := readArchive(t, data, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Skipped != 3 || len(s.templates) != 1 || s.templates[0].Path != "http/a.yaml" {
+		t.Fatalf("report %+v", rep)
+	}
+}
+
+func TestAPathTheDatabaseRefusesIsRejected(t *testing.T) {
+	for name, why := range map[string]string{"root/a\xff.yaml": "UTF-8"} {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		tw := tar.NewWriter(gz)
+		for _, m := range []struct{ n, b string }{{"root/ok.yaml", good("a")}, {name, good("b")}} {
+			h := &tar.Header{Name: m.n, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(m.b)),
+				Format: tar.FormatPAX, PAXRecords: map[string]string{"path": m.n}}
+			if err := tw.WriteHeader(h); err != nil {
+				t.Fatalf("%q: %v", name, err)
+			}
+			tw.Write([]byte(m.b))
+		}
+		tw.Close()
+		gz.Close()
+		rep, s, err := readArchive(t, buf.Bytes(), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(s.templates) != 1 || len(rep.Rejected) != 1 || !strings.Contains(rep.Rejected[0].Why, why) {
+			t.Fatalf("%q: report %+v", name, rep)
+		}
+		if strings.ContainsAny(rep.Rejected[0].Path, "\x00\xff") || !strings.HasPrefix(rep.Rejected[0].Path, `"`) {
+			t.Fatalf("%q: the path is not made safe: %q", name, rep.Rejected[0].Path)
+		}
+	}
+}
+
+// The tar format cannot carry a NUL in a name (a name ends at the first one, and the writer and
+// reader refuse a PAX path that holds one), so the check is tried on its own.
+func TestAPathWithNULIsRefusedByTheCheck(t *testing.T) {
+	if why := unstorable("a\x00.yaml"); !strings.Contains(why, "U+0000") {
+		t.Fatalf("why %q", why)
+	}
+	if why := unstorable("a\xff.yaml"); !strings.Contains(why, "UTF-8") {
+		t.Fatalf("why %q", why)
+	}
+	if why := unstorable("a/b.yaml"); why != "" {
+		t.Fatalf("why %q", why)
 	}
 }

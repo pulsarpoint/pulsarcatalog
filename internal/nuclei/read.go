@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -19,8 +21,9 @@ import (
 // unpacked; the largest template is http/technologies/wordpress/plugins/wordpress-plugin-detect.yaml
 // of the official set, 10,079,081 bytes; the largest helper file is
 // helpers/wordlists/wordpress-plugins.txt, 2,056,013 bytes. Variables so a test can lower them.
-// maxUnpacked is the sum of the sizes of the members that are read or rejected for their size;
-// maxFiles counts every member but directories. A licence file is held to maxHelper.
+// maxUnpacked is the sum of the sizes of every member's body, read or not (the tar reader
+// decompresses a body it skips), so a member that is no template, a duplicate or a bad name counts
+// too; maxFiles counts every header but pax global headers. A licence file is held to maxHelper.
 var (
 	maxArchive  int64 = 4 * 15_321_226  // packed bytes
 	maxUnpacked int64 = 4 * 150_290_065 // sum of the sizes of the members
@@ -31,6 +34,11 @@ var (
 
 // batchSize is the most templates one call of Sink.Templates gets.
 const batchSize = 500
+
+// drainAllowance is what the gzip stream may hold after the last member: the end-of-archive
+// blocks and the padding to a record, a few kilobytes in practice. The rest of the drain is bound
+// by what is left under maxUnpacked.
+const drainAllowance = 64 << 10
 
 // File is a helper or licence file, kept as it is.
 type File struct {
@@ -99,20 +107,28 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 		if err != nil && !errors.Is(err, tar.ErrInsecurePath) {
 			return rep, fmt.Errorf("nuclei: %w", err)
 		}
-		switch hdr.Typeflag {
-		case tar.TypeDir, tar.TypeXGlobalHeader, tar.TypeXHeader:
+		if hdr.Typeflag == tar.TypeXGlobalHeader {
 			continue
 		}
 		files++
 		if files > maxFiles {
 			return rep, fmt.Errorf("nuclei: the archive has more than %d files", maxFiles)
 		}
+		if hdr.Typeflag == tar.TypeDir {
+			continue
+		}
+		// The size is the archive's claim and may be any int64: compare before adding. The tar
+		// reader decompresses a body it skips, so every body counts, kept or not.
+		if hdr.Size < 0 || hdr.Size > maxUnpacked-unpacked {
+			return rep, fmt.Errorf("nuclei: the archive is over the cap of %d unpacked bytes", maxUnpacked)
+		}
+		unpacked += hdr.Size
 		if hdr.Typeflag != tar.TypeReg {
 			rep.Skipped++
 			continue
 		}
 		rel, ok := inside(hdr.Name)
-		if !ok {
+		if !ok || path.Clean(rel) != rel {
 			rep.Skipped++
 			continue
 		}
@@ -125,12 +141,10 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 			continue
 		}
 		seen[stored] = true
-
-		// The size is the archive's claim and may be any int64: compare before adding.
-		if hdr.Size < 0 || hdr.Size > maxUnpacked-unpacked {
-			return rep, fmt.Errorf("nuclei: the archive is over the cap of %d unpacked bytes", maxUnpacked)
+		if why := unstorable(stored); why != "" {
+			rep.Rejected = append(rep.Rejected, Rejected{strconv.Quote(stored), why})
+			continue
 		}
-		unpacked += hdr.Size
 		limit := maxHelper
 		if kind == kindTemplate {
 			limit = maxTemplate
@@ -190,8 +204,11 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 		}
 	}
 	// The rest of the gzip stream (its trailer) tells whether the archive was cut short.
-	if _, err := io.Copy(io.Discard, gz); err != nil {
+	left := maxUnpacked - unpacked + drainAllowance
+	if n, err := io.Copy(io.Discard, io.LimitReader(gz, left+1)); err != nil {
 		return rep, fmt.Errorf("nuclei: %w", err)
+	} else if n > left {
+		return rep, fmt.Errorf("nuclei: the archive is over the cap of %d unpacked bytes", maxUnpacked)
 	}
 	if err := flush(); err != nil {
 		return rep, err
@@ -224,10 +241,21 @@ func inside(name string) (string, bool) {
 		}
 	}
 	_, rel, found := strings.Cut(name, "/")
-	if !found || rel == "" {
+	if !found || rel == "" || rel[0] == '/' {
 		return "", false
 	}
 	return rel, true
+}
+
+// unstorable says why Postgres would refuse a stored path as text; "" when it would not.
+func unstorable(p string) string {
+	if strings.ContainsRune(p, 0) {
+		return "the path holds U+0000"
+	}
+	if !utf8.ValidString(p) {
+		return "the path is not valid UTF-8"
+	}
+	return ""
 }
 
 func isYAML(p string) bool {
