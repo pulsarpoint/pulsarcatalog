@@ -114,3 +114,121 @@ UPDATE nuclei_sources SET stopped_commit = @commit, stopped_report = @report WHE
 
 -- name: SetNucleiPending :exec
 UPDATE nuclei_state SET pending = true;
+
+-- name: NucleiRevision :one
+SELECT revision FROM nuclei_state;
+
+-- A decision, a change of a source and an import that another list cannot see by its commit
+-- raise the revision; each also means the archives wait to be made again.
+-- name: RaiseNucleiRevision :exec
+UPDATE nuclei_state SET revision = revision + 1, pending = true;
+
+-- What the state of a template is worked out from, for the templates of source_ids (a JSON
+-- array of ids) and, when template_ids (a JSON array) is not empty, only those ids. A
+-- partition is a whole (source, id): files_with_id counts every file of the source with the
+-- id. earlier_slug is the source added first (lowest id) that has the id, when it is not this one.
+-- name: NucleiFacts :many
+WITH wanted AS (
+    SELECT jsonb_array_elements_text(@template_ids::jsonb) AS template_id
+), firsts AS (
+    SELECT template_id, min(source_id)::int AS source_id FROM sec_nuclei_templates
+    WHERE jsonb_array_length(@template_ids::jsonb) = 0 OR template_id IN (SELECT template_id FROM wanted)
+    GROUP BY template_id
+)
+SELECT t.source_id, t.path, t.template_id, to_jsonb(t.runs) AS runs, to_jsonb(t.tags) AS tags,
+    to_jsonb(t.unknown_keys) AS unknown_keys, to_jsonb(t.missing_helpers) AS missing_helpers, t.workflow,
+    t.fingerprint, t.state, to_jsonb(t.reasons) AS reasons,
+    count(*) OVER (PARTITION BY t.source_id, t.template_id) AS files_with_id,
+    coalesce(s.slug, '')::text AS earlier_slug
+FROM sec_nuclei_templates t
+JOIN firsts f ON f.template_id = t.template_id
+LEFT JOIN nuclei_sources s ON s.id = f.source_id AND f.source_id < t.source_id
+WHERE t.source_id IN (SELECT jsonb_array_elements_text(@source_ids::jsonb)::int)
+    AND (jsonb_array_length(@template_ids::jsonb) = 0 OR t.template_id IN (SELECT template_id FROM wanted));
+
+-- The decisions about source_ids (a JSON array) and, when template_ids is not empty, those ids.
+-- name: NucleiDecisions :many
+SELECT source_id, template_id, decision, fingerprint, to_jsonb(reasons) AS reasons
+FROM nuclei_decisions
+WHERE source_id IN (SELECT jsonb_array_elements_text(@source_ids::jsonb)::int)
+    AND (jsonb_array_length(@template_ids::jsonb) = 0
+        OR template_id IN (SELECT jsonb_array_elements_text(@template_ids::jsonb)));
+
+-- rows: [{"source_id", "path", "state", "reasons"}]
+-- name: SetNucleiStates :exec
+UPDATE sec_nuclei_templates t SET state = r.state, reasons = ARRAY(SELECT jsonb_array_elements_text(r.reasons))
+FROM jsonb_to_recordset(@rows::jsonb) AS r(source_id int, path text, state text, reasons jsonb)
+WHERE t.source_id = r.source_id AND t.path = r.path;
+
+-- rows: [{"source_id", "template_id", "decision", "fingerprint", "reasons"}]
+-- name: SetNucleiDecisions :exec
+INSERT INTO nuclei_decisions (source_id, template_id, decision, fingerprint, reasons, decided_by, decided_at)
+SELECT r.source_id, r.template_id, r.decision, r.fingerprint, ARRAY(SELECT jsonb_array_elements_text(r.reasons)),
+    @decided_by, @decided_at
+FROM jsonb_to_recordset(@rows::jsonb) AS r(source_id int, template_id text, decision text, fingerprint text, reasons jsonb)
+ON CONFLICT (source_id, template_id) DO UPDATE SET decision = excluded.decision, fingerprint = excluded.fingerprint,
+    reasons = excluded.reasons, decided_by = excluded.decided_by, decided_at = excluded.decided_at;
+
+-- rows: [{"source_id", "template_id"}]
+-- name: DeleteNucleiDecisions :exec
+DELETE FROM nuclei_decisions d
+USING jsonb_to_recordset(@rows::jsonb) AS r(source_id int, template_id text)
+WHERE d.source_id = r.source_id AND d.template_id = r.template_id;
+
+-- name: NucleiTemplateRef :one
+SELECT template_id FROM sec_nuclei_templates WHERE source_id = $1 AND path = $2;
+
+-- The templates a filter of the list matches (store.NucleiFilter): an empty value does not
+-- filter. reason matches a code or the codes that start with it and ":"; query is a prefix of
+-- the id or of the name, case-insensitive; folder a prefix of the path.
+-- KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates and the list.
+-- name: CountNucleiTemplates :one
+SELECT count(*) FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
+WHERE (@source::text = '' OR s.slug = @source)
+    AND (@state::text = '' OR t.state = @state)
+    AND (@reason::text = '' OR EXISTS (SELECT 1 FROM unnest(t.reasons) AS r(code) WHERE r.code = @reason OR starts_with(r.code, @reason || ':')))
+    AND (@severity::text = '' OR t.severity = @severity)
+    AND (@runs::text = '' OR @runs = ANY (t.runs))
+    AND (@tag::text = '' OR @tag = ANY (t.tags))
+    AND (@folder::text = '' OR starts_with(t.path, @folder))
+    AND (@cve::text = '' OR upper(@cve) = ANY (t.cve_ids))
+    AND (@query::text = '' OR starts_with(lower(t.template_id), lower(@query)) OR starts_with(lower(t.name), lower(@query)))
+    AND (NOT @changed::boolean OR t.changed_in_read);
+
+-- KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates and the list.
+-- name: NucleiFilterTemplates :many
+SELECT t.source_id, t.path, t.template_id FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
+WHERE (@source::text = '' OR s.slug = @source)
+    AND (@state::text = '' OR t.state = @state)
+    AND (@reason::text = '' OR EXISTS (SELECT 1 FROM unnest(t.reasons) AS r(code) WHERE r.code = @reason OR starts_with(r.code, @reason || ':')))
+    AND (@severity::text = '' OR t.severity = @severity)
+    AND (@runs::text = '' OR @runs = ANY (t.runs))
+    AND (@tag::text = '' OR @tag = ANY (t.tags))
+    AND (@folder::text = '' OR starts_with(t.path, @folder))
+    AND (@cve::text = '' OR upper(@cve) = ANY (t.cve_ids))
+    AND (@query::text = '' OR starts_with(lower(t.template_id), lower(@query)) OR starts_with(lower(t.name), lower(@query)))
+    AND (NOT @changed::boolean OR t.changed_in_read);
+
+-- name: InsertNucleiSource :one
+INSERT INTO nuclei_sources (slug, name, repository, branch, folder, github_token, auto_import, publishing, default_publish,
+    runs_mode, runs, hold_tags, hold_folders, helper_folders, licence_note, updated_by, updated_at)
+VALUES (@slug, @name, @repository, @branch, @folder, sqlc.narg(token)::bytea, @auto_import, @publishing, @default_publish,
+    @runs_mode, ARRAY(SELECT jsonb_array_elements_text(@runs::jsonb)), ARRAY(SELECT jsonb_array_elements_text(@hold_tags::jsonb)),
+    ARRAY(SELECT jsonb_array_elements_text(@hold_folders::jsonb)), ARRAY(SELECT jsonb_array_elements_text(@helper_folders::jsonb)),
+    @licence_note, @updated_by, now())
+RETURNING id;
+
+-- The slug never changes: it names the source in the published layout and in id-in: reasons.
+-- name: UpdateNucleiSource :execrows
+UPDATE nuclei_sources SET name = @name, repository = @repository, branch = @branch, folder = @folder,
+    github_token = CASE WHEN @keep_token::boolean THEN github_token ELSE sqlc.narg(token)::bytea END,
+    auto_import = @auto_import, publishing = @publishing, default_publish = @default_publish, runs_mode = @runs_mode,
+    runs = ARRAY(SELECT jsonb_array_elements_text(@runs::jsonb)), hold_tags = ARRAY(SELECT jsonb_array_elements_text(@hold_tags::jsonb)),
+    hold_folders = ARRAY(SELECT jsonb_array_elements_text(@hold_folders::jsonb)),
+    helper_folders = ARRAY(SELECT jsonb_array_elements_text(@helper_folders::jsonb)),
+    licence_note = @licence_note, updated_by = @updated_by, updated_at = now()
+WHERE id = @id;
+
+-- Its templates, contents, files, read, archive and decisions go with it (ON DELETE CASCADE).
+-- name: DeleteNucleiSource :execrows
+DELETE FROM nuclei_sources WHERE id = $1;

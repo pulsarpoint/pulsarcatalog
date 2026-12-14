@@ -12,12 +12,73 @@ import (
 	"time"
 )
 
+const countNucleiTemplates = `-- name: CountNucleiTemplates :one
+SELECT count(*) FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
+WHERE ($1::text = '' OR s.slug = $1)
+    AND ($2::text = '' OR t.state = $2)
+    AND ($3::text = '' OR EXISTS (SELECT 1 FROM unnest(t.reasons) AS r(code) WHERE r.code = $3 OR starts_with(r.code, $3 || ':')))
+    AND ($4::text = '' OR t.severity = $4)
+    AND ($5::text = '' OR $5 = ANY (t.runs))
+    AND ($6::text = '' OR $6 = ANY (t.tags))
+    AND ($7::text = '' OR starts_with(t.path, $7))
+    AND ($8::text = '' OR upper($8) = ANY (t.cve_ids))
+    AND ($9::text = '' OR starts_with(lower(t.template_id), lower($9)) OR starts_with(lower(t.name), lower($9)))
+    AND (NOT $10::boolean OR t.changed_in_read)
+`
+
+type CountNucleiTemplatesParams struct {
+	Source   string
+	State    string
+	Reason   string
+	Severity string
+	Runs     string
+	Tag      string
+	Folder   string
+	Cve      string
+	Query    string
+	Changed  bool
+}
+
+// The templates a filter of the list matches (store.NucleiFilter): an empty value does not
+// filter. reason matches a code or the codes that start with it and ":"; query is a prefix of
+// the id or of the name, case-insensitive; folder a prefix of the path.
+// KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates and the list.
+func (q *Queries) CountNucleiTemplates(ctx context.Context, arg CountNucleiTemplatesParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countNucleiTemplates,
+		arg.Source,
+		arg.State,
+		arg.Reason,
+		arg.Severity,
+		arg.Runs,
+		arg.Tag,
+		arg.Folder,
+		arg.Cve,
+		arg.Query,
+		arg.Changed,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteNucleiContents = `-- name: DeleteNucleiContents :exec
 DELETE FROM sec_nuclei_contents WHERE source_id = $1
 `
 
 func (q *Queries) DeleteNucleiContents(ctx context.Context, sourceID int32) error {
 	_, err := q.db.ExecContext(ctx, deleteNucleiContents, sourceID)
+	return err
+}
+
+const deleteNucleiDecisions = `-- name: DeleteNucleiDecisions :exec
+DELETE FROM nuclei_decisions d
+USING jsonb_to_recordset($1::jsonb) AS r(source_id int, template_id text)
+WHERE d.source_id = r.source_id AND d.template_id = r.template_id
+`
+
+// rows: [{"source_id", "template_id"}]
+func (q *Queries) DeleteNucleiDecisions(ctx context.Context, rows json.RawMessage) error {
+	_, err := q.db.ExecContext(ctx, deleteNucleiDecisions, rows)
 	return err
 }
 
@@ -37,6 +98,19 @@ DELETE FROM sec_nuclei_reads WHERE source_id = $1
 func (q *Queries) DeleteNucleiRead(ctx context.Context, sourceID int32) error {
 	_, err := q.db.ExecContext(ctx, deleteNucleiRead, sourceID)
 	return err
+}
+
+const deleteNucleiSource = `-- name: DeleteNucleiSource :execrows
+DELETE FROM nuclei_sources WHERE id = $1
+`
+
+// Its templates, contents, files, read, archive and decisions go with it (ON DELETE CASCADE).
+func (q *Queries) DeleteNucleiSource(ctx context.Context, id int32) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteNucleiSource, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteNucleiTemplates = `-- name: DeleteNucleiTemplates :exec
@@ -220,6 +294,59 @@ func (q *Queries) InsertNucleiRead(ctx context.Context, arg InsertNucleiReadPara
 	return err
 }
 
+const insertNucleiSource = `-- name: InsertNucleiSource :one
+INSERT INTO nuclei_sources (slug, name, repository, branch, folder, github_token, auto_import, publishing, default_publish,
+    runs_mode, runs, hold_tags, hold_folders, helper_folders, licence_note, updated_by, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6::bytea, $7, $8, $9,
+    $10, ARRAY(SELECT jsonb_array_elements_text($11::jsonb)), ARRAY(SELECT jsonb_array_elements_text($12::jsonb)),
+    ARRAY(SELECT jsonb_array_elements_text($13::jsonb)), ARRAY(SELECT jsonb_array_elements_text($14::jsonb)),
+    $15, $16, now())
+RETURNING id
+`
+
+type InsertNucleiSourceParams struct {
+	Slug           string
+	Name           string
+	Repository     string
+	Branch         string
+	Folder         string
+	Token          []byte
+	AutoImport     bool
+	Publishing     bool
+	DefaultPublish bool
+	RunsMode       string
+	Runs           json.RawMessage
+	HoldTags       json.RawMessage
+	HoldFolders    json.RawMessage
+	HelperFolders  json.RawMessage
+	LicenceNote    string
+	UpdatedBy      string
+}
+
+func (q *Queries) InsertNucleiSource(ctx context.Context, arg InsertNucleiSourceParams) (int32, error) {
+	row := q.db.QueryRowContext(ctx, insertNucleiSource,
+		arg.Slug,
+		arg.Name,
+		arg.Repository,
+		arg.Branch,
+		arg.Folder,
+		arg.Token,
+		arg.AutoImport,
+		arg.Publishing,
+		arg.DefaultPublish,
+		arg.RunsMode,
+		arg.Runs,
+		arg.HoldTags,
+		arg.HoldFolders,
+		arg.HelperFolders,
+		arg.LicenceNote,
+		arg.UpdatedBy,
+	)
+	var id int32
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertNucleiTemplates = `-- name: InsertNucleiTemplates :exec
 INSERT INTO sec_nuclei_templates (source_id, path, template_id, name, severity, authors, tags, cve_ids, verified, runs,
     unknown_keys, workflow, signature_line, sha256, body, helpers, bytes, check_changed_at, changed_in_read)
@@ -398,6 +525,218 @@ func (q *Queries) ListNucleiSources(ctx context.Context) ([]ListNucleiSourcesRow
 	return items, nil
 }
 
+const nucleiDecisions = `-- name: NucleiDecisions :many
+SELECT source_id, template_id, decision, fingerprint, to_jsonb(reasons) AS reasons
+FROM nuclei_decisions
+WHERE source_id IN (SELECT jsonb_array_elements_text($1::jsonb)::int)
+    AND (jsonb_array_length($2::jsonb) = 0
+        OR template_id IN (SELECT jsonb_array_elements_text($2::jsonb)))
+`
+
+type NucleiDecisionsParams struct {
+	SourceIds   json.RawMessage
+	TemplateIds json.RawMessage
+}
+
+type NucleiDecisionsRow struct {
+	SourceID    int32
+	TemplateID  string
+	Decision    string
+	Fingerprint string
+	Reasons     json.RawMessage
+}
+
+// The decisions about source_ids (a JSON array) and, when template_ids is not empty, those ids.
+func (q *Queries) NucleiDecisions(ctx context.Context, arg NucleiDecisionsParams) ([]NucleiDecisionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, nucleiDecisions, arg.SourceIds, arg.TemplateIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NucleiDecisionsRow{}
+	for rows.Next() {
+		var i NucleiDecisionsRow
+		if err := rows.Scan(
+			&i.SourceID,
+			&i.TemplateID,
+			&i.Decision,
+			&i.Fingerprint,
+			&i.Reasons,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const nucleiFacts = `-- name: NucleiFacts :many
+WITH wanted AS (
+    SELECT jsonb_array_elements_text($2::jsonb) AS template_id
+), firsts AS (
+    SELECT template_id, min(source_id)::int AS source_id FROM sec_nuclei_templates
+    WHERE jsonb_array_length($2::jsonb) = 0 OR template_id IN (SELECT template_id FROM wanted)
+    GROUP BY template_id
+)
+SELECT t.source_id, t.path, t.template_id, to_jsonb(t.runs) AS runs, to_jsonb(t.tags) AS tags,
+    to_jsonb(t.unknown_keys) AS unknown_keys, to_jsonb(t.missing_helpers) AS missing_helpers, t.workflow,
+    t.fingerprint, t.state, to_jsonb(t.reasons) AS reasons,
+    count(*) OVER (PARTITION BY t.source_id, t.template_id) AS files_with_id,
+    coalesce(s.slug, '')::text AS earlier_slug
+FROM sec_nuclei_templates t
+JOIN firsts f ON f.template_id = t.template_id
+LEFT JOIN nuclei_sources s ON s.id = f.source_id AND f.source_id < t.source_id
+WHERE t.source_id IN (SELECT jsonb_array_elements_text($1::jsonb)::int)
+    AND (jsonb_array_length($2::jsonb) = 0 OR t.template_id IN (SELECT template_id FROM wanted))
+`
+
+type NucleiFactsParams struct {
+	SourceIds   json.RawMessage
+	TemplateIds json.RawMessage
+}
+
+type NucleiFactsRow struct {
+	SourceID       int32
+	Path           string
+	TemplateID     string
+	Runs           json.RawMessage
+	Tags           json.RawMessage
+	UnknownKeys    json.RawMessage
+	MissingHelpers json.RawMessage
+	Workflow       bool
+	Fingerprint    string
+	State          string
+	Reasons        json.RawMessage
+	FilesWithID    int64
+	EarlierSlug    string
+}
+
+// What the state of a template is worked out from, for the templates of source_ids (a JSON
+// array of ids) and, when template_ids (a JSON array) is not empty, only those ids. A
+// partition is a whole (source, id): files_with_id counts every file of the source with the
+// id. earlier_slug is the source added first (lowest id) that has the id, when it is not this one.
+func (q *Queries) NucleiFacts(ctx context.Context, arg NucleiFactsParams) ([]NucleiFactsRow, error) {
+	rows, err := q.db.QueryContext(ctx, nucleiFacts, arg.SourceIds, arg.TemplateIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NucleiFactsRow{}
+	for rows.Next() {
+		var i NucleiFactsRow
+		if err := rows.Scan(
+			&i.SourceID,
+			&i.Path,
+			&i.TemplateID,
+			&i.Runs,
+			&i.Tags,
+			&i.UnknownKeys,
+			&i.MissingHelpers,
+			&i.Workflow,
+			&i.Fingerprint,
+			&i.State,
+			&i.Reasons,
+			&i.FilesWithID,
+			&i.EarlierSlug,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const nucleiFilterTemplates = `-- name: NucleiFilterTemplates :many
+SELECT t.source_id, t.path, t.template_id FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
+WHERE ($1::text = '' OR s.slug = $1)
+    AND ($2::text = '' OR t.state = $2)
+    AND ($3::text = '' OR EXISTS (SELECT 1 FROM unnest(t.reasons) AS r(code) WHERE r.code = $3 OR starts_with(r.code, $3 || ':')))
+    AND ($4::text = '' OR t.severity = $4)
+    AND ($5::text = '' OR $5 = ANY (t.runs))
+    AND ($6::text = '' OR $6 = ANY (t.tags))
+    AND ($7::text = '' OR starts_with(t.path, $7))
+    AND ($8::text = '' OR upper($8) = ANY (t.cve_ids))
+    AND ($9::text = '' OR starts_with(lower(t.template_id), lower($9)) OR starts_with(lower(t.name), lower($9)))
+    AND (NOT $10::boolean OR t.changed_in_read)
+`
+
+type NucleiFilterTemplatesParams struct {
+	Source   string
+	State    string
+	Reason   string
+	Severity string
+	Runs     string
+	Tag      string
+	Folder   string
+	Cve      string
+	Query    string
+	Changed  bool
+}
+
+type NucleiFilterTemplatesRow struct {
+	SourceID   int32
+	Path       string
+	TemplateID string
+}
+
+// KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates and the list.
+func (q *Queries) NucleiFilterTemplates(ctx context.Context, arg NucleiFilterTemplatesParams) ([]NucleiFilterTemplatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, nucleiFilterTemplates,
+		arg.Source,
+		arg.State,
+		arg.Reason,
+		arg.Severity,
+		arg.Runs,
+		arg.Tag,
+		arg.Folder,
+		arg.Cve,
+		arg.Query,
+		arg.Changed,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NucleiFilterTemplatesRow{}
+	for rows.Next() {
+		var i NucleiFilterTemplatesRow
+		if err := rows.Scan(&i.SourceID, &i.Path, &i.TemplateID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const nucleiRevision = `-- name: NucleiRevision :one
+SELECT revision FROM nuclei_state
+`
+
+func (q *Queries) NucleiRevision(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, nucleiRevision)
+	var revision int64
+	err := row.Scan(&revision)
+	return revision, err
+}
+
 const nucleiTemplateFingerprints = `-- name: NucleiTemplateFingerprints :many
 SELECT path, fingerprint, sha256, check_changed_at FROM sec_nuclei_templates WHERE source_id = $1
 `
@@ -436,6 +775,54 @@ func (q *Queries) NucleiTemplateFingerprints(ctx context.Context, sourceID int32
 		return nil, err
 	}
 	return items, nil
+}
+
+const nucleiTemplateRef = `-- name: NucleiTemplateRef :one
+SELECT template_id FROM sec_nuclei_templates WHERE source_id = $1 AND path = $2
+`
+
+type NucleiTemplateRefParams struct {
+	SourceID int32
+	Path     string
+}
+
+func (q *Queries) NucleiTemplateRef(ctx context.Context, arg NucleiTemplateRefParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, nucleiTemplateRef, arg.SourceID, arg.Path)
+	var template_id string
+	err := row.Scan(&template_id)
+	return template_id, err
+}
+
+const raiseNucleiRevision = `-- name: RaiseNucleiRevision :exec
+UPDATE nuclei_state SET revision = revision + 1, pending = true
+`
+
+// A decision, a change of a source and an import that another list cannot see by its commit
+// raise the revision; each also means the archives wait to be made again.
+func (q *Queries) RaiseNucleiRevision(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, raiseNucleiRevision)
+	return err
+}
+
+const setNucleiDecisions = `-- name: SetNucleiDecisions :exec
+INSERT INTO nuclei_decisions (source_id, template_id, decision, fingerprint, reasons, decided_by, decided_at)
+SELECT r.source_id, r.template_id, r.decision, r.fingerprint, ARRAY(SELECT jsonb_array_elements_text(r.reasons)),
+    $1, $2
+FROM jsonb_to_recordset($3::jsonb) AS r(source_id int, template_id text, decision text, fingerprint text, reasons jsonb)
+ON CONFLICT (source_id, template_id) DO UPDATE SET decision = excluded.decision, fingerprint = excluded.fingerprint,
+    reasons = excluded.reasons, decided_by = excluded.decided_by, decided_at = excluded.decided_at
+`
+
+type SetNucleiDecisionsParams struct {
+	DecidedBy string
+	DecidedAt time.Time
+	Rows      json.RawMessage
+}
+
+// rows: [{"source_id", "template_id", "decision", "fingerprint", "reasons"}]
+func (q *Queries) SetNucleiDecisions(ctx context.Context, arg SetNucleiDecisionsParams) error {
+	_, err := q.db.ExecContext(ctx, setNucleiDecisions, arg.DecidedBy, arg.DecidedAt, arg.Rows)
+	return err
 }
 
 const setNucleiFingerprints = `-- name: SetNucleiFingerprints :exec
@@ -495,6 +882,18 @@ func (q *Queries) SetNucleiPending(ctx context.Context) error {
 	return err
 }
 
+const setNucleiStates = `-- name: SetNucleiStates :exec
+UPDATE sec_nuclei_templates t SET state = r.state, reasons = ARRAY(SELECT jsonb_array_elements_text(r.reasons))
+FROM jsonb_to_recordset($1::jsonb) AS r(source_id int, path text, state text, reasons jsonb)
+WHERE t.source_id = r.source_id AND t.path = r.path
+`
+
+// rows: [{"source_id", "path", "state", "reasons"}]
+func (q *Queries) SetNucleiStates(ctx context.Context, rows json.RawMessage) error {
+	_, err := q.db.ExecContext(ctx, setNucleiStates, rows)
+	return err
+}
+
 const setNucleiStopped = `-- name: SetNucleiStopped :execrows
 UPDATE nuclei_sources SET stopped_commit = $1, stopped_report = $2 WHERE id = $3
 `
@@ -507,6 +906,64 @@ type SetNucleiStoppedParams struct {
 
 func (q *Queries) SetNucleiStopped(ctx context.Context, arg SetNucleiStoppedParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setNucleiStopped, arg.Commit, arg.Report, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const updateNucleiSource = `-- name: UpdateNucleiSource :execrows
+UPDATE nuclei_sources SET name = $1, repository = $2, branch = $3, folder = $4,
+    github_token = CASE WHEN $5::boolean THEN github_token ELSE $6::bytea END,
+    auto_import = $7, publishing = $8, default_publish = $9, runs_mode = $10,
+    runs = ARRAY(SELECT jsonb_array_elements_text($11::jsonb)), hold_tags = ARRAY(SELECT jsonb_array_elements_text($12::jsonb)),
+    hold_folders = ARRAY(SELECT jsonb_array_elements_text($13::jsonb)),
+    helper_folders = ARRAY(SELECT jsonb_array_elements_text($14::jsonb)),
+    licence_note = $15, updated_by = $16, updated_at = now()
+WHERE id = $17
+`
+
+type UpdateNucleiSourceParams struct {
+	Name           string
+	Repository     string
+	Branch         string
+	Folder         string
+	KeepToken      bool
+	Token          []byte
+	AutoImport     bool
+	Publishing     bool
+	DefaultPublish bool
+	RunsMode       string
+	Runs           json.RawMessage
+	HoldTags       json.RawMessage
+	HoldFolders    json.RawMessage
+	HelperFolders  json.RawMessage
+	LicenceNote    string
+	UpdatedBy      string
+	ID             int32
+}
+
+// The slug never changes: it names the source in the published layout and in id-in: reasons.
+func (q *Queries) UpdateNucleiSource(ctx context.Context, arg UpdateNucleiSourceParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateNucleiSource,
+		arg.Name,
+		arg.Repository,
+		arg.Branch,
+		arg.Folder,
+		arg.KeepToken,
+		arg.Token,
+		arg.AutoImport,
+		arg.Publishing,
+		arg.DefaultPublish,
+		arg.RunsMode,
+		arg.Runs,
+		arg.HoldTags,
+		arg.HoldFolders,
+		arg.HelperFolders,
+		arg.LicenceNote,
+		arg.UpdatedBy,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}

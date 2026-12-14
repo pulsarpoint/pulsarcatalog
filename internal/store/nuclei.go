@@ -65,11 +65,15 @@ type NucleiRead struct {
 
 // NucleiSources lists the sources in id order.
 func (s *Store) NucleiSources(ctx context.Context) ([]NucleiSource, error) {
-	rows, err := s.q.ListNucleiSources(ctx)
+	return nucleiSourcesWith(ctx, s.q)
+}
+
+func nucleiSourcesWith(ctx context.Context, q *dbq.Queries) ([]NucleiSource, error) {
+	rows, err := q.ListNucleiSources(ctx)
 	if err != nil {
 		return nil, db.CleanError(err)
 	}
-	reads, err := s.q.ListNucleiReads(ctx)
+	reads, err := q.ListNucleiReads(ctx)
 	if err != nil {
 		return nil, db.CleanError(err)
 	}
@@ -190,6 +194,7 @@ type nucleiBefore struct {
 // the sink while the archive streams: a batch at a time, no content kept beyond it. When the
 // read rejects a path that was a template and !w.Confirm, nothing is replaced, the source
 // keeps the commit and the report that wait for a person, and the error is ErrNucleiStopped.
+// Before it commits, the states of every source's templates are worked out again.
 func (s *Store) WriteNucleiRead(ctx context.Context, w NucleiWrite, read func(nuclei.Sink) (nuclei.Report, error)) (NucleiCounts, error) {
 	counts, stop, err := s.writeNucleiRead(ctx, w, read)
 	if err != nil {
@@ -232,6 +237,12 @@ func (s *Store) writeNucleiRead(ctx context.Context, w NucleiWrite, read func(nu
 	if _, err := q.GetNucleiSource(ctx, id); errors.Is(err, sql.ErrNoRows) {
 		return NucleiCounts{}, nil, ErrNotFound
 	} else if err != nil {
+		return NucleiCounts{}, nil, db.CleanError(err)
+	}
+	var commitBefore string // "" when the source has no read
+	if rd, err := q.GetNucleiRead(ctx, id); err == nil {
+		commitBefore = rd.Commit
+	} else if !errors.Is(err, sql.ErrNoRows) {
 		return NucleiCounts{}, nil, db.CleanError(err)
 	}
 
@@ -319,6 +330,20 @@ func (s *Store) writeNucleiRead(ctx context.Context, w NucleiWrite, read func(nu
 	}
 	if _, err := q.SetNucleiImported(ctx, dbq.SetNucleiImportedParams{ID: id, Commit: w.Commit, At: sql.NullTime{Time: at, Valid: true}}); err != nil {
 		return NucleiCounts{}, nil, db.CleanError(err)
+	}
+	// Every source: a template of a later source is held while an earlier one has its id.
+	changed, err := rebuildNucleiStates(ctx, q, nil, nil)
+	if err != nil {
+		return NucleiCounts{}, nil, err
+	}
+	// A list's action is bound to the commit each of its sources showed. When that commit
+	// cannot tell (the same commit read again, perhaps under another folder, or a state of
+	// another source changed), the revision moves instead.
+	delete(changed, id)
+	if commitBefore == w.Commit || len(changed) > 0 {
+		if err := q.RaiseNucleiRevision(ctx); err != nil {
+			return NucleiCounts{}, nil, db.CleanError(err)
+		}
 	}
 	if err := q.SetNucleiPending(ctx); err != nil {
 		return NucleiCounts{}, nil, db.CleanError(err)

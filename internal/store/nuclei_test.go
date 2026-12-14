@@ -171,7 +171,7 @@ func TestAnImportIsStored(t *testing.T) {
 		t.Errorf("row %+v", got)
 	}
 	var state, reasons string
-	if err := s.db.QueryRowContext(t.Context(), `SELECT state, array_to_string(reasons, ',') FROM sec_nuclei_templates WHERE path = 'http/a.yaml'`).Scan(&state, &reasons); err != nil || state != "held" || reasons != "" {
+	if err := s.db.QueryRowContext(t.Context(), `SELECT state, array_to_string(reasons, ',') FROM sec_nuclei_templates WHERE path = 'http/a.yaml'`).Scan(&state, &reasons); err != nil || state != "held" || reasons != "new" {
 		t.Errorf("state %q %q %v", state, reasons, err)
 	}
 	var pending bool
