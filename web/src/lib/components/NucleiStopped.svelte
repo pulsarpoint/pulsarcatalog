@@ -28,7 +28,7 @@
 	{#if r.paths.length > 0}
 		<p class="text-muted-foreground">Files that could not be kept:</p>
 		<ul class="max-h-48 list-disc space-y-0.5 overflow-auto pl-5 font-mono text-xs">
-			{#each r.paths as p (p.path)}<li class="break-all">{p.path}: {p.why}</li>{/each}
+			{#each r.paths as p, i (i)}<li class="break-all">{p.path}: {p.why}</li>{/each}
 		</ul>
 		{#if r.more > 0}<p class="text-xs text-muted-foreground">{r.more.toLocaleString('en-US')} more are not listed.</p>{/if}
 	{/if}

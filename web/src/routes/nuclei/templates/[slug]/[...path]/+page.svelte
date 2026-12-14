@@ -107,7 +107,7 @@
 				<div>
 					<span class="text-muted-foreground">References:</span>
 					<ul class="list-disc pl-5">
-						{#each references as ref (ref)}
+						{#each references as ref, i (i)}
 							<li class="break-all">
 								{#if referenceLink(ref)}
 									<a class="text-primary underline underline-offset-2" href={referenceLink(ref)} target="_blank" rel="noopener noreferrer">{ref}</a>
