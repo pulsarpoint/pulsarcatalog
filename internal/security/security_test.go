@@ -3,7 +3,9 @@ package security_test
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -163,5 +165,67 @@ func TestCleanDetails(t *testing.T) {
 		if _, ok := security.CleanDetails(json.RawMessage(raw)); ok {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// Postgres stores a JSON number as numeric (131,072 digits before the point, 16,383 after):
+// float64's range alone lets 1e-20000 through (it reads as 0), so the exponent and the length of
+// a number are bounded too, at 1,000.
+func TestCleanDetailsRefusesANumberNumericCannotHold(t *testing.T) {
+	atBound := "1." + strings.Repeat("1", 992) + "e-1000" // 1,000 characters
+	if len(atBound) != 1000 {
+		t.Fatalf("%d characters", len(atBound))
+	}
+	for _, n := range []string{atBound, "1e-1000", "1E+300", "0e1000", "-0.5e-1000", strings.Repeat("9", 300)} {
+		if _, ok := security.CleanDetails(json.RawMessage(`{"n":` + n + `}`)); !ok {
+			t.Errorf("%.40s: refused", n)
+		}
+	}
+	for name, n := range map[string]string{
+		"an underflow":           "1e-20000",
+		"zero with a far scale":  "0e-999999",
+		"an exponent past 1,000": "1e-1001",
+		"zero past 1,000":        "0E+1001",
+		"an exponent overflow":   "1e-99999999999999999999",
+		"1,001 characters":       "0." + strings.Repeat("1", 999),
+	} {
+		if _, ok := security.CleanDetails(json.RawMessage(`{"a":[{"n":` + n + `}]}`)); ok {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// TidyExploits leaves out what Postgres would refuse and what would fail the replace's key, so
+// one such entry never fails a whole replace.
+func TestTidyExploits(t *testing.T) {
+	long := strings.Repeat("é", 256) // 512 bytes
+	rows := []security.Exploit{
+		{CVE: "CVE-2024-0001", SourceID: "a", Title: "first", Published: "2024-01-02"},
+		{CVE: "CVE-2024-0001", SourceID: "a", Title: "second"},                         // the same key: dropped
+		{CVE: "CVE-2024-0002", SourceID: "a", Published: "0000-01-01"},                 // year 0: no date
+		{CVE: "CVE-2024-0003", SourceID: "b", Published: "0001-01-01"},                 // year 1: kept
+		{CVE: "CVE-2024-0003", SourceID: "c", Published: "2024-02-30"},                 // no such day
+		{CVE: "CVE-2024-0003", SourceID: "d", Published: "2024-1-2"},                   // not YYYY-MM-DD
+		{CVE: "CVE-2024-0003", SourceID: long, Published: "9999-12-31"},                // 512 bytes: kept
+		{CVE: "CVE-2024-0004", SourceID: long + "x"},                                   // 513 bytes: dropped
+		{CVE: "CVE-2024-0001", SourceID: "a", Title: "third", Published: "2024-03-04"}, // dropped
+	}
+	got, stats := security.TidyExploits(rows, security.ExploitStats{Entries: 9, WithoutCVE: 2, Skipped: 1})
+	want := []security.Exploit{
+		{CVE: "CVE-2024-0001", SourceID: "a", Title: "first", Published: "2024-01-02"},
+		{CVE: "CVE-2024-0002", SourceID: "a"},
+		{CVE: "CVE-2024-0003", SourceID: "b", Published: "0001-01-01"},
+		{CVE: "CVE-2024-0003", SourceID: "c"},
+		{CVE: "CVE-2024-0003", SourceID: "d"},
+		{CVE: "CVE-2024-0003", SourceID: long, Published: "9999-12-31"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+	if stats != (security.ExploitStats{Entries: 9, WithoutCVE: 2, Skipped: 4}) {
+		t.Fatalf("stats %+v", stats)
+	}
+	if rows[2].Published != "0000-01-01" {
+		t.Error("the caller's rows were changed")
 	}
 }

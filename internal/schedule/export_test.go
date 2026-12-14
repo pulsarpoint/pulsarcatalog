@@ -18,3 +18,10 @@ var NamesDue = namesDue
 // SetNamesStep has fn told every step of s's names builds, after the step is recorded. Set it
 // before s builds: the field is read by the build without a lock.
 func (s *Schedules) SetNamesStep(fn func(step string)) { s.namesStep = fn }
+
+// SetExploitDetailsCap sets maxExploitDetailsBytes for a test and returns what puts it back.
+func SetExploitDetailsCap(n int) (restore func()) {
+	old := maxExploitDetailsBytes
+	maxExploitDetailsBytes = n
+	return func() { maxExploitDetailsBytes = old }
+}

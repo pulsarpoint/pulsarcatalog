@@ -104,11 +104,19 @@ func zipOf(t *testing.T, files map[string][]byte) []byte {
 // for two CVEs.
 func pocArchive(t *testing.T) []byte {
 	t.Helper()
-	files := []struct{ name, body string }{
+	return pocArchiveOf(t, []pocFile{
 		{"PoC-in-GitHub-master/2021/CVE-2021-44228.json", `[{"id":1,"full_name":"a/log4j-poc","html_url":"https://github.com/a/log4j-poc","created_at":"2021-12-09T15:27:38Z"},` +
 			`{"id":2,"full_name":"b/other","html_url":"https://github.com/b/other","created_at":"2021-12-10T01:00:00Z"}]`},
 		{"PoC-in-GitHub-master/2024/CVE-2024-6387.json", `[{"id":3,"full_name":"c/regresshion","html_url":"https://github.com/c/regresshion","created_at":"2024-07-01T10:00:00Z"}]`},
-	}
+	})
+}
+
+// pocFile is one file of a PoC-in-GitHub archive.
+type pocFile struct{ name, body string }
+
+// pocArchiveOf is a PoC-in-GitHub archive (a gzipped tar) of files.
+func pocArchiveOf(t *testing.T, files []pocFile) []byte {
+	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
@@ -1174,6 +1182,89 @@ func TestAFailedRunKeepsTheRowsAndTheCheckTime(t *testing.T) {
 				t.Errorf("%d rows after the failed run, %d before", n, rows)
 			}
 		})
+	}
+}
+
+// A list whose file is well formed but yields no row (its shape changed: a column or key
+// renamed, codes written another way) fails its run, naming the list and its counts: the rows,
+// the version and the check time of the run before stay, so no CVE loses the level that list
+// gave it behind a run that looks well.
+func TestAListThatYieldsNoRowFailsItsRun(t *testing.T) {
+	header := strings.SplitN(string(fixture(t, "exploitdb.csv")), "\n", 2)[0]
+	empty := map[security.Feed][]byte{
+		security.ExploitDB: []byte(header + "\n50003,exploits/php/webapps/50003.txt,Other CMS - XSS,2005-01-03,Someone,webapps,php,,2005-01-03,2005-01-03,0,CVE 2020 1;OSVDB-1,,,,,\n"),
+		security.Metasploit: []byte(`{"exploit_x/y":{"name":"Y","fullname":"exploit/x/y","type":"exploit","refs":["CVE-2020-0001"]},` +
+			`"post_x/z":{"name":"Z","full_name":"post/x/z","type":"post","references":["CVE-2020-0002"]}}`),
+		security.PoCGitHub: pocArchiveOf(t, []pocFile{{"PoC-in-GitHub-master/2021/CVE-2021-44228.json",
+			`[{"id":1,"name":"a/log4j-poc","html_url":"https://github.com/a/log4j-poc"}]`}}),
+	}
+	counts := map[security.Feed]string{
+		security.ExploitDB:  "1 entry, 1 without a CVE, 0 not read",
+		security.Metasploit: "2 entries, 1 without a CVE, 1 not read",
+		security.PoCGitHub:  "1 entry, 0 without a CVE, 1 not read",
+	}
+	for feed, path := range exploitPaths {
+		t.Run(string(feed), func(t *testing.T) {
+			sr := newSecRig(t)
+			first := sr.importNow(feed)
+			rows := sr.count(`SELECT count(*) FROM sec_exploits WHERE source = $1`, string(feed))
+			if first.Run.Error != "" || rows == 0 {
+				t.Fatalf("first run %+v, %d rows", first, rows)
+			}
+			sr.clk.add(24 * time.Hour)
+			sr.f.set(func() { sr.f.exploits[path] = empty[feed] })
+			r := sr.importNow(feed)
+			if want := string(feed) + ": the list yields no row (" + counts[feed] + ")"; !strings.Contains(r.Run.Error, want) {
+				t.Fatalf("the run %+v; want the error %q", r.Run, want)
+			}
+			if r.Version != first.Version || !r.ImportedAt.Equal(first.ImportedAt) || !r.CheckedAt.Equal(first.CheckedAt) {
+				t.Errorf("after the failed run %+v; before %+v", r, first)
+			}
+			if n := sr.count(`SELECT count(*) FROM sec_exploits WHERE source = $1`, string(feed)); n != rows {
+				t.Errorf("%d rows after the failed run, %d before", n, rows)
+			}
+		})
+	}
+}
+
+// The details of a list's rows together have a cap (an entry is stored once per CVE it names,
+// each row with the whole entry): a list over it fails its run, naming the cap, and its rows of
+// the run before stay.
+func TestAListWhoseDetailsPassTheCapFailsItsRun(t *testing.T) {
+	sr := newSecRig(t)
+	first := sr.importNow(security.Metasploit)
+	if first.Run.Error != "" {
+		t.Fatalf("first run %+v", first)
+	}
+	defer schedule.SetExploitDetailsCap(100)()
+	sr.clk.add(24 * time.Hour)
+	sr.f.set(func() {
+		sr.f.exploits["/metasploit"] = []byte(`{"exploit_x/y":{"name":"Y","fullname":"exploit/x/y","type":"exploit","references":["CVE-2020-0001","CVE-2020-0002"],"description":"` +
+			strings.Repeat("x", 40) + `"}}`)
+	})
+	r := sr.importNow(security.Metasploit)
+	if !strings.Contains(r.Run.Error, "metasploit:") || !strings.Contains(r.Run.Error, "over the cap of 100 bytes") {
+		t.Fatalf("the run %+v", r.Run)
+	}
+	if r.Version != first.Version || !r.CheckedAt.Equal(first.CheckedAt) || sr.count(`SELECT count(*) FROM sec_exploits WHERE source = 'metasploit'`) != 4 {
+		t.Errorf("after the failed run %+v; before %+v", r, first)
+	}
+}
+
+// Every row passes security.TidyExploits before the replace: rows of one key are stored once,
+// the others counted as not read, and a date Postgres refuses is no date.
+func TestRowsTheStoreWouldRefuseAreTidiedBeforeTheReplace(t *testing.T) {
+	sr := newSecRig(t)
+	sr.f.set(func() {
+		sr.f.exploits["/metasploit"] = []byte(`{"exploit_x/y":{"name":"Y","fullname":"exploit/x/y","type":"exploit","references":["CVE-2020-0001"],"disclosure_date":"0000-01-01"},` +
+			`"exploit_x/y2":{"name":"Y again","fullname":"exploit/x/y","type":"exploit","references":["CVE-2020-0001"]}}`)
+	})
+	r := sr.importNow(security.Metasploit)
+	if r.Run.Error != "" || !strings.HasPrefix(r.Run.Result, "1 row for 1 CVE, 0 entries without a CVE, 1 not read") {
+		t.Fatalf("the run %+v", r.Run)
+	}
+	if n := sr.count(`SELECT count(*) FROM sec_exploits WHERE source = 'metasploit' AND title = 'Y' AND published IS NULL`); n != 1 {
+		t.Errorf("%d rows as the first entry with no date", n)
 	}
 }
 

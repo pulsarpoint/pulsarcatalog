@@ -96,8 +96,8 @@ func ExploitHasNUL(e Exploit) bool {
 // (numbers kept as written: json.Decoder.UseNumber), requires a JSON object, and marshals it
 // again without HTML escaping, so the bytes are valid UTF-8 with no lone surrogates whatever
 // the source sent. ok is false when raw is not one JSON object or holds U+0000 in a key or a
-// text (as ExploitHasNUL finds it), or a number anywhere inside it that float64 cannot hold
-// (such as 1e999999), which Postgres numeric would refuse.
+// text (as ExploitHasNUL finds it), or a number anywhere inside it that Postgres numeric might
+// refuse (see numberUnstorable).
 func CleanDetails(raw json.RawMessage) (clean json.RawMessage, ok bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -109,7 +109,7 @@ func CleanDetails(raw json.RawMessage) (clean json.RawMessage, ok bool) {
 		return nil, false
 	}
 	obj, isObject := v.(map[string]any)
-	if !isObject || jsonHasNUL(obj) || jsonNumberOutOfRange(obj) {
+	if !isObject || jsonHasNUL(obj) || jsonNumberUnstorable(obj) {
 		return nil, false
 	}
 	var out bytes.Buffer
@@ -142,26 +142,95 @@ func jsonHasNUL(v any) bool {
 	return false
 }
 
-// jsonNumberOutOfRange reports a json.Number in v that strconv.ParseFloat finds out of range.
-func jsonNumberOutOfRange(v any) bool {
+// maxNumberText bounds a number's length in characters and its exponent's magnitude. Postgres
+// stores a JSON number as numeric, which holds up to 131,072 digits before the point and 16,383
+// after; a number of at most 1,000 characters with an exponent of at most 1,000 either way has
+// at most about 2,000 digits on either side, well inside both. The numbers of the real files are
+// integers of at most 10 characters (measured on 2026-12-14 on the full import: star counts,
+// ids, ports and ranks), well outside the bound.
+const maxNumberText = 1000
+
+// numberUnstorable says whether n is a number Postgres numeric might refuse: one float64 cannot
+// hold (strconv.ParseFloat's range error, such as 1e999999), one longer than maxNumberText, or
+// one whose exponent passes maxNumberText either way. ParseFloat alone is not enough: 1e-20000
+// reads as 0 without an error, and numeric refuses its 20,000 digits after the point.
+func numberUnstorable(n json.Number) bool {
+	s := string(n)
+	if len(s) > maxNumberText {
+		return true
+	}
+	if _, err := strconv.ParseFloat(s, 64); errors.Is(err, strconv.ErrRange) {
+		return true
+	}
+	if i := strings.IndexAny(s, "eE"); i >= 0 {
+		exp, err := strconv.Atoi(s[i+1:])
+		return err != nil || exp > maxNumberText || exp < -maxNumberText
+	}
+	return false
+}
+
+// jsonNumberUnstorable reports a json.Number in v that numberUnstorable finds.
+func jsonNumberUnstorable(v any) bool {
 	switch v := v.(type) {
 	case json.Number:
-		_, err := strconv.ParseFloat(string(v), 64)
-		return errors.Is(err, strconv.ErrRange)
+		return numberUnstorable(v)
 	case map[string]any:
 		for _, x := range v {
-			if jsonNumberOutOfRange(x) {
+			if jsonNumberUnstorable(x) {
 				return true
 			}
 		}
 	case []any:
 		for _, x := range v {
-			if jsonNumberOutOfRange(x) {
+			if jsonNumberUnstorable(x) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// MaxSourceIDBytes is the longest source id a row may have. The id is part of sec_exploits'
+// primary key, and a btree index row holds at most about 2,700 bytes. The longest ids measured
+// on 2026-12-14 on the full import are 128 bytes (a PoC-in-GitHub owner/repo), 82 (a Metasploit
+// module path) and 5 (an Exploit-DB id).
+const MaxSourceIDBytes = 512
+
+// TidyExploits is what every row of an exploit list passes before it is stored, whichever list
+// read it: one row Postgres refuses fails the whole replace. It returns the rows that can be
+// stored, in their order, and stats with the rows it left out added to Skipped (so Skipped then
+// counts rows as well as the entries the reader left out):
+//   - of rows with the same (CVE, SourceID), the first is kept and the rest are left out (two
+//     Metasploit keys with one fullname, one CVE file under two year folders of PoC-in-GitHub's
+//     archive);
+//   - a row whose SourceID is longer than MaxSourceIDBytes is left out;
+//   - a Published that is not a YYYY-MM-DD date of year 1 or later becomes "" (no date; Go
+//     parses year 0000, Postgres refuses it); the row is kept.
+//
+// rows is not changed.
+func TidyExploits(rows []Exploit, stats ExploitStats) ([]Exploit, ExploitStats) {
+	type key struct{ cve, id string }
+	seen := make(map[key]bool, len(rows))
+	out := make([]Exploit, 0, len(rows))
+	for _, e := range rows {
+		k := key{e.CVE, e.SourceID}
+		if seen[k] || len(e.SourceID) > MaxSourceIDBytes {
+			stats.Skipped++
+			continue
+		}
+		seen[k] = true
+		if !storableDate(e.Published) {
+			e.Published = ""
+		}
+		out = append(out, e)
+	}
+	return out, stats
+}
+
+// storableDate says whether s is a YYYY-MM-DD date Postgres stores (year 1 to 9999).
+func storableDate(s string) bool {
+	t, err := time.Parse("2006-01-02", s)
+	return err == nil && t.Year() >= 1
 }
 
 // CVSS is one score; Version "" means none. Severity is lower case ("critical", "high",

@@ -483,16 +483,29 @@ func (s *Schedules) importEOL(ctx context.Context) (string, error) {
 	return text, nil
 }
 
+// maxExploitDetailsBytes caps the bytes of Details over all of one list's rows. An entry is
+// stored once per CVE it names, each row with the whole entry, so one entry naming many CVEs
+// multiplies its details; the rows are marshalled batchRows at a time in this process. Four
+// times the 28,755,807 bytes of PoC-in-GitHub's details measured on 2026-12-14 on the full import
+// (sum(octet_length(details::text)); Exploit-DB's 16,677,639, Metasploit's 5,679,879). A variable
+// so a test can lower it.
+var maxExploitDetailsBytes = 4 * 28_755_807
+
 // exploitFetch is the reader of an exploit list (exploitdb.Fetch, metasploit.Fetch,
 // pocgithub.Fetch); version is the sha256 (hex) of what it read.
 type exploitFetch func(ctx context.Context, client *http.Client, url string) (version string, rows []security.Exploit, stats security.ExploitStats, err error)
 
-// importExploits is the import of an exploit list: read it, and when its sha256 is not the last
-// imported one replace its rows (the levels are rebuilt with them). The result shows the
-// sha256's first 12 characters; the whole of it is the stored version.
+// importExploits is the import of an exploit list: read it, tidy its rows (security.TidyExploits),
+// check them (checkExploits), and when its sha256 is not the last imported one replace its rows
+// (the levels are rebuilt with them). The result shows the sha256's first 12 characters; the
+// whole of it is the stored version. This is the one place all three lists pass.
 func (s *Schedules) importExploits(ctx context.Context, feed security.Feed, fetch exploitFetch, url string) (string, error) {
 	version, rows, stats, err := fetch(ctx, s.c.Security.Client, url)
 	if err != nil {
+		return "", err
+	}
+	rows, stats = security.TidyExploits(rows, stats)
+	if err := checkExploits(feed, rows, stats); err != nil {
 		return "", err
 	}
 	short := version[:min(12, len(version))]
@@ -508,6 +521,27 @@ func (s *Schedules) importExploits(ctx context.Context, feed security.Feed, fetc
 	}
 	return fmt.Sprintf("%s for %s, %s without a CVE%s (%s)", count(len(rows), "row", "rows"), count(len(cves), "CVE", "CVEs"),
 		count(stats.WithoutCVE, "entry", "entries"), notRead(stats.Skipped), short), nil
+}
+
+// checkExploits fails a list's run before its rows are replaced, so its rows of the last good
+// run, its version and its check time stay: when the list yields no row (a file whose shape
+// changed reads as well formed with every entry left out, and replacing would wipe the list's
+// rows behind a run that looks well), or when its rows' details pass maxExploitDetailsBytes.
+// It is checked whether or not the file is the last imported one: what a file is worth does not
+// depend on what came before it.
+func checkExploits(feed security.Feed, rows []security.Exploit, stats security.ExploitStats) error {
+	if len(rows) == 0 {
+		return fmt.Errorf("%s: the list yields no row (%s, %s without a CVE, %s not read)", feed,
+			count(stats.Entries, "entry", "entries"), number(stats.WithoutCVE), number(stats.Skipped))
+	}
+	size := 0
+	for _, r := range rows {
+		size += len(r.Details)
+	}
+	if size > maxExploitDetailsBytes {
+		return fmt.Errorf("%s: the rows' details are %s bytes, over the cap of %d bytes", feed, number(size), maxExploitDetailsBytes)
+	}
+	return nil
 }
 
 // notRead is ", N not read" for the entries a reader left out (U+0000 in a text), "" for none.
