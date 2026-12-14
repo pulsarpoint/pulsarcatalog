@@ -4,7 +4,7 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { api, ApiError } from '#lib/api.js';
 	import {
-		NO_SECRET_KEY, POLLS_AFTER_PUSH, anyRunning, canAdd, keepLooking, credentialsLine, emptyForm, formError, iconsLine, keyLabel, nextPoll,
+		NO_SECRET_KEY, NUCLEI_LAYOUT_NOTE, NUCLEI_SHEET_NOTE, POLLS_AFTER_PUSH, REMOVE_TARGET_TEXT, anyRunning, publishAnywayText, publishAnywayTitle, canAdd, keepLooking, credentialsLine, emptyForm, formError, iconsLine, keyLabel, nextPoll,
 		nucleiTargetLine, publishingHref, stateLine, targetBody, targetForm, waitingLine, type TargetForm
 	} from '#lib/publishing.js';
 	import { formatBytes } from '#lib/lists.js';
@@ -155,10 +155,9 @@
 				Every version of the catalogue is made in this service's database and pushed to each bucket below, each on its own:
 				<code class="font-mono">v1/icons/&lt;sha256&gt;.svg|.png</code> (each icon file once, named by its content), then
 				<code class="font-mono">v1/versions/&lt;n&gt;.json.gz</code> and <code class="font-mono">v1/latest.json</code> (under the prefix, when one is
-				set). Push now also lists the target's icon files and uploads any that is missing. A target that takes the Nuclei templates also gets
-				<code class="font-mono">v1/nuclei/archives/&lt;sha256&gt;.tar.gz</code> and <code class="font-mono">v1/nuclei/latest.json</code>, pushed on their
-				own; old archives no pointer names are deleted from it.
+				set). Push now also lists the target's icon files and uploads any that is missing.
 			</p>
+			<p class="mt-1 text-sm text-muted-foreground">{NUCLEI_LAYOUT_NOTE}</p>
 		</div>
 		<div class="flex gap-2">
 			<Button variant="outline" disabled={v.items.length === 0} onclick={() => push(api.pushAllPublishTargets)}>Push to all</Button>
@@ -337,10 +336,7 @@
 			<Checkbox id="target-nuclei" checked={form.nuclei} onCheckedChange={(c) => (form.nuclei = c === true)} />
 			<Label for="target-nuclei">Nuclei templates</Label>
 		</div>
-		<p class="text-muted-foreground">
-			A target that takes the templates is also written <code class="font-mono">v1/nuclei/</code>; its key then needs to delete under
-			<code class="font-mono">v1/nuclei/archives/</code> (without it, old archives stay and are counted here).
-		</p>
+		<p class="text-muted-foreground">{NUCLEI_SHEET_NOTE}</p>
 		{#if tried && error}<p class="text-destructive">{error}</p>{/if}
 		{#if saveError}<p class="text-destructive" role="alert">{saveError}</p>{/if}
 		<div class="flex justify-end gap-2">
@@ -366,25 +362,21 @@
 	onconfirm={remove}
 	onclose={() => (removing = null)}
 >
-	<p>
-		The target leaves this list and is no longer pushed to. Its bucket keeps every file it holds, <code class="font-mono">v1/latest.json</code> among
-		them: readers of that bucket keep reading the last version pushed there until the files are deleted in the store itself.
-	</p>
+	<p>{REMOVE_TARGET_TEXT}</p>
 </ConfirmDialog>
 
 <ConfirmDialog
 	open={anyway !== null}
-	title={'Publish the templates to ' + (anyway?.name ?? '') + ' anyway'}
+	title={anyway ? publishAnywayTitle(anyway) : ''}
 	action="Publish anyway"
 	busy={anywayBusy}
 	error={anywayError}
 	onconfirm={publishAnyway}
 	onclose={() => (anyway = null)}
 >
-	<p>
-		This target holds templates published from newer decisions (revision {anyway?.nuclei.ahead}) than this database has ({v.nuclei_revision}): the
-		database was most likely restored from an older backup. Publishing anyway replaces the target's templates with this database's decisions. A
-		template disallowed after the backup was taken may be published again and run against hosts.
-	</p>
-	<p class="mt-2">Look at the decisions on the Nuclei templates page first, and disallow again what must not run.</p>
+	{#if anyway}
+		{#each publishAnywayText(anyway, v.nuclei_revision) as paragraph, i (i)}
+			<p class={i > 0 ? 'mt-2' : ''}>{paragraph}</p>
+		{/each}
+	{/if}
 </ConfirmDialog>

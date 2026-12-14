@@ -5,6 +5,39 @@ import type { NewestVersion, PublishTarget, PublishTargetsView } from './types';
 export const NO_SECRET_KEY =
 	'This machine has no secret key (PC_SECRET_KEY in the service’s .env; the deploy makes it), so no publish target can be added or saved, and none is pushed.';
 
+/** What a target that takes the Nuclei templates holds, beside the catalogue (the page's header). */
+export const NUCLEI_LAYOUT_NOTE =
+	'A target that takes the Nuclei templates also gets v1/nuclei/archives/<sha256>.tar.gz and v1/nuclei/latest.json, pushed on their own; old archives that no pointer names are deleted from it.';
+
+/** The note beside the sheet's "Nuclei templates" checkbox: the key's delete right, and what switching it off does. */
+export const NUCLEI_SHEET_NOTE =
+	'A target that takes the templates is also written v1/nuclei/; its key then needs to delete under v1/nuclei/archives/ (without it, old archives stay and are counted here). ' +
+	'Switching this off stops sending. What the target already holds stays there, and later decisions do not reach it.';
+
+/** The removal's confirmation: what the target's bucket keeps. */
+export const REMOVE_TARGET_TEXT =
+	'The target leaves this list and is no longer pushed to. Its bucket keeps every file it holds, v1/latest.json and the templates under v1/nuclei/ among them: ' +
+	'readers of that bucket keep reading the last version and the last templates pushed there until the files are deleted in the store itself.';
+
+/** The title of the "Publish anyway" confirmation. */
+export function publishAnywayTitle(t: PublishTarget): string {
+	return `Publish the templates to ${t.name} anyway`;
+}
+
+/**
+ * The paragraphs of the "Publish anyway" confirmation of a target that holds newer decisions than this database (revision):
+ * what it replaces, what may run again, and what to look at first.
+ */
+export function publishAnywayText(t: PublishTarget, revision: number): string[] {
+	return [
+		`This target holds templates published from newer decisions (revision ${t.nuclei.ahead}) than this database has (${revision}): ` +
+			'the database was most likely restored from an older backup.',
+		'Publishing anyway replaces the decisions the target holds with this database’s decisions. ' +
+			'A template disallowed after the backup was taken may be published again and run against hosts.',
+		'Look at the decisions on the Nuclei templates page first, and disallow again what must not run.'
+	];
+}
+
 /** The form of a target as typed. The keys are never filled in from a target: empty on an edit keeps the stored ones. */
 export type TargetForm = {
 	name: string;

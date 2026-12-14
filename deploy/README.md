@@ -121,10 +121,13 @@ and by its Push now button.
   deletes the archives that neither the new pointer nor the one it replaced names. Its key then
   needs read, write and list under its prefix as above, and delete under `v1/nuclei/archives/`
   only. Without the delete right nothing fails: the old archives stay, and the page counts those
-  it could not delete. A reader needs GET of `v1/nuclei/latest.json` and
-  `v1/nuclei/archives/*`, and no list. What a reader is told: load the sources in the pointer's
-  order. Check each archive's sha256 against the pointer. When an archive the pointer names is
-  gone, read the pointer again and start over.
+  it could not delete. A target switched off (or whose box is unticked) keeps its last pointer
+  and archives, and later decisions do not reach it: to withdraw templates from its readers,
+  switch the source's publishing off and push while the target is still on (or switch it on
+  again for that push), or remove the objects in the bucket by hand. A reader needs GET of
+  `v1/nuclei/latest.json` and `v1/nuclei/archives/*`, and no list. What a reader is told: load
+  the sources in the pointer's order. Check each archive's sha256 against the pointer. When an
+  archive the pointer names is gone, read the pointer again and start over.
 - Each version's icon files go up before the version: `v1/icons/<sha256>.svg|.png`, one object
   per content, never changed, uploaded to a target once (the page shows icons pushed of icons
   total). Push now also lists the target's `v1/icons/` and uploads any that is missing. The

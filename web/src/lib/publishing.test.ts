@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	NO_SECRET_KEY, POLLS_AFTER_PUSH, anyRunning, canAdd, keepLooking, credentialsLine, emptyForm, formError, iconsLine, keyLabel, nextPoll, nucleiTargetLine,
+	NO_SECRET_KEY, NUCLEI_LAYOUT_NOTE, NUCLEI_SHEET_NOTE, POLLS_AFTER_PUSH, REMOVE_TARGET_TEXT, anyRunning, publishAnywayText, publishAnywayTitle, canAdd, keepLooking, credentialsLine, emptyForm, formError, iconsLine, keyLabel, nextPoll, nucleiTargetLine,
 	publishingHref, stateLine, targetBody, targetForm, waitingLine
 } from './publishing';
 import type { NucleiDelivery, PublishTarget, PublishTargetsView } from './types';
@@ -214,5 +214,32 @@ describe('the templates line', () => {
 			'Templates: revision 12, pushed 2026-12-08 10:00, 2 old archives could not be deleted'
 		);
 		expect(nucleiTargetLine(t({ cleanup_failed: 1 }), 12, at)).toBe('Templates: revision 12, pushed 2026-12-08 10:00, 1 old archive could not be deleted');
+	});
+});
+
+describe('the templates texts', () => {
+	it('says in the confirmation what Publish anyway does', () => {
+		const text = publishAnywayText(target({ nuclei: delivery({ ahead: 15 }) }), 12).join(' ');
+		expect(text).toContain('newer decisions (revision 15) than this database has (12)');
+		expect(text).toContain('replaces the decisions the target holds with this database’s decisions');
+		expect(text).toContain('A template disallowed after the backup was taken may be published again');
+		expect(text).toContain('Look at the decisions on the Nuclei templates page first');
+		expect(publishAnywayTitle(target({ name: 'r2' }))).toBe('Publish the templates to r2 anyway');
+	});
+	it('says beside the checkbox what the key needs and what switching off does', () => {
+		expect(NUCLEI_SHEET_NOTE).toContain('delete under v1/nuclei/archives/');
+		expect(NUCLEI_SHEET_NOTE).toContain(
+			'Switching this off stops sending. What the target already holds stays there, and later decisions do not reach it.'
+		);
+	});
+	it('says what a target that takes the templates holds', () => {
+		expect(NUCLEI_LAYOUT_NOTE).toContain('v1/nuclei/latest.json');
+		expect(NUCLEI_LAYOUT_NOTE).toContain('v1/nuclei/archives/<sha256>.tar.gz');
+		expect(NUCLEI_LAYOUT_NOTE).toContain('deleted');
+	});
+	it('says what a removal leaves in the bucket', () => {
+		expect(REMOVE_TARGET_TEXT).toContain('v1/latest.json');
+		expect(REMOVE_TARGET_TEXT).toContain('v1/nuclei/');
+		expect(REMOVE_TARGET_TEXT).toContain('until the files are deleted in the store itself');
 	});
 });
