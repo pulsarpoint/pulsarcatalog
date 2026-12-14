@@ -30,6 +30,23 @@ type targetView struct {
 	LastError     string     `json:"last_error"`
 	Running       bool       `json:"running"`
 	IconsPushed   int64      `json:"icons_pushed"` // of the newest version's icon objects (newest.icons), how many it holds
+	Nuclei        nucleiView `json:"nuclei"`
+}
+
+// nucleiView is what a target holds of the Nuclei templates: on (it takes them), the decisions'
+// revision and when its pointer was written, its template error, the revision of a pointer found
+// above the database's (ahead, 0: none), the old archives its last cleanup could not delete,
+// whether the pointer a push would build now differs from the one it was left holding
+// (pending), and whether a template push of it runs.
+type nucleiView struct {
+	On            bool       `json:"on"`
+	Revision      int64      `json:"revision"`
+	PushedAt      *time.Time `json:"pushed_at"`
+	Error         string     `json:"error"`
+	Ahead         int64      `json:"ahead"`
+	CleanupFailed int        `json:"cleanup_failed"`
+	Pending       bool       `json:"pending"`
+	Running       bool       `json:"running"`
 }
 
 // publishTargets answers GET /api/publish-targets?page=: the newest version (null before the
@@ -37,7 +54,7 @@ type targetView struct {
 // icon_objects how many icon objects a target must hold for it), whether the machine has its secret key (machine_key: without it no target can be
 // saved), the targets whose first check after the start the first make waits for
 // (waiting_for: switching one off or removing it releases the make), and one page of the
-// targets by name.
+// targets by name. nuclei_revision is the decisions' revision of the Nuclei templates.
 func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 	page := pageParam(r)
 	rows, creds, more, err := s.cat.Targets(r.Context(), page)
@@ -61,6 +78,11 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 			(*newest)["icon_objects"] = total
 		}
 	}
+	var revision int64
+	var pending map[int32]bool
+	if err == nil {
+		revision, pending, err = s.cat.NucleiDelivery(r.Context(), rows)
+	}
 	if err != nil {
 		slog.Error("publish targets page failed", "err", err)
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the publish targets")
@@ -75,16 +97,24 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 			at := t.PushedAt.UTC()
 			items[i].PushedAt = &at
 		}
+		items[i].Nuclei = nucleiView{On: t.Nuclei, Revision: t.NucleiRevision, Error: t.NucleiError, Ahead: t.NucleiAhead,
+			CleanupFailed: t.NucleiCleanupFailed, Pending: pending[t.ID], Running: t.NucleiRunning}
+		if !t.NucleiPushedAt.IsZero() {
+			at := t.NucleiPushedAt.UTC()
+			items[i].Nuclei.PushedAt = &at
+		}
 	}
 	a := listFrame(items, page, more, total)
 	a["machine_key"] = s.cat.HasKey()
 	a["newest"] = newest
 	a["waiting_for"] = s.cat.WaitingFor()
+	a["nuclei_revision"] = revision
 	httpx.WriteJSON(w, http.StatusOK, a)
 }
 
 // targetInput reads the body of a save: {name, endpoint, region, bucket, prefix, enabled,
-// access_key, secret_key}; enabled is required, a key left empty on an edit keeps the stored one.
+// nuclei, access_key, secret_key}; enabled is required, nuclei (the target takes the Nuclei
+// templates) is off when left out, and a key left empty on an edit keeps the stored one.
 func targetInput(w http.ResponseWriter, r *http.Request) (catalog.TargetInput, bool) {
 	var b struct {
 		Name      string `json:"name"`
@@ -93,16 +123,17 @@ func targetInput(w http.ResponseWriter, r *http.Request) (catalog.TargetInput, b
 		Bucket    string `json:"bucket"`
 		Prefix    string `json:"prefix"`
 		Enabled   *bool  `json:"enabled"`
+		Nuclei    bool   `json:"nuclei"`
 		AccessKey string `json:"access_key"`
 		SecretKey string `json:"secret_key"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&b); err != nil || b.Enabled == nil {
 		httpx.WriteErr(w, http.StatusBadRequest, "bad_request",
-			"the body must be {name, endpoint, region, bucket, prefix, enabled, access_key, secret_key}")
+			"the body must be {name, endpoint, region, bucket, prefix, enabled, nuclei, access_key, secret_key}")
 		return catalog.TargetInput{}, false
 	}
 	return catalog.TargetInput{Name: b.Name, Endpoint: b.Endpoint, Region: b.Region, Bucket: b.Bucket, Prefix: b.Prefix,
-		Enabled: *b.Enabled, AccessKey: b.AccessKey, SecretKey: b.SecretKey}, true
+		Enabled: *b.Enabled, Nuclei: b.Nuclei, AccessKey: b.AccessKey, SecretKey: b.SecretKey}, true
 }
 
 // targetID reads {id} of the path; a 404 when it is not a target's id.
@@ -181,25 +212,81 @@ func (s *Server) removePublishTarget(w http.ResponseWriter, r *http.Request) {
 // pushPublishTarget answers POST /api/publish-targets/{id}/push: 202, the push runs in the
 // background and the page shows it. A target that is off is a 409.
 func (s *Server) pushPublishTarget(w http.ResponseWriter, r *http.Request) {
-	id, ok := targetID(w, r)
+	id, t, ok := s.targetOf(w, r)
 	if !ok {
 		return
 	}
-	t, err := s.cat.Target(r.Context(), id)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such publish target")
-		return
-	case err != nil:
-		slog.Error("reading a publish target failed", "err", err)
-		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the publish target")
-		return
-	case !t.Enabled:
+	if !t.Enabled {
 		httpx.WriteErr(w, http.StatusConflict, "conflict", "This target is switched off: switch it on to push to it.")
 		return
 	}
 	s.cat.StartPush(id)
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
+}
+
+// targetOf reads the target {id} of the path; it answers a 404 (no such target) or a 500
+// itself, and ok is then false.
+func (s *Server) targetOf(w http.ResponseWriter, r *http.Request) (int32, store.PublishTarget, bool) {
+	id, ok := targetID(w, r)
+	if !ok {
+		return 0, store.PublishTarget{}, false
+	}
+	t, err := s.cat.Target(r.Context(), id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such publish target")
+		return 0, t, false
+	case err != nil:
+		slog.Error("reading a publish target failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the publish target")
+		return 0, t, false
+	}
+	return id, t, true
+}
+
+// pushNucleiTarget answers POST /api/publish-targets/{id}/nuclei/push ("Publish templates
+// now"): 202, what is pending is made and the templates are pushed in the background. A target
+// that is off, or does not take the templates, is a 409.
+func (s *Server) pushNucleiTarget(w http.ResponseWriter, r *http.Request) {
+	id, t, ok := s.targetOf(w, r)
+	if !ok {
+		return
+	}
+	if !t.Enabled || !t.Nuclei {
+		httpx.WriteErr(w, http.StatusConflict, "conflict", "This target does not take the templates: switch it on, with its Nuclei templates, to publish them to it.")
+		return
+	}
+	s.cat.StartNucleiPush(id)
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
+}
+
+// pushNucleiAll answers POST /api/publish-targets/nuclei/push: 202, what is pending is made and
+// the templates are pushed to every target that is on and takes them, in the background.
+func (s *Server) pushNucleiAll(w http.ResponseWriter, r *http.Request) {
+	s.cat.StartNucleiPushAll()
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
+}
+
+// publishNucleiAnyway answers POST /api/publish-targets/{id}/nuclei/publish-anyway: {ok: true};
+// the decisions' revision is raised above the one the target holds and its templates are pushed.
+// A target that is not marked ahead is a 409. The log line names the signed-in user.
+func (s *Server) publishNucleiAnyway(w http.ResponseWriter, r *http.Request) {
+	id, ok := targetID(w, r)
+	if !ok {
+		return
+	}
+	err := s.cat.PublishNucleiAnyway(r.Context(), id, Username(r.Context()))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such publish target")
+	case errors.Is(err, catalog.ErrNucleiNotAhead):
+		httpx.WriteErr(w, http.StatusConflict, "conflict", "This target does not hold newer decisions than this database: there is nothing to confirm.")
+	case err != nil:
+		slog.Error("publish anyway failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not raise the decisions' revision")
+	default:
+		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	}
 }
 
 // pushAllPublishTargets answers POST /api/publish-targets/push: 202, a push of every target

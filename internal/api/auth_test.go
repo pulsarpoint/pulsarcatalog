@@ -43,6 +43,7 @@ type env struct {
 	mu      sync.Mutex
 	buckets map[string]*blob.Bucket // the targets' stores, by bucket name
 	hang    map[string]bool         // buckets that never answer
+	refuse  map[string]bool         // buckets that refuse every write under v1/nuclei/
 }
 
 // testKey is the machine's key of the tests.
@@ -67,16 +68,16 @@ func (e *env) bucket(name string) *blob.Bucket {
 	return b
 }
 
-// open opens a target's bucket: a view of its store (closing it leaves the store open), or
-// one that never answers.
+// open opens a target's bucket: a view of its store (closing it leaves the store open), one
+// that refuses the templates' writes, or one that never answers.
 func (e *env) open(s3 publish.S3) (*blob.Bucket, error) {
 	e.mu.Lock()
-	hang := e.hang[s3.Bucket]
+	hang, refuse := e.hang[s3.Bucket], e.refuse[s3.Bucket]
 	e.mu.Unlock()
 	if hang {
 		return blob.NewBucket(hangingBucket{}), nil
 	}
-	return blob.NewBucket(viewOf{e.bucket(s3.Bucket)}), nil
+	return blob.NewBucket(viewOf{inner: e.bucket(s3.Bucket), refuse: refuse}), nil
 }
 
 type fakeClock struct {
@@ -112,7 +113,8 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, dsn: dsn, d: d, st: st, clk: clk, buckets: map[string]*blob.Bucket{}, hang: map[string]bool{}}
+	e := &env{t: t, dsn: dsn, d: d, st: st, clk: clk, buckets: map[string]*blob.Bucket{}, hang: map[string]bool{},
+		refuse: map[string]bool{}}
 	e.cat = catalog.New(st, clk.now, catalog.WithKey(key), catalog.WithOpener(e.open), catalog.WithBackupBucket(backupEndpoint, backupBucket),
 		catalog.WithLog(func(string, ...any) {}))
 	bg, stop := context.WithCancel(context.Background())
