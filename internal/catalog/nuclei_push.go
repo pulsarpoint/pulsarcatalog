@@ -114,7 +114,8 @@ func (s *Service) pushNucleiOnce(ctx context.Context, lock *store.SessionLock, i
 	}
 	view, err := s.nucleiReady(ctx)
 	if err != nil {
-		return p.fail(fmt.Errorf("%s: %w", errNucleiNotMade, err))
+		p.r.Outcome, p.r.Err = Failed, s.notMade(ctx, err)
+		return p.r
 	}
 	b, ok, err := s.openBucket(t)
 	if !ok {
@@ -175,6 +176,23 @@ func (s *Service) pushNucleiOnce(ctx context.Context, lock *store.SessionLock, i
 
 // errNucleiNotMade begins the error of a push whose make failed: nothing is pushed then.
 const errNucleiNotMade = "the template archives could not be made, so nothing was pushed"
+
+// notMade records a make that failed (err) as the template error of every target that is on and
+// takes the templates, as the ruling has it: nothing is pushed in that round, to any of them.
+// It returns the error recorded.
+func (s *Service) notMade(ctx context.Context, err error) error {
+	err = fmt.Errorf("%s: %w", errNucleiNotMade, err)
+	targets, lerr := s.st.EnabledNucleiTargets(ctx)
+	if lerr != nil {
+		return fmt.Errorf("%w (reading the targets to record it on: %v)", err, lerr)
+	}
+	for _, ref := range targets {
+		if t, terr := s.st.PublishTarget(ctx, ref.ID); terr == nil {
+			_, _ = s.st.NucleiTargetFailed(ctx, t, err.Error())
+		}
+	}
+	return err
+}
 
 // nucleiReady makes what is pending and reads what a push builds its pointer from, both while it
 // holds the make lock (waited for): the archives read are those of the revision read with them,
@@ -382,13 +400,7 @@ func (s *Service) StartNucleiPushAll() {
 			return
 		}
 		if _, err := s.nucleiReady(ctx); err != nil {
-			text := fmt.Sprintf("%s: %v", errNucleiNotMade, err)
-			for _, ref := range targets {
-				if t, err := s.st.PublishTarget(ctx, ref.ID); err == nil {
-					_, _ = s.st.NucleiTargetFailed(ctx, t, text)
-				}
-			}
-			s.logf("nuclei templates: %s; tried again on the next tick", text)
+			s.logf("nuclei templates: %v; tried again on the next tick", s.notMade(ctx, err))
 			return
 		}
 		var wg sync.WaitGroup
@@ -420,8 +432,9 @@ func (s *Service) PublishNucleiAnyway(ctx context.Context, id int32, by string) 
 }
 
 // NucleiDelivery reads the decisions' revision and says, for each target given that takes the
-// templates, whether the pointer a push would build now differs, made_at aside, from the one it
-// was last left holding (pending). No bucket is read and nothing is made.
+// templates, whether something waits for it (pending): a change waits to be made (an import does
+// not raise the revision), or the pointer a push would build now differs, made_at aside, from the
+// one it was last left holding. No bucket is read and nothing is made.
 func (s *Service) NucleiDelivery(ctx context.Context, targets []store.PublishTarget) (revision int64, pending map[int32]bool, err error) {
 	v, err := s.st.NucleiPublishView(ctx)
 	if err != nil {
@@ -433,7 +446,7 @@ func (s *Service) NucleiDelivery(ctx context.Context, targets []store.PublishTar
 			continue
 		}
 		var held publish.NucleiPointer
-		if t.NucleiPointer == "" || json.Unmarshal([]byte(t.NucleiPointer), &held) != nil {
+		if v.Pending || t.NucleiPointer == "" || json.Unmarshal([]byte(t.NucleiPointer), &held) != nil {
 			pending[t.ID] = true
 			continue
 		}

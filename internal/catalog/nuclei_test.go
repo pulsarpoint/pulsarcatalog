@@ -1068,3 +1068,75 @@ func TestAMovedTargetStartsItsTemplatesAgain(t *testing.T) {
 		t.Fatalf("%v", ks)
 	}
 }
+
+// A pointer this version cannot read is not written over: the push fails, the target is not
+// marked ahead, and the bucket stays byte for byte what it was.
+func TestAPointerThisVersionCannotReadIsNotWrittenOver(t *testing.T) {
+	for name, content := range map[string][]byte{
+		"another format": []byte(`{"format":"pulsarcatalog-nuclei/v2","made_at":"2026-12-07T10:00:00.000Z","decisions_revision":1,"sources":[]}`),
+		"not JSON":       []byte("not a pointer"),
+		"over the cap":   bytes.Repeat([]byte(" "), publish.MaxNucleiPointer+1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			svc := e.svc()
+			e.seedArchive()
+			id := e.addNuclei(svc, "r2")
+			b := e.bucket("r2")
+			stray := publish.NucleiArchiveKey(sumOf("an old archive"))
+			for k, v := range map[string][]byte{publish.NucleiLatestKey: content, stray: []byte("x")} {
+				if err := b.WriteAll(t.Context(), k, v, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := map[string]string{}
+			for _, k := range keys(t, b) {
+				v, _ := b.ReadAll(t.Context(), k)
+				before[k] = string(v)
+			}
+			deleted := 0
+			h := e.hook("r2")
+			h.mu.Lock()
+			h.delete = func(string) error { deleted++; return nil }
+			h.mu.Unlock()
+			if r := e.pushNuclei(svc, id, catalog.Failed); r.Err == nil {
+				t.Fatalf("%+v", r)
+			}
+			if n := e.nucleiTarget("r2"); n.ahead != 0 || n.err == "" || n.pointer != "" {
+				t.Fatalf("%+v", n)
+			}
+			after := map[string]string{}
+			for _, k := range keys(t, b) {
+				v, _ := b.ReadAll(t.Context(), k)
+				after[k] = string(v)
+			}
+			if !reflect.DeepEqual(before, after) || len(h.written()) != 0 || deleted != 0 {
+				t.Fatalf("the bucket changed: written %v, %d deleted, keys %d -> %d", h.written(), deleted, len(before), len(after))
+			}
+		})
+	}
+}
+
+// A single target's push whose make fails records the failure on every target that is on and
+// takes the templates.
+func TestAFailedMakeOfOnePushIsRecordedOnEveryTarget(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	a, _ := e.addNuclei(svc, "r2"), e.addNuclei(svc, "rustfs")
+	e.add(svc, "plain", "")
+	e.importNuclei("c2", []nuclei.Template{nucleiTemplate("cves/a.yaml", "id: a\n", "helpers/a.txt"), nucleiTemplate(`cves\c.yaml`, "id: c\n")},
+		[]nuclei.File{nucleiHelper("helpers/a.txt", "A")})
+	e.decideNuclei(`cves\c.yaml`, "allow")
+	if r := svc.PushNuclei(t.Context(), a); r.Outcome != catalog.Failed {
+		t.Fatalf("%+v", r)
+	}
+	for _, name := range []string{"r2", "rustfs"} {
+		if n := e.nucleiTarget(name); !strings.Contains(n.err, "could not be made") {
+			t.Errorf("%s: %+v", name, n)
+		}
+	}
+	if n := e.nucleiTarget("plain"); n.err != "" {
+		t.Errorf("a target that takes no templates: %+v", n)
+	}
+}

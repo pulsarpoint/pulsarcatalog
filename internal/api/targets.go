@@ -113,9 +113,10 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 }
 
 // targetInput reads the body of a save: {name, endpoint, region, bucket, prefix, enabled,
-// nuclei, access_key, secret_key}; enabled is required, nuclei (the target takes the Nuclei
-// templates) is off when left out, and a key left empty on an edit keeps the stored one.
-func targetInput(w http.ResponseWriter, r *http.Request) (catalog.TargetInput, bool) {
+// nuclei, access_key, secret_key}; enabled is required, a key left empty on an edit keeps the
+// stored one. nuclei (the target takes the Nuclei templates) left out is nil: off for a new
+// target, the stored value on an edit (a page made before the field never switches it off).
+func targetInput(w http.ResponseWriter, r *http.Request) (catalog.TargetInput, *bool, bool) {
 	var b struct {
 		Name      string `json:"name"`
 		Endpoint  string `json:"endpoint"`
@@ -123,17 +124,21 @@ func targetInput(w http.ResponseWriter, r *http.Request) (catalog.TargetInput, b
 		Bucket    string `json:"bucket"`
 		Prefix    string `json:"prefix"`
 		Enabled   *bool  `json:"enabled"`
-		Nuclei    bool   `json:"nuclei"`
+		Nuclei    *bool  `json:"nuclei"`
 		AccessKey string `json:"access_key"`
 		SecretKey string `json:"secret_key"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&b); err != nil || b.Enabled == nil {
 		httpx.WriteErr(w, http.StatusBadRequest, "bad_request",
 			"the body must be {name, endpoint, region, bucket, prefix, enabled, nuclei, access_key, secret_key}")
-		return catalog.TargetInput{}, false
+		return catalog.TargetInput{}, nil, false
 	}
-	return catalog.TargetInput{Name: b.Name, Endpoint: b.Endpoint, Region: b.Region, Bucket: b.Bucket, Prefix: b.Prefix,
-		Enabled: *b.Enabled, Nuclei: b.Nuclei, AccessKey: b.AccessKey, SecretKey: b.SecretKey}, true
+	in := catalog.TargetInput{Name: b.Name, Endpoint: b.Endpoint, Region: b.Region, Bucket: b.Bucket, Prefix: b.Prefix,
+		Enabled: *b.Enabled, AccessKey: b.AccessKey, SecretKey: b.SecretKey}
+	if b.Nuclei != nil {
+		in.Nuclei = *b.Nuclei
+	}
+	return in, b.Nuclei, true
 }
 
 // targetID reads {id} of the path; a 404 when it is not a target's id.
@@ -169,7 +174,7 @@ func refusedTarget(w http.ResponseWriter, err error) bool {
 // addPublishTarget answers POST /api/publish-targets: 201 {"ok": true, "id": N}. A target that
 // is on gets its first push in the background.
 func (s *Server) addPublishTarget(w http.ResponseWriter, r *http.Request) {
-	in, ok := targetInput(w, r)
+	in, _, ok := targetInput(w, r)
 	if !ok {
 		return
 	}
@@ -180,15 +185,19 @@ func (s *Server) addPublishTarget(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"ok": true, "id": id})
 }
 
-// savePublishTarget answers PUT /api/publish-targets/{id}.
+// savePublishTarget answers PUT /api/publish-targets/{id}. A body without nuclei keeps the
+// stored value.
 func (s *Server) savePublishTarget(w http.ResponseWriter, r *http.Request) {
-	id, ok := targetID(w, r)
+	id, stored, ok := s.targetOf(w, r)
 	if !ok {
 		return
 	}
-	in, ok := targetInput(w, r)
+	in, nuclei, ok := targetInput(w, r)
 	if !ok {
 		return
+	}
+	if nuclei == nil {
+		in.Nuclei = stored.Nuclei
 	}
 	if refusedTarget(w, s.cat.EditTarget(r.Context(), id, in, Username(r.Context()))) {
 		return

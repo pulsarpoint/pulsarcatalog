@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/nuclei"
 )
 
 type nucDelivery struct {
@@ -121,6 +123,50 @@ func TestDeliveryIsShownPerTarget(t *testing.T) {
 	}
 	if by["second"].Revision != older || !by["second"].Pending || by["second"].Error == "" || strings.Contains(by["second"].Error, "s3.example") {
 		t.Fatalf("second: %+v", by["second"])
+	}
+	// an import does not raise the revision, and this one names the same commit (a branch
+	// rewritten): what waits to be made is pending all the same
+	fixture := nucFixture()
+	fixture[4].Content, fixture[4].SHA256 = []byte("id: pct-100\n# changed\n"), nucSum("id: pct-100\n# changed\n")
+	e.nucImport(2, nucCommit, fixture,
+		[]nuclei.File{{Path: "helpers/a.txt", Kind: "helper", SHA256: nucSum("a"), Content: []byte("a")}})
+	if a, by = e.nucTargets(c); by["first"].Revision != *a.NucleiRevision || !by["first"].Pending {
+		t.Fatalf("after an import: %+v", by["first"])
+	}
+	e.mu.Lock()
+	e.refuse["second"] = false
+	e.mu.Unlock()
+	e.tick()
+	if _, by = e.nucTargets(c); by["first"].Pending || by["second"].Pending || by["second"].Error != "" {
+		t.Fatalf("after the tick: %+v", by)
+	}
+}
+
+// On an edit, a body without nuclei keeps the stored value; a new target without it takes no
+// templates.
+func TestTheFormKeepsTheTemplatesSwitch(t *testing.T) {
+	e := newEnv(t)
+	c := e.owner()
+	without := func(name string) string {
+		b, _ := json.Marshal(map[string]any{"name": name, "endpoint": "https://s3.example", "region": "auto", "bucket": name, "prefix": "",
+			"enabled": true, "access_key": "a", "secret_key": "s"})
+		return string(b)
+	}
+	id := e.addTarget(c, without("r2"))
+	if _, by := e.nucTargets(c); by["r2"].On {
+		t.Fatalf("a new target without the field takes templates: %+v", by["r2"])
+	}
+	path := fmt.Sprintf("/api/publish-targets/%d", id)
+	for _, step := range []struct {
+		body string
+		on   bool
+	}{{nucTargetBody("r2", true, true), true}, {without("r2"), true}, {nucTargetBody("r2", true, false), false}, {without("r2"), false}} {
+		if w := e.do("PUT", path, step.body, "", c); w.Code != 200 {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		if _, by := e.nucTargets(c); by["r2"].On != step.on {
+			t.Fatalf("after %s: %+v", step.body, by["r2"])
+		}
 	}
 }
 
