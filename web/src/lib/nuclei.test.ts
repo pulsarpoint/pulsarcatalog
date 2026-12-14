@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+	allowLeavesOut,
 	decidedLine,
+	filterBody,
+	filterWords,
+	nucleiSortHead,
+	stoppedReport,
 	importLine,
 	nucleiFiltersFromURL,
 	nucleiHref,
@@ -271,5 +276,59 @@ describe('what a source did', () => {
 		expect(waitingLine(source({ waiting: true, imported_commit: '0123456789abcdef' }))).toBe(
 			'Restored from a backup without its templates (commit 0123456). Import now to read them again.'
 		);
+	});
+});
+
+
+const noFilters = nucleiFiltersFromURL(url(''));
+
+describe('the filter of a decision on a list', () => {
+	it('is the list filters in the shape the server decodes: q, changed a boolean, every key present', () => {
+		const f = nucleiFiltersFromURL(url('?source=official&state=held&q=wp&changed=1&sort=changed&dir=asc'));
+		expect(filterBody(f)).toEqual({
+			source: 'official', state: 'held', reason: '', severity: '', runs: '', tag: '', folder: '', cve: '', q: 'wp', changed: true,
+			sort: 'changed', dir: 'asc'
+		});
+		expect(filterBody(noFilters).changed).toBe(false);
+	});
+	it('says the filter in words, naming the source by its name', () => {
+		expect(filterWords(noFilters, {})).toBe('all templates');
+		const f = nucleiFiltersFromURL(url('?source=official&state=held&severity=high&runs=http&tag=wp&folder=http/&cve=cve-2024-0001&q=x&changed=1&reason=tag:intrusive'));
+		expect(filterWords(f, { official: 'Official' })).toBe(
+			'source Official, state held, reason tag:intrusive, severity high, runs http, tag wp, folder http/, CVE-2024-0001, text "x", changed in the last import'
+		);
+		expect(filterWords(nucleiFiltersFromURL(url('?source=gone')), {})).toBe('source gone');
+	});
+	it('says what an allow leaves out, except on the disallowed list', () => {
+		expect(allowLeavesOut(noFilters)).toBe('Workflows, ids used by files that differ, and templates someone disallowed are left out.');
+		expect(allowLeavesOut(nucleiFiltersFromURL(url('?state=disallowed')))).toBe('Workflows and ids used by files that differ are left out.');
+	});
+});
+
+describe('the sort head', () => {
+	it('orders by id first, turns round on a press, and returns to page 1', () => {
+		expect(nucleiSortHead(noFilters, 'id')).toEqual({ order: 'ascending', href: '/nuclei/templates?dir=desc', hint: 'Highest id first' });
+		const d = nucleiFiltersFromURL(url('?dir=desc&state=held'));
+		expect(nucleiSortHead(d, 'id')).toMatchObject({ order: 'descending', href: '/nuclei/templates?state=held', hint: 'Lowest id first' });
+		expect(nucleiSortHead(noFilters, 'changed')).toMatchObject({ order: 'none', href: '/nuclei/templates?sort=changed', hint: 'Newest change first' });
+		const c = nucleiFiltersFromURL(url('?sort=changed'));
+		expect(nucleiSortHead(c, 'changed')).toMatchObject({ order: 'descending', href: '/nuclei/templates?sort=changed&dir=asc', hint: 'Oldest change first' });
+	});
+});
+
+describe('the report of a stopped import', () => {
+	it('reads counts and paths as text, whatever else the report holds', () => {
+		const r = stoppedReport({
+			commit: 'abc',
+			counts: { templates: 10, new: 1, changed_check: 2, changed_info: 0, gone: 3, rejected: 4, rejected_kept: 1, helpers: 5 },
+			rejected: [{ path: 'a.yaml', why: 'too big' }, { path: 5, why: 'x' }, 'junk'],
+			rejected_total: 4
+		});
+		expect(r.lines).toEqual(['10 templates', '1 new', '2 changed in what they run', '3 gone', '4 rejected, 1 of them templates that were kept before', '5 helper files']);
+		expect(r.paths).toEqual([{ path: 'a.yaml', why: 'too big' }]);
+		expect(r.more).toBe(3);
+	});
+	it('survives an empty report', () => {
+		expect(stoppedReport({})).toEqual({ lines: [], paths: [], more: 0 });
 	});
 });

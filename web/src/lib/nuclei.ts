@@ -241,3 +241,72 @@ export function importLine(s: NucleiSource, when: (t: string) => string = (t) =>
 export function waitingLine(s: NucleiSource): string {
 	return s.waiting ? `Restored from a backup without its templates (commit ${short(s.imported_commit)}). Import now to read them again.` : '';
 }
+
+/** The filters of a decision on a list, in the shape the server decodes (q is the search, changed a boolean; every key present). */
+export function filterBody(f: NucleiFilters) {
+	const { source, state, reason, severity, runs, tag, folder, cve, q, changed, sort, dir } = f;
+	return { source, state, reason, severity, runs, tag, folder, cve, q, changed, sort, dir };
+}
+
+/** The filters in force as words, for a confirmation; names maps a source's slug to its name. */
+export function filterWords(f: NucleiFilters, names: Record<string, string>): string {
+	const parts: string[] = [];
+	if (f.source) parts.push(`source ${names[f.source] ?? f.source}`);
+	if (f.state) parts.push(`state ${f.state}`);
+	if (f.reason) parts.push(`reason ${f.reason}`);
+	if (f.severity) parts.push(`severity ${f.severity}`);
+	if (f.runs) parts.push(`runs ${f.runs}`);
+	if (f.tag) parts.push(`tag ${f.tag}`);
+	if (f.folder) parts.push(`folder ${f.folder}`);
+	if (f.cve) parts.push(f.cve);
+	if (f.q) parts.push(`text "${f.q}"`);
+	if (f.changed) parts.push('changed in the last import');
+	return parts.length ? parts.join(', ') : 'all templates';
+}
+
+/** What "Allow these" leaves out; on the disallowed list the person undoes those disallows on purpose. */
+export function allowLeavesOut(f: NucleiFilters): string {
+	return f.state === 'disallowed'
+		? 'Workflows and ids used by files that differ are left out.'
+		: 'Workflows, ids used by files that differ, and templates someone disallowed are left out.';
+}
+
+/** A sortable column's header: its order now, where a press goes (page 1) and what it does. */
+export function nucleiSortHead(f: NucleiFilters, col: 'id' | 'changed'): { order: 'ascending' | 'descending' | 'none'; href: string; hint: string } {
+	const here = (f.sort === 'changed') === (col === 'changed');
+	if (col === 'id') {
+		const order = !here ? 'none' : f.dir === 'desc' ? 'descending' : 'ascending';
+		const turn = order === 'ascending';
+		return { order, href: nucleiHref({ ...f, sort: '', dir: turn ? 'desc' : '' }, 1), hint: turn ? 'Highest id first' : 'Lowest id first' };
+	}
+	const order = !here ? 'none' : f.dir === 'asc' ? 'ascending' : 'descending';
+	const turn = order === 'descending';
+	return { order, href: nucleiHref({ ...f, sort: 'changed', dir: turn ? 'asc' : '' }, 1), hint: turn ? 'Oldest change first' : 'Newest change first' };
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** The report of a stopped import as lines of text and the listed paths with their reasons; more is how many paths the report does not list. */
+export function stoppedReport(report: Record<string, unknown>): { lines: string[]; paths: { path: string; why: string }[]; more: number } {
+	const c = isObject(report.counts) ? report.counts : {};
+	const n = (k: string) => (typeof c[k] === 'number' ? (c[k] as number) : 0);
+	const lines: string[] = [];
+	const add = (k: string, text: (v: string) => string) => {
+		if (n(k) > 0) lines.push(text(num(n(k))));
+	};
+	add('templates', (v) => `${v} templates`);
+	add('new', (v) => `${v} new`);
+	add('changed_check', (v) => `${v} changed in what they run`);
+	add('changed_info', (v) => `${v} changed in what they say`);
+	add('gone', (v) => `${v} gone`);
+	add('rejected', (v) => `${v} rejected` + (n('rejected_kept') > 0 ? `, ${num(n('rejected_kept'))} of them templates that were kept before` : ''));
+	add('helpers', (v) => `${v} helper files`);
+	const paths: { path: string; why: string }[] = [];
+	if (Array.isArray(report.rejected)) {
+		for (const r of report.rejected) {
+			if (isObject(r) && typeof r.path === 'string' && typeof r.why === 'string') paths.push({ path: r.path, why: r.why });
+		}
+	}
+	const total = typeof report.rejected_total === 'number' ? report.rejected_total : 0;
+	return { lines, paths, more: Math.max(0, total - paths.length) };
+}
