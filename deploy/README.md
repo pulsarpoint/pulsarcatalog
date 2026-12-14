@@ -289,6 +289,45 @@ database may create them; the role `pc` of `compose.yml` is the image's superuse
 been created there by hand before the migration ran, so the copy did not show the migration
 creating them.
 
+## Nuclei templates
+
+The deploy that brings the Nuclei templates (migration 0029) seeds two sources, `official`
+(`projectdiscovery/nuclei-templates`) and `wordpress` (`topscoder/nuclei-wordfence-cve`), both
+with the automatic import off and publishing off: nothing is downloaded until a person presses
+"Import now" on the Sources page, and nothing reaches a target until a source's publishing is
+switched on and a target's "Nuclei templates" box is ticked. Outgoing, an import calls
+`api.github.com` (the newest commit) and `codeload.github.com` (the archive; with a token,
+`api.github.com` serves it).
+
+Measured on 2026-12-14 on a copy of the development database (a laptop, Postgres 18.6 in
+Docker, the service started as `serve` with an empty environment):
+
+- First import: official (14,755 templates, a 10.6 MB archive) 5.4 to 6.8 s, the service's memory
+  peaking at 260 to 340 MB; WordPress (95,454 templates, 15.3 MB) 27.8 to 35 s, peaking at 190
+  to 220 MB. A read of a commit already imported takes as long. An import holds the decisions'
+  lock from the download to the commit, so a decision or a "Publish templates now" made while
+  WordPress imports waits up to 41 s; the page's request gives up at 22 s with a broken
+  connection, while the decision is still applied (or refused as stale) when the import ends.
+  Import when nobody is deciding.
+- Disk: right after the first import of both sources `sec_nuclei_templates` and
+  `sec_nuclei_contents` take about 180 MB each (the contents are every template byte for byte,
+  188 MB of YAML); after a day of imports, rule changes and pushes on the copy they took 468 MB
+  and 499 MB, `sec_nuclei_archives` 26 MB, `sec_nuclei_files` 4 MB, so count on about 1 GB.
+  Every import and every change of a source's rules rewrites rows (a change of WordPress's rules
+  rewrites up to 95,454 states and takes 2.3 to 6.2 s); vacuum frees the space for later writes
+  but does not give it back to the disk. They are `sec_` tables: backups leave their rows out,
+  and after a restore each source is read again at once.
+- Push: an archive of official's 11,947 published templates is 5.7 MB and is made and pushed in
+  about 2 s; WordPress with all 95,453 published 14.9 MB in 11 s, the service's memory rising
+  from 180 to 350 MB while it is made. The pointer is under 1 KB. A target needs the delete right
+  under `v1/nuclei/archives/` described under publish targets above; without it the old archives
+  stay. A decision reaches the targets at the next five-minute tick (or at once with "Publish
+  templates now").
+- A stopped import (it would lose templates kept before) of a source with the automatic import
+  on is tried again every hour until a person applies or leaves it: each try downloads the
+  archive again (10.6 MB for official, 15.3 MB for WordPress, about 250 and 370 MB a day) and
+  holds the decisions' lock as long as an import.
+
 ## Backups and restore
 
 The Backups page of the admin sets the backup up: on or off, every how many hours, and how many

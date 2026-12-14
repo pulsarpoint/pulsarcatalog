@@ -63,6 +63,17 @@ from what it applied last, and merges. The files of `custom` were taken over fro
 on 2026-12-10 and are edited here from now on; companycollect still holds its own copy for its
 own pipeline until it reads PulsarCatalog's published catalogue.
 
+## Nuclei templates
+
+**Nuclei → Sources** reads GitHub repositories of Nuclei templates (`official` and `wordpress`
+are set up, both off until someone presses "Import now") and stores every template byte for
+byte; PulsarCatalog never runs one. **Nuclei → Templates** lists them with their state:
+published, held (and why) or disallowed; a person allows or disallows one, or every template a
+filter matches. A source whose publishing is on is packed into one archive, pushed with
+`v1/nuclei/latest.json` to the targets whose "Nuclei templates" box is ticked. On 2026-12-14 the
+two sources held 110,209 templates; the first import took about 6 s (official) and 28 to 35 s
+(WordPress). What the upgrade costs on a server: [deployment](deploy/README.md#nuclei-templates).
+
 ## Run it in Docker
 
 For a fresh development database, generate a private `PC_SECRET_KEY` once before saving

@@ -94,6 +94,27 @@ is given to agents over MCP.
 | Multi-document YAML, NUL bytes, invalid UTF-8 | none | none |
 | Last commit | 2026-12-14 (daily); releases every one to three weeks, with no archive attached | 2026-12-12 (a bot adds templates continuously) |
 
+Measured by the built service on 2026-12-14 (official at `129694c`, WordPress at `31913f9`; a
+copy of the development database, Postgres 18.6 in Docker on a laptop):
+
+| | official | WordPress |
+| --- | --- | --- |
+| Templates kept | 14,755 (14,754 ids) | 95,454 |
+| Files not kept | 1: `http/cves/2021/CVE-2021-32030.yaml`, U+0000 in info or a kept text | none |
+| Helper files kept; paths named by templates | 292; 268 named (241 by templates published by default) | none |
+| First import | 5.4 to 6.8 s; the service's memory 260 to 340 MB at its peak | 27.8 to 35 s; 190 to 220 MB |
+| Read again of the same commit | about 6 s | 33 to 42 s; 195 to 240 MB |
+| Decisions' lock held by an import | about 5 s | 26 to 41 s |
+| A decision on one template (idle) | 60 to 350 ms | 75 to 410 ms |
+| Allow by a filter | | 9,146 (critical) in 0.4 to 0.9 s; 17,889 (high) in 0.7 to 1.0 s |
+| Change of the source's rules | preview 0.1 to 0.5 s, save 0.4 to 0.7 s | preview 0.7 to 2.6 s, save 2.3 to 6.2 s (86,307 states rewritten) |
+| Archive made and pushed | 11,947 published: 12,189 files, 5,730,392 bytes, about 2 s | 95,453 published: 95,454 files, 14,927,266 bytes, 11 s; memory 180 to 350 MB |
+
+Tables after the first import of both: `sec_nuclei_templates` and `sec_nuclei_contents` about
+180 MB each; 468 MB and 499 MB after a day of imports and rule changes. A page of the list
+answered in 3 to 230 ms over HTTP (32 filters and pairs, 8 runs each), but for three single runs
+of 299 to 594 ms on the busy laptop.
+
 Every WordPress-set template that was read fetches a plugin's `readme.txt` (or WordPress's own
 pages), takes the version from it and compares: a version check, nothing more.
 
