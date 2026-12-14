@@ -5,8 +5,10 @@ import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
 import CircleQuestionMarkIcon from '@lucide/svelte/icons/circle-question-mark';
 import DownloadIcon from '@lucide/svelte/icons/download';
 import FileDiffIcon from '@lucide/svelte/icons/file-diff';
+import GitBranchIcon from '@lucide/svelte/icons/git-branch';
 import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 import Link2Icon from '@lucide/svelte/icons/link-2';
+import FlaskConicalIcon from '@lucide/svelte/icons/flask-conical';
 import NetworkIcon from '@lucide/svelte/icons/network';
 import PackageIcon from '@lucide/svelte/icons/package';
 import RadarIcon from '@lucide/svelte/icons/radar';
@@ -59,6 +61,13 @@ export const navGroups: NavGroup[] = [
 		entries: [
 			{ href: '/vulnerabilities', label: 'Vulnerabilities', icon: ShieldAlertIcon },
 			{ href: '/end-of-life', label: 'End of life', icon: CalendarClockIcon }
+		]
+	},
+	{
+		label: 'Nuclei',
+		entries: [
+			{ href: '/nuclei/templates', label: 'Templates', icon: FlaskConicalIcon },
+			{ href: '/nuclei/sources', label: 'Sources', icon: GitBranchIcon }
 		]
 	},
 	{
@@ -116,6 +125,13 @@ export function breadcrumbFor(pathname: string): Crumb[] {
 
 	const rest = path.slice(m.prefix.length).replace(/^\/+/, '');
 	if (!rest) return [{ label: m.entry.label }];
+
+	if (m.prefix === '/nuclei/templates') {
+		// slug/path: the crumb is the path, as the source's own folders name it
+		const [, ...path] = rest.split('/');
+		const label = path.map(decodeSegment).join('/');
+		return [{ label: m.entry.label, href: m.entry.href }, { label: label || decodeSegment(rest) }];
+	}
 
 	const id = decodeSegment(rest.split('/')[0]);
 	let item = id;

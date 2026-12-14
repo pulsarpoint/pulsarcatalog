@@ -1,5 +1,6 @@
 import type { WappalyzerForm, WappalyzerSettings } from './types';
 import type { AcceptResult, BackupsView, CPEOptions, CveDetail, CveList, NameSuggestions, EolDetail, EolList, EntrySecurity, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, SecurityFeedName, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
+import type { NucleiList, NucleiSources, NucleiTemplate } from './types';
 import type { ProviderDetail, ProviderList, ProviderRangeList, ProviderServiceList, RangeSearchList } from './providers';
 import type { NetworkServiceDetail, NetworkServiceForm, NetworkServiceList, NetworkServiceSaveResult } from './networkServices';
 import type { CreateProductFromNmapPayload, MapNmapPayload, NmapEntry, NmapEntryList, NmapMutationResult } from './nmapMappings';
@@ -178,6 +179,27 @@ export const api = {
 	startSecurityNames: () => request<{ ok: boolean }>('POST', '/api/imports/security-names'),
 	/** Merges the stored records now in a row of its own. */
 	startMerge: () => request<{ id: number }>('POST', '/api/imports/merge'),
+	nucleiTemplates: (params: URLSearchParams) => {
+		const q = params.toString();
+		return request<NucleiList>('GET', '/api/nuclei/templates' + (q ? '?' + q : ''));
+	},
+	/** path is the template's path in its source; each segment is encoded. */
+	nucleiTemplate: (slug: string, path: string) =>
+		request<NucleiTemplate>('GET', '/api/nuclei/templates/' + encodeURIComponent(slug) + '/' + path.split('/').map(encodeURIComponent).join('/')),
+	/** body {slug, path, action, seen: {revision, fingerprint, reasons}}; action is allow, disallow or reset. */
+	decideNuclei: (body: object) => request<{ ok: boolean }>('POST', '/api/nuclei/templates/decide', body),
+	/** body {filter, action, seen: {revision, imports, count, reads}}; the answer says what was left out. */
+	decideAllNuclei: (body: object) => request<{ done: number; left_out: number }>('POST', '/api/nuclei/templates/decide-all', body),
+	nucleiSources: () => request<NucleiSources>('GET', '/api/nuclei/sources'),
+	addNucleiSource: (body: object) => request<{ ok: boolean; id: number }>('POST', '/api/nuclei/sources', body),
+	saveNucleiSource: (id: number, body: object) => request<{ ok: boolean }>('PUT', '/api/nuclei/sources/' + id, body),
+	/** The same body as a save; nothing is written. */
+	previewNucleiSource: (id: number, body: object) =>
+		request<{ published_now: number; published_then: number }>('POST', '/api/nuclei/sources/' + id + '/preview', body),
+	removeNucleiSource: (id: number) => request<{ ok: boolean }>('DELETE', '/api/nuclei/sources/' + id),
+	/** body {confirm_commit?, newest?}; 202, the import runs in the background. */
+	importNucleiSource: (id: number, body: { confirm_commit?: string; newest?: boolean } = {}) =>
+		request<{ ok: boolean }>('POST', '/api/nuclei/sources/' + id + '/import', body),
 	nmapEntries: (params: URLSearchParams) => {
 		const q = params.toString();
 		return request<NmapEntryList>('GET', '/api/nmap-entries' + (q ? '?' + q : ''));

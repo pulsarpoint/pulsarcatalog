@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { active, activeHref, breadcrumbFor, nav, navGroups } from './nav';
 
 describe('the navigation', () => {
-	it('lists every page once across four groups, Keys after Backups', () => {
-		expect(navGroups.map((g) => g.label)).toEqual(['Catalogue', 'Curation', 'Security', 'Operations']);
+	it('lists every page once across five groups, Keys after Backups', () => {
+		expect(navGroups.map((g) => g.label)).toEqual(['Catalogue', 'Curation', 'Security', 'Nuclei', 'Operations']);
 		expect(nav.map((n) => n.href)).toEqual([
 			'/',
 			'/vendors',
@@ -15,6 +15,8 @@ describe('the navigation', () => {
 			'/proposals',
 			'/vulnerabilities',
 			'/end-of-life',
+			'/nuclei/templates',
+			'/nuclei/sources',
 			'/imports',
 			'/publishing',
 			'/backups',
@@ -36,6 +38,8 @@ describe('the navigation', () => {
 		expect(activeHref('/imports/7')).toBe('/imports');
 		expect(activeHref('/vulnerabilities/CVE-2024-6387')).toBe('/vulnerabilities');
 		expect(activeHref('/end-of-life/nginx')).toBe('/end-of-life');
+		expect(activeHref('/nuclei/templates/official/http/x.yaml')).toBe('/nuclei/templates');
+		expect(activeHref('/nuclei/sources')).toBe('/nuclei/sources');
 		expect(activeHref('/login')).toBeNull();
 	});
 
@@ -74,6 +78,15 @@ describe('the navigation', () => {
 			{ label: 'Vulnerabilities', href: '/vulnerabilities' },
 			{ label: 'CVE-2024-6387' }
 		]);
+		expect(breadcrumbFor('/nuclei/templates/official/http/cves/2024/x.yaml')).toEqual([
+			{ label: 'Templates', href: '/nuclei/templates' },
+			{ label: 'http/cves/2024/x.yaml' }
+		]);
+		expect(breadcrumbFor('/nuclei/templates/official/a%20b/x.yaml')).toEqual([
+			{ label: 'Templates', href: '/nuclei/templates' },
+			{ label: 'a b/x.yaml' }
+		]);
+		expect(breadcrumbFor('/nuclei/sources')).toEqual([{ label: 'Sources' }]);
 		expect(breadcrumbFor('/imports/7')).toEqual([
 			{ label: 'Imports', href: '/imports' },
 			{ label: 'Import #7' }

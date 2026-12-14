@@ -550,3 +550,108 @@ export type WappalyzerSettings = WappalyzerSource & {
 	commit: string;
 	check: BackupRun | null;
 };
+
+// The Nuclei templates: the answers of /api/nuclei/…
+export type NucleiState = 'published' | 'held' | 'disallowed' | 'workflow';
+
+/** A template file as the list shows it: the facts, never the content. */
+export type NucleiRow = {
+	source_id: number;
+	slug: string;
+	path: string;
+	id: string;
+	name: string;
+	severity: string; // '' when the template names none
+	runs: string[];
+	tags: string[];
+	state: NucleiState;
+	reasons: string[];
+	check_changed_at: string;
+	changed_in_read: boolean;
+	signature_line: boolean;
+	verified: boolean;
+};
+
+export type NucleiSourceRef = { id: number; slug: string; name: string; publishing: boolean };
+
+/** One page of the list; revision, imports and reads are what a decision on the list is bound to. */
+export type NucleiList = {
+	items: NucleiRow[];
+	page: number;
+	page_size: number;
+	has_more: boolean;
+	total: number;
+	counts: Record<string, number>;
+	revision: number;
+	imports: number;
+	reads: Record<string, string>; // by source id; '' for a source with no read
+	sources: NucleiSourceRef[];
+};
+
+export type NucleiDecision = { kind: 'allow' | 'disallow'; by: string; at: string };
+export type NucleiAlso = { slug: string; path: string };
+export type NucleiHelper = { path: string; present: boolean };
+
+export type NucleiTemplate = NucleiRow & {
+	fingerprint: string;
+	info: Record<string, unknown>;
+	content?: string; // absent when content_binary
+	content_binary: boolean;
+	helpers: NucleiHelper[];
+	decision: NucleiDecision | null;
+	kinds: string[];
+	also_in: NucleiAlso[];
+	source_url: string; // '' when there is no link
+	revision: number;
+};
+
+/** What a decision is bound to: the template's page shows {revision, fingerprint, reasons}, the list {revision, imports, count, reads}. */
+export type NucleiSeen = {
+	revision: number;
+	fingerprint?: string;
+	reasons?: string[];
+	imports?: number;
+	count?: number;
+	reads?: Record<string, string>;
+};
+
+export type NucleiRead = {
+	commit: string;
+	folder: string;
+	helper_folders: string[];
+	ignore_tags: string[];
+	ignore_files: string[];
+	read_at: string;
+	counts: Record<string, number>;
+};
+
+export type NucleiSource = {
+	id: number;
+	slug: string;
+	name: string;
+	repository: string;
+	branch: string;
+	folder: string;
+	auto_import: boolean;
+	publishing: boolean;
+	default_publish: boolean;
+	runs_mode: 'hold_listed' | 'hold_unlisted';
+	runs: string[];
+	hold_tags: string[];
+	hold_folders: string[];
+	helper_folders: string[];
+	licence_note: string;
+	token: 'none' | 'set' | 'unreadable';
+	imported_commit: string;
+	imported_at: string | null;
+	has_data: boolean;
+	waiting: boolean;
+	read: NucleiRead | null;
+	run: BackupRun | null;
+	stopped: { commit: string; report: Record<string, unknown> } | null;
+	counts: Record<string, number>;
+	updated_by: string;
+	updated_at: string;
+};
+
+export type NucleiSources = { sources: NucleiSource[]; machine_key: boolean; revision: number };

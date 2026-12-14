@@ -1,0 +1,260 @@
+import { describe, expect, it } from 'vitest';
+import {
+	decidedLine,
+	importLine,
+	nucleiFiltersFromURL,
+	nucleiHref,
+	nucleiParams,
+	previewLine,
+	reasonLabel,
+	referenceLink,
+	seenOfList,
+	seenOfTemplate,
+	signatureLabel,
+	sourceBody,
+	sourceForm,
+	sourceFormError,
+	stateLabel,
+	templateHref,
+	waitingLine
+} from './nuclei';
+import type { NucleiList, NucleiSource, NucleiTemplate } from './types';
+
+const url = (q: string) => new URL('http://x/nuclei/templates' + q);
+
+describe('the labels', () => {
+	it('names a state, and a published one of a source that does not publish', () => {
+		expect(stateLabel('published', true)).toBe('Published');
+		expect(stateLabel('published', false)).toBe('Would be published (source not publishing)');
+		expect(stateLabel('held', true)).toBe('Held');
+		expect(stateLabel('disallowed', false)).toBe('Disallowed');
+		expect(stateLabel('workflow', true)).toBe('Workflow, not published');
+		expect(stateLabel('other', true)).toBe('other');
+	});
+
+	it('names the signature line', () => {
+		expect(signatureLabel(true)).toBe('Signature line present · not verified');
+		expect(signatureLabel(false)).toBe('No signature line');
+	});
+
+	it.each([
+		['runs:code', 'runs code'],
+		['tag:intrusive', 'tag intrusive'],
+		['folder:dast/', 'in dast/'],
+		['ignore-tag:dos', "on the source's ignore list (tag dos)"],
+		['ignore-file', "on the source's ignore list"],
+		['unknown-key:x', 'has a key this version does not know (x)'],
+		['id-shared', 'its id is used by more than one file'],
+		['id-in:official', 'Official already has this id'],
+		['helper-missing:p', 'names a helper file that is not there (p)'],
+		['changed', 'changed since allowed'],
+		['new-reason:tag:intrusive', 'a new reason since allowed: tag intrusive'],
+		['other-file', 'another file with this id was allowed'],
+		['new', 'new'],
+		['something-else', 'something-else']
+	])('gives %s the text %s', (code, text) => {
+		expect(reasonLabel(code)).toBe(text);
+	});
+
+	it('names the source of id-in by its name, or by its slug', () => {
+		expect(reasonLabel('id-in:official', { official: 'Official' })).toBe('Official already has this id');
+		expect(reasonLabel('id-in:wordpress', { official: 'Official' })).toBe('Wordpress already has this id');
+	});
+
+	it('describes what a preview changes', () => {
+		expect(previewLine(11950, 0)).toBe('11,950 templates would stop being published.');
+		expect(previewLine(0, 11950)).toBe('11,950 templates would start being published.');
+		expect(previewLine(5, 5)).toBe('Nothing changes in what is published.');
+		expect(previewLine(2, 1)).toBe('1 template would stop being published.');
+		expect(previewLine(1, 2)).toBe('1 template would start being published.');
+	});
+
+	it('says what a decision on a list did', () => {
+		expect(decidedLine('allow', 12, 0)).toBe('12 templates allowed.');
+		expect(decidedLine('allow', 12, 3)).toBe(
+			'12 templates allowed. 3 left out: workflows, ids used by files that differ, and templates someone disallowed.'
+		);
+		expect(decidedLine('disallow', 1, 0)).toBe('1 template disallowed.');
+		expect(decidedLine('allow', 0, 3)).toBe(
+			'Nothing allowed. 3 left out: workflows, ids used by files that differ, and templates someone disallowed.'
+		);
+		expect(decidedLine('reset', 2000, 0)).toBe('2,000 templates reset.');
+	});
+});
+
+describe('the links', () => {
+	it('encodes each segment of a path and keeps the slashes', () => {
+		expect(templateHref('official', 'http/a b/x.yaml')).toBe('/nuclei/templates/official/http/a%20b/x.yaml');
+		expect(templateHref('official', 'a?b/c#d.yaml')).toBe('/nuclei/templates/official/a%3Fb/c%23d.yaml');
+	});
+
+	it('returns only http and https references', () => {
+		expect(referenceLink('https://example.com/a?b=1')).toBe('https://example.com/a?b=1');
+		expect(referenceLink('http://example.com/')).toBe('http://example.com/');
+		expect(referenceLink('javascript:alert(1)')).toBe('');
+		expect(referenceLink('data:text/html,<b>')).toBe('');
+		expect(referenceLink('/relative/path')).toBe('');
+		expect(referenceLink('ftp://example.com/')).toBe('');
+		expect(referenceLink('not a url')).toBe('');
+		expect(referenceLink('')).toBe('');
+	});
+});
+
+describe('the filters', () => {
+	it('reads none from an address with none, with the defaults', () => {
+		expect(nucleiFiltersFromURL(url(''))).toEqual({
+			source: '', state: '', reason: '', severity: '', runs: '', tag: '', folder: '', cve: '', q: '', changed: false, sort: '', dir: ''
+		});
+	});
+
+	it('round-trips through the parameters', () => {
+		const q =
+			'?source=official&state=held&reason=runs%3Acode&severity=high&runs=http&tag=wp&folder=http%2F&cve=CVE-2024-0001&q=x&changed=1&sort=changed&dir=asc';
+		const f = nucleiFiltersFromURL(url(q));
+		expect(f).toEqual({
+			source: 'official', state: 'held', reason: 'runs:code', severity: 'high', runs: 'http', tag: 'wp', folder: 'http/',
+			cve: 'CVE-2024-0001', q: 'x', changed: true, sort: 'changed', dir: 'asc'
+		});
+		expect(nucleiParams(f, 1).toString()).toBe(q.slice(1));
+		expect(nucleiFiltersFromURL(url('?' + nucleiParams(f, 3).toString()))).toEqual(f);
+		expect(nucleiParams(f, 3).get('page')).toBe('3');
+		expect(nucleiParams(f, 1).has('page')).toBe(false);
+	});
+
+	it('drops what the API would refuse', () => {
+		const f = nucleiFiltersFromURL(url('?state=bogus&severity=urgent&runs=smtp&cve=nope&sort=name&dir=up&changed=yes'));
+		expect(f).toEqual(nucleiFiltersFromURL(url('')));
+	});
+
+	it('keeps every accepted name, and upper-cases a CVE', () => {
+		for (const s of ['published', 'held', 'disallowed', 'workflow']) expect(nucleiFiltersFromURL(url('?state=' + s)).state).toBe(s);
+		for (const s of ['info', 'low', 'medium', 'high', 'critical', 'unknown']) expect(nucleiFiltersFromURL(url('?severity=' + s)).severity).toBe(s);
+		for (const r of ['http', 'dns', 'file', 'tcp', 'headless', 'ssl', 'websocket', 'whois', 'code', 'javascript', 'workflows']) {
+			expect(nucleiFiltersFromURL(url('?runs=' + r)).runs).toBe(r);
+		}
+		expect(nucleiFiltersFromURL(url('?cve=cve-2024-12345')).cve).toBe('CVE-2024-12345');
+		expect(nucleiFiltersFromURL(url('?cve=CVE-2024-123')).cve).toBe('');
+		// the defaults (id ascending, changed newest first) are written as no value
+		expect(nucleiFiltersFromURL(url('?sort=id&dir=desc'))).toMatchObject({ sort: '', dir: 'desc' });
+		expect(nucleiFiltersFromURL(url('?sort=changed&dir=desc'))).toMatchObject({ sort: 'changed', dir: '' });
+		expect(nucleiFiltersFromURL(url('?sort=id&dir=asc'))).toMatchObject({ sort: '', dir: '' });
+	});
+
+	it('writes the address of a page', () => {
+		const none = nucleiFiltersFromURL(url(''));
+		expect(nucleiHref(none, 1)).toBe('/nuclei/templates');
+		expect(nucleiHref({ ...none, state: 'held' }, 2)).toBe('/nuclei/templates?state=held&page=2');
+	});
+});
+
+describe('what a decision is bound to', () => {
+	it('takes the list as it is', () => {
+		const list = { revision: 4, imports: 2, total: 99, reads: { '1': '', '2': 'abc' }, items: [], counts: {} } as unknown as NucleiList;
+		expect(seenOfList(list)).toEqual({ revision: 4, imports: 2, count: 99, reads: { '1': '', '2': 'abc' } });
+	});
+
+	it("takes a template's kinds as its reasons", () => {
+		const t = { revision: 7, fingerprint: 'f', kinds: ['runs:code'], reasons: ['runs:code', 'new'] } as unknown as NucleiTemplate;
+		expect(seenOfTemplate(t)).toEqual({ revision: 7, fingerprint: 'f', reasons: ['runs:code'] });
+	});
+});
+
+const source = (over: Partial<NucleiSource> = {}): NucleiSource => ({
+	id: 2, slug: 'wordpress', name: 'WordPress', repository: 'o/r', branch: 'main', folder: 'nuclei-templates/', auto_import: true,
+	publishing: true, default_publish: true, runs_mode: 'hold_unlisted', runs: ['http'], hold_tags: ['dos'], hold_folders: ['dast/'],
+	helper_folders: ['helpers/'], licence_note: 'MIT', token: 'set', imported_commit: '', imported_at: null, has_data: false,
+	waiting: false, read: null, run: null, stopped: null, counts: {}, updated_by: 'a', updated_at: '2026-12-14T00:00:00Z', ...over
+});
+
+describe('the form of a source', () => {
+	it('starts empty for a new source', () => {
+		const f = sourceForm();
+		expect(f).toMatchObject({ isNew: true, slug: '', name: '', branch: 'main', runs_mode: 'hold_unlisted', github_token: '', remove_token: false });
+	});
+
+	it('is filled from a source, without its token', () => {
+		const f = sourceForm(source());
+		expect(f).toMatchObject({ isNew: false, slug: 'wordpress', name: 'WordPress', hold_tags: 'dos', hold_folders: 'dast/', helper_folders: 'helpers/', github_token: '' });
+		expect(f.runs).toEqual(['http']);
+	});
+
+	it('checks the fields', () => {
+		const ok = { ...sourceForm(), slug: 'a-1', name: 'A', repository: 'o/r' };
+		expect(sourceFormError(ok)).toBe('');
+		expect(sourceFormError({ ...ok, name: '  ' })).toBe('Give the source a name.');
+		expect(sourceFormError({ ...ok, slug: 'Official' })).toBe('The slug is lower-case letters, digits and hyphens, 1 to 40, and starts with a letter or a digit.');
+		expect(sourceFormError({ ...ok, slug: '' })).toContain('The slug');
+		expect(sourceFormError({ ...ok, repository: 'nope' })).toBe('The repository is owner/name on GitHub.');
+		expect(sourceFormError({ ...ok, branch: '' })).toBe('Give the branch.');
+		expect(sourceFormError({ ...ok, folder: 'nuclei-templates' })).toBe('A folder ends with a slash, such as nuclei-templates/.');
+		expect(sourceFormError({ ...ok, helper_folders: 'helpers/\nbad' })).toBe('A helper folder ends with a slash, such as helpers/.');
+		expect(sourceFormError({ ...ok, github_token: 't', remove_token: true })).toBe('Replace the token or remove it, not both.');
+	});
+
+	it('does not check the slug of an existing source', () => {
+		expect(sourceFormError({ ...sourceForm(source()), slug: 'Whatever' })).toBe('');
+	});
+
+	it('sends a new source with every setting and no token it did not get', () => {
+		const f = { ...sourceForm(), slug: 'a', name: ' A ', repository: ' o/r ', hold_tags: 'dos, intrusive\nxss', runs: ['http'] };
+		const b = sourceBody(f);
+		expect(b).toEqual({
+			slug: 'a', name: 'A', repository: 'o/r', branch: 'main', folder: '', auto_import: false, publishing: false, default_publish: true,
+			runs_mode: 'hold_unlisted', runs: ['http'], hold_tags: ['dos', 'intrusive', 'xss'], hold_folders: [], helper_folders: [], licence_note: ''
+		});
+		expect(b).not.toHaveProperty('github_token');
+		expect(b).not.toHaveProperty('remove_token');
+		expect(b).not.toHaveProperty('seen_revision');
+	});
+
+	it('sends a token only when typed, a removal only when asked, never both', () => {
+		const f = sourceForm(source());
+		expect(sourceBody(f, 5)).not.toHaveProperty('github_token');
+		expect(sourceBody(f, 5)).not.toHaveProperty('remove_token');
+		expect(sourceBody({ ...f, github_token: ' ghp_x ' }, 5)).toMatchObject({ github_token: 'ghp_x' });
+		expect(sourceBody({ ...f, remove_token: true }, 5)).toMatchObject({ remove_token: true });
+		const both = sourceBody({ ...f, github_token: 'x', remove_token: true }, 5) as Record<string, unknown>;
+		expect('github_token' in both && 'remove_token' in both).toBe(false);
+	});
+
+	it('sends no slug for an existing source, and its seen revision', () => {
+		const b = sourceBody(sourceForm(source()), 9) as Record<string, unknown>;
+		expect(b).not.toHaveProperty('slug');
+		expect(b.seen_revision).toBe(9);
+		expect(b).toMatchObject({ hold_folders: ['dast/'], helper_folders: ['helpers/'], licence_note: 'MIT', auto_import: true });
+	});
+});
+
+describe('what a source did', () => {
+	const when = (t: string) => t.replace('T', ' ').replace('Z', '');
+	const run = { started_at: '2026-12-14T03:00:00Z', finished_at: '2026-12-14T03:01:00Z', running: false, result: '12 new, 3 changed', error: '' };
+	const read = { commit: '0123456789abcdef', folder: '', helper_folders: [], ignore_tags: [], ignore_files: [], read_at: '2026-12-14T03:01:00Z', counts: {} };
+
+	it('says it was never imported', () => {
+		expect(importLine(source(), when)).toBe('Never imported.');
+	});
+
+	it('says what the last import did', () => {
+		expect(importLine(source({ run, read }), when)).toBe('Last import 2026-12-14 03:00:00, commit 0123456: 12 new, 3 changed.');
+		expect(importLine(source({ run: { ...run, result: '' }, read }), when)).toBe('Last import 2026-12-14 03:00:00, commit 0123456.');
+	});
+
+	it('says a running, failed or cut-off import', () => {
+		expect(importLine(source({ run: { ...run, running: true, finished_at: null, result: '' } }), when)).toBe('Importing since 2026-12-14 03:00:00.');
+		expect(importLine(source({ run: { ...run, error: 'GitHub refused', result: '' }, read }), when)).toBe(
+			'The import of 2026-12-14 03:00:00 failed: GitHub refused. The templates stay at commit 0123456.'
+		);
+		expect(importLine(source({ run: { ...run, finished_at: null } }), when)).toBe('The import of 2026-12-14 03:00:00 was cut off by a stop of the service.');
+	});
+
+	it('says what was read when no run is kept', () => {
+		expect(importLine(source({ read }), when)).toBe('Read 2026-12-14 03:01:00, commit 0123456.');
+	});
+
+	it('says a source waits after a restore', () => {
+		expect(waitingLine(source())).toBe('');
+		expect(waitingLine(source({ waiting: true, imported_commit: '0123456789abcdef' }))).toBe(
+			'Restored from a backup without its templates (commit 0123456). Import now to read them again.'
+		);
+	});
+});
