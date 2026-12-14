@@ -186,7 +186,15 @@ describe('the templates line', () => {
 	const t = (d: Partial<NucleiDelivery> = {}) => target({ nuclei: delivery(d) });
 	it('says the target takes no templates', () => {
 		expect(nucleiTargetLine(target(), 12, at)).toBe('Templates: off');
-		expect(nucleiTargetLine(target({ enabled: false, nuclei: delivery() }), 12, at)).toBe('Templates: off');
+	});
+	it('says what a target that is off still holds', () => {
+		expect(nucleiTargetLine(target({ enabled: false, nuclei: delivery() }), 14, at)).toBe(
+			'Templates: off. The target still holds revision 12, pushed 2026-12-08 10:00; later decisions do not reach it.'
+		);
+		expect(nucleiTargetLine(target({ nuclei: delivery({ on: false, revision: 1, pushed_at: null }) }), 14, at)).toBe(
+			'Templates: off. The target still holds revision 1; later decisions do not reach it.'
+		);
+		expect(nucleiTargetLine(target({ enabled: false, nuclei: delivery({ revision: 0, pushed_at: null }) }), 14, at)).toBe('Templates: off');
 	});
 	it('says the revision the target holds and when it was pushed', () => {
 		expect(nucleiTargetLine(t(), 12, at)).toBe('Templates: revision 12, pushed 2026-12-08 10:00');

@@ -165,10 +165,17 @@ export function anyRunning(v: Pick<PublishTargetsView, 'items'>): boolean {
 	return v.items.some((t) => t.running || t.nuclei.running);
 }
 
-/** What the target holds of the Nuclei templates, in one line; revision is this database's, at formats a time. */
+/**
+ * What the target holds of the Nuclei templates, in one line; revision is this database's, at formats a time. A target that is
+ * off (or takes no templates) and holds a revision keeps it: the line says so, and that later decisions do not reach it.
+ */
 export function nucleiTargetLine(t: PublishTarget, revision: number, at: (s: string) => string): string {
 	const n = t.nuclei;
-	if (!t.enabled || !n.on) return 'Templates: off';
+	if (!t.enabled || !n.on) {
+		if (n.revision <= 0) return 'Templates: off';
+		const pushed = n.pushed_at ? `, pushed ${at(n.pushed_at)}` : '';
+		return `Templates: off. The target still holds revision ${n.revision}${pushed}; later decisions do not reach it.`;
+	}
 	if (n.ahead) {
 		return `Templates: the target holds newer decisions (revision ${n.ahead}) than this database (${revision}). Nothing is written until you confirm.`;
 	}
