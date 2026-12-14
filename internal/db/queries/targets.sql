@@ -62,11 +62,12 @@ UPDATE publish_targets SET last_error = @last_error WHERE id = @id AND last_erro
 SELECT id, name FROM publish_targets WHERE enabled AND nuclei ORDER BY name COLLATE "C", id;
 
 -- The target holds the templates' pointer (the text as written) at revision: nuclei_pushed_at
--- moves only when the pointer is new to it; the error is cleared. Only while the target is where
--- the push read it.
+-- moves only when the pointer is new to it; the error and a restore's floor are cleared. Only
+-- while the target is where the push read it.
 -- name: NucleiTargetPushed :execrows
 UPDATE publish_targets SET nuclei_pushed_at = CASE WHEN nuclei_pointer = @pointer THEN COALESCE(nuclei_pushed_at, @at) ELSE @at END,
-    nuclei_revision = @revision, nuclei_pointer = @pointer, nuclei_cleanup_failed = @cleanup_failed, nuclei_error = ''
+    nuclei_revision = @revision, nuclei_pointer = @pointer, nuclei_cleanup_failed = @cleanup_failed, nuclei_error = '',
+    nuclei_floor = NULL
 WHERE id = @id AND endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix;
 
 -- A template push's failure, only while the target is where the push read it.
@@ -74,17 +75,24 @@ WHERE id = @id AND endpoint_key = @endpoint_key AND bucket = @bucket AND prefix 
 UPDATE publish_targets SET nuclei_error = @nuclei_error
 WHERE id = @id AND endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix;
 
--- The target's pointer names a decisions' revision above the database's: marked, only while
--- the target is where the push read it and the database's revision is still below it (a
--- "Publish anyway" that committed meanwhile is not undone).
+-- The target's pointer names a decisions' revision above the database's, or above the floor a
+-- restore set on the target: marked, only while the target is where the push read it and the
+-- database's revision or the floor is still below it (a "Publish anyway" that committed
+-- meanwhile is not undone).
 -- name: NucleiTargetAhead :execrows
 UPDATE publish_targets SET nuclei_ahead = @revision
 WHERE id = @id AND endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix
-    AND (SELECT revision FROM nuclei_state) < @revision;
+    AND ((SELECT revision FROM nuclei_state) < @revision OR nuclei_floor < @revision);
 
 -- The ahead mark of a target, its row locked for the "Publish anyway" that clears it.
 -- name: LockNucleiTargetAhead :one
 SELECT nuclei_ahead FROM publish_targets WHERE id = $1 FOR UPDATE;
 
+-- "Publish anyway" clears the ahead mark and a restore's floor.
 -- name: ClearNucleiTargetAhead :exec
-UPDATE publish_targets SET nuclei_ahead = 0 WHERE id = $1;
+UPDATE publish_targets SET nuclei_ahead = 0, nuclei_floor = NULL WHERE id = $1;
+
+-- A restore sets the restored decisions' revision as the floor of every target, whether it is
+-- on, takes the templates or not (it may be switched on later, over the pointer it holds).
+-- name: SetNucleiFloors :exec
+UPDATE publish_targets SET nuclei_floor = (SELECT revision FROM nuclei_state);

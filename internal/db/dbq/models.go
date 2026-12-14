@@ -366,6 +366,7 @@ type PublishTarget struct {
 	NucleiError         string
 	NucleiAhead         int64
 	NucleiCleanupFailed int32
+	NucleiFloor         sql.NullInt64
 }
 
 type PublishTargetIcon struct {

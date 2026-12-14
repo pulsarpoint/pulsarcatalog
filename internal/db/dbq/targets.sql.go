@@ -12,9 +12,10 @@ import (
 )
 
 const clearNucleiTargetAhead = `-- name: ClearNucleiTargetAhead :exec
-UPDATE publish_targets SET nuclei_ahead = 0 WHERE id = $1
+UPDATE publish_targets SET nuclei_ahead = 0, nuclei_floor = NULL WHERE id = $1
 `
 
+// "Publish anyway" clears the ahead mark and a restore's floor.
 func (q *Queries) ClearNucleiTargetAhead(ctx context.Context, id int32) error {
 	_, err := q.db.ExecContext(ctx, clearNucleiTargetAhead, id)
 	return err
@@ -187,7 +188,7 @@ func (q *Queries) NotePublishTarget(ctx context.Context, arg NotePublishTargetPa
 const nucleiTargetAhead = `-- name: NucleiTargetAhead :execrows
 UPDATE publish_targets SET nuclei_ahead = $1
 WHERE id = $2 AND endpoint_key = $3 AND bucket = $4 AND prefix = $5
-    AND (SELECT revision FROM nuclei_state) < $1
+    AND ((SELECT revision FROM nuclei_state) < $1 OR nuclei_floor < $1)
 `
 
 type NucleiTargetAheadParams struct {
@@ -198,9 +199,10 @@ type NucleiTargetAheadParams struct {
 	Prefix      string
 }
 
-// The target's pointer names a decisions' revision above the database's: marked, only while
-// the target is where the push read it and the database's revision is still below it (a
-// "Publish anyway" that committed meanwhile is not undone).
+// The target's pointer names a decisions' revision above the database's, or above the floor a
+// restore set on the target: marked, only while the target is where the push read it and the
+// database's revision or the floor is still below it (a "Publish anyway" that committed
+// meanwhile is not undone).
 func (q *Queries) NucleiTargetAhead(ctx context.Context, arg NucleiTargetAheadParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, nucleiTargetAhead,
 		arg.Revision,
@@ -245,7 +247,8 @@ func (q *Queries) NucleiTargetFailed(ctx context.Context, arg NucleiTargetFailed
 
 const nucleiTargetPushed = `-- name: NucleiTargetPushed :execrows
 UPDATE publish_targets SET nuclei_pushed_at = CASE WHEN nuclei_pointer = $1 THEN COALESCE(nuclei_pushed_at, $2) ELSE $2 END,
-    nuclei_revision = $3, nuclei_pointer = $1, nuclei_cleanup_failed = $4, nuclei_error = ''
+    nuclei_revision = $3, nuclei_pointer = $1, nuclei_cleanup_failed = $4, nuclei_error = '',
+    nuclei_floor = NULL
 WHERE id = $5 AND endpoint_key = $6 AND bucket = $7 AND prefix = $8
 `
 
@@ -261,8 +264,8 @@ type NucleiTargetPushedParams struct {
 }
 
 // The target holds the templates' pointer (the text as written) at revision: nuclei_pushed_at
-// moves only when the pointer is new to it; the error is cleared. Only while the target is where
-// the push read it.
+// moves only when the pointer is new to it; the error and a restore's floor are cleared. Only
+// while the target is where the push read it.
 func (q *Queries) NucleiTargetPushed(ctx context.Context, arg NucleiTargetPushedParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, nucleiTargetPushed,
 		arg.Pointer,
@@ -281,7 +284,7 @@ func (q *Queries) NucleiTargetPushed(ctx context.Context, arg NucleiTargetPushed
 }
 
 const publishTarget = `-- name: PublishTarget :one
-SELECT id, name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, pushed_version, pushed_at, last_error, updated_by, updated_at, nuclei, nuclei_revision, nuclei_pointer, nuclei_pushed_at, nuclei_error, nuclei_ahead, nuclei_cleanup_failed FROM publish_targets WHERE id = $1
+SELECT id, name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, pushed_version, pushed_at, last_error, updated_by, updated_at, nuclei, nuclei_revision, nuclei_pointer, nuclei_pushed_at, nuclei_error, nuclei_ahead, nuclei_cleanup_failed, nuclei_floor FROM publish_targets WHERE id = $1
 `
 
 func (q *Queries) PublishTarget(ctx context.Context, id int32) (PublishTarget, error) {
@@ -310,6 +313,7 @@ func (q *Queries) PublishTarget(ctx context.Context, id int32) (PublishTarget, e
 		&i.NucleiError,
 		&i.NucleiAhead,
 		&i.NucleiCleanupFailed,
+		&i.NucleiFloor,
 	)
 	return i, err
 }
@@ -375,7 +379,7 @@ func (q *Queries) PublishTargetPushed(ctx context.Context, arg PublishTargetPush
 }
 
 const publishTargetsPage = `-- name: PublishTargetsPage :many
-SELECT id, name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, pushed_version, pushed_at, last_error, updated_by, updated_at, nuclei, nuclei_revision, nuclei_pointer, nuclei_pushed_at, nuclei_error, nuclei_ahead, nuclei_cleanup_failed FROM publish_targets ORDER BY name COLLATE "C", id LIMIT $1 OFFSET $2
+SELECT id, name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, pushed_version, pushed_at, last_error, updated_by, updated_at, nuclei, nuclei_revision, nuclei_pointer, nuclei_pushed_at, nuclei_error, nuclei_ahead, nuclei_cleanup_failed, nuclei_floor FROM publish_targets ORDER BY name COLLATE "C", id LIMIT $1 OFFSET $2
 `
 
 type PublishTargetsPageParams struct {
@@ -416,6 +420,7 @@ func (q *Queries) PublishTargetsPage(ctx context.Context, arg PublishTargetsPage
 			&i.NucleiError,
 			&i.NucleiAhead,
 			&i.NucleiCleanupFailed,
+			&i.NucleiFloor,
 		); err != nil {
 			return nil, err
 		}
@@ -428,6 +433,17 @@ func (q *Queries) PublishTargetsPage(ctx context.Context, arg PublishTargetsPage
 		return nil, err
 	}
 	return items, nil
+}
+
+const setNucleiFloors = `-- name: SetNucleiFloors :exec
+UPDATE publish_targets SET nuclei_floor = (SELECT revision FROM nuclei_state)
+`
+
+// A restore sets the restored decisions' revision as the floor of every target, whether it is
+// on, takes the templates or not (it may be switched on later, over the pointer it holds).
+func (q *Queries) SetNucleiFloors(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, setNucleiFloors)
+	return err
 }
 
 const updatePublishTarget = `-- name: UpdatePublishTarget :execrows

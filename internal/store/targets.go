@@ -41,6 +41,9 @@ type PublishTarget struct {
 	// NucleiPushedAt when that pointer was written. NucleiAhead is the revision of a pointer
 	// found above the database's (0: none): nothing is pushed until "Publish anyway".
 	// NucleiCleanupFailed counts the old archives the last cleanup could not delete.
+	// NucleiFloor, when HasNucleiFloor, is the decisions' revision a restore left the database
+	// at: a pointer above it is handled as ahead until a push writes the pointer or "Publish
+	// anyway" clears it (SetNucleiFloors).
 	Nuclei              bool
 	NucleiRevision      int64
 	NucleiPointer       string
@@ -49,6 +52,8 @@ type PublishTarget struct {
 	NucleiAhead         int64
 	NucleiCleanupFailed int
 	NucleiRunning       bool
+	NucleiFloor         int64
+	HasNucleiFloor      bool
 }
 
 // The refusals of a save that are the person's to fix.
@@ -144,7 +149,8 @@ func targetFrom(r dbq.PublishTarget) PublishTarget {
 		AccessKey: r.AccessKey, SecretKey: r.SecretKey, Enabled: r.Enabled, PushedVersion: r.PushedVersion, PushedAt: r.PushedAt.Time,
 		LastError: r.LastError, UpdatedBy: r.UpdatedBy, UpdatedAt: r.UpdatedAt,
 		Nuclei: r.Nuclei, NucleiRevision: r.NucleiRevision, NucleiPointer: r.NucleiPointer, NucleiPushedAt: r.NucleiPushedAt.Time,
-		NucleiError: r.NucleiError, NucleiAhead: r.NucleiAhead, NucleiCleanupFailed: int(r.NucleiCleanupFailed)}
+		NucleiError: r.NucleiError, NucleiAhead: r.NucleiAhead, NucleiCleanupFailed: int(r.NucleiCleanupFailed),
+		NucleiFloor: r.NucleiFloor.Int64, HasNucleiFloor: r.NucleiFloor.Valid}
 }
 
 // PublishTarget reads one target; ErrNotFound when there is none.
@@ -278,6 +284,16 @@ func (s *Store) TryLockPushTarget(ctx context.Context, id int32) (l *SessionLock
 // push lock: the catalogue's push and the templates' never wait for each other.
 func (s *Store) TryLockNucleiPush(ctx context.Context, id int32) (l *SessionLock, taken bool, err error) {
 	return s.lockSession(ctx, lockNucleiPushes<<32|int64(uint32(id)), true)
+}
+
+// SetNucleiFloors sets the decisions' revision of now as the floor of every target, on or off,
+// taking the templates or not. A restore calls it on the restored database before it is swapped
+// in (nothing else writes to it then): a target may hold a pointer of decisions made after the
+// backup, which the restored database does not have, and a push of a revision raised past that
+// pointer by later decisions would write over them. While a target's floor is set, a pointer
+// above it is handled as ahead.
+func (s *Store) SetNucleiFloors(ctx context.Context) error {
+	return db.CleanError(s.q.SetNucleiFloors(ctx))
 }
 
 // EnabledNucleiTargets reads every target that is on and takes the templates, by name.

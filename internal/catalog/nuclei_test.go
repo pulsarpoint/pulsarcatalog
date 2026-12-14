@@ -922,6 +922,70 @@ func TestATargetAhead(t *testing.T) {
 	}
 }
 
+// floorOf is the restore's floor of target name; ok is false when there is none.
+func (e *env) floorOf(name string) (floor int64, ok bool) {
+	e.t.Helper()
+	var f sql.NullInt64
+	if err := e.d.QueryRowContext(e.t.Context(), `SELECT nuclei_floor FROM publish_targets WHERE name = $1`, name).Scan(&f); err != nil {
+		e.t.Fatal(err)
+	}
+	return f.Int64, f.Valid
+}
+
+// F4 of the final review: a restore's floor on a target whose pointer is above it, with the
+// database's revision above the pointer, marks the target ahead and writes nothing; a pointer
+// at the floor, or none, is pushed as before, and the push clears the floor.
+func TestATargetAboveItsRestoreFloorIsAhead(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	id := e.addNuclei(svc, "r2")
+	other := e.addNuclei(svc, "r3")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	e.pushNuclei(svc, other, catalog.Pushed)
+	floor := e.revision() // the restore left the database here
+	e.decideNuclei("cves/a.yaml", "disallow")
+	e.pushNuclei(svc, id, catalog.Pushed) // r2 holds a decision the restored database does not
+	held, raw := e.nucleiPointerIn("r2")
+	e.exec(`UPDATE publish_targets SET nuclei_floor = $1`, floor)
+	e.decideNuclei("cves/a.yaml", "allow")
+	e.decideNuclei("cves/b.yaml", "disallow") // the revision passes the pointer's
+	if e.revision() <= held.DecisionsRevision {
+		t.Fatalf("revision %d, the pointer's %d", e.revision(), held.DecisionsRevision)
+	}
+	if r := e.pushNuclei(svc, id, catalog.Ahead); r.Version != held.DecisionsRevision {
+		t.Fatalf("%+v", r)
+	}
+	if _, again := e.nucleiPointerIn("r2"); again != raw {
+		t.Fatal("the target was written to")
+	}
+	if n := e.nucleiTarget("r2"); n.ahead != held.DecisionsRevision {
+		t.Fatalf("%+v", n)
+	}
+	// r3's pointer is at the floor: pushed, and its floor cleared
+	e.pushNuclei(svc, other, catalog.Pushed)
+	if f, ok := e.floorOf("r3"); ok {
+		t.Errorf("r3's floor %d is still set", f)
+	}
+	// a target with no pointer and a floor: pushed, and the floor cleared
+	fresh := e.addNuclei(svc, "r4")
+	e.exec(`UPDATE publish_targets SET nuclei_floor = $1 WHERE name = 'r4'`, floor)
+	e.pushNuclei(svc, fresh, catalog.Pushed)
+	if f, ok := e.floorOf("r4"); ok {
+		t.Errorf("r4's floor %d is still set", f)
+	}
+	if err := svc.PublishNucleiAnyway(t.Context(), id, "ann"); err != nil {
+		t.Fatal(err)
+	}
+	if f, ok := e.floorOf("r2"); ok {
+		t.Errorf("r2's floor %d is still set after Publish anyway", f)
+	}
+	e.pushNuclei(svc, id, catalog.Pushed)
+	if p, _ := e.nucleiPointerIn("r2"); p.DecisionsRevision != e.revision() || p.Sources[0].Templates != 1 {
+		t.Fatalf("%+v", p)
+	}
+}
+
 // seedOfficial imports a template into the official source, allows it and switches its
 // publishing on.
 func (e *env) seedOfficial() {

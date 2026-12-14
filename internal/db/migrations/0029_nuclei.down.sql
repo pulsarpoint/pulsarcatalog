@@ -1,4 +1,5 @@
 ALTER TABLE publish_targets
+    DROP COLUMN nuclei_floor,
     DROP COLUMN nuclei_cleanup_failed,
     DROP COLUMN nuclei_ahead,
     DROP COLUMN nuclei_error,

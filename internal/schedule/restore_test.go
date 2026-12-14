@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1021,5 +1022,87 @@ func TestARestoreDoesNotUndoADisallow(t *testing.T) {
 	}
 	if got := n.bucket("r2"); !reflect.DeepEqual(got, held) {
 		t.Fatalf("the target was written to: %d objects, were %d", len(got), len(held))
+	}
+}
+
+// floors is the restore's floor of every target, by name ("" when there is none).
+func (n *nucRestore) floors() map[string]string {
+	n.t.Helper()
+	rows, err := n.d.QueryContext(n.t.Context(), `SELECT name, COALESCE(nuclei_floor::text, '') FROM publish_targets`)
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var name, floor string
+		if err := rows.Scan(&name, &floor); err != nil {
+			n.t.Fatal(err)
+		}
+		out[name] = floor
+	}
+	if err := rows.Err(); err != nil {
+		n.t.Fatal(err)
+	}
+	return out
+}
+
+// F4 of the final review: after a restore, decisions made on the restored database raise its
+// revision past the pointer a target holds, which has a disallow made after the backup. The
+// restore set a floor on every target (one that is off and takes no templates as well): the
+// pointer is above it, so the target is ahead and nothing is written; "Publish anyway" pushes
+// and clears the floor.
+func TestARestoreFloorKeepsLaterDecisionsFromWritingOverANewerTarget(t *testing.T) {
+	n := newNucRestore(t)
+	ctx := t.Context()
+	n.importNow()
+	n.decide("http/a.yaml", "allow")
+	n.decide("http/d.yaml", "allow")
+	n.failedImport()
+	target, err := n.svc.AddTarget(ctx, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Region: "auto", Bucket: "r2",
+		AccessKey: "access", SecretKey: "secret", Enabled: true, Nuclei: true}, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.svc.AddTarget(ctx, catalog.TargetInput{Name: "off", Endpoint: "https://s3.example", Region: "auto", Bucket: "off",
+		AccessKey: "access", SecretKey: "secret"}, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if r := n.makeAndPush(target); r.Outcome != catalog.Pushed {
+		t.Fatalf("%+v", r)
+	}
+	backedUp := n.revision()
+	name := n.backup(n.s) // A is allowed
+	n.decide("http/a.yaml", "disallow")
+	if r := n.makeAndPush(target); r.Outcome != catalog.Pushed {
+		t.Fatalf("%+v", r)
+	}
+	heldRevision := n.revision()
+	held := n.bucket("r2")
+	n.restore(name)
+	want := strconv.FormatInt(backedUp, 10)
+	if f := n.floors(); f["r2"] != want || f["off"] != want {
+		t.Fatalf("floors %v, want %s on both", f, want)
+	}
+	n.g.set(sha3c, map[string][]byte{sha3c: nucArchive(t, sha3c, map[string]string{"http/z.yaml": nucGood("z")})})
+	n.s.Nuclei(ctx)                    // the tick: the saved commit is read again
+	for n.revision() <= heldRevision { // decisions on the restored database pass the target's revision
+		n.decide("http/d.yaml", "disallow")
+		n.decide("http/d.yaml", "allow")
+	}
+	if r := n.makeAndPush(target); r.Outcome != catalog.Ahead || r.Version != heldRevision {
+		t.Fatalf("%+v, want ahead at the target's revision %d", r, heldRevision)
+	}
+	if got := n.bucket("r2"); !reflect.DeepEqual(got, held) {
+		t.Fatalf("the target was written to: %d objects, were %d", len(got), len(held))
+	}
+	if err := n.svc.PublishNucleiAnyway(ctx, target, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if r := n.makeAndPush(target); r.Outcome != catalog.Pushed || r.Version != n.revision() {
+		t.Fatalf("after Publish anyway: %+v at revision %d", r, n.revision())
+	}
+	if f := n.floors(); f["r2"] != "" || f["off"] != want {
+		t.Fatalf("floors %v: cleared on r2 only", f)
 	}
 }

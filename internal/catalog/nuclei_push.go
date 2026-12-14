@@ -32,7 +32,8 @@ const nucleiPushTries = 3
 //
 //  1. a target marked ahead (nuclei_ahead) is Ahead, and nothing is read or written there;
 //  2. what is pending is made, and the target's pointer read: a pointer whose decisions'
-//     revision is above the database's marks the target ahead, and nothing is written or deleted;
+//     revision is above the database's, or above the floor a restore set on the target, marks
+//     the target ahead, and nothing is written or deleted;
 //  3. the pointer is built (nucleiPointerOf);
 //  4. the archives of the database's entries that the target lacks are uploaded, with the bytes
 //     the database holds;
@@ -40,7 +41,7 @@ const nucleiPushTries = 3
 //  6. a pointer that differs from the target's is written, and only then the archives that
 //     neither it nor the one it replaced names are deleted (cleanUp);
 //  7. the revision, the pointer as written, the time and the count of failed deletes are
-//     recorded: Pushed when anything was written, else UpToDate.
+//     recorded, and the floor cleared: Pushed when anything was written, else UpToDate.
 //
 // A failure is recorded on the target (its template error, never the catalogue's) and holds
 // back nothing else. Its text names no endpoint, bucket or key.
@@ -133,7 +134,11 @@ func (s *Service) pushNucleiOnce(ctx context.Context, lock *store.SessionLock, i
 	if err != nil {
 		return p.fail(err) // one that cannot be understood is not written over
 	}
-	if has && held.DecisionsRevision > view.Revision {
+	// ahead: the pointer names decisions above the database's revision, or above the floor a
+	// restore set on the target (decisions made after the backup, which the restored database
+	// does not have, though its revision may have passed the pointer's since). A pointer at or
+	// below the floor, none or one that cannot be read is handled as without a floor.
+	if has && (held.DecisionsRevision > view.Revision || (t.HasNucleiFloor && held.DecisionsRevision > t.NucleiFloor)) {
 		return p.ahead(held.DecisionsRevision)
 	}
 	var old *publish.NucleiPointer

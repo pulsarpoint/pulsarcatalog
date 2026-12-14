@@ -205,4 +205,8 @@ ALTER TABLE publish_targets
     ADD COLUMN nuclei_pushed_at TIMESTAMPTZ(3),
     ADD COLUMN nuclei_error TEXT NOT NULL DEFAULT '',
     ADD COLUMN nuclei_ahead BIGINT NOT NULL DEFAULT 0,
-    ADD COLUMN nuclei_cleanup_failed INTEGER NOT NULL DEFAULT 0;
+    ADD COLUMN nuclei_cleanup_failed INTEGER NOT NULL DEFAULT 0,
+    -- set by a restore to the restored decisions' revision, on every target: a pointer above it
+    -- may hold decisions this database no longer has, so it is handled as ahead until a push
+    -- writes the target's pointer or "Publish anyway" clears it. NULL: no floor.
+    ADD COLUMN nuclei_floor BIGINT;

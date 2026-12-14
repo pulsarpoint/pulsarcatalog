@@ -304,7 +304,8 @@ func (r *restoreRun) check(ctx context.Context, workDSN string) error {
 // waits with its saved commit and is read again at the next tick); the live newest published version
 // (or the live floor, when higher) as the restored database's version floor, with pending set,
 // so no number at or below the live newest is made again, whatever a target that is off or down
-// holds; and signs everybody out (the dump's sessions are not the people's of now).
+// holds; the restored decisions' revision as the Nuclei floor of every target (a pointer above it
+// is ahead until a push or "Publish anyway"); and signs everybody out (the dump's sessions are not the people's of now).
 func (r *restoreRun) record(ctx context.Context, workDSN string) error {
 	s := r.s
 	liveBackup, hasBackup, err := s.c.Store.ScheduleRun(ctx, "backup")
@@ -347,6 +348,9 @@ func (r *restoreRun) record(ctx context.Context, workDSN string) error {
 		}
 	}
 	if err := ws.DeleteNucleiRuns(ctx); err != nil { // the sources wait for their saved commits: no run may delay that
+		return err
+	}
+	if err := ws.SetNucleiFloors(ctx); err != nil { // a target's pointer above the restored decisions is ahead
 		return err
 	}
 	if err := ws.DeleteScheduleRun(ctx, securityNamesName); err != nil { // nor the names: built once the lists are back
