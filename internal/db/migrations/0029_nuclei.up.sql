@@ -48,10 +48,14 @@ CREATE TABLE nuclei_decisions (
     PRIMARY KEY (source_id, template_id)
 );
 
--- One row: the revision of the template states, and whether a change waits to be rebuilt or made.
+-- One row: the revision of the decisions (raised by a person's decision or change of a source,
+-- never by an import: it is published and compared after a restore), the count of applied
+-- imports (binds a list's action to what it showed; means nothing across a restore), and
+-- whether a change waits to be rebuilt or made.
 CREATE TABLE nuclei_state (
     "only"   BOOLEAN PRIMARY KEY DEFAULT true CHECK ("only"),
     revision BIGINT NOT NULL DEFAULT 0,
+    imports  BIGINT NOT NULL DEFAULT 0,
     pending  BOOLEAN NOT NULL DEFAULT false
 );
 INSERT INTO nuclei_state DEFAULT VALUES;

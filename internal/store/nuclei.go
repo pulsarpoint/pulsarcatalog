@@ -239,12 +239,6 @@ func (s *Store) writeNucleiRead(ctx context.Context, w NucleiWrite, read func(nu
 	} else if err != nil {
 		return NucleiCounts{}, nil, db.CleanError(err)
 	}
-	var commitBefore string // "" when the source has no read
-	if rd, err := q.GetNucleiRead(ctx, id); err == nil {
-		commitBefore = rd.Commit
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return NucleiCounts{}, nil, db.CleanError(err)
-	}
 
 	stored, err := q.NucleiTemplateFingerprints(ctx, id)
 	if err != nil {
@@ -332,18 +326,14 @@ func (s *Store) writeNucleiRead(ctx context.Context, w NucleiWrite, read func(nu
 		return NucleiCounts{}, nil, db.CleanError(err)
 	}
 	// Every source: a template of a later source is held while an earlier one has its id.
-	changed, err := rebuildNucleiStates(ctx, q, nil, nil)
-	if err != nil {
+	if err := rebuildNucleiStates(ctx, q, nil, nil); err != nil {
 		return NucleiCounts{}, nil, err
 	}
-	// A list's action is bound to the commit each of its sources showed. When that commit
-	// cannot tell (the same commit read again, perhaps under another folder, or a state of
-	// another source changed), the revision moves instead.
-	delete(changed, id)
-	if commitBefore == w.Commit || len(changed) > 0 {
-		if err := q.RaiseNucleiRevision(ctx); err != nil {
-			return NucleiCounts{}, nil, db.CleanError(err)
-		}
+	// Not the revision (a person's decisions only): the import counter, which a list's action
+	// is bound to beside the commits (the same commit read again, or another source's import,
+	// can change a list).
+	if err := q.RaiseNucleiImports(ctx); err != nil {
+		return NucleiCounts{}, nil, db.CleanError(err)
 	}
 	if err := q.SetNucleiPending(ctx); err != nil {
 		return NucleiCounts{}, nil, db.CleanError(err)

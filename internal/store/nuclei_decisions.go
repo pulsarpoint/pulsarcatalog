@@ -36,16 +36,18 @@ const (
 
 // NucleiSeen is what a person looked at when they decided: the revision always; for one
 // template the fingerprint and the sorted kinds (nuclei.Kinds) its page showed; for a list the
-// count of templates the filter matched and, for each source the filter covers (the one named
-// by Source, or every source), the commit of its read ("" for a source with no read).
+// import counter, the count of templates the filter matched and, for each source the filter
+// covers (the one named by Source, or every source), the commit of its read ("" for a source
+// with no read).
 type NucleiSeen struct {
 	Revision int64
 	// one template:
 	Fingerprint string
 	Reasons     []string
 	// a filtered list:
-	Count int64
-	Reads map[int32]string // source id -> the commit its list showed
+	Imports int64 // the import counter the list showed
+	Count   int64
+	Reads   map[int32]string // source id -> the commit its list showed
 }
 
 // NucleiFilter is a filter of the template list. An empty value does not filter. Reason
@@ -64,10 +66,18 @@ func (f NucleiFilter) params() dbq.CountNucleiTemplatesParams {
 		Runs: f.Runs, Tag: f.Tag, Folder: f.Folder, Cve: f.CVE, Query: f.Query, Changed: f.Changed}
 }
 
-// NucleiRevision is the revision of the decisions and the sources' rules.
+// NucleiRevision is the revision of the decisions and the sources' rules: a person's decision
+// or change of a source raises it, an import never does.
 func (s *Store) NucleiRevision(ctx context.Context) (int64, error) {
 	r, err := s.q.NucleiRevision(ctx)
 	return r, db.CleanError(err)
+}
+
+// NucleiImports is the count of applied imports, which a list's action is bound to. It is not
+// published and means nothing across a restore.
+func (s *Store) NucleiImports(ctx context.Context) (int64, error) {
+	n, err := s.q.NucleiImports(ctx)
+	return n, db.CleanError(err)
 }
 
 // DecideNucleiTemplate allows, disallows or resets ("reset") one file's template id. An allow
@@ -106,8 +116,7 @@ func (s *Store) DecideNucleiTemplate(ctx context.Context, sourceID int32, path, 
 		if err := q.RaiseNucleiRevision(ctx); err != nil {
 			return db.CleanError(err)
 		}
-		_, err = rebuildNucleiStates(ctx, q, []int32{sourceID}, []string{t.templateID})
-		return err
+		return rebuildNucleiStates(ctx, q, []int32{sourceID}, []string{t.templateID})
 	})
 }
 
@@ -124,7 +133,8 @@ func (s *Store) DecideNucleiTemplates(ctx context.Context, f NucleiFilter, actio
 		if err != nil {
 			return err
 		}
-		if current.Revision != seen.Revision || current.Count != seen.Count || !maps.Equal(current.Reads, seen.Reads) {
+		if current.Revision != seen.Revision || current.Imports != seen.Imports || current.Count != seen.Count ||
+			!maps.Equal(current.Reads, seen.Reads) {
 			return ErrNucleiStale
 		}
 		matches, err := q.NucleiFilterTemplates(ctx, dbq.NucleiFilterTemplatesParams(f.params()))
@@ -199,8 +209,7 @@ func (s *Store) DecideNucleiTemplates(ctx context.Context, f NucleiFilter, actio
 		if err := q.RaiseNucleiRevision(ctx); err != nil {
 			return db.CleanError(err)
 		}
-		_, err = rebuildNucleiStates(ctx, q, sourceIDs, templateIDs)
-		return err
+		return rebuildNucleiStates(ctx, q, sourceIDs, templateIDs)
 	})
 	if err != nil {
 		return 0, 0, err
@@ -236,8 +245,7 @@ func (s *Store) SaveNucleiSource(ctx context.Context, v NucleiSource, keepToken 
 			return db.CleanError(err)
 		}
 		// Only this source: what it is to the others (its id, its slug) does not change.
-		_, err = rebuildNucleiStates(ctx, q, []int32{v.ID}, nil)
-		return err
+		return rebuildNucleiStates(ctx, q, []int32{v.ID}, nil)
 	})
 }
 
@@ -276,8 +284,7 @@ func (s *Store) RemoveNucleiSource(ctx context.Context, id int32) error {
 		if err := q.RaiseNucleiRevision(ctx); err != nil {
 			return db.CleanError(err)
 		}
-		_, err = rebuildNucleiStates(ctx, q, nil, nil)
-		return err
+		return rebuildNucleiStates(ctx, q, nil, nil)
 	})
 }
 
@@ -431,10 +438,15 @@ func nucleiSeenOfTemplate(ctx context.Context, q *dbq.Queries, sourceID int32, p
 	return NucleiSeen{Revision: rev, Fingerprint: t.facts.Fingerprint, Reasons: t.kinds}, nil
 }
 
-// nucleiSeenOfList is what a list with filter f shows now: the revision, the count, and the
-// read commit of each source the filter covers (the one named by f.Source, or every source).
+// nucleiSeenOfList is what a list with filter f shows now: the revision, the import counter,
+// the count, and the read commit of each source the filter covers (the one named by f.Source,
+// or every source).
 func nucleiSeenOfList(ctx context.Context, q *dbq.Queries, f NucleiFilter) (NucleiSeen, error) {
 	rev, err := q.NucleiRevision(ctx)
+	if err != nil {
+		return NucleiSeen{}, db.CleanError(err)
+	}
+	imports, err := q.NucleiImports(ctx)
 	if err != nil {
 		return NucleiSeen{}, db.CleanError(err)
 	}
@@ -452,17 +464,16 @@ func nucleiSeenOfList(ctx context.Context, q *dbq.Queries, f NucleiFilter) (Nucl
 	if err != nil {
 		return NucleiSeen{}, db.CleanError(err)
 	}
-	return NucleiSeen{Revision: rev, Count: n, Reads: reads}, nil
+	return NucleiSeen{Revision: rev, Imports: imports, Count: n, Reads: reads}, nil
 }
 
 // rebuildNucleiStates works out the state of the templates of sourceIDs (nil: every source)
 // with nuclei.Decide and writes those that differ from what is stored. templateIDs narrows it
-// to those ids (nil or empty: every template of the sources). It returns the sources of the
-// templates whose state or reasons it changed.
-func rebuildNucleiStates(ctx context.Context, q *dbq.Queries, sourceIDs []int32, templateIDs []string) (map[int32]bool, error) {
+// to those ids (nil or empty: every template of the sources).
+func rebuildNucleiStates(ctx context.Context, q *dbq.Queries, sourceIDs []int32, templateIDs []string) error {
 	rules, err := nucleiRulesBySource(ctx, q)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if sourceIDs == nil {
 		sourceIDs = slices.Sorted(maps.Keys(rules))
@@ -474,7 +485,6 @@ func rebuildNucleiStates(ctx context.Context, q *dbq.Queries, sourceIDs []int32,
 		Reasons  []string `json:"reasons"`
 	}
 	var rows []row
-	changed := map[int32]bool{}
 	var stored []string
 	err = workOutNucleiStates(ctx, q, rules, sourceIDs, templateIDs, func(r dbq.NucleiFactsRow, state string, reasons []string) {
 		stored = stored[:0]
@@ -482,21 +492,20 @@ func rebuildNucleiStates(ctx context.Context, q *dbq.Queries, sourceIDs []int32,
 			return
 		}
 		rows = append(rows, row{r.SourceID, r.Path, state, reasons})
-		changed[r.SourceID] = true
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for start := 0; start < len(rows); start += stateRows {
 		batch, err := json.Marshal(rows[start:min(start+stateRows, len(rows))])
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if err := q.SetNucleiStates(ctx, batch); err != nil {
-			return nil, db.CleanError(err)
+			return db.CleanError(err)
 		}
 	}
-	return changed, nil
+	return nil
 }
 
 // workOutNucleiStates calls fn with each template of sourceIDs (and of templateIDs, when not

@@ -726,6 +726,17 @@ func (q *Queries) NucleiFilterTemplates(ctx context.Context, arg NucleiFilterTem
 	return items, nil
 }
 
+const nucleiImports = `-- name: NucleiImports :one
+SELECT imports FROM nuclei_state
+`
+
+func (q *Queries) NucleiImports(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, nucleiImports)
+	var imports int64
+	err := row.Scan(&imports)
+	return imports, err
+}
+
 const nucleiRevision = `-- name: NucleiRevision :one
 SELECT revision FROM nuclei_state
 `
@@ -793,12 +804,22 @@ func (q *Queries) NucleiTemplateRef(ctx context.Context, arg NucleiTemplateRefPa
 	return template_id, err
 }
 
+const raiseNucleiImports = `-- name: RaiseNucleiImports :exec
+UPDATE nuclei_state SET imports = imports + 1
+`
+
+// Every applied import raises the import counter, in its transaction.
+func (q *Queries) RaiseNucleiImports(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, raiseNucleiImports)
+	return err
+}
+
 const raiseNucleiRevision = `-- name: RaiseNucleiRevision :exec
 UPDATE nuclei_state SET revision = revision + 1, pending = true
 `
 
-// A decision, a change of a source and an import that another list cannot see by its commit
-// raise the revision; each also means the archives wait to be made again.
+// A person's decision or change of a source raises the revision; an import never does. It
+// also means the archives wait to be made again.
 func (q *Queries) RaiseNucleiRevision(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, raiseNucleiRevision)
 	return err

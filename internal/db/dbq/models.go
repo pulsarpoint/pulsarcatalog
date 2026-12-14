@@ -193,6 +193,7 @@ type NucleiSource struct {
 type NucleiState struct {
 	Only     bool
 	Revision int64
+	Imports  int64
 	Pending  bool
 }
 

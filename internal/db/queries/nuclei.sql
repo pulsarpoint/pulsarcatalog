@@ -118,8 +118,15 @@ UPDATE nuclei_state SET pending = true;
 -- name: NucleiRevision :one
 SELECT revision FROM nuclei_state;
 
--- A decision, a change of a source and an import that another list cannot see by its commit
--- raise the revision; each also means the archives wait to be made again.
+-- name: NucleiImports :one
+SELECT imports FROM nuclei_state;
+
+-- Every applied import raises the import counter, in its transaction.
+-- name: RaiseNucleiImports :exec
+UPDATE nuclei_state SET imports = imports + 1;
+
+-- A person's decision or change of a source raises the revision; an import never does. It
+-- also means the archives wait to be made again.
 -- name: RaiseNucleiRevision :exec
 UPDATE nuclei_state SET revision = revision + 1, pending = true;
 

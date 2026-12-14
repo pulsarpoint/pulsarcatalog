@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -294,6 +295,31 @@ func TestAStaleDecisionIsRefusedWhole(t *testing.T) {
 			refused(t, s, seen.Revision, err)
 		})
 	}
+	t.Run("the same commit read again with other content", func(t *testing.T) {
+		s := newStore(t)
+		f := NucleiFilter{Source: "wordpress"}
+		mustWrite(t, s, "c1", t0, feed([]nuclei.Template{tmpl("a.yaml", "ba", "a"), tmpl("b.yaml", "bb", "b")}, nil, nuclei.Report{}))
+		seen := seenList(t, s, f)
+		mustWrite(t, s, "c1", t0.Add(time.Hour), feed([]nuclei.Template{tmpl("a.yaml", "ba", "a"), tmpl("c.yaml", "bc", "c")}, nil, nuclei.Report{}))
+		if now := seenList(t, s, f); now.Count != seen.Count || now.Revision != seen.Revision || !maps.Equal(now.Reads, seen.Reads) {
+			t.Fatalf("the count, the revision or the reads moved: %+v %+v", seen, now)
+		}
+		_, _, err := s.DecideNucleiTemplates(t.Context(), f, "allow", seen, "ann", t0)
+		refused(t, s, seen.Revision, err)
+	})
+	t.Run("another source's import changed the list", func(t *testing.T) {
+		s := newStore(t)
+		f := NucleiFilter{Source: "wordpress"}
+		importInto(t, s, 2, "w1", t0, feed([]nuclei.Template{tmpl("same.yaml", "bs", "s"), tmpl("b.yaml", "bb", "b")}, nil, nuclei.Report{}))
+		seen := seenList(t, s, f)
+		importInto(t, s, 1, "o1", t0, feed([]nuclei.Template{tmpl("same.yaml", "bx", "x")}, nil, nuclei.Report{}))
+		wantState(t, s, 2, "same.yaml", "held", "id-in:official")
+		if now := seenList(t, s, f); now.Count != seen.Count || now.Revision != seen.Revision || !maps.Equal(now.Reads, seen.Reads) {
+			t.Fatalf("the count, the revision or the reads moved: %+v %+v", seen, now)
+		}
+		_, _, err := s.DecideNucleiTemplates(t.Context(), f, "allow", seen, "ann", t0)
+		refused(t, s, seen.Revision, err)
+	})
 	t.Run("another admin decided", func(t *testing.T) {
 		s := newStore(t)
 		mustWrite(t, s, "c1", t0, feed([]nuclei.Template{tmpl("a.yaml", "ba", "a"), tmpl("b.yaml", "bb", "b")}, nil, nuclei.Report{}))
@@ -321,24 +347,54 @@ func TestAStaleDecisionIsRefusedWhole(t *testing.T) {
 	})
 }
 
-// An import that changes the states of another source's templates, or reads the same commit
-// again, raises the revision: a list of that source cannot tell by its commit.
-func TestAnImportThatChangesAnotherListRaisesTheRevision(t *testing.T) {
+func importsOf(t *testing.T, s *Store) int64 {
+	t.Helper()
+	n, err := s.NucleiImports(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// The revision is what a person decided: an import never moves it (it is published and
+// compared after a restore). The import counter moves instead, once per applied import.
+func TestAnImportDoesNotRaiseTheRevision(t *testing.T) {
 	s := newStore(t)
+	rev, imports := revisionOf(t, s), importsOf(t, s)
+	step := func(what string) {
+		t.Helper()
+		imports++
+		if got := revisionOf(t, s); got != rev {
+			t.Errorf("%s: revision %d, want %d", what, got, rev)
+		}
+		if got := importsOf(t, s); got != imports {
+			t.Errorf("%s: imports %d, want %d", what, got, imports)
+		}
+	}
 	importInto(t, s, 2, "w1", t0, feed([]nuclei.Template{tmpl("same.yaml", "bs", "s"), tmpl("b.yaml", "bb", "b")}, nil, nuclei.Report{}))
-	rev := revisionOf(t, s)
-	importInto(t, s, 1, "o1", t0, feed([]nuclei.Template{tmpl("other.yaml", "bo", "o")}, nil, nuclei.Report{}))
-	if got := revisionOf(t, s); got != rev {
-		t.Errorf("nothing of another source changed: revision %d, want %d", got, rev)
-	}
-	importInto(t, s, 1, "o2", t0, feed([]nuclei.Template{tmpl("same.yaml", "bx", "x")}, nil, nuclei.Report{}))
+	step("a first import")
+	importInto(t, s, 2, "w1", t0, feed([]nuclei.Template{tmpl("same.yaml", "bs", "s"), tmpl("c.yaml", "bc", "c")}, nil, nuclei.Report{}))
+	step("the same commit again")
+	seen := seenOne(t, s, 2, "c.yaml")
+	importInto(t, s, 1, "o1", t0, feed([]nuclei.Template{tmpl("same.yaml", "bx", "x")}, nil, nuclei.Report{}))
 	wantState(t, s, 2, "same.yaml", "held", "id-in:official")
-	if got := revisionOf(t, s); got != rev+1 {
-		t.Errorf("another source's state changed: revision %d, want %d", got, rev+1)
+	step("an import that changes another source's states")
+	// A decision on one template is bound to its fingerprint and kinds, not to the counter.
+	if err := s.DecideNucleiTemplate(t.Context(), 2, "c.yaml", "allow", seen, "ann", t0); err != nil {
+		t.Errorf("a template the imports did not change: %v", err)
 	}
-	importInto(t, s, 2, "w1", t0, feed([]nuclei.Template{tmpl("same.yaml", "bs", "s")}, nil, nuclei.Report{}))
-	if got := revisionOf(t, s); got != rev+2 {
-		t.Errorf("the same commit again: revision %d, want %d", got, rev+2)
+	rev++
+	// An import that stops waits for a person: it raises neither.
+	_, err := writeRead(t, s, "w2", t0.Add(time.Hour), false, feed([]nuclei.Template{tmpl("same.yaml", "bs", "s")}, nil,
+		nuclei.Report{Rejected: []nuclei.Rejected{{Path: "c.yaml", Why: "not YAML"}}}))
+	if !errors.Is(err, ErrNucleiStopped) {
+		t.Fatalf("err %v", err)
+	}
+	if got := revisionOf(t, s); got != rev {
+		t.Errorf("a stopped import: revision %d, want %d", got, rev)
+	}
+	if got := importsOf(t, s); got != imports {
+		t.Errorf("a stopped import: imports %d, want %d", got, imports)
 	}
 }
 
