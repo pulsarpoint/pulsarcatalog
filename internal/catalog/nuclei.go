@@ -297,16 +297,27 @@ func (s *Service) makeNuclei(ctx context.Context) (made bool, err error) {
 	if err != nil {
 		return false, err
 	}
+	// An import being written is the round's error only when nothing failed for a real reason:
+	// joined with one, it would pass for it (errors.Is), and the failure would be neither
+	// logged as one nor recorded on the targets.
 	var errs []error
+	var writing error
 	for _, listed := range sources {
 		did, err := s.makeNucleiSource(ctx, listed.ID)
 		made = made || did
+		if errors.Is(err, store.ErrNucleiWriting) {
+			writing = fmt.Errorf("nuclei source %s: %w", listed.Slug, err)
+			break // the next source would wait as long: the next round makes them
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("nuclei source %s: %w", listed.Slug, err))
 		}
-		if errors.Is(err, store.ErrNucleiWriting) {
-			break // the next source would wait as long: the next round makes them
-		}
+	}
+	if len(errs) == 0 {
+		return made, writing
+	}
+	if writing != nil {
+		errs = append(errs, fmt.Errorf("%v", writing)) // said, not wrapped
 	}
 	return made, errors.Join(errs...)
 }

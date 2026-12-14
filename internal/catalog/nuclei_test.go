@@ -1160,6 +1160,55 @@ func (e *env) holdNuclei() (release func()) {
 	}
 }
 
+// A source whose make fails for a real reason, followed by one that meets an import being
+// written: the round's error is the real failure, not "an import is being written", so the
+// make reports it and every target that takes the templates records it.
+func TestARealFailureIsNotHiddenByAnImportBeingWritten(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	bg, stop := context.WithCancel(t.Context())
+	svc.Background(bg)
+	t.Cleanup(func() { stop(); svc.Wait() })
+	e.seedArchive() // WordPress (source 2), publishing
+	e.importInto(1, "o1", []nuclei.Template{nucleiTemplate("cves/o.yaml", "id: o\n"), nucleiTemplate("cves/p.yaml", "id: p\n")}, nil)
+	e.decideIn(1, "official", "cves/o.yaml", "allow")
+	e.decideIn(1, "official", "cves/p.yaml", "allow")
+	e.saveSource(1, func(src *store.NucleiSource) { src.Publishing, src.LicenceNote = true, "MIT" })
+	e.addNuclei(svc, "r2")
+	svc.Wait() // the push a new target starts
+	// official's archive cannot be stored (a real failure); WordPress then meets an import
+	// being written: the make holds back sources one by one, official first
+	if _, err := e.d.ExecContext(t.Context(), `ALTER TABLE sec_nuclei_archives ADD CONSTRAINT no_official CHECK (source_id <> 1) NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	e.st.SetNucleiWait(50 * time.Millisecond)
+	var held sync.WaitGroup
+	t.Cleanup(held.Wait)
+	calls := 0
+	defer catalog.SetNucleiAfterSet(func() {
+		calls++
+		if calls%2 == 0 { // WordPress's set was read: an import is written for 500 ms
+			release := e.holdNuclei()
+			held.Go(func() { time.Sleep(500 * time.Millisecond); release() })
+		}
+	})()
+	e.decideIn(1, "official", "cves/p.yaml", "disallow") // a change of both sets waits to be made
+	e.decideNuclei("cves/b.yaml", "disallow")
+	_, err := svc.MakeNucleiIfPending(t.Context())
+	if err == nil || errors.Is(err, store.ErrNucleiWriting) || !strings.Contains(err.Error(), "nuclei source official") {
+		t.Errorf("the make: %v", err)
+	}
+	held.Wait()
+	svc.StartNucleiPushAll()
+	svc.Wait()
+	if n := e.nucleiTarget("r2"); !strings.Contains(n.err, "nuclei source official") {
+		t.Errorf("the target recorded %q; the log: %q", n.err, e.logged())
+	}
+	if calls < 4 {
+		t.Errorf("%d sets read: the second round did not reach WordPress", calls)
+	}
+}
+
 // An import being written (it holds lockNuclei past the store's wait) is not a failure of the
 // make or of a push: nothing is recorded on a target, what waits to be made still waits, a round
 // of pushes says so once, and the next round makes and pushes it.
