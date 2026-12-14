@@ -321,11 +321,14 @@ Docker, the service started as `serve` with an empty environment):
   and 499 MB, `sec_nuclei_archives` 26 MB, `sec_nuclei_files` 4 MB, so count on about 1 GB.
   Every import and every change of a source's rules rewrites rows (a change of WordPress's rules
   rewrites up to 95,454 states and takes 2.3 to 6.2 s); vacuum frees the space for later writes
-  but does not give it back to the disk. A read again writes only what changed (after four
+  but does not give it back to the disk. A read again writes only what changed (after three
   reads again of each source the two tables were 277 MB and 176 MB of heap); an import's rows
   wait in the unlogged `sec_nuclei_staged_*` tables while it runs, which grow while imports
   follow each other (699 MB after eight in three minutes) and are given back by autovacuum
-  within minutes. They are `sec_` tables: backups leave their rows out, and after a restore
+  within minutes. The service's database role must own the `sec_nuclei_staged_*` tables (it
+  does when the service runs the migrations with its own role): an import ANALYZEs them so the
+  planner knows the rows it staged, and ANALYZE by a role that may not analyze a table only
+  warns, so the import's plans would then be made without knowing them. They are `sec_` tables: backups leave their rows out, and after a restore
   each source is read again at once.
 - Push: an archive of official's 11,947 published templates is 5.7 MB and is made and pushed in
   about 2 s; WordPress with all 95,453 published 14.9 MB in 11 s, the service's memory rising

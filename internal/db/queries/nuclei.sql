@@ -408,13 +408,24 @@ DELETE FROM nuclei_sources WHERE id = $1;
 --     of the same run, 319 of 320 runs 1 to 197 ms, one at 312 ms (state=held). Before the
 --     staging tables (heap 2 to 4 times its packed size) 252 of 256 runs over HTTP took 3 to
 --     299 ms, four 351 to 594 ms.
---   - under plan_cache_mode = force_generic_plan (psql, list plus state counts) the 300 ms
---     target is NOT met in every run for no filter at page 2000 (285 to 633 ms), source=wordpress
---     at page 1500 (308 to 439) and sort=changed at page 2000 (350 to 391), and in some runs for
---     source=official (3 of 10, up to 371), source=wordpress (2, up to 404), state=workflow (1,
---     522), reason=tag:intrusive (2, up to 432), tag=wordpress (3, up to 341) and
---     source=official with state=held (1, 408); 281 of the 320 runs took 80 to 297 ms. A generic
---     plan cannot know which filters are empty and walks the table for the keys.
+--   - under plan_cache_mode = force_generic_plan (psql, this list plus NucleiStateCounts of the
+--     same run) the 300 ms target is not met in 39 of the 320 runs: in all 10 for
+--     source=wordpress at page 1500 (308 to 439 ms) and sort=changed at page 2000 (350 to 391),
+--     in 7 of 10 for no filter at page 2000 (285 to 633), and in 1 to 3 for source=official (3,
+--     up to 371), source=wordpress (2, up to 404), state=workflow (1, 522),
+--     reason=tag:intrusive (2, up to 432), tag=wordpress (3, up to 341) and source=official
+--     with state=held (1, 408); the other 281 took 80 to 297 ms. Which statement costs it, the
+--     list | the counts (ms over the ten runs):
+--       no filter, page 2000          198-420 | 87-374   both, each alone over 300 in some runs
+--       source=wordpress, page 1500   197-245 | 106-227  neither alone: only their sum
+--       sort=changed, page 2000       242-281 | 105-123  the list mostly; only their sum is over
+--       state=workflow                 52-78  | 120-470  the counts
+--       reason=tag:intrusive          103-343 | 84-113   the list
+--       source=official               105-262 | 103-154  neither alone
+--       source=wordpress              125-198 | 98-263   neither alone
+--       tag=wordpress                 142-185 | 112-196  neither alone
+--       source=official, state=held   103-184 | 103-272  neither alone
+--     A generic plan cannot know which filters are empty and walks the table for the keys.
 -- The tag and CVE filters read their GIN indexes (tag=xss 6 to 15 ms, cve 3 to 7 ms over
 -- HTTP). store.TestTemplatesUseIndexesInAGenericPlan pins what is the statement's own.
 -- KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates, ListNucleiTemplates and NucleiStateCounts

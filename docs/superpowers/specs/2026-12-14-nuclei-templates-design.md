@@ -103,7 +103,7 @@ copy of the development database, Postgres 18.6 in Docker on a laptop):
 | Files not kept | 1: `http/cves/2021/CVE-2021-32030.yaml`, U+0000 in info or a kept text | none |
 | Helper files kept; paths named by templates | 292; 268 named (241 by templates published by default) | none |
 | First import | 8.0 s; the service's memory 285 MB at its peak (5.4 to 6.8 s, 260 to 340 MB before the staging tables) | 24.4 s; 265 MB (27.8 to 35 s, 190 to 220 MB before) |
-| Read again of the same commit | 5.7 s; 315 MB | 25.4 s; 308 MB (33 to 42 s before) |
+| Read again of the same commit | the first after the first import 7.8 s, 333 MB; the third 5.7 s, 315 MB | the first after the first import 26.5 s, 185 MB; the third 25.4 s, 308 MB (33 to 42 s before) |
 | Read again, 200 templates changed in the copy first (100 checks, 50 deleted, 50 strangers added) | 8.1 s | 23.1 s |
 | Decisions' lock held by an import | first import 1.0 s; read again 0.8 to 0.9 s, 1.8 s the first time after a first import (about 5 s before) | first import 8.5 s; read again 1.6 to 1.9 s, 6.6 s the first time after a first import (26 to 41 s before) |
 | A decision made during an import | while the archive streams 19 to 657 ms; while the lock is held 0.9 to 2.6 s | while the archive streams 6 to 909 ms; while the lock is held 1.7 to 2.0 s, 7.4 to 7.9 s the first read again, 9.3 s the first import |
@@ -117,21 +117,28 @@ Tables after the first import of both: `sec_nuclei_templates` and `sec_nuclei_co
 imports, 4 of official of which one stopped and was applied, 3 of WordPress; about 29 saves of
 a source's rules, about 15 of them rewriting 86,307 WordPress states or more; allows and
 decisions). Once an import stages its rows, a read again writes only what changed: after the
-first import of both and four reads again of each (one with 200 templates changed in the copy
-first), `sec_nuclei_templates` held a 277 MB heap (184 MB after the first imports; the one read
+first import of both and three reads again of each (the second with 200 templates changed in
+the copy first), `sec_nuclei_templates` held a 277 MB heap (184 MB after the first imports; the one read
 again that writes every template, its flag of a change in the last read falling, made the
-difference) and `sec_nuclei_contents` 176 MB, and neither grew over the three reads after it.
+difference) and `sec_nuclei_contents` 176 MB, and neither grew over the two reads again of each
+after it.
 The staging tables are empty between imports and grow while imports follow each other (699 MB
 of staged contents' heap after eight imports in three minutes); autovacuum gives the space back
 (the staged templates' and contents' heaps were 0 bytes 80 s after the last import, their TOAST
 and keys 25 MB and 100 MB). A page of the list then, by default over
 HTTP (32 filters and pairs, 11 runs each): 350 of 352 runs took 3 to 227 ms, two 407 and 416 ms
 (no filter). Under `force_generic_plan` (list plus state counts, psql, 10 warm runs each) the
-300 ms target is not met in any run for no filter at page 2000 (285 to 633 ms),
-`source=wordpress` at page 1500 (308 to 439) and `sort=changed` at page 2000 (350 to 391), and in
-1 to 3 of the 10 runs for `source=official`, `source=wordpress`, `state=workflow`,
+300 ms target is not met in all 10 runs for `source=wordpress` at page 1500 (308 to 439 ms) and
+`sort=changed` at page 2000 (350 to 391), in 7 of 10 for no filter at page 2000 (285 to 633),
+and in 1 to 3 of the 10 for `source=official`, `source=wordpress`, `state=workflow`,
 `reason=tag:intrusive`, `tag=wordpress` and `source=official` with `state=held` (up to 522 ms);
-the other 281 of 320 runs took 80 to 297 ms.
+the other 281 of 320 runs took 80 to 297 ms. Which statement costs it (the list, then the state
+counts, over the ten runs): no filter at page 2000 both (198 to 420 ms, 87 to 374, each alone
+over 300 in some runs); `source=wordpress` at page 1500 neither alone (197 to 245, 106 to 227:
+only their sum is over); `sort=changed` at page 2000 the list mostly (242 to 281, 105 to 123:
+only their sum is over); `state=workflow` the counts (52 to 78, 120 to 470);
+`reason=tag:intrusive` the list (103 to 343, 84 to 113); the other four neither alone (each
+statement at most 272 ms).
 
 Every WordPress-set template that was read fetches a plugin's `readme.txt` (or WordPress's own
 pages), takes the version from it and compares: a version check, nothing more.
