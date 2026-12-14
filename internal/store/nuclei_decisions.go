@@ -379,7 +379,7 @@ const nucleiWaitDefault = 10 * time.Second
 
 // SetNucleiWait sets how long a write of the Nuclei templates waits for an import being written
 // before it answers ErrNucleiWriting. Tests shorten it; serve keeps nucleiWaitDefault.
-func (s *Store) SetNucleiWait(d time.Duration) { s.nucleiWait = d }
+func (s *Store) SetNucleiWait(d time.Duration) { s.nucleiWait.Store(int64(d)) }
 
 // inNucleiTx runs fn in a transaction under lockNuclei, taken before anything is read. The lock
 // is waited for at most nucleiWait (SET LOCAL lock_timeout, then the setting is back to its
@@ -402,7 +402,7 @@ func (s *Store) nucleiTx(ctx context.Context, bounded bool, fn func(q *dbq.Queri
 	}
 	defer tx.Rollback()
 	if bounded {
-		wait := s.nucleiWait
+		wait := time.Duration(s.nucleiWait.Load())
 		if wait <= 0 {
 			wait = nucleiWaitDefault
 		}

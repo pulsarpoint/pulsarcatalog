@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"math"
-	"time"
+	"sync/atomic"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 )
@@ -47,8 +47,9 @@ type Store struct {
 	beforeNucleiLock func(tx *sql.Tx)
 
 	// nucleiWait is how long a write of the Nuclei templates waits for lockNuclei before it
-	// answers ErrNucleiWriting; 0 is nucleiWaitDefault. SetNucleiWait shortens it for tests.
-	nucleiWait time.Duration
+	// answers ErrNucleiWriting, in nanoseconds; 0 is nucleiWaitDefault. SetNucleiWait shortens it
+	// for tests, at any time: writes on other goroutines read it.
+	nucleiWait atomic.Int64
 }
 
 // New returns a Store on the pool.

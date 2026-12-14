@@ -1068,3 +1068,28 @@ func TestADecisionSaysWhenAnImportIsBeingWritten(t *testing.T) {
 	}
 	wantState(t, s, 2, "a.yaml", "published", "")
 }
+
+// The wait may be set while writes run on other goroutines (a test sets it after the service
+// has started its pushes): run under -race, a plain field is a data race.
+func TestTheWaitCanBeSetWhileWritesRun(t *testing.T) {
+	s := newStore(t)
+	done := make(chan error)
+	go func() {
+		var err error
+		for range 20 {
+			if err = s.SetNucleiPending(t.Context()); err != nil {
+				break
+			}
+			if _, err = s.TakeNucleiPending(t.Context()); err != nil {
+				break
+			}
+		}
+		done <- err
+	}()
+	for i := range 200 {
+		s.SetNucleiWait(time.Duration(i+1) * time.Second)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
