@@ -1217,6 +1217,50 @@ func TestAFailedMakeOfOnePushIsRecordedOnEveryTarget(t *testing.T) {
 	}
 }
 
+// M14 of the final review: one source's failed make (WordPress) while the other's is made
+// (official) writes no pointer to any target: each keeps the one it held, every object of its
+// bucket as it was, and records the failure.
+func TestOneSourcesFailedMakeWritesNoPointerAnywhere(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	bg, stop := context.WithCancel(t.Context())
+	svc.Background(bg)
+	t.Cleanup(func() { stop(); svc.Wait() })
+	e.seedOfficial()
+	e.seedArchive()
+	r2, rustfs := e.addNuclei(svc, "r2"), e.addNuclei(svc, "rustfs")
+	svc.Wait()
+	e.pushNuclei(svc, r2, catalog.UpToDate)
+	e.pushNuclei(svc, rustfs, catalog.UpToDate)
+	before := map[string][]string{}
+	for _, name := range []string{"r2", "rustfs"} {
+		before[name] = keys(t, e.bucket(name))
+	}
+	_, rawR2 := e.nucleiPointerIn("r2")
+	_, rawRustfs := e.nucleiPointerIn("rustfs")
+	e.decideIn(1, "official", "http/x.yaml", "disallow") // official's archive goes
+	e.decideNuclei("cves/b.yaml", "disallow")            // WordPress's is made again, and fails
+	defer catalog.SetNucleiBeforePack(func(id int32) error {
+		if id == 2 {
+			return errors.New("the archive cannot be packed")
+		}
+		return nil
+	})()
+	svc.StartNucleiPushAll()
+	svc.Wait()
+	for name, raw := range map[string]string{"r2": rawR2, "rustfs": rawRustfs} {
+		if _, now := e.nucleiPointerIn(name); now != raw {
+			t.Errorf("%s: the pointer was written", name)
+		}
+		if got := keys(t, e.bucket(name)); !slices.Equal(got, before[name]) {
+			t.Errorf("%s: %v, were %v", name, got, before[name])
+		}
+		if n := e.nucleiTarget(name); !strings.Contains(n.err, "could not be made") || !strings.Contains(n.err, "wordpress") {
+			t.Errorf("%s: %+v", name, n)
+		}
+	}
+}
+
 // holdNuclei holds lockNuclei on a session of its own, as an import being written does, until
 // the function it returns is called.
 func (e *env) holdNuclei() (release func()) {
