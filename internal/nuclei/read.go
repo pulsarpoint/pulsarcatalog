@@ -171,7 +171,13 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 				rep.Rejected = append(rep.Rejected, Rejected{stored, err.Error()})
 				continue
 			}
-			rep.IgnoreTags, rep.IgnoreFiles = ig.Tags, ig.Files
+			var tagsLost, filesLost bool
+			rep.IgnoreTags, tagsLost = withoutNUL(ig.Tags)
+			rep.IgnoreFiles, filesLost = withoutNUL(ig.Files)
+			if tagsLost || filesLost {
+				// Postgres refuses U+0000 in text; the other entries still hold what the source asks for.
+				rep.Rejected = append(rep.Rejected, Rejected{stored, "an entry holding U+0000 was dropped"})
+			}
 		case kindLicence:
 			if err := sink.File(newFile(stored, "licence", data)); err != nil {
 				return rep, fmt.Errorf("nuclei: %w", err)
@@ -256,6 +262,18 @@ func unstorable(p string) string {
 		return "the path is not valid UTF-8"
 	}
 	return ""
+}
+
+// withoutNUL is list without the entries that hold U+0000; dropped says whether any did.
+func withoutNUL(list []string) (kept []string, dropped bool) {
+	for _, e := range list {
+		if strings.ContainsRune(e, 0) {
+			dropped = true
+			continue
+		}
+		kept = append(kept, e)
+	}
+	return kept, dropped
 }
 
 func isYAML(p string) bool {

@@ -229,3 +229,12 @@ func TestSeverity(t *testing.T) {
 		same(t, "severity "+in, parse(t, src).Severity, want)
 	}
 }
+
+func TestNULInATopLevelKeyIsRefused(t *testing.T) {
+	if _, err := Parse("t.yaml", []byte("id: x\ninfo:\n  name: x\n\"a\\0b\": 1\n"), nil); err == nil {
+		t.Error("U+0000 in a top-level key: no error")
+	}
+	if _, err := Parse("t.yaml", []byte("id: x\ninfo:\n  name: x\n\"a b\": 1\n"), nil); err != nil {
+		t.Errorf("an odd key: %v", err)
+	}
+}

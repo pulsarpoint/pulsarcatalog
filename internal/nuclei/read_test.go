@@ -511,3 +511,20 @@ func TestAPathWithNULIsRefusedByTheCheck(t *testing.T) {
 		t.Fatalf("why %q", why)
 	}
 }
+
+func TestAnIgnoreEntryWithNULIsDropped(t *testing.T) {
+	data := pack(t,
+		member{name: "root/a.yaml", body: good("a")},
+		member{name: "root/.nuclei-ignore", body: "tags: [dos, \"a\\0b\", fuzz]\nfiles: [\"x\\u0000\", http/a.yaml]\n"},
+	)
+	rep, _, err := readArchive(t, data, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(rep.IgnoreTags, ",") != "dos,fuzz" || strings.Join(rep.IgnoreFiles, ",") != "http/a.yaml" {
+		t.Errorf("lists %+v", rep)
+	}
+	if len(rep.Rejected) != 1 || rep.Rejected[0].Path != ".nuclei-ignore" || !strings.Contains(rep.Rejected[0].Why, "dropped") {
+		t.Errorf("rejected %+v", rep.Rejected)
+	}
+}

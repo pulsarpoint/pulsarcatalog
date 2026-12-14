@@ -89,6 +89,7 @@ func Parse(path string, data []byte, helperFolders []string) (Template, error) {
 	t := Template{Path: path, Content: data}
 	w := walker{folders: helperFolders, helpers: map[string]bool{}}
 	for k, v := range top {
+		w.nul = w.nul || strings.ContainsRune(k, 0) // a top-level key lands in UnknownKeys
 		if err := w.walk(v, k == "info"); err != nil {
 			return Template{}, fmt.Errorf("%s: %s: %w", path, k, err)
 		}

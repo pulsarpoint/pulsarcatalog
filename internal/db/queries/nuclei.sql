@@ -77,7 +77,7 @@ WITH entries AS (
     FROM sec_nuclei_templates t
     CROSS JOIN LATERAL unnest(t.helpers) AS h
     LEFT JOIN sec_nuclei_files f ON f.source_id = t.source_id AND f.kind = 'helper'
-        AND (f.path = h OR (right(h, 1) = '/' AND starts_with(f.path, h)))
+        AND (f.path = h OR starts_with(f.path, rtrim(h, '/') || '/'))
     WHERE t.source_id = @source_id::int
 ), agg AS (
     SELECT path,

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -223,6 +224,49 @@ func TestAFolderOfHelpersIsHashedFileByFile(t *testing.T) {
 	want := hexSum(hexSum("body") + "\nhelpers/dir/one.txt " + hexSum("1") + "\nhelpers/dir/two.txt " + hexSum("2"))
 	if got := rowOf(t, s, "http/a.yaml"); got.Fingerprint != want || got.Missing != "" {
 		t.Errorf("%+v want %s", got, want)
+	}
+}
+
+func TestAFolderNamedWithoutASlashIsAFolder(t *testing.T) {
+	s := newStore(t)
+	read := func(one string) func(nuclei.Sink) (nuclei.Report, error) {
+		return feed([]nuclei.Template{tmpl("http/a.yaml", "body", "x", "helpers/payloads", "helpers/a")},
+			[]nuclei.File{helperFile("helpers/payloads/one.txt", one), helperFile("helpers/ab.txt", "ab")}, nuclei.Report{})
+	}
+	mustWrite(t, s, "c1", t0, read("1"))
+	got := rowOf(t, s, "http/a.yaml")
+	// helpers/a is no folder and no file: helpers/ab.txt is not under it.
+	if got.Missing != "helpers/a" {
+		t.Errorf("missing %q", got.Missing)
+	}
+	want := hexSum(hexSum("body") + "\nhelpers/a missing\nhelpers/payloads/one.txt " + hexSum("1"))
+	if got.Fingerprint != want {
+		t.Errorf("fingerprint %s want %s", got.Fingerprint, want)
+	}
+	mustWrite(t, s, "c2", t0.Add(time.Hour), read("2"))
+	if again := rowOf(t, s, "http/a.yaml"); again.Fingerprint == got.Fingerprint || !again.CheckChanged.Equal(t0.Add(time.Hour)) {
+		t.Errorf("a file under the folder changed: %+v", again)
+	}
+}
+
+// Odd but storable text in the lists is stored and read back unchanged.
+func TestOddTextInTheListsIsStoredAsItIs(t *testing.T) {
+	s := newStore(t)
+	odd := []string{`a "quoted" key`, "with spaces", "naïve-ключ-鍵", `back\slash`}
+	tp := tmpl("http/a.yaml", "body", "x")
+	tp.UnknownKeys = odd
+	mustWrite(t, s, "c1", t0, feed([]nuclei.Template{tp}, nil, nuclei.Report{IgnoreTags: odd, IgnoreFiles: odd}))
+	var keys string
+	if err := s.db.QueryRowContext(t.Context(), `SELECT to_jsonb(unknown_keys)::text FROM sec_nuclei_templates WHERE path = 'http/a.yaml'`).Scan(&keys); err != nil {
+		t.Fatal(err)
+	}
+	var back []string
+	if err := json.Unmarshal([]byte(keys), &back); err != nil || strings.Join(back, "|") != strings.Join(odd, "|") {
+		t.Errorf("unknown keys %q %v", keys, err)
+	}
+	src, _ := s.NucleiSource(t.Context(), 2)
+	if strings.Join(src.Read.IgnoreTags, "|") != strings.Join(odd, "|") || strings.Join(src.Read.IgnoreFiles, "|") != strings.Join(odd, "|") {
+		t.Errorf("ignore lists %+v", src.Read)
 	}
 }
 
