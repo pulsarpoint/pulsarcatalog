@@ -3,12 +3,15 @@ package nuclei
 import (
 	"archive/tar"
 	"compress/gzip"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
@@ -37,6 +40,13 @@ var (
 
 // batchSize is the most templates one call of Sink.Templates gets.
 const batchSize = 500
+
+// maxPathBytes is the most bytes of a stored path (the path rule, unstorable). The longest
+// stored path of the real archives, measured 2026-12-14, is 136 bytes (WordPress,
+// 2024/CVE-2024-29798-gratisfaction_…-1f2135ab-ef76-4539-81ad-51abc4e051ce.yaml; official's 88);
+// a key of the tables' indexes holds at most 2,704 bytes, and a longer path failed the whole
+// import.
+const maxPathBytes = 1024
 
 // drainAllowance is what the gzip stream may hold after the last member: the end-of-archive
 // blocks and the padding to a record, a few kilobytes in practice. The rest of the drain is bound
@@ -69,9 +79,12 @@ type Report struct {
 	IgnoreFiles                            []string
 }
 
-// Rejected is a file that could not be kept, and why. Why holds at most MaxReasonRunes runes;
-// Path is the file's whole path (a caller that shows it cuts it).
-type Rejected struct{ Path, Why string }
+// Rejected is a file that could not be kept, and why. Why holds at most MaxReasonRunes runes.
+// Path is the file's stored path when it keeps the path rule (a caller that shows it cuts it),
+// and otherwise the path quoted and cut: a path over the rule's bound is never kept whole.
+// PathSHA256 is the sha256 of the stored path as the archive holds it, whatever Path shows: what
+// a stored template is matched by (an import that would lose it stops).
+type Rejected struct{ Path, Why, PathSHA256 string }
 
 // MaxReasonRunes is the most runes of a Rejected's Why: the values from the file in it are cut
 // first (quotedRunes), this bounds the whole.
@@ -92,8 +105,11 @@ func Cut(s string, n int) string {
 	return s[:i] + "…"
 }
 
-// rejected is the Rejected of path for why, its reason held to MaxReasonRunes.
-func rejected(path, why string) Rejected { return Rejected{path, Cut(why, MaxReasonRunes)} }
+// rejected is the Rejected of the stored path for why, its reason held to MaxReasonRunes; shown
+// is what Path names it by.
+func rejected(stored, shown, why string) Rejected {
+	return Rejected{shown, Cut(why, MaxReasonRunes), hexSHA([]byte(stored))}
+}
 
 const ignoreName = ".nuclei-ignore"
 
@@ -122,7 +138,8 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 		return nil
 	}
 
-	seen := map[string]bool{}
+	// What keeps a repeat of a path apart is its sha256, not the path: a path may be of any length.
+	seen := map[[sha256.Size]byte]bool{}
 	var files int
 	var unpacked int64
 	for {
@@ -162,13 +179,14 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 		if kind == kindNone {
 			continue
 		}
-		if seen[stored] {
+		key := sha256.Sum256([]byte(stored))
+		if seen[key] {
 			rep.Skipped++
 			continue
 		}
-		seen[stored] = true
+		seen[key] = true
 		if why := unstorable(stored); why != "" {
-			rep.Rejected = append(rep.Rejected, rejected(strconv.Quote(stored), why))
+			rep.Rejected = append(rep.Rejected, rejected(stored, strconv.Quote(Cut(stored, quotedRunes)), why))
 			continue
 		}
 		limit := maxHelper
@@ -176,7 +194,7 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 			limit = maxTemplate
 		}
 		if hdr.Size > limit {
-			rep.Rejected = append(rep.Rejected, rejected(stored, fmt.Sprintf("over the cap of %d bytes", limit)))
+			rep.Rejected = append(rep.Rejected, rejected(stored, stored, fmt.Sprintf("over the cap of %d bytes", limit)))
 			continue
 		}
 		data, err := io.ReadAll(io.LimitReader(tr, hdr.Size+1))
@@ -194,15 +212,25 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 				Files []string `yaml:"files"`
 			}
 			if err := yaml.Unmarshal(data, &ig); err != nil {
-				rep.Rejected = append(rep.Rejected, rejected(stored, err.Error()))
+				rep.Rejected = append(rep.Rejected, rejected(stored, stored, err.Error()))
 				continue
 			}
-			var tagsLost, filesLost bool
-			rep.IgnoreTags, tagsLost = withoutNUL(ig.Tags)
-			rep.IgnoreFiles, filesLost = withoutNUL(ig.Files)
-			if tagsLost || filesLost {
-				// Postgres refuses U+0000 in text; the other entries still hold what the source asks for.
-				rep.Rejected = append(rep.Rejected, rejected(stored, "an entry holding U+0000 was dropped"))
+			// An entry Postgres refuses (U+0000) or that is no path of the source is dropped; the
+			// other entries still hold what the source asks for.
+			var nul, notPath bool
+			rep.IgnoreTags, nul = keptEntries(ig.Tags, func(e string) bool { return !strings.ContainsRune(e, 0) })
+			rep.IgnoreFiles, notPath = keptEntries(ig.Files, func(e string) bool {
+				// a folder is named with or without its trailing "/" (namesFile)
+				p := strings.TrimSuffix(e, "/")
+				return unstorable(p) == "" && p != "" && !strings.HasPrefix(p, "/") && path.Clean(p) == p && !slices.Contains(strings.Split(p, "/"), "..")
+			})
+			switch {
+			case nul && notPath:
+				rep.Rejected = append(rep.Rejected, rejected(stored, stored, "an entry holding U+0000 and an entry of files that is no clean path of at most 1024 bytes were dropped"))
+			case nul:
+				rep.Rejected = append(rep.Rejected, rejected(stored, stored, "an entry holding U+0000 was dropped"))
+			case notPath:
+				rep.Rejected = append(rep.Rejected, rejected(stored, stored, "an entry of files that is no clean path of at most 1024 bytes was dropped"))
 			}
 		case kindLicence:
 			if err := sink.File(newFile(stored, "licence", data)); err != nil {
@@ -223,7 +251,7 @@ func Read(body io.Reader, opt Options, sink Sink) (Report, error) {
 					continue
 				case !errors.Is(err, ErrNotATemplate):
 					// Parse names the path first; the report shows "path: why", so it is not repeated
-					rep.Rejected = append(rep.Rejected, rejected(stored, strings.TrimPrefix(err.Error(), stored+": ")))
+					rep.Rejected = append(rep.Rejected, rejected(stored, stored, strings.TrimPrefix(err.Error(), stored+": ")))
 					continue
 				case kind == kindTemplate:
 					rep.OtherYAML++
@@ -280,21 +308,33 @@ func inside(name string) (string, bool) {
 	return rel, true
 }
 
-// unstorable says why Postgres would refuse a stored path as text; "" when it would not.
+// unstorable says why a stored path breaks the path rule; "" when it does not. The rule: valid
+// UTF-8 (Postgres's text), no control character (Unicode's Cc: U+0000, a newline, a tab, …) and
+// no backslash (Pack refuses them, and a newline would forge a line of a fingerprint's helper
+// list or of an archive's list sha256: "\n" + path + " " + sha256), at most maxPathBytes. Whether
+// it is clean and relative is checked before (inside, path.Clean: such a member is skipped).
+// Templates, helper files, licence files and the entries of .nuclei-ignore's files are held to
+// it alike, so nothing Pack refuses reaches the tables.
 func unstorable(p string) string {
-	if strings.ContainsRune(p, 0) {
+	switch {
+	case strings.ContainsRune(p, 0):
 		return "the path holds U+0000"
-	}
-	if !utf8.ValidString(p) {
+	case !utf8.ValidString(p):
 		return "the path is not valid UTF-8"
+	case strings.ContainsFunc(p, func(r rune) bool { return unicode.Is(unicode.Cc, r) }):
+		return "the path holds a control character"
+	case strings.Contains(p, `\`):
+		return "the path holds a backslash"
+	case len(p) > maxPathBytes:
+		return fmt.Sprintf("the path is over the cap of %d bytes", maxPathBytes)
 	}
 	return ""
 }
 
-// withoutNUL is list without the entries that hold U+0000; dropped says whether any did.
-func withoutNUL(list []string) (kept []string, dropped bool) {
+// keptEntries is list without the entries keep refuses; dropped says whether any was.
+func keptEntries(list []string, keep func(string) bool) (kept []string, dropped bool) {
 	for _, e := range list {
-		if strings.ContainsRune(e, 0) {
+		if !keep(e) {
 			dropped = true
 			continue
 		}

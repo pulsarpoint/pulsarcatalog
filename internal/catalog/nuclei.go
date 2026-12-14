@@ -313,6 +313,11 @@ func joinFailures(errs ...error) error {
 // before its archive is saved.
 var nucleiAfterSet func()
 
+// nucleiBeforePack is a test seam, nil in production: called with the source's id before its
+// archive is packed; an error from it fails that source's make. The reader keeps no path Pack
+// refuses, so a test fails a make through it.
+var nucleiBeforePack func(sourceID int32) error
+
 // nucleiMakeTries is how often a make does one source again after a save was refused.
 const nucleiMakeTries = 3
 
@@ -382,6 +387,8 @@ func (s *Service) makeNucleiSource(ctx context.Context, id int32) (bool, error) 
 			return remove()
 		}
 		var entries []nuclei.Entry
+		// The list's line form ("path sha256\n") relies on the path rule of nuclei.Read: no stored
+		// path holds a newline, so no file can pass for two.
 		list := sha256.New()
 		templates, err := s.st.NucleiSetFiles(ctx, id, func(path string, content []byte) error {
 			sum := sha256.Sum256(content)
@@ -401,6 +408,11 @@ func (s *Service) makeNucleiSource(ctx context.Context, id int32) (bool, error) 
 		listSHA := hex.EncodeToString(list.Sum(nil))
 		if kept.SHA256 != "" && kept.ListSHA256 == listSHA {
 			return false, nil
+		}
+		if nucleiBeforePack != nil {
+			if err := nucleiBeforePack(id); err != nil {
+				return false, err
+			}
 		}
 		data, err := nuclei.Pack(entries)
 		if err != nil {

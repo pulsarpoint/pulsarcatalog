@@ -1147,3 +1147,25 @@ func TestEveryReadFilledColumnIsComparedNotOnlyTheSHA(t *testing.T) {
 		}
 	}
 }
+
+// F2 of the final review: a template kept before whose path the read now refuses by the path
+// rule (a backslash, a control character, over 1,024 bytes) is named by the read quoted and
+// cut, and matched by the sha256 of its whole path: the import stops as for any template it
+// would lose.
+func TestAKeptPathThePathRuleNowRefusesStopsTheImport(t *testing.T) {
+	s := newStore(t)
+	slash, long := `http\a.yaml`, "http/"+strings.Repeat("x", 1500)+".yaml"
+	mustWrite(t, s, "c1", t0, feed([]nuclei.Template{tmpl("a.yaml", "ba", "a"), with(tmpl(slash, "bs", "s"), func(x *nuclei.Template) { x.Info = []byte(`{}`) }),
+		tmpl(long, "bl", "l")}, nil, nuclei.Report{}))
+	refused := func(p string) nuclei.Rejected {
+		return nuclei.Rejected{Path: fmt.Sprintf("%q", nuclei.Cut(p, 200)), Why: "the path breaks the rule", PathSHA256: hexSum(p)}
+	}
+	counts, err := writeRead(t, s, "c2", t0.Add(time.Hour), false, feed([]nuclei.Template{tmpl("a.yaml", "ba", "a")}, nil,
+		nuclei.Report{Rejected: []nuclei.Rejected{refused(slash), refused(long), refused("never/kept\n.yaml")}}))
+	if !errors.Is(err, ErrNucleiStopped) || counts.RejectedKept != 2 || counts.Rejected != 3 {
+		t.Fatalf("counts %+v, err %v", counts, err)
+	}
+	if got := paths(t, s); got != "a.yaml,"+long+","+slash {
+		t.Errorf("paths %.80s", got)
+	}
+}

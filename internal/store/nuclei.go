@@ -396,19 +396,24 @@ func (s *Store) writeNucleiRead(ctx context.Context, w NucleiWrite, read func(nu
 	return counts, nil, nil
 }
 
-// nucleiRejectedKept counts the files the read rejected whose path is a template of the source
-// now, each time it is named. A path Postgres cannot hold (U+0000, not UTF-8) is no stored path.
+// nucleiRejectedKept counts the templates of the source now that are files the read rejected:
+// matched by the sha256 of the path when the read gives it (nuclei.Read always does: a path the
+// path rule refuses is named quoted and cut, so only its sha256 says which stored path it is),
+// else by the path. A path Postgres cannot hold (U+0000, not UTF-8) is no stored path.
 func nucleiRejectedKept(ctx context.Context, q *dbq.Queries, id int32, rejected []nuclei.Rejected) (int, error) {
-	var paths []string
+	var paths, sums []string
 	for _, r := range rejected {
-		if utf8.ValidString(r.Path) && !strings.ContainsRune(r.Path, 0) {
+		switch {
+		case r.PathSHA256 != "":
+			sums = append(sums, r.PathSHA256)
+		case utf8.ValidString(r.Path) && !strings.ContainsRune(r.Path, 0):
 			paths = append(paths, r.Path)
 		}
 	}
-	if len(paths) == 0 {
+	if len(paths) == 0 && len(sums) == 0 {
 		return 0, nil
 	}
-	n, err := q.CountNucleiTemplatePaths(ctx, dbq.CountNucleiTemplatePathsParams{Paths: jsonList(paths), SourceID: id})
+	n, err := q.CountNucleiTemplatePaths(ctx, dbq.CountNucleiTemplatePathsParams{Paths: jsonList(paths), PathSha256s: jsonList(sums), SourceID: id})
 	return int(n), db.CleanError(err)
 }
 

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -335,10 +336,10 @@ func TestMakingWaitsForNoOneAndIsOneAtATime(t *testing.T) {
 func TestAFailedMakeIsTriedAgain(t *testing.T) {
 	e := newEnv(t)
 	svc := e.svc()
-	// a path with a backslash is never delivered by the reader; Pack refuses it, and that source fails
-	e.importNuclei("c1", []nuclei.Template{nucleiTemplate(`cves\a.yaml`, "id: a\n")}, nil)
-	e.decideNuclei(`cves\a.yaml`, "allow")
+	e.importNuclei("c1", []nuclei.Template{nucleiTemplate("cves/a.yaml", "id: a\n")}, nil)
+	e.decideNuclei("cves/a.yaml", "allow")
 	e.publishing(true, "")
+	defer catalog.SetNucleiBeforePack(func(int32) error { return errors.New("the archive cannot be packed") })()
 	if _, err := svc.MakeNucleiIfPending(t.Context()); err == nil {
 		t.Fatal("no error")
 	}
@@ -998,10 +999,18 @@ func TestAFailedMakePushesNothing(t *testing.T) {
 	svc.StartNucleiPushAll()
 	svc.Wait()
 	held, raw := e.nucleiPointerIn("r2")
-	// a template Pack refuses (a backslash) fails the make of its source
+	// the make of the source fails (the reader keeps no path Pack refuses: a seam)
+	var failing atomic.Bool
+	failing.Store(true)
+	defer catalog.SetNucleiBeforePack(func(int32) error {
+		if failing.Load() {
+			return errors.New("the archive cannot be packed")
+		}
+		return nil
+	})()
 	e.importNuclei("c2", []nuclei.Template{nucleiTemplate("cves/a.yaml", "id: a\n", "helpers/a.txt"), nucleiTemplate("cves/b.yaml", "id: b\n"),
-		nucleiTemplate(`cves\c.yaml`, "id: c\n")}, []nuclei.File{nucleiHelper("helpers/a.txt", "A")})
-	e.decideNuclei(`cves\c.yaml`, "allow")
+		nucleiTemplate("cves/c.yaml", "id: c\n")}, []nuclei.File{nucleiHelper("helpers/a.txt", "A")})
+	e.decideNuclei("cves/c.yaml", "allow")
 	e.decideNuclei("cves/a.yaml", "disallow")
 	svc.StartNucleiPushAll()
 	svc.Wait()
@@ -1017,7 +1026,8 @@ func TestAFailedMakePushesNothing(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	// the next make that works, and its push, clear it
-	e.decideNuclei(`cves\c.yaml`, "disallow")
+	failing.Store(false)
+	e.decideNuclei("cves/c.yaml", "disallow")
 	svc.StartNucleiPushAll()
 	svc.Wait()
 	for _, name := range []string{"r2", "rustfs"} {
@@ -1125,9 +1135,10 @@ func TestAFailedMakeOfOnePushIsRecordedOnEveryTarget(t *testing.T) {
 	e.seedArchive()
 	a, _ := e.addNuclei(svc, "r2"), e.addNuclei(svc, "rustfs")
 	e.add(svc, "plain", "")
-	e.importNuclei("c2", []nuclei.Template{nucleiTemplate("cves/a.yaml", "id: a\n", "helpers/a.txt"), nucleiTemplate(`cves\c.yaml`, "id: c\n")},
+	e.importNuclei("c2", []nuclei.Template{nucleiTemplate("cves/a.yaml", "id: a\n", "helpers/a.txt"), nucleiTemplate("cves/c.yaml", "id: c\n")},
 		[]nuclei.File{nucleiHelper("helpers/a.txt", "A")})
-	e.decideNuclei(`cves\c.yaml`, "allow")
+	e.decideNuclei("cves/c.yaml", "allow")
+	defer catalog.SetNucleiBeforePack(func(int32) error { return errors.New("the archive cannot be packed") })()
 	if r := svc.PushNuclei(t.Context(), a); r.Outcome != catalog.Failed {
 		t.Fatalf("%+v", r)
 	}
@@ -1277,5 +1288,83 @@ func TestAnImportBeingWrittenIsNotAFailure(t *testing.T) {
 	e.pushNuclei(svc, b, catalog.Pushed)
 	if _, paths, _, _ := e.archiveOf(); slices.Contains(paths, "cves/b.yaml") {
 		t.Errorf("the archive made after the import was written: %v", paths)
+	}
+}
+
+// tarGz packs files (name -> content, the archive's top folder included in the name) as GitHub
+// serves a repository, with PAX headers (a name may hold any byte but NUL), in the order given.
+func tarGz(t *testing.T, files ...[2]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(zw)
+	for _, f := range files {
+		h := &tar.Header{Name: f[0], Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(f[1])), Format: tar.FormatPAX,
+			PAXRecords: map[string]string{"path": f[0]}}
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(f[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// readInto imports data into source id through nuclei.Read, as an import of the archive does.
+func (e *env) readInto(id int32, commit string, data []byte) store.NucleiCounts {
+	e.t.Helper()
+	src, err := e.st.NucleiSource(e.t.Context(), id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	read := func(sink nuclei.Sink) (nuclei.Report, error) {
+		return nuclei.Read(bytes.NewReader(data), nuclei.Options{Folder: src.Folder, HelperFolders: src.HelperFolders}, sink)
+	}
+	c, err := e.st.WriteNucleiRead(e.t.Context(), store.NucleiWrite{Source: src, Commit: commit, At: now}, read)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return c
+}
+
+// F2 of the final review: one file in one source cannot stop every template push. WordPress
+// imports a root file named like a licence with a backslash (LICENSE.a\b); the read refuses it,
+// so WordPress's archive is made, and a disallow of an official template is delivered.
+func TestABadPathInOneSourceHoldsBackNoPush(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.importInto(1, "o1", []nuclei.Template{nucleiTemplate("http/x.yaml", "id: x\n"), nucleiTemplate("http/y.yaml", "id: y\n")}, nil)
+	e.decideIn(1, "official", "http/x.yaml", "allow")
+	e.decideIn(1, "official", "http/y.yaml", "allow")
+	e.saveSource(1, func(src *store.NucleiSource) { src.Publishing, src.LicenceNote = true, "MIT" })
+	tpl := func(id string) string {
+		return "id: " + id + "\ninfo:\n  name: n\n  severity: low\nhttp:\n  - method: GET\n"
+	}
+	wp := [][2]string{{"repo/nuclei-templates/cves/a.yaml", tpl("a")}, {"repo/nuclei-templates/cves/b.yaml", tpl("b")}, {"repo/LICENSE", "MIT"}}
+	e.readInto(wordpress, "c1", tarGz(t, wp...))
+	e.decideNuclei("cves/a.yaml", "allow")
+	e.decideNuclei("cves/b.yaml", "allow")
+	e.publishing(true, "MIT")
+	id := e.addNuclei(svc, "r2")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	if p, _ := e.nucleiPointerIn("r2"); len(p.Sources) != 2 {
+		t.Fatalf("%+v", p)
+	}
+	if c := e.readInto(wordpress, "c2", tarGz(t, append(wp, [2]string{`repo/LICENSE.a\b`, "MIT"})...)); c.Rejected != 1 || c.Templates != 2 {
+		t.Errorf("counts %+v", c)
+	}
+	e.decideIn(1, "official", "http/x.yaml", "disallow")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	p, _ := e.nucleiPointerIn("r2")
+	if p.DecisionsRevision != e.revision() || len(p.Sources) != 2 || p.Sources[0].Slug != "official" || p.Sources[0].Templates != 1 ||
+		p.Sources[1].Templates != 2 {
+		t.Fatalf("the disallow was not delivered: %+v", p)
 	}
 }

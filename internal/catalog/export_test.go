@@ -27,3 +27,10 @@ func SetNucleiAfterSet(f func()) (reset func()) {
 	nucleiAfterSet = f
 	return func() { nucleiAfterSet = nil }
 }
+
+// SetNucleiBeforePack installs the seam called before a source's archive is packed (its error
+// fails that source's make); the returned function removes it.
+func SetNucleiBeforePack(f func(sourceID int32) error) (reset func()) {
+	nucleiBeforePack = f
+	return func() { nucleiBeforePack = nil }
+}

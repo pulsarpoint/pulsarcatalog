@@ -60,6 +60,17 @@ var severities = map[string]bool{"info": true, "low": true, "medium": true, "hig
 // megabytes. Cut marks what it drops.
 const quotedRunes = 200
 
+// The caps of what one template says, four times what was measured on 2026-12-14 in the real
+// archives (official 129694c, WordPress 31913f9; nuclei-final/logs/measure-*.log). Variables so
+// a test can lower them.
+var (
+	// maxIDBytes: the longest id is 126 bytes (WordPress,
+	// 2024/CVE-2024-29798-gratisfaction_…-1f2135ab-ef76-4539-81ad-51abc4e051ce.yaml; official's
+	// longest is 57). A key of the tables' indexes holds at most 2,704 bytes: a longer id failed
+	// the whole import.
+	maxIDBytes = 4 * 126
+)
+
 // Parse reads one file. helperFolders are the source's (each ends "/"). Its error starts with
 // path; every value from the file in it is cut to quotedRunes.
 func Parse(path string, data []byte, helperFolders []string) (Template, error) {
@@ -110,6 +121,9 @@ func Parse(path string, data []byte, helperFolders []string) (Template, error) {
 	id, isString := idValue.(string)
 	if !isString || !idPattern.MatchString(id) {
 		return Template{}, fmt.Errorf("%s: bad template id %q", path, Cut(fmt.Sprint(idValue), quotedRunes))
+	}
+	if len(id) > maxIDBytes {
+		return Template{}, fmt.Errorf("%s: the template id is %d bytes, over the cap of %d", path, len(id), maxIDBytes)
 	}
 	t.ID = id
 

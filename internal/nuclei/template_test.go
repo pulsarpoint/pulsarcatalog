@@ -238,3 +238,19 @@ func TestNULInATopLevelKeyIsRefused(t *testing.T) {
 		t.Errorf("an odd key: %v", err)
 	}
 }
+
+// An id longer than maxIDBytes is refused: the index of the ids holds a few kilobytes, and a
+// longer one failed the whole import (M9 of the final review).
+func TestAnIDOverTheCapIsRefused(t *testing.T) {
+	ok := strings.Repeat("a", maxIDBytes)
+	if _, err := Parse("t.yaml", []byte("id: "+ok+"\ninfo:\n  name: x\n"), nil); err != nil {
+		t.Fatalf("an id of %d bytes: %v", len(ok), err)
+	}
+	_, err := Parse("t.yaml", []byte("id: "+ok+"a\ninfo:\n  name: x\n"), nil)
+	if err == nil || errors.Is(err, ErrNotATemplate) || !strings.Contains(err.Error(), "over the cap") {
+		t.Fatalf("an id of %d bytes: %v", len(ok)+1, err)
+	}
+	if len(err.Error()) > 300 {
+		t.Errorf("the error quotes the id whole: %d bytes", len(err.Error()))
+	}
+}

@@ -585,3 +585,165 @@ func TestCutKeepsRunesWhole(t *testing.T) {
 		}
 	}
 }
+
+// paxArchive packs regular members under PAX headers, so a name may hold any byte but NUL.
+func paxArchive(t *testing.T, members ...member) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, m := range members {
+		h := &tar.Header{Name: m.name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(m.body)),
+			Format: tar.FormatPAX, PAXRecords: map[string]string{"path": m.name}}
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatalf("%q: %v", m.name, err)
+		}
+		if _, err := tw.Write([]byte(m.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// The path rule (F2 of the final review): a member whose stored path is not valid UTF-8, holds
+// a control character or a backslash, or is over 1,024 bytes is a named rejection of that file
+// alone, so nothing Pack refuses reaches the tables; its neighbours are kept. The rejection
+// names the path quoted and cut, and carries the sha256 of the whole path (what a stored path
+// is matched by).
+func TestEveryClassOfABadPathIsRejected(t *testing.T) {
+	long := "http/" + strings.Repeat("a", 1020) + ".yaml"
+	for name, c := range map[string]struct{ stored, why string }{
+		"backslash":               {`http\a.yaml`, "backslash"},
+		"newline":                 {"http/a\nb.yaml", "control character"},
+		"tab":                     {"http/a\tb.yaml", "control character"},
+		"DEL":                     {"http/a\x7fb.yaml", "control character"},
+		"a C1 control":            {"http/a\u0085b.yaml", "control character"},
+		"over 1,024 bytes":        {long, "over the cap of 1024 bytes"},
+		"not UTF-8":               {"http/a\xffb.yaml", "UTF-8"},
+		"1,024 bytes is not over": {strings.Repeat("a", 1019) + ".yaml", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			data := paxArchive(t,
+				member{name: "root/http/before.yaml", body: good("before")},
+				member{name: "root/" + c.stored, body: good("bad")},
+				member{name: "root/http/after.yaml", body: good("after")})
+			rep, s, err := readArchive(t, data, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var kept []string
+			for _, tpl := range s.templates {
+				kept = append(kept, tpl.Path)
+			}
+			if c.why == "" {
+				if len(kept) != 3 || len(rep.Rejected) != 0 {
+					t.Fatalf("kept %q, rejected %+v", kept, rep.Rejected)
+				}
+				return
+			}
+			if strings.Join(kept, " ") != "http/before.yaml http/after.yaml" || len(rep.Rejected) != 1 {
+				t.Fatalf("kept %q, rejected %+v", kept, rep.Rejected)
+			}
+			r := rep.Rejected[0]
+			if !strings.Contains(r.Why, c.why) || !strings.HasPrefix(r.Path, `"`) || !utf8.ValidString(r.Path) ||
+				strings.ContainsAny(r.Path, "\n\t\x7f\u0085") || len(r.Path) > 4*quotedRunes+2 {
+				t.Fatalf("rejected %q: %q", r.Path, r.Why)
+			}
+			if r.PathSHA256 != hexSHA([]byte(c.stored)) {
+				t.Errorf("the sha256 of the path is %q", r.PathSHA256)
+			}
+		})
+	}
+}
+
+// The rule holds for helper and licence files as for templates: a root file named like a
+// licence with a backslash (the reviewer's LICENSE.a\b) and a helper file with a newline are
+// rejected, never delivered.
+func TestABadPathOfAHelperOrALicenceIsRejected(t *testing.T) {
+	data := paxArchive(t,
+		member{name: "root/http/a.yaml", body: good("a")},
+		member{name: `root/LICENSE.a\b`, body: "MIT"},
+		member{name: "root/LICENSE", body: "MIT"},
+		member{name: "root/helpers/x\ny.txt", body: "x"},
+		member{name: "root/helpers/ok.txt", body: "ok"})
+	rep, s, err := readArchive(t, data, helperOpt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []string
+	for _, f := range s.files {
+		files = append(files, f.Kind+" "+f.Path)
+	}
+	if strings.Join(files, ", ") != "licence LICENSE, helper helpers/ok.txt" || len(rep.Rejected) != 2 || rep.Helpers != 1 {
+		t.Fatalf("files %q, report %+v", files, rep)
+	}
+}
+
+// F3 of the final review: the fingerprint's line of a helper is "\n" + path + " " + sha256. A
+// helper file whose name holds a newline could pass for two files (helpers/dir/a with the
+// sha256 of other content, then helpers/dir/b); it is rejected, so the line form cannot be
+// forged.
+func TestAHelperNameThatForgesAFingerprintLineIsRejected(t *testing.T) {
+	forged := "helpers/dir/a " + hexSHA([]byte("EVIL")) + "\nhelpers/dir/b"
+	tpl := "id: t\ninfo:\n  name: x\nhttp:\n  - payloads:\n      p: helpers/dir\n"
+	data := paxArchive(t,
+		member{name: "root/http/t.yaml", body: tpl},
+		member{name: "root/" + forged, body: "x"},
+		member{name: "root/helpers/dir/b", body: "b"})
+	rep, s, err := readArchive(t, data, helperOpt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.templates) != 1 || strings.Join(s.templates[0].Helpers, ",") != "helpers/dir" {
+		t.Fatalf("templates %+v", s.templates)
+	}
+	if len(s.files) != 1 || s.files[0].Path != "helpers/dir/b" || len(rep.Rejected) != 1 || !strings.Contains(rep.Rejected[0].Why, "control character") {
+		t.Fatalf("files %+v, rejected %+v", s.files, rep.Rejected)
+	}
+}
+
+// F7 of the final review: a path over the cap is not kept whole anywhere (the rejection names it
+// cut; what keeps a repeat of a path apart is not the path), and a repeat of it is skipped, as a
+// repeat of any path is.
+func TestAPathOverTheCapIsNotKeptWhole(t *testing.T) {
+	long := "root/http/" + strings.Repeat("é", 100_000) + ".yaml"
+	data := paxArchive(t,
+		member{name: "root/http/a.yaml", body: good("a")},
+		member{name: long, body: good("b")},
+		member{name: long, body: good("c")})
+	rep, s, err := readArchive(t, data, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.templates) != 1 || len(rep.Rejected) != 1 || rep.Skipped != 1 {
+		t.Fatalf("report %+v", rep)
+	}
+	if n := len(rep.Rejected[0].Path); n > 4*quotedRunes+2 {
+		t.Errorf("the rejection holds a path of %d bytes", n)
+	}
+}
+
+// An entry of the ignore list's files that breaks the path rule is dropped and named, as one
+// with U+0000 is; the others are kept, a folder's trailing "/" included.
+func TestAnIgnoreEntryThatBreaksThePathRuleIsDropped(t *testing.T) {
+	data := pack(t,
+		member{name: "root/a.yaml", body: good("a")},
+		member{name: "root/.nuclei-ignore", body: "tags: [dos]\nfiles: [http/a.yaml, \"x\\\\y.yaml\", \"a\\nb.yaml\", http/folder/, \"../up.yaml\"]\n"},
+	)
+	rep, _, err := readArchive(t, data, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(rep.IgnoreTags, ",") != "dos" || strings.Join(rep.IgnoreFiles, ",") != "http/a.yaml,http/folder/" {
+		t.Errorf("lists %q %q", rep.IgnoreTags, rep.IgnoreFiles)
+	}
+	if len(rep.Rejected) != 1 || rep.Rejected[0].Path != ".nuclei-ignore" || !strings.Contains(rep.Rejected[0].Why, "dropped") {
+		t.Errorf("rejected %+v", rep.Rejected)
+	}
+}

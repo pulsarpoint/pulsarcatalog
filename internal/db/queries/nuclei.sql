@@ -67,7 +67,9 @@ VALUES (@source_id, @path, @kind, @sha256, @bytes, @content);
 -- "\n" + path + " " + sha256 of the file (a folder: each file under it; a missing one: path + " missing").
 -- Only the templates that name a helper (282 of 110,209 on 2026-12-14): the others got theirs,
 -- sha256 of body alone (store.bodyFingerprint), when they were staged. It reads staged rows only,
--- so it runs before lockNuclei.
+-- so it runs before lockNuclei. The line form relies on the path rule of nuclei.Read: no stored
+-- path holds a newline (nor any control character), so a line's sha256 is the 64 hex after its
+-- last space and no file can pass for two.
 -- name: SetNucleiStagedFingerprints :exec
 WITH entries AS (
     SELECT t.path, h, f.path AS file_path, f.sha256 AS file_sha
@@ -100,10 +102,16 @@ SELECT count(*) FILTER (WHERE t.path IS NULL) AS new,
 FROM (SELECT path, fingerprint, sha256 FROM sec_nuclei_staged_templates WHERE source_id = @source_id::int) s
 FULL JOIN (SELECT path, fingerprint, sha256 FROM sec_nuclei_templates WHERE source_id = @source_id::int) t ON t.path = s.path;
 
--- How many of paths (a JSON array: the files a read rejected) are templates of the source now.
+-- How many templates of the source now are files a read rejected: named by their path (paths, a
+-- JSON array) or by the sha256 of their path (path_sha256s, a JSON array of hex: the read names a
+-- path the path rule refuses quoted and cut, and its sha256 is what matches it). The sha256 of
+-- each of the source's paths is worked out only when path_sha256s is not empty.
 -- name: CountNucleiTemplatePaths :one
-SELECT count(*) FROM jsonb_array_elements_text(@paths::jsonb) AS p(path)
-WHERE EXISTS (SELECT 1 FROM sec_nuclei_templates t WHERE t.source_id = @source_id::int AND t.path = p.path);
+SELECT count(*) FROM sec_nuclei_templates t
+WHERE t.source_id = @source_id::int
+    AND (t.path IN (SELECT jsonb_array_elements_text(@paths::jsonb))
+        OR (jsonb_array_length(@path_sha256s::jsonb) > 0
+            AND encode(sha256(convert_to(t.path, 'UTF8')), 'hex') IN (SELECT jsonb_array_elements_text(@path_sha256s::jsonb))));
 
 -- The difference is worked out before lockNuclei, and only written under it. The live rows of a
 -- source are written by an import of that source alone (decisions and a source's rules write

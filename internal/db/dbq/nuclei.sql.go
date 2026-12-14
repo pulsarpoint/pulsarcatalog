@@ -25,18 +25,25 @@ func (q *Queries) CountCVENucleiTemplates(ctx context.Context, cve string) (int6
 }
 
 const countNucleiTemplatePaths = `-- name: CountNucleiTemplatePaths :one
-SELECT count(*) FROM jsonb_array_elements_text($1::jsonb) AS p(path)
-WHERE EXISTS (SELECT 1 FROM sec_nuclei_templates t WHERE t.source_id = $2::int AND t.path = p.path)
+SELECT count(*) FROM sec_nuclei_templates t
+WHERE t.source_id = $1::int
+    AND (t.path IN (SELECT jsonb_array_elements_text($2::jsonb))
+        OR (jsonb_array_length($3::jsonb) > 0
+            AND encode(sha256(convert_to(t.path, 'UTF8')), 'hex') IN (SELECT jsonb_array_elements_text($3::jsonb))))
 `
 
 type CountNucleiTemplatePathsParams struct {
-	Paths    json.RawMessage
-	SourceID int32
+	SourceID    int32
+	Paths       json.RawMessage
+	PathSha256s json.RawMessage
 }
 
-// How many of paths (a JSON array: the files a read rejected) are templates of the source now.
+// How many templates of the source now are files a read rejected: named by their path (paths, a
+// JSON array) or by the sha256 of their path (path_sha256s, a JSON array of hex: the read names a
+// path the path rule refuses quoted and cut, and its sha256 is what matches it). The sha256 of
+// each of the source's paths is worked out only when path_sha256s is not empty.
 func (q *Queries) CountNucleiTemplatePaths(ctx context.Context, arg CountNucleiTemplatePathsParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countNucleiTemplatePaths, arg.Paths, arg.SourceID)
+	row := q.db.QueryRowContext(ctx, countNucleiTemplatePaths, arg.SourceID, arg.Paths, arg.PathSha256s)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -1850,7 +1857,9 @@ WHERE t.source_id = $1::int AND cardinality(t.helpers) > 0
 // "\n" + path + " " + sha256 of the file (a folder: each file under it; a missing one: path + " missing").
 // Only the templates that name a helper (282 of 110,209 on 2026-12-14): the others got theirs,
 // sha256 of body alone (store.bodyFingerprint), when they were staged. It reads staged rows only,
-// so it runs before lockNuclei.
+// so it runs before lockNuclei. The line form relies on the path rule of nuclei.Read: no stored
+// path holds a newline (nor any control character), so a line's sha256 is the 64 hex after its
+// last space and no file can pass for two.
 func (q *Queries) SetNucleiStagedFingerprints(ctx context.Context, sourceID int32) error {
 	_, err := q.db.ExecContext(ctx, setNucleiStagedFingerprints, sourceID)
 	return err
