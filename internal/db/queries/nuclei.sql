@@ -308,3 +308,62 @@ SELECT s.slug, t.path FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id 
 WHERE t.template_id = @template_id AND NOT (t.source_id = @source_id AND t.path = @path)
 ORDER BY s.id, t.path COLLATE "C"
 LIMIT 200;
+
+-- What a source's archive holds, in path order (byte order): the published templates, the
+-- helper files they name (a template's helper h names the file h or every file under h/, as
+-- SetNucleiFingerprints reads it), the licence files and, when the licence note is not empty,
+-- the notice (its note, with a newline added when it lacks one). A path that comes twice is
+-- kept once: a template, then a helper file, then the notice, then a licence file. rank is 1
+-- for a template (its content missing is has_content false). One statement, so one view.
+-- name: NucleiSetEntries :many
+SELECT e.path::text AS path, e.rank::int AS rank, e.has_content::boolean AS has_content, e.content::bytea AS content
+FROM (
+    SELECT DISTINCT ON (u.path COLLATE "C") u.path, u.rank, u.has_content, u.content
+    FROM (
+        SELECT t.path, 1 AS rank, c.path IS NOT NULL AS has_content, coalesce(c.content, ''::bytea) AS content
+        FROM sec_nuclei_templates t
+        LEFT JOIN sec_nuclei_contents c ON c.source_id = t.source_id AND c.path = t.path
+        WHERE t.source_id = @source_id::int AND t.state = 'published'
+        UNION ALL
+        SELECT f.path, 2, true, f.content
+        FROM sec_nuclei_files f
+        WHERE f.source_id = @source_id::int AND f.kind = 'helper' AND EXISTS (
+            SELECT 1 FROM sec_nuclei_templates t CROSS JOIN LATERAL unnest(t.helpers) AS h
+            WHERE t.source_id = f.source_id AND t.state = 'published'
+              AND (f.path = h OR starts_with(f.path, rtrim(h, '/') || '/')))
+        UNION ALL
+        SELECT @notice_name::text, 3, true,
+            convert_to(CASE WHEN right(s.licence_note, 1) = E'\n' THEN s.licence_note ELSE s.licence_note || E'\n' END, 'UTF8')
+        FROM nuclei_sources s
+        WHERE s.id = @source_id::int AND s.licence_note <> ''
+        UNION ALL
+        SELECT f.path, 4, true, f.content
+        FROM sec_nuclei_files f
+        WHERE f.source_id = @source_id::int AND f.kind = 'licence'
+    ) u
+    ORDER BY u.path COLLATE "C", u.rank
+) e
+ORDER BY e.path COLLATE "C";
+
+-- name: ListNucleiArchives :many
+SELECT source_id, sha256, list_sha256, bytes, templates, made_at FROM sec_nuclei_archives ORDER BY source_id;
+
+-- name: GetNucleiArchiveData :one
+SELECT data FROM sec_nuclei_archives WHERE source_id = @source_id::int;
+
+-- The archive of a source replaces the one before; a source that is gone takes none.
+-- name: SaveNucleiArchive :execrows
+INSERT INTO sec_nuclei_archives (source_id, sha256, bytes, list_sha256, templates, data, made_at)
+SELECT s.id, @sha256::text, @bytes::bigint, @list_sha256::text, @templates::int, @data::bytea, @made_at::timestamptz
+FROM nuclei_sources s WHERE s.id = @source_id::int
+ON CONFLICT (source_id) DO UPDATE SET sha256 = EXCLUDED.sha256, bytes = EXCLUDED.bytes, list_sha256 = EXCLUDED.list_sha256,
+    templates = EXCLUDED.templates, data = EXCLUDED.data, made_at = EXCLUDED.made_at;
+
+-- name: DeleteNucleiArchive :execrows
+DELETE FROM sec_nuclei_archives WHERE source_id = @source_id::int;
+
+-- Reads and clears the flag in one statement: what an import or a decision sets while a make
+-- runs is set after this and is made next time.
+-- name: TakeNucleiPending :one
+WITH old AS (SELECT pending FROM nuclei_state FOR UPDATE)
+UPDATE nuclei_state SET pending = false FROM old RETURNING old.pending::boolean AS pending;

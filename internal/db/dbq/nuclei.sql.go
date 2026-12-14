@@ -63,6 +63,18 @@ func (q *Queries) CountNucleiTemplates(ctx context.Context, arg CountNucleiTempl
 	return count, err
 }
 
+const deleteNucleiArchive = `-- name: DeleteNucleiArchive :execrows
+DELETE FROM sec_nuclei_archives WHERE source_id = $1::int
+`
+
+func (q *Queries) DeleteNucleiArchive(ctx context.Context, sourceID int32) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteNucleiArchive, sourceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteNucleiContents = `-- name: DeleteNucleiContents :exec
 DELETE FROM sec_nuclei_contents WHERE source_id = $1
 `
@@ -122,6 +134,17 @@ DELETE FROM sec_nuclei_templates WHERE source_id = $1
 func (q *Queries) DeleteNucleiTemplates(ctx context.Context, sourceID int32) error {
 	_, err := q.db.ExecContext(ctx, deleteNucleiTemplates, sourceID)
 	return err
+}
+
+const getNucleiArchiveData = `-- name: GetNucleiArchiveData :one
+SELECT data FROM sec_nuclei_archives WHERE source_id = $1::int
+`
+
+func (q *Queries) GetNucleiArchiveData(ctx context.Context, sourceID int32) ([]byte, error) {
+	row := q.db.QueryRowContext(ctx, getNucleiArchiveData, sourceID)
+	var data []byte
+	err := row.Scan(&data)
+	return data, err
 }
 
 const getNucleiDecision = `-- name: GetNucleiDecision :one
@@ -511,6 +534,49 @@ func (q *Queries) ListNucleiAlso(ctx context.Context, arg ListNucleiAlsoParams) 
 	for rows.Next() {
 		var i ListNucleiAlsoRow
 		if err := rows.Scan(&i.Slug, &i.Path); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNucleiArchives = `-- name: ListNucleiArchives :many
+SELECT source_id, sha256, list_sha256, bytes, templates, made_at FROM sec_nuclei_archives ORDER BY source_id
+`
+
+type ListNucleiArchivesRow struct {
+	SourceID   int32
+	Sha256     string
+	ListSha256 string
+	Bytes      int64
+	Templates  int32
+	MadeAt     time.Time
+}
+
+func (q *Queries) ListNucleiArchives(ctx context.Context) ([]ListNucleiArchivesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listNucleiArchives)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListNucleiArchivesRow{}
+	for rows.Next() {
+		var i ListNucleiArchivesRow
+		if err := rows.Scan(
+			&i.SourceID,
+			&i.Sha256,
+			&i.ListSha256,
+			&i.Bytes,
+			&i.Templates,
+			&i.MadeAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -995,6 +1061,83 @@ func (q *Queries) NucleiRevision(ctx context.Context) (int64, error) {
 	return revision, err
 }
 
+const nucleiSetEntries = `-- name: NucleiSetEntries :many
+SELECT e.path::text AS path, e.rank::int AS rank, e.has_content::boolean AS has_content, e.content::bytea AS content
+FROM (
+    SELECT DISTINCT ON (u.path COLLATE "C") u.path, u.rank, u.has_content, u.content
+    FROM (
+        SELECT t.path, 1 AS rank, c.path IS NOT NULL AS has_content, coalesce(c.content, ''::bytea) AS content
+        FROM sec_nuclei_templates t
+        LEFT JOIN sec_nuclei_contents c ON c.source_id = t.source_id AND c.path = t.path
+        WHERE t.source_id = $1::int AND t.state = 'published'
+        UNION ALL
+        SELECT f.path, 2, true, f.content
+        FROM sec_nuclei_files f
+        WHERE f.source_id = $1::int AND f.kind = 'helper' AND EXISTS (
+            SELECT 1 FROM sec_nuclei_templates t CROSS JOIN LATERAL unnest(t.helpers) AS h
+            WHERE t.source_id = f.source_id AND t.state = 'published'
+              AND (f.path = h OR starts_with(f.path, rtrim(h, '/') || '/')))
+        UNION ALL
+        SELECT $2::text, 3, true,
+            convert_to(CASE WHEN right(s.licence_note, 1) = E'\n' THEN s.licence_note ELSE s.licence_note || E'\n' END, 'UTF8')
+        FROM nuclei_sources s
+        WHERE s.id = $1::int AND s.licence_note <> ''
+        UNION ALL
+        SELECT f.path, 4, true, f.content
+        FROM sec_nuclei_files f
+        WHERE f.source_id = $1::int AND f.kind = 'licence'
+    ) u
+    ORDER BY u.path COLLATE "C", u.rank
+) e
+ORDER BY e.path COLLATE "C"
+`
+
+type NucleiSetEntriesParams struct {
+	SourceID   int32
+	NoticeName string
+}
+
+type NucleiSetEntriesRow struct {
+	Path       string
+	Rank       int32
+	HasContent bool
+	Content    []byte
+}
+
+// What a source's archive holds, in path order (byte order): the published templates, the
+// helper files they name (a template's helper h names the file h or every file under h/, as
+// SetNucleiFingerprints reads it), the licence files and, when the licence note is not empty,
+// the notice (its note, with a newline added when it lacks one). A path that comes twice is
+// kept once: a template, then a helper file, then the notice, then a licence file. rank is 1
+// for a template (its content missing is has_content false). One statement, so one view.
+func (q *Queries) NucleiSetEntries(ctx context.Context, arg NucleiSetEntriesParams) ([]NucleiSetEntriesRow, error) {
+	rows, err := q.db.QueryContext(ctx, nucleiSetEntries, arg.SourceID, arg.NoticeName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NucleiSetEntriesRow{}
+	for rows.Next() {
+		var i NucleiSetEntriesRow
+		if err := rows.Scan(
+			&i.Path,
+			&i.Rank,
+			&i.HasContent,
+			&i.Content,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nucleiSourceStateCounts = `-- name: NucleiSourceStateCounts :many
 SELECT source_id, state, count(*) AS n FROM sec_nuclei_templates GROUP BY source_id, state
 `
@@ -1172,6 +1315,41 @@ func (q *Queries) RaiseNucleiRevision(ctx context.Context) error {
 	return err
 }
 
+const saveNucleiArchive = `-- name: SaveNucleiArchive :execrows
+INSERT INTO sec_nuclei_archives (source_id, sha256, bytes, list_sha256, templates, data, made_at)
+SELECT s.id, $1::text, $2::bigint, $3::text, $4::int, $5::bytea, $6::timestamptz
+FROM nuclei_sources s WHERE s.id = $7::int
+ON CONFLICT (source_id) DO UPDATE SET sha256 = EXCLUDED.sha256, bytes = EXCLUDED.bytes, list_sha256 = EXCLUDED.list_sha256,
+    templates = EXCLUDED.templates, data = EXCLUDED.data, made_at = EXCLUDED.made_at
+`
+
+type SaveNucleiArchiveParams struct {
+	Sha256     string
+	Bytes      int64
+	ListSha256 string
+	Templates  int32
+	Data       []byte
+	MadeAt     time.Time
+	SourceID   int32
+}
+
+// The archive of a source replaces the one before; a source that is gone takes none.
+func (q *Queries) SaveNucleiArchive(ctx context.Context, arg SaveNucleiArchiveParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, saveNucleiArchive,
+		arg.Sha256,
+		arg.Bytes,
+		arg.ListSha256,
+		arg.Templates,
+		arg.Data,
+		arg.MadeAt,
+		arg.SourceID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setNucleiDecisions = `-- name: SetNucleiDecisions :exec
 INSERT INTO nuclei_decisions (source_id, template_id, decision, fingerprint, reasons, decided_by, decided_at)
 SELECT r.source_id, r.template_id, r.decision, r.fingerprint, ARRAY(SELECT jsonb_array_elements_text(r.reasons)),
@@ -1278,6 +1456,20 @@ func (q *Queries) SetNucleiStopped(ctx context.Context, arg SetNucleiStoppedPara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const takeNucleiPending = `-- name: TakeNucleiPending :one
+WITH old AS (SELECT pending FROM nuclei_state FOR UPDATE)
+UPDATE nuclei_state SET pending = false FROM old RETURNING old.pending::boolean AS pending
+`
+
+// Reads and clears the flag in one statement: what an import or a decision sets while a make
+// runs is set after this and is made next time.
+func (q *Queries) TakeNucleiPending(ctx context.Context) (bool, error) {
+	row := q.db.QueryRowContext(ctx, takeNucleiPending)
+	var pending bool
+	err := row.Scan(&pending)
+	return pending, err
 }
 
 const updateNucleiSource = `-- name: UpdateNucleiSource :execrows

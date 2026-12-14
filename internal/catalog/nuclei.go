@@ -2,6 +2,8 @@ package catalog
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -11,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/github"
+	"github.com/pulsarpoint/pulsarcatalog/internal/nuclei"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
@@ -235,4 +238,115 @@ func (s *Service) PreviewNucleiSource(ctx context.Context, id int32, in NucleiSo
 		return 0, 0, err
 	}
 	return s.st.PreviewNucleiRules(ctx, v)
+}
+
+// MakeNuclei makes or removes each source's archive, under the make lock; made says whether
+// anything changed. A source with data and publishing on gets an archive of its published
+// templates (nuclei.Pack of store.NucleiSetFiles) when the list of (path, file sha256) it would
+// hold differs from the one of the archive kept; a source with publishing off, or no published
+// template, has its archive removed; a source without data is not touched (its archive went
+// with its templates, and the pointer carries its entry). A source whose archive cannot be made
+// does not hold back the others; the errors are joined. When another make holds the lock,
+// nothing is done and made is false.
+func (s *Service) MakeNuclei(ctx context.Context) (made bool, err error) {
+	l, taken, err := s.st.TryLockNucleiMake(ctx)
+	if err != nil || !taken {
+		return false, err
+	}
+	defer l.Release()
+	return s.makeNuclei(ctx)
+}
+
+// MakeNucleiIfPending is MakeNuclei when a change waits (an import, a decision, a change of a
+// source): the flag is cleared before the tables are read, so a change that commits while the
+// make runs is made next time, and a make that fails sets it again. When another make holds the
+// lock, the flag is left as it is.
+func (s *Service) MakeNucleiIfPending(ctx context.Context) (made bool, err error) {
+	l, taken, err := s.st.TryLockNucleiMake(ctx)
+	if err != nil || !taken {
+		return false, err
+	}
+	defer l.Release()
+	pending, err := s.st.TakeNucleiPending(ctx)
+	if err != nil || !pending {
+		return false, err
+	}
+	made, err = s.makeNuclei(ctx)
+	if err != nil {
+		if perr := s.st.SetNucleiPending(context.WithoutCancel(ctx)); perr != nil {
+			err = errors.Join(err, perr)
+		}
+	}
+	return made, err
+}
+
+func (s *Service) makeNuclei(ctx context.Context) (made bool, err error) {
+	sources, err := s.st.NucleiSources(ctx)
+	if err != nil {
+		return false, err
+	}
+	rows, err := s.st.NucleiArchives(ctx)
+	if err != nil {
+		return false, err
+	}
+	have := make(map[int32]store.NucleiArchive, len(rows))
+	for _, r := range rows {
+		have[r.SourceID] = r
+	}
+	var errs []error
+	for _, src := range sources {
+		if !src.HasData {
+			continue
+		}
+		did, err := s.makeNucleiSource(ctx, src, have[src.ID])
+		made = made || did
+		if err != nil {
+			errs = append(errs, fmt.Errorf("nuclei source %s: %w", src.Slug, err))
+		}
+	}
+	return made, errors.Join(errs...)
+}
+
+// makeNucleiSource makes or removes one source's archive; kept is the one now stored (zero
+// SHA256 when none). The source's files are read once and held until packed: about the size
+// of the published templates and their helpers, plus the archive.
+func (s *Service) makeNucleiSource(ctx context.Context, src store.NucleiSource, kept store.NucleiArchive) (bool, error) {
+	remove := func() (bool, error) {
+		if kept.SHA256 == "" {
+			return false, nil
+		}
+		return s.st.RemoveNucleiArchive(ctx, src.ID)
+	}
+	if !src.Publishing {
+		return remove()
+	}
+	var entries []nuclei.Entry
+	list := sha256.New()
+	templates, err := s.st.NucleiSetFiles(ctx, src.ID, func(path string, content []byte) error {
+		sum := sha256.Sum256(content)
+		fmt.Fprintf(list, "%s %s\n", path, hex.EncodeToString(sum[:]))
+		entries = append(entries, nuclei.Entry{Path: path, Content: content})
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	if templates == 0 {
+		return remove()
+	}
+	listSHA := hex.EncodeToString(list.Sum(nil))
+	if kept.SHA256 != "" && kept.ListSHA256 == listSHA {
+		return false, nil
+	}
+	data, err := nuclei.Pack(entries)
+	if err != nil {
+		return false, err
+	}
+	sum := sha256.Sum256(data)
+	a := store.NucleiArchive{SourceID: src.ID, SHA256: hex.EncodeToString(sum[:]), ListSHA256: listSHA, Bytes: int64(len(data)),
+		Templates: templates, MadeAt: s.clock()}
+	if err := s.st.SaveNucleiArchive(ctx, a, data); err != nil {
+		return false, err
+	}
+	return true, nil
 }

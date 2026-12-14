@@ -9,7 +9,9 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"gocloud.dev/blob"
@@ -215,5 +217,126 @@ func TestReadPointer(t *testing.T) {
 	}
 	if _, _, err := publish.ReadPointer(ctx, b); err == nil {
 		t.Fatal("a latest.json that is not JSON was read")
+	}
+}
+
+func TestThePointerRoundTrip(t *testing.T) {
+	b := memblob.OpenBucket(nil)
+	defer b.Close()
+	if _, raw, ok, err := publish.ReadNucleiPointer(t.Context(), b); ok || err != nil || raw != "" {
+		t.Fatalf("no pointer: %q %v %v", raw, ok, err)
+	}
+	p := publish.NucleiPointer{Format: publish.NucleiFormat, MadeAt: "2026-12-14T09:00:00.000Z", DecisionsRevision: 7,
+		Sources: []publish.NucleiPointerSource{{Slug: "official", Name: "Official", Repository: "o/r", Commit: "abc", LicenceNote: "MIT <x>",
+			Archive: publish.NucleiArchiveKey(strings.Repeat("a", 64)), SHA256: strings.Repeat("a", 64), Bytes: 12, Templates: 3}}}
+	raw, err := publish.WriteNucleiPointer(t.Context(), b, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, rawBack, ok, err := publish.ReadNucleiPointer(t.Context(), b)
+	if err != nil || !ok || rawBack != raw || !reflect.DeepEqual(got, p) {
+		t.Fatalf("%+v %v %v\nraw %s\nwas %s", got, ok, err, rawBack, raw)
+	}
+	stored, _ := b.ReadAll(t.Context(), publish.NucleiLatestKey)
+	if string(stored) != raw || publish.NucleiLatestKey != "v1/nuclei/latest.json" {
+		t.Errorf("stored %s", stored)
+	}
+	for _, key := range []string{`"slug"`, `"licence_note"`, `"decisions_revision"`, `"made_at"`, `"templates"`} {
+		if !strings.Contains(raw, key) {
+			t.Errorf("no %s in %s", key, raw)
+		}
+	}
+	// no sources is an empty list, never null
+	raw, err = publish.WriteNucleiPointer(t.Context(), b, publish.NucleiPointer{Format: publish.NucleiFormat, MadeAt: "x"})
+	if err != nil || !strings.Contains(raw, `"sources":[]`) {
+		t.Errorf("%s %v", raw, err)
+	}
+}
+
+func TestReadingAPointerIsBoundedAndChecksItsFormat(t *testing.T) {
+	b := memblob.OpenBucket(nil)
+	defer b.Close()
+	put := func(s string) {
+		if err := b.WriteAll(t.Context(), publish.NucleiLatestKey, []byte(s), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, s := range map[string]string{
+		"another format": `{"format":"pulsarcatalog-nuclei/v2","sources":[]}`, "no format": `{"sources":[]}`,
+		"not json": `<html>`, "too big": `{"format":"pulsarcatalog-nuclei/v1","made_at":"` + strings.Repeat("x", publish.MaxNucleiPointer) + `","sources":[]}`,
+	} {
+		put(s)
+		if _, _, ok, err := publish.ReadNucleiPointer(t.Context(), b); err == nil || ok {
+			t.Errorf("%s: %v %v", name, ok, err)
+		}
+	}
+}
+
+func TestAnArchiveIsPutOnceAndListed(t *testing.T) {
+	b := memblob.OpenBucket(nil)
+	defer b.Close()
+	data := []byte("archive bytes")
+	sum := sha256.Sum256(data)
+	sha := hex.EncodeToString(sum[:])
+	if err := publish.PutNucleiArchive(t.Context(), b, sha, data); err != nil {
+		t.Fatal(err)
+	}
+	// already there: left as it is, no error, nothing rewritten
+	if err := publish.PutNucleiArchive(t.Context(), b, sha, data); err != nil {
+		t.Fatalf("again: %v", err)
+	}
+	got, err := b.ReadAll(t.Context(), publish.NucleiArchiveKey(sha))
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("%q %v", got, err)
+	}
+	// a sha that is not the data's, or not a sha, is refused
+	if err := publish.PutNucleiArchive(t.Context(), b, strings.Repeat("0", 64), data); err == nil {
+		t.Error("a key that is not the content's hash")
+	}
+	if err := publish.PutNucleiArchive(t.Context(), b, "../x", data); err == nil {
+		t.Error("a key that is no hash")
+	}
+	// strays under the prefix are not listed
+	for _, k := range []string{"v1/nuclei/archives/notes.txt", "v1/nuclei/archives/" + strings.Repeat("A", 64) + ".tar.gz", "v1/nuclei/archives/sub/" + strings.Repeat("b", 64) + ".tar.gz", "v1/nuclei/latest.json"} {
+		if err := b.WriteAll(t.Context(), k, []byte("x"), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys, err := publish.ListNucleiArchives(t.Context(), b)
+	if err != nil || !slices.Equal(keys, []string{publish.NucleiArchiveKey(sha)}) {
+		t.Errorf("%q %v", keys, err)
+	}
+	if err := publish.DeleteNucleiArchive(t.Context(), b, publish.NucleiArchiveKey(sha)); err != nil {
+		t.Fatal(err)
+	}
+	if err := publish.DeleteNucleiArchive(t.Context(), b, publish.NucleiArchiveKey(sha)); err != nil {
+		t.Errorf("deleting what is gone: %v", err)
+	}
+	if keys, _ := publish.ListNucleiArchives(t.Context(), b); len(keys) != 0 {
+		t.Errorf("%q", keys)
+	}
+}
+
+func TestDeleteStaysUnderThePrefix(t *testing.T) {
+	b := memblob.OpenBucket(nil)
+	defer b.Close()
+	sha := strings.Repeat("c", 64)
+	keys := []string{"v1/latest.json", publish.NucleiLatestKey, "v1/versions/1.json.gz", "v1/nuclei/archives/", "v1/nuclei/archives/x.tar.gz",
+		"v1/nuclei/archives/" + sha, "v1/nuclei/archives/" + sha + ".tar.gz/", "v1/nuclei/archives/../latest.json",
+		"v1/nuclei/archives/" + strings.Repeat("C", 64) + ".tar.gz", "v1/nuclei/archives/" + sha[:63] + ".tar.gz", "/v1/nuclei/archives/" + sha + ".tar.gz",
+		"v1/nuclei/archives/sub/" + sha + ".tar.gz", "v1/nuclei/archives/" + sha + ".tar.gz\n"}
+	written := map[string]bool{}
+	for _, k := range keys {
+		written[k] = b.WriteAll(t.Context(), k, []byte("x"), nil) == nil
+	}
+	for _, k := range keys {
+		if err := publish.DeleteNucleiArchive(t.Context(), b, k); err == nil {
+			t.Errorf("%q was accepted", k)
+		}
+	}
+	for _, k := range keys {
+		if ex, _ := b.Exists(t.Context(), k); written[k] && !ex {
+			t.Errorf("%q is gone", k)
+		}
 	}
 }

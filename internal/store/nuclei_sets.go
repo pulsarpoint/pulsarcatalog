@@ -1,0 +1,120 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/db"
+	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
+	"github.com/pulsarpoint/pulsarcatalog/internal/nuclei"
+)
+
+// NucleiArchive is the newest archive of a source, without its bytes (NucleiArchiveData).
+// SHA256 is of the archive's bytes; ListSHA256 of the list of (path, file sha256) it holds.
+type NucleiArchive struct {
+	SourceID   int32
+	SHA256     string
+	ListSHA256 string
+	Bytes      int64
+	Templates  int
+	MadeAt     time.Time
+}
+
+// TryLockNucleiMake takes the session lock of making the archives without waiting: taken is
+// false when another make holds it. See TryLockSchedule.
+func (s *Store) TryLockNucleiMake(ctx context.Context) (l *SessionLock, taken bool, err error) {
+	return s.lockSession(ctx, lockNucleiMake, true)
+}
+
+// NucleiSetFiles delivers, in path order (byte order), what the archive of source sourceID
+// holds: the templates in state published; the helper files those templates name (a folder
+// named gives every file under it); the licence files; and NoticeName with the licence note
+// (a newline added when it lacks one) when the note is not empty. Nothing else. A path that
+// would come twice comes once: a template, then a helper file, then the notice, then a licence
+// file. templates is how many templates were delivered. The bytes are read in one statement,
+// one view of the database, so an import that commits meanwhile is wholly in or wholly out.
+// The content handed to each is not copied again: it may be kept, and is not to be changed. A source with no data delivers nothing.
+func (s *Store) NucleiSetFiles(ctx context.Context, sourceID int32, each func(path string, content []byte) error) (templates int, err error) {
+	rows, err := s.q.NucleiSetEntries(ctx, dbq.NucleiSetEntriesParams{SourceID: sourceID, NoticeName: nuclei.NoticeName})
+	if err != nil {
+		return 0, db.CleanError(err)
+	}
+	for i := range rows {
+		r := &rows[i]
+		if !r.HasContent {
+			return 0, fmt.Errorf("nuclei source %d: the template %s has no stored content", sourceID, r.Path)
+		}
+		if err := each(r.Path, r.Content); err != nil {
+			return templates, err
+		}
+		if r.Rank == 1 {
+			templates++
+		}
+	}
+	return templates, nil
+}
+
+// NucleiArchives lists the archive of each source that has one, in source order.
+func (s *Store) NucleiArchives(ctx context.Context) ([]NucleiArchive, error) {
+	rows, err := s.q.ListNucleiArchives(ctx)
+	if err != nil {
+		return nil, db.CleanError(err)
+	}
+	out := make([]NucleiArchive, len(rows))
+	for i, r := range rows {
+		out[i] = NucleiArchive{SourceID: r.SourceID, SHA256: r.Sha256, ListSHA256: r.ListSha256, Bytes: r.Bytes, Templates: int(r.Templates), MadeAt: r.MadeAt}
+	}
+	return out, nil
+}
+
+// NucleiArchiveData reads the bytes of a source's archive; ok is false when it has none.
+func (s *Store) NucleiArchiveData(ctx context.Context, sourceID int32) (data []byte, ok bool, err error) {
+	data, err = s.q.GetNucleiArchiveData(ctx, sourceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, db.CleanError(err)
+	}
+	return data, true, nil
+}
+
+// SaveNucleiArchive keeps data as the archive of a.SourceID, in place of the one before. A
+// source removed meanwhile takes none (not an error: the make is over for it).
+func (s *Store) SaveNucleiArchive(ctx context.Context, a NucleiArchive, data []byte) error {
+	return s.inNucleiTx(ctx, func(q *dbq.Queries) error {
+		_, err := q.SaveNucleiArchive(ctx, dbq.SaveNucleiArchiveParams{SourceID: a.SourceID, Sha256: a.SHA256, Bytes: a.Bytes,
+			ListSha256: a.ListSHA256, Templates: int32(a.Templates), Data: data, MadeAt: a.MadeAt.UTC().Truncate(time.Millisecond)})
+		return db.CleanError(err)
+	})
+}
+
+// RemoveNucleiArchive deletes a source's archive; gone says whether there was one.
+func (s *Store) RemoveNucleiArchive(ctx context.Context, sourceID int32) (gone bool, err error) {
+	err = s.inNucleiTx(ctx, func(q *dbq.Queries) error {
+		n, err := q.DeleteNucleiArchive(ctx, sourceID)
+		gone = n > 0
+		return db.CleanError(err)
+	})
+	return gone, err
+}
+
+// TakeNucleiPending says whether a change waits to be made, and clears it, in one statement
+// under lockNuclei: what is set while the make runs is set after this. SetNucleiPending sets
+// it again (a make that failed).
+func (s *Store) TakeNucleiPending(ctx context.Context) (pending bool, err error) {
+	err = s.inNucleiTx(ctx, func(q *dbq.Queries) error {
+		var err error
+		pending, err = q.TakeNucleiPending(ctx)
+		return db.CleanError(err)
+	})
+	return pending, err
+}
+
+// SetNucleiPending says that the archives wait to be made.
+func (s *Store) SetNucleiPending(ctx context.Context) error {
+	return s.inNucleiTx(ctx, func(q *dbq.Queries) error { return db.CleanError(q.SetNucleiPending(ctx)) })
+}

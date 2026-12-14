@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -253,3 +254,164 @@ func CleanPrefix(p string) (string, error) {
 }
 
 var errBadPrefix = errors.New("the prefix is folder names joined by slashes, without empty parts, \".\", \"..\", backslashes or control characters")
+
+// NucleiLatestKey is the pointer to the Nuclei templates' archives (under the target's prefix,
+// when it has one), beside the catalogue's and untouched by its version numbers.
+const NucleiLatestKey = "v1/nuclei/latest.json"
+
+// NucleiArchivesPrefix is where the archives are, for a listing of what a target holds.
+const NucleiArchivesPrefix = "v1/nuclei/archives/"
+
+// NucleiFormat is the Format of a NucleiPointer.
+const NucleiFormat = "pulsarcatalog-nuclei/v1"
+
+// MaxNucleiPointer is the most ReadNucleiPointer reads of an object (ReadPointer has no bound
+// of its own; the Nuclei pointer is small, a few hundred bytes a source).
+const MaxNucleiPointer = 1 << 20
+
+// NucleiArchiveKey is where the archive of content sha (lowercase hex SHA-256 of the archive's
+// bytes) is written. Its name is its content, so it never changes and is uploaded once.
+func NucleiArchiveKey(sha string) string { return NucleiArchivesPrefix + sha + ".tar.gz" }
+
+// nucleiArchiveKey is the only form of a key PutNucleiArchive, ListNucleiArchives and
+// DeleteNucleiArchive deal with.
+var nucleiArchiveKey = regexp.MustCompile(`^v1/nuclei/archives/[0-9a-f]{64}\.tar\.gz$`)
+
+// NucleiPointer is v1/nuclei/latest.json: when it was made, the decisions' revision it was made
+// at and the sources, in the order they were added.
+type NucleiPointer struct {
+	Format            string                `json:"format"`
+	MadeAt            string                `json:"made_at"`
+	DecisionsRevision int64                 `json:"decisions_revision"`
+	Sources           []NucleiPointerSource `json:"sources"`
+}
+
+// NucleiPointerSource is one source's archive. Archive is its key (NucleiArchiveKey), SHA256
+// the archive's, Templates how many published templates it holds.
+type NucleiPointerSource struct {
+	Slug        string `json:"slug"`
+	Name        string `json:"name"`
+	Repository  string `json:"repository"`
+	Commit      string `json:"commit"`
+	LicenceNote string `json:"licence_note"`
+	Archive     string `json:"archive"`
+	SHA256      string `json:"sha256"`
+	Bytes       int64  `json:"bytes"`
+	Templates   int    `json:"templates"`
+}
+
+// WriteNucleiPointer writes the pointer p and returns the text written. Call it only after the
+// archives p names are written.
+func WriteNucleiPointer(ctx context.Context, b *blob.Bucket, p NucleiPointer) (raw string, err error) {
+	if p.Sources == nil {
+		p.Sources = []NucleiPointerSource{}
+	}
+	ptr, err := json.Marshal(p)
+	if err != nil {
+		return "", fmt.Errorf("publish: %w", err)
+	}
+	if err := put(ctx, b, NucleiLatestKey, "application/json", ptr, false); err != nil {
+		return "", err
+	}
+	return string(ptr), nil
+}
+
+// ReadNucleiPointer reads the pointer and the text it was read from; ok is false when the
+// bucket has none. An object over MaxNucleiPointer, one that is not JSON and one whose format
+// is not NucleiFormat are errors. An error never carries the bucket's name or its endpoint.
+func ReadNucleiPointer(ctx context.Context, b *blob.Bucket) (p NucleiPointer, raw string, ok bool, err error) {
+	data, ok, err := readBounded(ctx, b, NucleiLatestKey, MaxNucleiPointer)
+	if !ok || err != nil {
+		return NucleiPointer{}, "", false, err
+	}
+	if err := json.Unmarshal(data, &p); err != nil {
+		return NucleiPointer{}, "", false, fmt.Errorf("publish: %s is not a pointer", NucleiLatestKey)
+	}
+	if p.Format != NucleiFormat {
+		return NucleiPointer{}, "", false, fmt.Errorf("publish: %s has the format %q, not %q", NucleiLatestKey, p.Format, NucleiFormat)
+	}
+	return p, string(data), true, nil
+}
+
+// readBounded reads one object of at most max bytes; ok is false when it does not exist.
+func readBounded(ctx context.Context, b *blob.Bucket, key string, max int64) ([]byte, bool, error) {
+	r, err := b.NewReader(ctx, key, nil)
+	switch {
+	case err == nil:
+	case gcerrors.Code(err) == gcerrors.NotFound:
+		return nil, false, nil
+	case ctx.Err() != nil:
+		return nil, false, fmt.Errorf("publish: reading %s: %w", key, ctx.Err())
+	default:
+		return nil, false, fmt.Errorf("publish: reading %s failed (%s)", key, gcerrors.Code(err))
+	}
+	defer r.Close()
+	if r.Size() > max {
+		return nil, false, fmt.Errorf("publish: %s is over %d bytes", key, max)
+	}
+	data, err := io.ReadAll(io.LimitReader(r, max+1))
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return nil, false, fmt.Errorf("publish: reading %s: %w", key, ctx.Err())
+	case err != nil:
+		return nil, false, fmt.Errorf("publish: reading %s failed (%s)", key, gcerrors.Code(err))
+	case int64(len(data)) > max:
+		return nil, false, fmt.Errorf("publish: %s is over %d bytes", key, max)
+	}
+	return data, true, nil
+}
+
+// PutNucleiArchive writes the archive data under its key (NucleiArchiveKey of sha, which must
+// be data's SHA-256). An object already there is left as it is: its name is its content.
+func PutNucleiArchive(ctx context.Context, b *blob.Bucket, sha string, data []byte) error {
+	key := NucleiArchiveKey(sha)
+	sum := sha256.Sum256(data)
+	if !nucleiArchiveKey.MatchString(key) || sha != hex.EncodeToString(sum[:]) {
+		return errors.New("publish: an archive is written under the SHA-256 of its bytes")
+	}
+	err := put(ctx, b, key, "application/gzip", data, true)
+	if errors.Is(err, ErrVersionExists) {
+		return nil
+	}
+	return err
+}
+
+// ListNucleiArchives lists the archives the bucket holds: their keys, only those of the form
+// NucleiArchiveKey makes. An error never carries the bucket's name or its endpoint.
+func ListNucleiArchives(ctx context.Context, b *blob.Bucket) ([]string, error) {
+	var keys []string
+	it := b.List(&blob.ListOptions{Prefix: NucleiArchivesPrefix})
+	for {
+		o, err := it.Next(ctx)
+		switch {
+		case errors.Is(err, io.EOF):
+			return keys, nil
+		case err != nil && ctx.Err() != nil:
+			return nil, fmt.Errorf("publish: listing %s: %w", NucleiArchivesPrefix, ctx.Err())
+		case err != nil && gcerrors.Code(err) == gcerrors.PermissionDenied:
+			return nil, fmt.Errorf("publish: listing %s was refused (%s): the target's key may lack the list permission", NucleiArchivesPrefix, gcerrors.Code(err))
+		case err != nil:
+			return nil, fmt.Errorf("publish: listing %s failed (%s)", NucleiArchivesPrefix, gcerrors.Code(err))
+		}
+		if !o.IsDir && nucleiArchiveKey.MatchString(o.Key) {
+			keys = append(keys, o.Key)
+		}
+	}
+}
+
+// DeleteNucleiArchive deletes one archive. A key that is not NucleiArchiveKey of a SHA-256 is
+// refused, nothing deleted: this is the only delete PulsarCatalog does on a target. An archive
+// that is not there is not an error.
+func DeleteNucleiArchive(ctx context.Context, b *blob.Bucket, key string) error {
+	if !nucleiArchiveKey.MatchString(key) {
+		return errors.New("publish: only an archive under " + NucleiArchivesPrefix + " is deleted")
+	}
+	err := b.Delete(ctx, key)
+	switch {
+	case err == nil, gcerrors.Code(err) == gcerrors.NotFound:
+		return nil
+	case ctx.Err() != nil:
+		return fmt.Errorf("publish: deleting %s: %w", key, ctx.Err())
+	}
+	return fmt.Errorf("publish: deleting %s failed (%s)", key, gcerrors.Code(err))
+}
