@@ -240,8 +240,8 @@ func (s *Service) PreviewNucleiSource(ctx context.Context, id int32, in NucleiSo
 	return s.st.PreviewNucleiRules(ctx, v)
 }
 
-// MakeNuclei makes or removes each source's archive, under the make lock; made says whether
-// anything changed. A source with data and publishing on gets an archive of its published
+// MakeNuclei makes or removes each source's archive, under the make lock, whether a change
+// waits or not (makeAll); made says whether anything changed. A source with data and publishing on gets an archive of its published
 // templates (nuclei.Pack of store.NucleiSetFiles) when the list of (path, file sha256) it would
 // hold differs from the one of the archive kept; a source with publishing off, or no published
 // template, has its archive removed; a source without data is not touched (its archive went
@@ -254,13 +254,14 @@ func (s *Service) MakeNuclei(ctx context.Context) (made bool, err error) {
 		return false, err
 	}
 	defer l.Release()
-	return s.makeNuclei(ctx)
+	return s.makeAll(ctx, false)
 }
 
 // MakeNucleiIfPending is MakeNuclei when a change waits (an import, a decision, a change of a
-// source): the flag is cleared before the tables are read, so a change that commits while the
-// make runs is made next time, and a make that fails sets it again. When another make holds the
-// lock, the flag is left as it is.
+// source). The flag is cleared only after every archive was made, and only when nothing asked
+// for a make meanwhile (makeAll): a change that commits while the make runs is made next time,
+// and a make that fails, or is cut off at any point, leaves the flag as it was. When another make
+// holds the lock, the flag is left as it is.
 func (s *Service) MakeNucleiIfPending(ctx context.Context) (made bool, err error) {
 	l, taken, err := s.st.TryLockNucleiMake(ctx)
 	if err != nil || !taken {
@@ -272,16 +273,23 @@ func (s *Service) MakeNucleiIfPending(ctx context.Context) (made bool, err error
 
 // makeIfPending is MakeNucleiIfPending's work, under the make lock.
 func (s *Service) makeIfPending(ctx context.Context) (made bool, err error) {
-	pending, err := s.st.TakeNucleiPending(ctx)
-	if err != nil || !pending {
+	return s.makeAll(ctx, true)
+}
+
+// makeAll is a make, under the make lock: the counters and the flag are read first
+// (NucleiMakeState); with onlyPending, nothing is done unless a change waits. When every source
+// was made without an error and the flag was set, it is cleared under the counters read first
+// (ClearNucleiPending): a change since then moved them and stays to be made. Nothing puts the
+// flag back after a failure: it was never cleared.
+func (s *Service) makeAll(ctx context.Context, onlyPending bool) (made bool, err error) {
+	revision, imports, pending, err := s.st.NucleiMakeState(ctx)
+	if err != nil || (onlyPending && !pending) {
 		return false, err
 	}
-	made, err = s.makeNuclei(ctx)
-	if err != nil {
-		if perr := s.st.SetNucleiPending(context.WithoutCancel(ctx)); perr != nil {
-			err = joinFailures(err, perr)
-		}
+	if made, err = s.makeNuclei(ctx); err != nil || !pending {
+		return made, err
 	}
+	_, err = s.st.ClearNucleiPending(ctx, revision, imports)
 	return made, err
 }
 
@@ -347,8 +355,9 @@ func (s *Service) makeNuclei(ctx context.Context) (made bool, err error) {
 // source's row (publishing, licence note), the archive kept and the source's set, packs, and
 // hands the counters to SaveNucleiArchive, which stores nothing when a decision, a change of a
 // source or an import has happened since. The source is then done again from the top, at most
-// nucleiMakeTries times; after that its row is left as it was, pending is set again (the next
-// tick makes it) and the make goes on with the next source. made says a row was stored or
+// nucleiMakeTries times; after that its row is left as it was and the make goes on with the next
+// source: what refused the save moved the counters, so the make does not clear pending and the
+// next round makes the source. made says a row was stored or
 // removed. The source's files are held until packed: about the size of the published templates
 // and their helpers, plus the archive.
 func (s *Service) makeNucleiSource(ctx context.Context, id int32) (bool, error) {
@@ -426,5 +435,5 @@ func (s *Service) makeNucleiSource(ctx context.Context, id int32) (bool, error) 
 			return saved, err
 		}
 	}
-	return false, s.st.SetNucleiPending(ctx)
+	return false, nil
 }

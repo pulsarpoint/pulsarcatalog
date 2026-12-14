@@ -187,7 +187,7 @@ func TestATickWhileAnImportIsWrittenWaitsForTheNext(t *testing.T) {
 	if _, err := d.ExecContext(ctx, `UPDATE publish_targets SET enabled = true, nuclei = true`); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetNucleiPending(ctx); err != nil {
+	if _, err := d.ExecContext(ctx, `UPDATE nuclei_state SET pending = true`); err != nil { // a change waits
 		t.Fatal(err)
 	}
 	st.SetNucleiWait(50 * time.Millisecond)

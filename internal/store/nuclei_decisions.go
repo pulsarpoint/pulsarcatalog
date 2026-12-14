@@ -386,41 +386,27 @@ func (s *Store) SetNucleiWait(d time.Duration) { s.nucleiWait.Store(int64(d)) }
 // default for fn): when an import holds it longer, the error is ErrNucleiWriting and nothing is
 // written.
 func (s *Store) inNucleiTx(ctx context.Context, fn func(q *dbq.Queries) error) error {
-	return s.nucleiTx(ctx, true, fn)
-}
-
-// inNucleiTxWaiting is inNucleiTx with no limit on the wait: for a write that must not be lost
-// to an import (the make setting pending again after it failed).
-func (s *Store) inNucleiTxWaiting(ctx context.Context, fn func(q *dbq.Queries) error) error {
-	return s.nucleiTx(ctx, false, fn)
-}
-
-func (s *Store) nucleiTx(ctx context.Context, bounded bool, fn func(q *dbq.Queries) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return db.CleanError(err)
 	}
 	defer tx.Rollback()
-	if bounded {
-		wait := time.Duration(s.nucleiWait.Load())
-		if wait <= 0 {
-			wait = nucleiWaitDefault
-		}
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`SET LOCAL lock_timeout = %d`, max(wait.Milliseconds(), 1))); err != nil {
-			return db.CleanError(err)
-		}
+	wait := time.Duration(s.nucleiWait.Load())
+	if wait <= 0 {
+		wait = nucleiWaitDefault
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`SET LOCAL lock_timeout = %d`, max(wait.Milliseconds(), 1))); err != nil {
+		return db.CleanError(err)
 	}
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockNuclei); err != nil {
 		var pe *pgconn.PgError
-		if bounded && errors.As(err, &pe) && pe.Code == "55P03" { // lock_not_available: lock_timeout ran out
+		if errors.As(err, &pe) && pe.Code == "55P03" { // lock_not_available: lock_timeout ran out
 			return ErrNucleiWriting
 		}
 		return db.CleanError(err)
 	}
-	if bounded {
-		if _, err := tx.ExecContext(ctx, `SET LOCAL lock_timeout TO DEFAULT`); err != nil {
-			return db.CleanError(err)
-		}
+	if _, err := tx.ExecContext(ctx, `SET LOCAL lock_timeout TO DEFAULT`); err != nil {
+		return db.CleanError(err)
 	}
 	if err := fn(s.q.WithTx(tx)); err != nil {
 		return err

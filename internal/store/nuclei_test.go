@@ -1076,11 +1076,8 @@ func TestTheWaitCanBeSetWhileWritesRun(t *testing.T) {
 	done := make(chan error)
 	go func() {
 		var err error
-		for range 20 {
-			if err = s.SetNucleiPending(t.Context()); err != nil {
-				break
-			}
-			if _, err = s.TakeNucleiPending(t.Context()); err != nil {
+		for range 40 {
+			if _, err = s.ClearNucleiPending(t.Context(), 0, 0); err != nil {
 				break
 			}
 		}

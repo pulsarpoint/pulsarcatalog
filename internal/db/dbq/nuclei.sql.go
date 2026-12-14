@@ -12,6 +12,29 @@ import (
 	"time"
 )
 
+const clearNucleiPending = `-- name: ClearNucleiPending :execrows
+UPDATE nuclei_state SET pending = false WHERE revision = $1::bigint AND imports = $2::bigint
+`
+
+type ClearNucleiPendingParams struct {
+	Revision int64
+	Imports  int64
+}
+
+// A make that made every archive clears pending, in one statement, and only when nothing asked
+// for a make since it read NucleiMakeState: whatever asks for one (a decision, a change or a
+// removal of a source, "Publish anyway", an import) moves the revision or the imports count in
+// the transaction that sets pending. The flag is never cleared before the archives are made, so
+// a make cut off at any point (a kill, a crash, the database gone) leaves it set, and nothing
+// has to put it back.
+func (q *Queries) ClearNucleiPending(ctx context.Context, arg ClearNucleiPendingParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, clearNucleiPending, arg.Revision, arg.Imports)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const countCVENucleiTemplates = `-- name: CountCVENucleiTemplates :one
 SELECT count(*) FROM sec_nuclei_templates t WHERE t.cve_ids @> ARRAY[$1::text]
 `
@@ -1411,6 +1434,25 @@ func (q *Queries) NucleiImports(ctx context.Context) (int64, error) {
 	return imports, err
 }
 
+const nucleiMakeState = `-- name: NucleiMakeState :one
+SELECT revision, imports, pending FROM nuclei_state
+`
+
+type NucleiMakeStateRow struct {
+	Revision int64
+	Imports  int64
+	Pending  bool
+}
+
+// What a make reads before it reads anything else: the counters it makes under and whether a
+// change waits to be made.
+func (q *Queries) NucleiMakeState(ctx context.Context) (NucleiMakeStateRow, error) {
+	row := q.db.QueryRowContext(ctx, nucleiMakeState)
+	var i NucleiMakeStateRow
+	err := row.Scan(&i.Revision, &i.Imports, &i.Pending)
+	return i, err
+}
+
 const nucleiPublishState = `-- name: NucleiPublishState :one
 SELECT revision, pending FROM nuclei_state
 `
@@ -1707,10 +1749,12 @@ func (q *Queries) PruneSameNucleiTemplates(ctx context.Context, sourceID int32) 
 }
 
 const raiseNucleiImports = `-- name: RaiseNucleiImports :exec
-UPDATE nuclei_state SET imports = imports + 1
+UPDATE nuclei_state SET imports = imports + 1, pending = true
 `
 
-// Every applied import raises the import counter, in its transaction.
+// Every applied import raises the import counter, in its transaction, and means the archives
+// wait to be made again. Nothing sets pending without moving the revision or the imports count
+// (ClearNucleiPending relies on it).
 func (q *Queries) RaiseNucleiImports(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, raiseNucleiImports)
 	return err
@@ -1820,15 +1864,6 @@ func (q *Queries) SetNucleiImported(ctx context.Context, arg SetNucleiImportedPa
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-const setNucleiPending = `-- name: SetNucleiPending :exec
-UPDATE nuclei_state SET pending = true
-`
-
-func (q *Queries) SetNucleiPending(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, setNucleiPending)
-	return err
 }
 
 const setNucleiStagedFingerprints = `-- name: SetNucleiStagedFingerprints :exec
@@ -1973,20 +2008,6 @@ type StageNucleiTemplatesParams struct {
 func (q *Queries) StageNucleiTemplates(ctx context.Context, arg StageNucleiTemplatesParams) error {
 	_, err := q.db.ExecContext(ctx, stageNucleiTemplates, arg.SourceID, arg.Rows)
 	return err
-}
-
-const takeNucleiPending = `-- name: TakeNucleiPending :one
-WITH old AS (SELECT pending FROM nuclei_state FOR UPDATE)
-UPDATE nuclei_state SET pending = false FROM old RETURNING old.pending::boolean AS pending
-`
-
-// Reads and clears the flag in one statement: what an import or a decision sets while a make
-// runs is set after this and is made next time.
-func (q *Queries) TakeNucleiPending(ctx context.Context) (bool, error) {
-	row := q.db.QueryRowContext(ctx, takeNucleiPending)
-	var pending bool
-	err := row.Scan(&pending)
-	return pending, err
 }
 
 const updateChangedNucleiContents = `-- name: UpdateChangedNucleiContents :exec

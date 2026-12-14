@@ -171,20 +171,27 @@ func (s *Store) RemoveNucleiArchive(ctx context.Context, sourceID int32) (gone b
 	return gone, err
 }
 
-// TakeNucleiPending says whether a change waits to be made, and clears it, in one statement
-// under lockNuclei: what is set while the make runs is set after this. SetNucleiPending sets
-// it again (a make that failed).
-func (s *Store) TakeNucleiPending(ctx context.Context) (pending bool, err error) {
-	err = s.inNucleiTx(ctx, func(q *dbq.Queries) error {
-		var err error
-		pending, err = q.TakeNucleiPending(ctx)
-		return db.CleanError(err)
-	})
-	return pending, err
+// NucleiMakeState reads, in one statement, the counters a make makes under and whether a change
+// waits to be made. A make reads it before anything else and hands the counters to
+// ClearNucleiPending when it has made every archive.
+func (s *Store) NucleiMakeState(ctx context.Context) (revision, imports int64, pending bool, err error) {
+	r, err := s.q.NucleiMakeState(ctx)
+	if err != nil {
+		return 0, 0, false, db.CleanError(err)
+	}
+	return r.Revision, r.Imports, r.Pending, nil
 }
 
-// SetNucleiPending says that the archives wait to be made. It waits for an import being written
-// as long as it takes: a make that failed must not lose what it was to make.
-func (s *Store) SetNucleiPending(ctx context.Context) error {
-	return s.inNucleiTxWaiting(ctx, func(q *dbq.Queries) error { return db.CleanError(q.SetNucleiPending(ctx)) })
+// ClearNucleiPending says that the archives are made, under lockNuclei, and only when the
+// revision and the imports count are still revision and imports (NucleiMakeState, read when the
+// make started): a decision, a change of a source or an import since then moved one of them,
+// and its make waits. cleared is false then. Nothing else clears pending, and nothing sets it
+// back: a make cut off before this leaves it set.
+func (s *Store) ClearNucleiPending(ctx context.Context, revision, imports int64) (cleared bool, err error) {
+	err = s.inNucleiTx(ctx, func(q *dbq.Queries) error {
+		n, err := q.ClearNucleiPending(ctx, dbq.ClearNucleiPendingParams{Revision: revision, Imports: imports})
+		cleared = n > 0
+		return db.CleanError(err)
+	})
+	return cleared, err
 }

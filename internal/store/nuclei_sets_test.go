@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/nuclei"
 )
@@ -194,28 +195,52 @@ func TestAnArchiveRowIsKeptAndReplaced(t *testing.T) {
 	}
 }
 
-func TestPendingIsTakenOnce(t *testing.T) {
+// F1 of the final review: pending is set by an import (and by a decision), and cleared only by a
+// make that read the same counters: a clear under counters something moved since does nothing.
+func TestPendingIsClearedOnlyUnderTheCountersTheMakeRead(t *testing.T) {
 	s := newStore(t)
-	take := func() bool {
+	state := func() (int64, int64, bool) {
 		t.Helper()
-		p, err := s.TakeNucleiPending(t.Context())
+		rev, imports, pending, err := s.NucleiMakeState(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
-		return p
+		return rev, imports, pending
 	}
-	if take() {
+	clear := func(rev, imports int64) bool {
+		t.Helper()
+		ok, err := s.ClearNucleiPending(t.Context(), rev, imports)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if _, _, pending := state(); pending {
 		t.Error("pending on a fresh database")
 	}
-	if err := s.SetNucleiPending(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if !take() || take() {
-		t.Error("pending is taken once")
-	}
 	importInto(t, s, 2, "c1", t0, feed([]nuclei.Template{tmpl("a.yaml", "b1", "id: a\n")}, nil, nuclei.Report{}))
-	if !take() {
-		t.Error("an import sets pending")
+	rev, imports, pending := state()
+	if !pending {
+		t.Fatal("an import sets pending")
+	}
+	decide(t, s, 2, "a.yaml", "allow") // asked for a make after the make read the counters
+	if clear(rev, imports) {
+		t.Error("cleared under counters a decision moved")
+	}
+	rev, imports, pending = state()
+	if !pending {
+		t.Fatal("the decision's make is lost")
+	}
+	importInto(t, s, 2, "c2", t0.Add(time.Minute), feed([]nuclei.Template{tmpl("a.yaml", "b2", "id: a\n")}, nil, nuclei.Report{}))
+	if clear(rev, imports) {
+		t.Error("cleared under counters an import moved")
+	}
+	rev, imports, _ = state()
+	if !clear(rev, imports) {
+		t.Error("not cleared under the counters of now")
+	}
+	if _, _, pending := state(); pending {
+		t.Error("still pending")
 	}
 }
 

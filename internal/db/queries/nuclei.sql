@@ -249,18 +249,17 @@ WHERE id = @id;
 -- name: SetNucleiStopped :execrows
 UPDATE nuclei_sources SET stopped_commit = @commit, stopped_report = @report WHERE id = @id;
 
--- name: SetNucleiPending :exec
-UPDATE nuclei_state SET pending = true;
-
 -- name: NucleiRevision :one
 SELECT revision FROM nuclei_state;
 
 -- name: NucleiImports :one
 SELECT imports FROM nuclei_state;
 
--- Every applied import raises the import counter, in its transaction.
+-- Every applied import raises the import counter, in its transaction, and means the archives
+-- wait to be made again. Nothing sets pending without moving the revision or the imports count
+-- (ClearNucleiPending relies on it).
 -- name: RaiseNucleiImports :exec
-UPDATE nuclei_state SET imports = imports + 1;
+UPDATE nuclei_state SET imports = imports + 1, pending = true;
 
 -- A person's decision or change of a source raises the revision; an import never does. It
 -- also means the archives wait to be made again.
@@ -570,11 +569,19 @@ ON CONFLICT (source_id) DO UPDATE SET sha256 = EXCLUDED.sha256, bytes = EXCLUDED
 -- name: DeleteNucleiArchive :execrows
 DELETE FROM sec_nuclei_archives WHERE source_id = @source_id::int;
 
--- Reads and clears the flag in one statement: what an import or a decision sets while a make
--- runs is set after this and is made next time.
--- name: TakeNucleiPending :one
-WITH old AS (SELECT pending FROM nuclei_state FOR UPDATE)
-UPDATE nuclei_state SET pending = false FROM old RETURNING old.pending::boolean AS pending;
+-- What a make reads before it reads anything else: the counters it makes under and whether a
+-- change waits to be made.
+-- name: NucleiMakeState :one
+SELECT revision, imports, pending FROM nuclei_state;
+
+-- A make that made every archive clears pending, in one statement, and only when nothing asked
+-- for a make since it read NucleiMakeState: whatever asks for one (a decision, a change or a
+-- removal of a source, "Publish anyway", an import) moves the revision or the imports count in
+-- the transaction that sets pending. The flag is never cleared before the archives are made, so
+-- a make cut off at any point (a kill, a crash, the database gone) leaves it set, and nothing
+-- has to put it back.
+-- name: ClearNucleiPending :execrows
+UPDATE nuclei_state SET pending = false WHERE revision = @revision::bigint AND imports = @imports::bigint;
 
 -- What a template push reads with the sources and the archives (one read-only transaction): the
 -- revision, and whether a change waits to be made (the archives are then not those of the

@@ -379,10 +379,7 @@ func (s *Store) writeNucleiRead(ctx context.Context, w NucleiWrite, read func(nu
 	// Not the revision (a person's decisions only): the import counter, which a list's action
 	// is bound to beside the commits (the same commit read again, or another source's import,
 	// can change a list).
-	if err := q.RaiseNucleiImports(ctx); err != nil {
-		return NucleiCounts{}, nil, db.CleanError(err)
-	}
-	if err := q.SetNucleiPending(ctx); err != nil {
+	if err := q.RaiseNucleiImports(ctx); err != nil { // and sets pending
 		return NucleiCounts{}, nil, db.CleanError(err)
 	}
 	for _, del := range []func(context.Context, int32) error{q.DeleteStagedNucleiTemplates, q.DeleteStagedNucleiContents, q.DeleteStagedNucleiFiles} {

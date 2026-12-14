@@ -343,18 +343,19 @@ func TestAFailedMakeIsTriedAgain(t *testing.T) {
 	if _, err := svc.MakeNucleiIfPending(t.Context()); err == nil {
 		t.Fatal("no error")
 	}
-	if pending, err := e.st.TakeNucleiPending(t.Context()); err != nil || !pending {
-		t.Errorf("pending %v %v", pending, err)
+	if !e.pendingNuclei() {
+		t.Error("the change does not wait")
 	}
 	if _, _, _, ok := e.archiveOf(); ok {
 		t.Error("an archive was made")
 	}
 }
 
+// pendingNuclei says whether a change waits to be made (it only reads).
 func (e *env) pendingNuclei() bool {
 	e.t.Helper()
-	p, err := e.st.TakeNucleiPending(e.t.Context())
-	if err != nil {
+	var p bool
+	if err := e.d.QueryRowContext(e.t.Context(), `SELECT pending FROM nuclei_state`).Scan(&p); err != nil {
 		e.t.Fatal(err)
 	}
 	return p
@@ -1220,28 +1221,104 @@ func TestARealFailureIsNotHiddenByAnImportBeingWritten(t *testing.T) {
 	}
 }
 
-// A make that meets an import being written puts the change back to be made; when that fails
-// for a real reason (the change would not be made at the next tick), the error says so and is
-// not taken for an import being written.
-func TestAFailureToPutTheChangeBackIsNotHiddenByAnImportBeingWritten(t *testing.T) {
+// F1 of the final review: a make that fails leaves the need of a make in place, and nothing puts
+// it back: a write of the flag would fail here (the database refuses pending set again), and the
+// flag is still set after a make that failed for a real reason, and after one that met an import
+// being written. The make that works then clears it.
+func TestAFailedMakeLeavesTheChangeWithoutAPutBack(t *testing.T) {
 	e := newEnv(t)
 	svc := e.svc()
 	e.seedArchive()
 	e.decideNuclei("cves/b.yaml", "disallow") // a change waits to be made
-	// the change can be taken but not put back: a real failure of SetNucleiPending
 	if _, err := e.d.ExecContext(t.Context(), `ALTER TABLE nuclei_state ADD CONSTRAINT never_pending CHECK (NOT pending) NOT VALID`); err != nil {
 		t.Fatal(err)
 	}
-	e.st.SetNucleiWait(50 * time.Millisecond)
-	var held sync.WaitGroup
-	t.Cleanup(held.Wait)
-	defer catalog.SetNucleiAfterSet(func() { // the set was read: an import is written for 300 ms
-		release := e.holdNuclei()
-		held.Go(func() { time.Sleep(300 * time.Millisecond); release() })
-	})()
+	reset := catalog.SetNucleiBeforePack(func(int32) error { return errors.New("the archive cannot be packed") })
 	_, err := svc.MakeNucleiIfPending(t.Context())
-	if err == nil || errors.Is(err, store.ErrNucleiWriting) || !strings.Contains(err.Error(), "never_pending") {
-		t.Errorf("the make: %v", err)
+	reset()
+	if err == nil || strings.Contains(err.Error(), "never_pending") || !e.pendingNuclei() {
+		t.Errorf("a make that failed: %v, pending %v", err, e.pendingNuclei())
+	}
+	e.st.SetNucleiWait(50 * time.Millisecond)
+	release := e.holdNuclei()
+	_, err = svc.MakeNucleiIfPending(t.Context())
+	release()
+	if !errors.Is(err, store.ErrNucleiWriting) || !e.pendingNuclei() {
+		t.Errorf("a make that met an import being written: %v, pending %v", err, e.pendingNuclei())
+	}
+	if made, err := svc.MakeNucleiIfPending(t.Context()); !made || err != nil || e.pendingNuclei() {
+		t.Errorf("the make that works: %v %v, pending %v", made, err, e.pendingNuclei())
+	}
+	if _, paths, _, _ := e.archiveOf(); slices.Contains(paths, "cves/b.yaml") {
+		t.Errorf("%v", paths)
+	}
+}
+
+// F1 of the final review: a make cut off after it started (a kill, a crash: the seam panics after
+// the set was read) leaves the need of a make in place. A new service's tick makes it, and the
+// push delivers the disallow: the pointer's revision is not announced over the old archive.
+func TestAMakeCutOffIsMadeAgain(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedArchive()
+	id := e.addNuclei(svc, "r2")
+	e.pushNuclei(svc, id, catalog.Pushed)
+	before, _, _, _ := e.archiveOf()
+	e.decideNuclei("cves/a.yaml", "disallow")
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the make was not cut off")
+			}
+		}()
+		defer catalog.SetNucleiAfterSet(func() { panic("killed") })()
+		svc.MakeNucleiIfPending(t.Context())
+	}()
+	if !e.pendingNuclei() {
+		t.Error("the need of a make was lost with the make")
+	}
+	again := e.svc() // the service starts again
+	if _, err := again.MakeNucleiIfPending(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e.pushNuclei(again, id, catalog.Pushed)
+	row, paths, _, _ := e.archiveOf()
+	p, _ := e.nucleiPointerIn("r2")
+	if slices.Contains(paths, "cves/a.yaml") || row.SHA256 == before.SHA256 || p.DecisionsRevision != e.revision() ||
+		p.Sources[0].SHA256 != row.SHA256 || p.Sources[0].Templates != 1 {
+		t.Fatalf("archive %+v %v, pointer %+v", row, paths, p)
+	}
+}
+
+// F1 of the final review: a decision made while a make runs, after its source's archive was
+// stored, is made at the next round (the make does not clear what it did not make).
+func TestADecisionDuringAMakeIsMadeAtTheNextRound(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	e.seedOfficial()
+	e.seedArchive()
+	calls := 0
+	reset := catalog.SetNucleiAfterSet(func() {
+		calls++
+		if calls == 2 { // WordPress's set was read: official's archive is stored
+			e.decideIn(1, "official", "http/x.yaml", "disallow")
+		}
+	})
+	if made, err := svc.MakeNucleiIfPending(t.Context()); !made || err != nil {
+		t.Fatalf("%v %v", made, err)
+	}
+	reset()
+	if !e.pendingNuclei() {
+		t.Fatal("the decision made during the make is not waiting")
+	}
+	if made, err := svc.MakeNucleiIfPending(t.Context()); !made || err != nil || e.pendingNuclei() {
+		t.Fatalf("the next round: %v %v, pending %v", made, err, e.pendingNuclei())
+	}
+	rows, _ := e.st.NucleiArchives(t.Context())
+	for _, r := range rows {
+		if r.SourceID == 1 {
+			t.Errorf("official's archive is still there: %+v", r)
+		}
 	}
 }
 
