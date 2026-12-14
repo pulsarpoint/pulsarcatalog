@@ -11,6 +11,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 	"github.com/pulsarpoint/pulsarcatalog/internal/nuclei"
@@ -22,6 +23,26 @@ var ErrNucleiStale = errors.New("what was decided on has changed; look again")
 
 // ErrNucleiWorkflow is returned for an allow of a workflow: a workflow is never published.
 var ErrNucleiWorkflow = errors.New("a workflow cannot be allowed")
+
+// The refusals of a save of a source that are the person's to fix.
+var (
+	ErrNucleiSlugUsed = errors.New("a source has this slug already")
+	ErrNucleiNameUsed = errors.New("a source has this name already")
+)
+
+// nucleiSaveError turns a unique violation of nuclei_sources into its refusal.
+func nucleiSaveError(err error) error {
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "23505" {
+		switch pe.ConstraintName {
+		case "nuclei_sources_slug_key":
+			return ErrNucleiSlugUsed
+		case "nuclei_sources_name_key":
+			return ErrNucleiNameUsed
+		}
+	}
+	return db.CleanError(err)
+}
 
 // stateRows is how many template states, or decisions, one statement writes.
 const stateRows = 5000
@@ -264,7 +285,7 @@ func (s *Store) SaveNucleiSource(ctx context.Context, v NucleiSource, keepToken 
 			HoldFolders: jsonList(v.HoldFolders), HelperFolders: jsonList(v.HelperFolders), LicenceNote: v.LicenceNote,
 			UpdatedBy: v.UpdatedBy, ID: v.ID})
 		if err != nil {
-			return db.CleanError(err)
+			return nucleiSaveError(err)
 		}
 		if n == 0 {
 			return ErrNotFound
@@ -288,7 +309,7 @@ func (s *Store) AddNucleiSource(ctx context.Context, v NucleiSource) (int32, err
 			HoldFolders: jsonList(v.HoldFolders), HelperFolders: jsonList(v.HelperFolders), LicenceNote: v.LicenceNote,
 			UpdatedBy: v.UpdatedBy})
 		if err != nil {
-			return db.CleanError(err)
+			return nucleiSaveError(err)
 		}
 		return db.CleanError(q.RaiseNucleiRevision(ctx))
 	})

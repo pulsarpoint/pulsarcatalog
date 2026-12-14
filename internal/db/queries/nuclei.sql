@@ -189,7 +189,8 @@ SELECT template_id FROM sec_nuclei_templates WHERE source_id = $1 AND path = $2;
 -- filter. reason matches a code or the codes that start with it and ":"; query is a prefix of
 -- the id or of the name, case-insensitive; tag compares without regard to case, as
 -- nuclei.Kinds does; folder a prefix of the path.
--- KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates and the list.
+-- KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates, ListNucleiTemplates and NucleiStateCounts
+-- (the last without its state line).
 -- name: CountNucleiTemplates :one
 SELECT count(*) FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
 WHERE (@source::text = '' OR s.slug = @source)
@@ -203,7 +204,8 @@ WHERE (@source::text = '' OR s.slug = @source)
     AND (@query::text = '' OR starts_with(lower(t.template_id), lower(@query)) OR starts_with(lower(t.name), lower(@query)))
     AND (NOT @changed::boolean OR t.changed_in_read);
 
--- KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates and the list.
+-- KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates, ListNucleiTemplates and NucleiStateCounts
+-- (the last without its state line).
 -- name: NucleiFilterTemplates :many
 SELECT t.source_id, t.path, t.template_id FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
 WHERE (@source::text = '' OR s.slug = @source)
@@ -240,3 +242,69 @@ WHERE id = @id;
 -- Its templates, contents, files, read, archive and decisions go with it (ON DELETE CASCADE).
 -- name: DeleteNucleiSource :execrows
 DELETE FROM nuclei_sources WHERE id = $1;
+
+-- One page of the list: the facts of a template, never its content. sort is "id" (the template
+-- id, case-insensitive) or "changed" (when its check last changed), dir "asc" or "desc"; the
+-- store passes both always.
+-- KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates, ListNucleiTemplates and NucleiStateCounts
+-- (the last without its state line).
+-- name: ListNucleiTemplates :many
+SELECT t.source_id, s.slug, t.path, t.template_id, t.name, t.severity, to_jsonb(t.runs) AS runs, to_jsonb(t.tags) AS tags,
+    t.state, to_jsonb(t.reasons) AS reasons, t.check_changed_at, t.changed_in_read, t.signature_line, t.verified
+FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
+WHERE (@source::text = '' OR s.slug = @source)
+    AND (@state::text = '' OR t.state = @state)
+    AND (@reason::text = '' OR EXISTS (SELECT 1 FROM unnest(t.reasons) AS r(code) WHERE r.code = @reason OR starts_with(r.code, @reason || ':')))
+    AND (@severity::text = '' OR t.severity = @severity)
+    AND (@runs::text = '' OR @runs = ANY (t.runs))
+    AND (@tag::text = '' OR EXISTS (SELECT 1 FROM unnest(t.tags) AS g(tag) WHERE lower(g.tag) = lower(@tag)))
+    AND (@folder::text = '' OR starts_with(t.path, @folder))
+    AND (@cve::text = '' OR upper(@cve) = ANY (t.cve_ids))
+    AND (@query::text = '' OR starts_with(lower(t.template_id), lower(@query)) OR starts_with(lower(t.name), lower(@query)))
+    AND (NOT @changed::boolean OR t.changed_in_read)
+ORDER BY
+    (CASE WHEN @sort::text = 'changed' AND @dir::text = 'asc' THEN t.check_changed_at END) ASC,
+    (CASE WHEN @sort::text = 'changed' AND @dir::text <> 'asc' THEN t.check_changed_at END) DESC,
+    (CASE WHEN @sort::text <> 'changed' AND @dir::text = 'desc' THEN lower(t.template_id) COLLATE "C" END) DESC,
+    (CASE WHEN @sort::text <> 'changed' AND @dir::text <> 'desc' THEN lower(t.template_id) COLLATE "C" END) ASC,
+    t.template_id COLLATE "C", t.source_id, t.path COLLATE "C"
+LIMIT @page_limit::int OFFSET @page_offset::int;
+
+-- The list's counts per state: the filter without its state.
+-- KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates, ListNucleiTemplates and NucleiStateCounts
+-- (the last without its state line).
+-- name: NucleiStateCounts :many
+SELECT t.state, count(*) AS n FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
+WHERE (@source::text = '' OR s.slug = @source)
+    AND (@reason::text = '' OR EXISTS (SELECT 1 FROM unnest(t.reasons) AS r(code) WHERE r.code = @reason OR starts_with(r.code, @reason || ':')))
+    AND (@severity::text = '' OR t.severity = @severity)
+    AND (@runs::text = '' OR @runs = ANY (t.runs))
+    AND (@tag::text = '' OR EXISTS (SELECT 1 FROM unnest(t.tags) AS g(tag) WHERE lower(g.tag) = lower(@tag)))
+    AND (@folder::text = '' OR starts_with(t.path, @folder))
+    AND (@cve::text = '' OR upper(@cve) = ANY (t.cve_ids))
+    AND (@query::text = '' OR starts_with(lower(t.template_id), lower(@query)) OR starts_with(lower(t.name), lower(@query)))
+    AND (NOT @changed::boolean OR t.changed_in_read)
+GROUP BY t.state;
+
+-- name: NucleiSourceStateCounts :many
+SELECT source_id, state, count(*) AS n FROM sec_nuclei_templates GROUP BY source_id, state;
+
+-- One template with its content and info (the only statement of the list's feature that reads
+-- sec_nuclei_contents).
+-- name: GetNucleiTemplate :one
+SELECT t.source_id, s.slug, t.path, t.template_id, t.name, t.severity, to_jsonb(t.runs) AS runs, to_jsonb(t.tags) AS tags,
+    t.state, to_jsonb(t.reasons) AS reasons, t.check_changed_at, t.changed_in_read, t.signature_line, t.verified,
+    t.fingerprint, to_jsonb(t.helpers) AS helpers, to_jsonb(t.missing_helpers) AS missing_helpers, c.content, c.info
+FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
+JOIN sec_nuclei_contents c ON c.source_id = t.source_id AND c.path = t.path
+WHERE s.slug = @slug AND t.path = @path;
+
+-- name: GetNucleiDecision :one
+SELECT decision, decided_by, decided_at FROM nuclei_decisions WHERE source_id = @source_id AND template_id = @template_id;
+
+-- The other files that have a template id: of the same source and of the others (at most 200).
+-- name: ListNucleiAlso :many
+SELECT s.slug, t.path FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
+WHERE t.template_id = @template_id AND NOT (t.source_id = @source_id AND t.path = @path)
+ORDER BY s.id, t.path COLLATE "C"
+LIMIT 200;

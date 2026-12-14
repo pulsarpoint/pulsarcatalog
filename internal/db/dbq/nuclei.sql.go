@@ -43,7 +43,8 @@ type CountNucleiTemplatesParams struct {
 // filter. reason matches a code or the codes that start with it and ":"; query is a prefix of
 // the id or of the name, case-insensitive; tag compares without regard to case, as
 // nuclei.Kinds does; folder a prefix of the path.
-// KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates and the list.
+// KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates, ListNucleiTemplates and NucleiStateCounts
+// (the last without its state line).
 func (q *Queries) CountNucleiTemplates(ctx context.Context, arg CountNucleiTemplatesParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countNucleiTemplates,
 		arg.Source,
@@ -121,6 +122,28 @@ DELETE FROM sec_nuclei_templates WHERE source_id = $1
 func (q *Queries) DeleteNucleiTemplates(ctx context.Context, sourceID int32) error {
 	_, err := q.db.ExecContext(ctx, deleteNucleiTemplates, sourceID)
 	return err
+}
+
+const getNucleiDecision = `-- name: GetNucleiDecision :one
+SELECT decision, decided_by, decided_at FROM nuclei_decisions WHERE source_id = $1 AND template_id = $2
+`
+
+type GetNucleiDecisionParams struct {
+	SourceID   int32
+	TemplateID string
+}
+
+type GetNucleiDecisionRow struct {
+	Decision  string
+	DecidedBy string
+	DecidedAt time.Time
+}
+
+func (q *Queries) GetNucleiDecision(ctx context.Context, arg GetNucleiDecisionParams) (GetNucleiDecisionRow, error) {
+	row := q.db.QueryRowContext(ctx, getNucleiDecision, arg.SourceID, arg.TemplateID)
+	var i GetNucleiDecisionRow
+	err := row.Scan(&i.Decision, &i.DecidedBy, &i.DecidedAt)
+	return i, err
 }
 
 const getNucleiRead = `-- name: GetNucleiRead :one
@@ -215,6 +238,71 @@ func (q *Queries) GetNucleiSource(ctx context.Context, id int32) (GetNucleiSourc
 		&i.StoppedReport,
 		&i.UpdatedBy,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getNucleiTemplate = `-- name: GetNucleiTemplate :one
+SELECT t.source_id, s.slug, t.path, t.template_id, t.name, t.severity, to_jsonb(t.runs) AS runs, to_jsonb(t.tags) AS tags,
+    t.state, to_jsonb(t.reasons) AS reasons, t.check_changed_at, t.changed_in_read, t.signature_line, t.verified,
+    t.fingerprint, to_jsonb(t.helpers) AS helpers, to_jsonb(t.missing_helpers) AS missing_helpers, c.content, c.info
+FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
+JOIN sec_nuclei_contents c ON c.source_id = t.source_id AND c.path = t.path
+WHERE s.slug = $1 AND t.path = $2
+`
+
+type GetNucleiTemplateParams struct {
+	Slug string
+	Path string
+}
+
+type GetNucleiTemplateRow struct {
+	SourceID       int32
+	Slug           string
+	Path           string
+	TemplateID     string
+	Name           string
+	Severity       string
+	Runs           json.RawMessage
+	Tags           json.RawMessage
+	State          string
+	Reasons        json.RawMessage
+	CheckChangedAt time.Time
+	ChangedInRead  bool
+	SignatureLine  bool
+	Verified       bool
+	Fingerprint    string
+	Helpers        json.RawMessage
+	MissingHelpers json.RawMessage
+	Content        []byte
+	Info           json.RawMessage
+}
+
+// One template with its content and info (the only statement of the list's feature that reads
+// sec_nuclei_contents).
+func (q *Queries) GetNucleiTemplate(ctx context.Context, arg GetNucleiTemplateParams) (GetNucleiTemplateRow, error) {
+	row := q.db.QueryRowContext(ctx, getNucleiTemplate, arg.Slug, arg.Path)
+	var i GetNucleiTemplateRow
+	err := row.Scan(
+		&i.SourceID,
+		&i.Slug,
+		&i.Path,
+		&i.TemplateID,
+		&i.Name,
+		&i.Severity,
+		&i.Runs,
+		&i.Tags,
+		&i.State,
+		&i.Reasons,
+		&i.CheckChangedAt,
+		&i.ChangedInRead,
+		&i.SignatureLine,
+		&i.Verified,
+		&i.Fingerprint,
+		&i.Helpers,
+		&i.MissingHelpers,
+		&i.Content,
+		&i.Info,
 	)
 	return i, err
 }
@@ -394,6 +482,48 @@ func (q *Queries) KeepNucleiCheckTimes(ctx context.Context, arg KeepNucleiCheckT
 	return err
 }
 
+const listNucleiAlso = `-- name: ListNucleiAlso :many
+SELECT s.slug, t.path FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
+WHERE t.template_id = $1 AND NOT (t.source_id = $2 AND t.path = $3)
+ORDER BY s.id, t.path COLLATE "C"
+LIMIT 200
+`
+
+type ListNucleiAlsoParams struct {
+	TemplateID string
+	SourceID   int32
+	Path       string
+}
+
+type ListNucleiAlsoRow struct {
+	Slug string
+	Path string
+}
+
+// The other files that have a template id: of the same source and of the others (at most 200).
+func (q *Queries) ListNucleiAlso(ctx context.Context, arg ListNucleiAlsoParams) ([]ListNucleiAlsoRow, error) {
+	rows, err := q.db.QueryContext(ctx, listNucleiAlso, arg.TemplateID, arg.SourceID, arg.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListNucleiAlsoRow{}
+	for rows.Next() {
+		var i ListNucleiAlsoRow
+		if err := rows.Scan(&i.Slug, &i.Path); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNucleiReads = `-- name: ListNucleiReads :many
 SELECT source_id, commit, folder, to_jsonb(helper_folders) AS helper_folders, to_jsonb(ignore_tags) AS ignore_tags,
     to_jsonb(ignore_files) AS ignore_files, read_at, counts
@@ -512,6 +642,121 @@ func (q *Queries) ListNucleiSources(ctx context.Context) ([]ListNucleiSourcesRow
 			&i.StoppedReport,
 			&i.UpdatedBy,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNucleiTemplates = `-- name: ListNucleiTemplates :many
+SELECT t.source_id, s.slug, t.path, t.template_id, t.name, t.severity, to_jsonb(t.runs) AS runs, to_jsonb(t.tags) AS tags,
+    t.state, to_jsonb(t.reasons) AS reasons, t.check_changed_at, t.changed_in_read, t.signature_line, t.verified
+FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
+WHERE ($1::text = '' OR s.slug = $1)
+    AND ($2::text = '' OR t.state = $2)
+    AND ($3::text = '' OR EXISTS (SELECT 1 FROM unnest(t.reasons) AS r(code) WHERE r.code = $3 OR starts_with(r.code, $3 || ':')))
+    AND ($4::text = '' OR t.severity = $4)
+    AND ($5::text = '' OR $5 = ANY (t.runs))
+    AND ($6::text = '' OR EXISTS (SELECT 1 FROM unnest(t.tags) AS g(tag) WHERE lower(g.tag) = lower($6)))
+    AND ($7::text = '' OR starts_with(t.path, $7))
+    AND ($8::text = '' OR upper($8) = ANY (t.cve_ids))
+    AND ($9::text = '' OR starts_with(lower(t.template_id), lower($9)) OR starts_with(lower(t.name), lower($9)))
+    AND (NOT $10::boolean OR t.changed_in_read)
+ORDER BY
+    (CASE WHEN $11::text = 'changed' AND $12::text = 'asc' THEN t.check_changed_at END) ASC,
+    (CASE WHEN $11::text = 'changed' AND $12::text <> 'asc' THEN t.check_changed_at END) DESC,
+    (CASE WHEN $11::text <> 'changed' AND $12::text = 'desc' THEN lower(t.template_id) COLLATE "C" END) DESC,
+    (CASE WHEN $11::text <> 'changed' AND $12::text <> 'desc' THEN lower(t.template_id) COLLATE "C" END) ASC,
+    t.template_id COLLATE "C", t.source_id, t.path COLLATE "C"
+LIMIT $14::int OFFSET $13::int
+`
+
+type ListNucleiTemplatesParams struct {
+	Source     string
+	State      string
+	Reason     string
+	Severity   string
+	Runs       string
+	Tag        string
+	Folder     string
+	Cve        string
+	Query      string
+	Changed    bool
+	Sort       string
+	Dir        string
+	PageOffset int32
+	PageLimit  int32
+}
+
+type ListNucleiTemplatesRow struct {
+	SourceID       int32
+	Slug           string
+	Path           string
+	TemplateID     string
+	Name           string
+	Severity       string
+	Runs           json.RawMessage
+	Tags           json.RawMessage
+	State          string
+	Reasons        json.RawMessage
+	CheckChangedAt time.Time
+	ChangedInRead  bool
+	SignatureLine  bool
+	Verified       bool
+}
+
+// One page of the list: the facts of a template, never its content. sort is "id" (the template
+// id, case-insensitive) or "changed" (when its check last changed), dir "asc" or "desc"; the
+// store passes both always.
+// KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates, ListNucleiTemplates and NucleiStateCounts
+// (the last without its state line).
+func (q *Queries) ListNucleiTemplates(ctx context.Context, arg ListNucleiTemplatesParams) ([]ListNucleiTemplatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listNucleiTemplates,
+		arg.Source,
+		arg.State,
+		arg.Reason,
+		arg.Severity,
+		arg.Runs,
+		arg.Tag,
+		arg.Folder,
+		arg.Cve,
+		arg.Query,
+		arg.Changed,
+		arg.Sort,
+		arg.Dir,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListNucleiTemplatesRow{}
+	for rows.Next() {
+		var i ListNucleiTemplatesRow
+		if err := rows.Scan(
+			&i.SourceID,
+			&i.Slug,
+			&i.Path,
+			&i.TemplateID,
+			&i.Name,
+			&i.Severity,
+			&i.Runs,
+			&i.Tags,
+			&i.State,
+			&i.Reasons,
+			&i.CheckChangedAt,
+			&i.ChangedInRead,
+			&i.SignatureLine,
+			&i.Verified,
 		); err != nil {
 			return nil, err
 		}
@@ -692,7 +937,8 @@ type NucleiFilterTemplatesRow struct {
 	TemplateID string
 }
 
-// KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates and the list.
+// KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates, ListNucleiTemplates and NucleiStateCounts
+// (the last without its state line).
 func (q *Queries) NucleiFilterTemplates(ctx context.Context, arg NucleiFilterTemplatesParams) ([]NucleiFilterTemplatesRow, error) {
 	rows, err := q.db.QueryContext(ctx, nucleiFilterTemplates,
 		arg.Source,
@@ -747,6 +993,106 @@ func (q *Queries) NucleiRevision(ctx context.Context) (int64, error) {
 	var revision int64
 	err := row.Scan(&revision)
 	return revision, err
+}
+
+const nucleiSourceStateCounts = `-- name: NucleiSourceStateCounts :many
+SELECT source_id, state, count(*) AS n FROM sec_nuclei_templates GROUP BY source_id, state
+`
+
+type NucleiSourceStateCountsRow struct {
+	SourceID int32
+	State    string
+	N        int64
+}
+
+func (q *Queries) NucleiSourceStateCounts(ctx context.Context) ([]NucleiSourceStateCountsRow, error) {
+	rows, err := q.db.QueryContext(ctx, nucleiSourceStateCounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NucleiSourceStateCountsRow{}
+	for rows.Next() {
+		var i NucleiSourceStateCountsRow
+		if err := rows.Scan(&i.SourceID, &i.State, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const nucleiStateCounts = `-- name: NucleiStateCounts :many
+SELECT t.state, count(*) AS n FROM sec_nuclei_templates t JOIN nuclei_sources s ON s.id = t.source_id
+WHERE ($1::text = '' OR s.slug = $1)
+    AND ($2::text = '' OR EXISTS (SELECT 1 FROM unnest(t.reasons) AS r(code) WHERE r.code = $2 OR starts_with(r.code, $2 || ':')))
+    AND ($3::text = '' OR t.severity = $3)
+    AND ($4::text = '' OR $4 = ANY (t.runs))
+    AND ($5::text = '' OR EXISTS (SELECT 1 FROM unnest(t.tags) AS g(tag) WHERE lower(g.tag) = lower($5)))
+    AND ($6::text = '' OR starts_with(t.path, $6))
+    AND ($7::text = '' OR upper($7) = ANY (t.cve_ids))
+    AND ($8::text = '' OR starts_with(lower(t.template_id), lower($8)) OR starts_with(lower(t.name), lower($8)))
+    AND (NOT $9::boolean OR t.changed_in_read)
+GROUP BY t.state
+`
+
+type NucleiStateCountsParams struct {
+	Source   string
+	Reason   string
+	Severity string
+	Runs     string
+	Tag      string
+	Folder   string
+	Cve      string
+	Query    string
+	Changed  bool
+}
+
+type NucleiStateCountsRow struct {
+	State string
+	N     int64
+}
+
+// The list's counts per state: the filter without its state.
+// KEEP IN STEP: the WHERE of CountNucleiTemplates, NucleiFilterTemplates, ListNucleiTemplates and NucleiStateCounts
+// (the last without its state line).
+func (q *Queries) NucleiStateCounts(ctx context.Context, arg NucleiStateCountsParams) ([]NucleiStateCountsRow, error) {
+	rows, err := q.db.QueryContext(ctx, nucleiStateCounts,
+		arg.Source,
+		arg.Reason,
+		arg.Severity,
+		arg.Runs,
+		arg.Tag,
+		arg.Folder,
+		arg.Cve,
+		arg.Query,
+		arg.Changed,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NucleiStateCountsRow{}
+	for rows.Next() {
+		var i NucleiStateCountsRow
+		if err := rows.Scan(&i.State, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const nucleiTemplateFingerprints = `-- name: NucleiTemplateFingerprints :many

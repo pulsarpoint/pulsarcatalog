@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
@@ -452,4 +455,238 @@ func (k *nucleiSink) File(f nuclei.File) error {
 		k.helpers++
 	}
 	return nil
+}
+
+// NucleiRunNames are the stored names of what a template runs (the constraint's list); a filter
+// by what a source's templates run, and a source's list of them, name one of these.
+var NucleiRunNames = []string{"http", "dns", "file", "tcp", "headless", "ssl", "websocket", "whois", "code", "javascript", "workflows"}
+
+// nucleiSeverities are the severities a filter names. A template without a severity stores "";
+// nuclei.Parse stores any severity it does not know as "unknown". "" in a filter is no filter.
+var nucleiSeverities = []string{"info", "low", "medium", "high", "critical", "unknown"}
+
+var nucleiCVEPattern = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]{4,}$`)
+
+// CheckNucleiFilter returns the filter ready for a statement (a CVE upper-cased, sort and dir
+// named in full) or ErrBadFilter: a state, severity, runs name, CVE, sort or dir that is none
+// of its values, or text with U+0000, which Postgres refuses.
+func CheckNucleiFilter(f NucleiFilter) (NucleiFilter, error) {
+	for _, v := range []string{f.Source, f.Reason, f.Tag, f.Folder, f.Query} {
+		if strings.ContainsRune(v, 0) {
+			return f, ErrBadFilter
+		}
+	}
+	if f.State != "" && !slices.Contains([]string{nuclei.Published, nuclei.Held, nuclei.Disallowed, nuclei.WorkflowState}, f.State) ||
+		f.Severity != "" && !slices.Contains(nucleiSeverities, f.Severity) ||
+		f.Runs != "" && !slices.Contains(NucleiRunNames, f.Runs) {
+		return f, ErrBadFilter
+	}
+	if f.CVE != "" {
+		if f.CVE = strings.ToUpper(f.CVE); !nucleiCVEPattern.MatchString(f.CVE) {
+			return f, ErrBadFilter
+		}
+	}
+	switch f.Sort {
+	case "":
+		f.Sort = "id"
+	case "id", "changed":
+	default:
+		return f, ErrBadFilter
+	}
+	switch f.Dir {
+	case "":
+		f.Dir = "asc"
+		if f.Sort == "changed" {
+			f.Dir = "desc" // the newest change first
+		}
+	case "asc", "desc":
+	default:
+		return f, ErrBadFilter
+	}
+	return f, nil
+}
+
+// NucleiRow is a template file as the list shows it: the facts, never the content.
+type NucleiRow struct {
+	SourceID       int32     `json:"source_id"`
+	Slug           string    `json:"slug"`
+	Path           string    `json:"path"`
+	ID             string    `json:"id"`
+	Name           string    `json:"name"`
+	Severity       string    `json:"severity"`
+	Runs           []string  `json:"runs"`
+	Tags           []string  `json:"tags"`
+	State          string    `json:"state"`
+	Reasons        []string  `json:"reasons"` // every reason stored beside the state: kinds, "new", "changed", ...
+	CheckChangedAt time.Time `json:"check_changed_at"`
+	ChangedInRead  bool      `json:"changed_in_read"`
+	SignatureLine  bool      `json:"signature_line"`
+	Verified       bool      `json:"verified"`
+}
+
+// NucleiDecision is a person's decision about a template id of a source.
+type NucleiDecision struct {
+	Kind string    `json:"kind"` // "allow" | "disallow"
+	By   string    `json:"by"`
+	At   time.Time `json:"at"`
+}
+
+// NucleiAlso is another file with the same template id.
+type NucleiAlso struct {
+	Slug string `json:"slug"`
+	Path string `json:"path"`
+}
+
+// NucleiDetail is one template file with its content. Kinds are nuclei.OnlyKinds of its stored
+// reasons: what a decision on it is bound to, with Fingerprint.
+type NucleiDetail struct {
+	NucleiRow
+	Fingerprint    string
+	Info           json.RawMessage
+	Content        []byte
+	Helpers        []string // every helper path the template names
+	MissingHelpers []string // those of them no stored file answers
+	Decision       *NucleiDecision
+	Kinds          []string
+	AlsoIn         []NucleiAlso
+}
+
+// jsonStrings reads a JSON array of texts (never nil).
+func jsonStrings(raw json.RawMessage) ([]string, error) {
+	out := []string{}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func nucleiRowOf(source int32, slug, path, id, name, severity string, runs, tags, reasons json.RawMessage, state string,
+	changedAt time.Time, changed, signature, verified bool) (NucleiRow, error) {
+	r := NucleiRow{SourceID: source, Slug: slug, Path: path, ID: id, Name: name, Severity: severity, State: state,
+		CheckChangedAt: changedAt.UTC(), ChangedInRead: changed, SignatureLine: signature, Verified: verified}
+	var err error
+	for _, f := range []struct {
+		raw json.RawMessage
+		to  *[]string
+	}{{runs, &r.Runs}, {tags, &r.Tags}, {reasons, &r.Reasons}} {
+		if *f.to, err = jsonStrings(f.raw); err != nil {
+			return NucleiRow{}, fmt.Errorf("nuclei template %s: %w", path, err)
+		}
+	}
+	return r, nil
+}
+
+// NucleiTemplates lists one page of the templates that match f, and whether more follow. It
+// never reads a template's content. ErrBadFilter for a value that is none.
+func (s *Store) NucleiTemplates(ctx context.Context, f NucleiFilter, page int64) ([]NucleiRow, bool, error) {
+	f, err := CheckNucleiFilter(f)
+	if err != nil {
+		return nil, false, err
+	}
+	c := f.params()
+	rows, err := s.q.ListNucleiTemplates(ctx, dbq.ListNucleiTemplatesParams{Source: c.Source, State: c.State, Reason: c.Reason,
+		Severity: c.Severity, Runs: c.Runs, Tag: c.Tag, Folder: c.Folder, Cve: c.Cve, Query: c.Query, Changed: c.Changed,
+		Sort: f.Sort, Dir: f.Dir, PageLimit: PageSize + 1, PageOffset: int32((Page(page) - 1) * PageSize)})
+	if err != nil {
+		return nil, false, db.CleanError(err)
+	}
+	more := len(rows) > PageSize
+	if more {
+		rows = rows[:PageSize]
+	}
+	out := make([]NucleiRow, len(rows))
+	for i, r := range rows {
+		if out[i], err = nucleiRowOf(r.SourceID, r.Slug, r.Path, r.TemplateID, r.Name, r.Severity, r.Runs, r.Tags, r.Reasons, r.State,
+			r.CheckChangedAt, r.ChangedInRead, r.SignatureLine, r.Verified); err != nil {
+			return nil, false, err
+		}
+	}
+	return out, more, nil
+}
+
+// CountNucleiTemplates is the number of templates that match f, whatever the page.
+func (s *Store) CountNucleiTemplates(ctx context.Context, f NucleiFilter) (int64, error) {
+	f, err := CheckNucleiFilter(f)
+	if err != nil {
+		return 0, err
+	}
+	n, err := s.q.CountNucleiTemplates(ctx, f.params())
+	return n, db.CleanError(err)
+}
+
+// NucleiStateCounts counts the templates f matches in each state, f's own State left out; every
+// state is in the answer, with 0 when none.
+func (s *Store) NucleiStateCounts(ctx context.Context, f NucleiFilter) (map[string]int64, error) {
+	f, err := CheckNucleiFilter(f)
+	if err != nil {
+		return nil, err
+	}
+	c := f.params()
+	rows, err := s.q.NucleiStateCounts(ctx, dbq.NucleiStateCountsParams{Source: c.Source, Reason: c.Reason, Severity: c.Severity,
+		Runs: c.Runs, Tag: c.Tag, Folder: c.Folder, Cve: c.Cve, Query: c.Query, Changed: c.Changed})
+	if err != nil {
+		return nil, db.CleanError(err)
+	}
+	out := map[string]int64{nuclei.Published: 0, nuclei.Held: 0, nuclei.Disallowed: 0, nuclei.WorkflowState: 0}
+	for _, r := range rows {
+		out[r.State] = r.N
+	}
+	return out, nil
+}
+
+// NucleiSourceCounts counts every source's templates in each state: source id, then state.
+func (s *Store) NucleiSourceCounts(ctx context.Context) (map[int32]map[string]int64, error) {
+	rows, err := s.q.NucleiSourceStateCounts(ctx)
+	if err != nil {
+		return nil, db.CleanError(err)
+	}
+	out := map[int32]map[string]int64{}
+	for _, r := range rows {
+		if out[r.SourceID] == nil {
+			out[r.SourceID] = map[string]int64{}
+		}
+		out[r.SourceID][r.State] = r.N
+	}
+	return out, nil
+}
+
+// NucleiTemplate reads one template file of the source named slug, with its content, its
+// decision and the other files with its id; ErrNotFound when there is none. The path is
+// compared as it is; it is never used to name anything.
+func (s *Store) NucleiTemplate(ctx context.Context, slug, path string) (NucleiDetail, error) {
+	r, err := s.q.GetNucleiTemplate(ctx, dbq.GetNucleiTemplateParams{Slug: slug, Path: path})
+	if errors.Is(err, sql.ErrNoRows) {
+		return NucleiDetail{}, ErrNotFound
+	}
+	if err != nil {
+		return NucleiDetail{}, db.CleanError(err)
+	}
+	row, err := nucleiRowOf(r.SourceID, r.Slug, r.Path, r.TemplateID, r.Name, r.Severity, r.Runs, r.Tags, r.Reasons, r.State,
+		r.CheckChangedAt, r.ChangedInRead, r.SignatureLine, r.Verified)
+	if err != nil {
+		return NucleiDetail{}, err
+	}
+	d := NucleiDetail{NucleiRow: row, Fingerprint: r.Fingerprint, Info: r.Info, Content: r.Content, Kinds: nuclei.OnlyKinds(row.Reasons)}
+	if d.Helpers, err = jsonStrings(r.Helpers); err != nil {
+		return NucleiDetail{}, fmt.Errorf("nuclei template %s: %w", path, err)
+	}
+	if d.MissingHelpers, err = jsonStrings(r.MissingHelpers); err != nil {
+		return NucleiDetail{}, fmt.Errorf("nuclei template %s: %w", path, err)
+	}
+	dec, err := s.q.GetNucleiDecision(ctx, dbq.GetNucleiDecisionParams{SourceID: r.SourceID, TemplateID: r.TemplateID})
+	switch {
+	case err == nil:
+		d.Decision = &NucleiDecision{Kind: dec.Decision, By: dec.DecidedBy, At: dec.DecidedAt.UTC()}
+	case !errors.Is(err, sql.ErrNoRows):
+		return NucleiDetail{}, db.CleanError(err)
+	}
+	also, err := s.q.ListNucleiAlso(ctx, dbq.ListNucleiAlsoParams{TemplateID: r.TemplateID, SourceID: r.SourceID, Path: r.Path})
+	if err != nil {
+		return NucleiDetail{}, db.CleanError(err)
+	}
+	d.AlsoIn = make([]NucleiAlso, len(also))
+	for i, a := range also {
+		d.AlsoIn[i] = NucleiAlso{Slug: a.Slug, Path: a.Path}
+	}
+	return d, nil
 }

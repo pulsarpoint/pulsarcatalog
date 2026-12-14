@@ -1,6 +1,15 @@
 package catalog
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"unicode"
+
 	"github.com/pulsarpoint/pulsarcatalog/internal/github"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
@@ -24,4 +33,206 @@ func (s *Service) ResolveNucleiRemote(src store.NucleiSource) (github.Remote, er
 		}
 	}
 	return github.NewRemote(src.Repository, src.Branch, token)
+}
+
+// NucleiSourceInput is the settings of a source as a person sends them. GitHubToken empty
+// keeps the stored token on a save, RemoveToken removes it; SeenRevision is the revision of the
+// decisions and rules the person looked at (a save only). Slug names a new source and is the
+// stored one, or empty, on a save.
+type NucleiSourceInput struct {
+	Slug           string   `json:"slug"`
+	Name           string   `json:"name"`
+	Repository     string   `json:"repository"`
+	Branch         string   `json:"branch"`
+	Folder         string   `json:"folder"`
+	AutoImport     bool     `json:"auto_import"`
+	Publishing     bool     `json:"publishing"`
+	DefaultPublish bool     `json:"default_publish"`
+	RunsMode       string   `json:"runs_mode"`
+	Runs           []string `json:"runs"`
+	HoldTags       []string `json:"hold_tags"`
+	HoldFolders    []string `json:"hold_folders"`
+	HelperFolders  []string `json:"helper_folders"`
+	LicenceNote    string   `json:"licence_note"`
+	GitHubToken    string   `json:"github_token"`
+	RemoveToken    bool     `json:"remove_token"`
+	SeenRevision   int64    `json:"seen_revision"`
+}
+
+// BadNucleiSourceError is a refusal of a source's settings that the person can fix: the API
+// answers it with a 400. Its text names no token.
+type BadNucleiSourceError struct{ Reason string }
+
+func (e *BadNucleiSourceError) Error() string { return e.Reason }
+
+func badSource(format string, args ...any) error {
+	return &BadNucleiSourceError{fmt.Sprintf(format, args...)}
+}
+
+var nucleiSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+
+// nucleiList trims a list, drops what is repeated and sorts it. what names the list in a
+// refusal; item says whether a trimmed entry is valid (a reason, or "").
+func nucleiList(what string, list []string, item func(string) string) ([]string, error) {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, v := range list {
+		v = strings.TrimSpace(v)
+		if reason := item(v); reason != "" {
+			return nil, badSource("%s: %q %s", what, v, reason)
+		}
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// nucleiPathProblem says what is wrong with a folder or file path of a source ("" when
+// nothing): empty, a leading "/", a segment that is empty, "." or "..", a control character or a
+// backslash.
+func nucleiPathProblem(p string) string {
+	if p == "" {
+		return "is empty"
+	}
+	if strings.HasPrefix(p, "/") {
+		return "must not start with /"
+	}
+	if strings.ContainsFunc(p, unicode.IsControl) || strings.Contains(p, `\`) {
+		return "holds a character a path does not"
+	}
+	for _, seg := range strings.Split(strings.TrimSuffix(p, "/"), "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "must not hold an empty segment, . or .."
+		}
+	}
+	return ""
+}
+
+// rules checks and returns the settings that decide a template's state, into v.
+func (in NucleiSourceInput) rules(v *store.NucleiSource) error {
+	if in.RunsMode != "hold_listed" && in.RunsMode != "hold_unlisted" {
+		return badSource("runs_mode is hold_listed or hold_unlisted")
+	}
+	var err error
+	v.DefaultPublish, v.RunsMode = in.DefaultPublish, in.RunsMode
+	if v.Runs, err = nucleiList("runs", in.Runs, func(s string) string {
+		if !slices.Contains(store.NucleiRunNames, s) {
+			return "is not something a template runs (" + strings.Join(store.NucleiRunNames, ", ") + ")"
+		}
+		return ""
+	}); err != nil {
+		return err
+	}
+	if v.HoldTags, err = nucleiList("hold_tags", in.HoldTags, func(s string) string {
+		if s == "" || strings.ContainsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+			return "is empty or holds a space or a control character"
+		}
+		return ""
+	}); err != nil {
+		return err
+	}
+	v.HoldFolders, err = nucleiList("hold_folders", in.HoldFolders, nucleiPathProblem)
+	return err
+}
+
+// source checks the settings of a new or a saved source and returns them as stored (without
+// the token).
+func (in NucleiSourceInput) source(adding bool) (store.NucleiSource, error) {
+	v := store.NucleiSource{Slug: in.Slug, Name: strings.TrimSpace(in.Name), Repository: strings.TrimSpace(in.Repository),
+		Branch: strings.TrimSpace(in.Branch), Folder: in.Folder, AutoImport: in.AutoImport, Publishing: in.Publishing,
+		LicenceNote: in.LicenceNote}
+	if adding && !nucleiSlugPattern.MatchString(v.Slug) {
+		return v, badSource("the slug is lower-case letters, digits and hyphens, 1 to 40, and starts with a letter or a digit")
+	}
+	if v.Name == "" || strings.ContainsFunc(v.Name, unicode.IsControl) {
+		return v, badSource("a source needs a name, without control characters")
+	}
+	if in.RemoveToken && in.GitHubToken != "" {
+		return v, badSource("choose either replace or remove token")
+	}
+	if _, err := github.NewRemote(v.Repository, v.Branch, in.GitHubToken); err != nil {
+		return v, badSource("%s", err.Error())
+	}
+	if v.Folder != "" {
+		if reason := nucleiPathProblem(v.Folder); reason != "" || !strings.HasSuffix(v.Folder, "/") {
+			return v, badSource("the folder is empty or a path that ends with /, without .. or a leading /")
+		}
+	}
+	var err error
+	if v.HelperFolders, err = nucleiList("helper_folders", in.HelperFolders, func(s string) string {
+		if reason := nucleiPathProblem(s); reason != "" {
+			return reason
+		}
+		if !strings.HasSuffix(s, "/") {
+			return "must end with /"
+		}
+		return ""
+	}); err != nil {
+		return v, err
+	}
+	if strings.ContainsRune(v.LicenceNote, 0) {
+		return v, badSource("the licence note holds a character that cannot be stored")
+	}
+	return v, in.rules(&v)
+}
+
+// sealed seals a token for a source; nil, nil when there is none to seal.
+func (s *Service) sealNucleiToken(token string) ([]byte, error) {
+	if token == "" {
+		return nil, nil
+	}
+	if s.key == nil {
+		return nil, ErrNoSecretKey
+	}
+	sealed, err := s.key.Seal(nucleiTokenPurpose, token)
+	if err != nil {
+		return nil, errors.New("could not encrypt the GitHub token")
+	}
+	return sealed, nil
+}
+
+// AddNucleiSource checks the settings and adds the source, its token sealed with the
+// machine's key (ErrNoSecretKey without one). The refusals are *BadNucleiSourceError,
+// store.ErrNucleiSlugUsed and store.ErrNucleiNameUsed.
+func (s *Service) AddNucleiSource(ctx context.Context, in NucleiSourceInput, by string) (int32, error) {
+	v, err := in.source(true)
+	if err != nil {
+		return 0, err
+	}
+	if v.SealedToken, err = s.sealNucleiToken(in.GitHubToken); err != nil {
+		return 0, err
+	}
+	v.UpdatedBy = by
+	return s.st.AddNucleiSource(ctx, v)
+}
+
+// SaveNucleiSource checks the settings and saves them; an empty token keeps the stored one
+// unless in.RemoveToken. A slug that is not the stored one is store.ErrBadInput; a revision that
+// is not in.SeenRevision, store.ErrNucleiStale; no such source, store.ErrNotFound.
+func (s *Service) SaveNucleiSource(ctx context.Context, id int32, in NucleiSourceInput, by string) error {
+	v, err := in.source(false)
+	if err != nil {
+		return err
+	}
+	if v.SealedToken, err = s.sealNucleiToken(in.GitHubToken); err != nil {
+		return err
+	}
+	v.ID, v.UpdatedBy = id, by
+	return s.st.SaveNucleiSource(ctx, v, in.GitHubToken == "" && !in.RemoveToken, in.SeenRevision)
+}
+
+// PreviewNucleiSource says how many of the source's templates are published now and how many
+// would be under the rules in: only the rules are checked, nothing is written.
+func (s *Service) PreviewNucleiSource(ctx context.Context, id int32, in NucleiSourceInput) (now, then int64, err error) {
+	v, err := s.st.NucleiSource(ctx, id)
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := in.rules(&v); err != nil {
+		return 0, 0, err
+	}
+	return s.st.PreviewNucleiRules(ctx, v)
 }
