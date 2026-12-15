@@ -1375,6 +1375,15 @@ func TestTheImportsCountTheirConfigurations(t *testing.T) {
 			t.Errorf("%s: counts.configurations_unreadable = %d, want %d (%s)", c.run.Feed, got, c.unreadable, c.run.Counts)
 		}
 	}
+	// every name a run refused is a row of sec_cpe_refused
+	for _, c := range []struct {
+		run   schedule.SecurityRun
+		where string
+	}{{nvdRun, `source = 'nvd'`}, {cveRun, `source IN ('cna', 'adp')`}} {
+		if rows, figure := int64(sr.count(`SELECT count(*) FROM sec_cpe_refused WHERE `+c.where)), counted(t, c.run, "cpe_refused"); rows != figure {
+			t.Errorf("%s: %d rows of sec_cpe_refused, cpe_refused = %d (%s)", c.run.Feed, rows, figure, c.run.Counts)
+		}
+	}
 	// a new version with no year read (the newest year's file gone) carries the figures over
 	sr.f.set(func() { delete(sr.f.nvd, lastYear) })
 	sr.clk.add(24 * time.Hour)
@@ -1384,6 +1393,91 @@ func TestTheImportsCountTheirConfigurations(t *testing.T) {
 	}
 	if counted(t, r, "configurations") != 5 || counted(t, r, "configurations_unreadable") != 1 {
 		t.Errorf("no year read: counts %s", r.Counts)
+	}
+}
+
+// On the default fixtures (the NVD's year files refuse one name) every name a run refuses is a
+// row of sec_cpe_refused too.
+func TestEveryNameARunRefusesIsARow(t *testing.T) {
+	sr := newSecRig(t)
+	nvdRun, cveRun := sr.importNow(security.NVD), sr.importNow(security.CVEList)
+	if nvdRun.Run.Error != "" || cveRun.Run.Error != "" {
+		t.Fatalf("nvd %+v; cvelist %+v", nvdRun.Run, cveRun.Run)
+	}
+	if counted(t, nvdRun, "cpe_refused") != 1 {
+		t.Fatalf("the fixture's figure changed: %s", nvdRun.Counts)
+	}
+	for _, c := range []struct {
+		run   schedule.SecurityRun
+		where string
+	}{{nvdRun, `source = 'nvd'`}, {cveRun, `source IN ('cna', 'adp')`}} {
+		if rows, figure := int64(sr.count(`SELECT count(*) FROM sec_cpe_refused WHERE `+c.where)), counted(t, c.run, "cpe_refused"); rows != figure {
+			t.Errorf("%s: %d rows of sec_cpe_refused, cpe_refused = %d (%s)", c.run.Feed, rows, figure, c.run.Counts)
+		}
+	}
+}
+
+// Migration 31 clears the four marks again so the next runs fill sec_cpe_refused, but only where
+// a mark is set: a database at 30 that already imported has them all cleared, and one whose marks
+// are clear (0030 applied in the same run) has no row rewritten.
+func TestMigration31ReadsEveryRecordAgainAtNoCostAfter30(t *testing.T) {
+	ctx := t.Context()
+	for _, marked := range []bool{true, false} {
+		dsn := dbtest.NewEmpty(t)
+		if err := db.MigrateTo(ctx, dsn, 30); err != nil {
+			t.Fatal(err)
+		}
+		d, err := db.Open(ctx, dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		hash, version := "", ""
+		if marked {
+			hash, version = "h", "v"
+		}
+		for _, q := range []string{
+			`INSERT INTO sec_cves (id, state, record_hash) VALUES ('CVE-2099-0001', 'published', $1)`,
+			`INSERT INTO sec_nvd (cve_id, item_hash) VALUES ('CVE-2099-0001', $1)`,
+		} {
+			if _, err := d.ExecContext(ctx, q, hash); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if marked {
+			if _, err := d.ExecContext(ctx, `INSERT INTO sec_nvd_files (year, sha256, imported_at) VALUES (2099, 's', now())`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := d.ExecContext(ctx, `INSERT INTO sec_feeds (name, version, imported_at) VALUES ('cvelist', $1, now()), ('nvd', $1, now())`, version); err != nil {
+			t.Fatal(err)
+		}
+		xmin := func() string {
+			t.Helper()
+			var x string
+			if err := d.QueryRowContext(ctx, `SELECT (SELECT xmin::text FROM sec_cves) || ',' || (SELECT xmin::text FROM sec_nvd) || ',' ||
+				(SELECT string_agg(xmin::text, ',' ORDER BY name) FROM sec_feeds)`).Scan(&x); err != nil {
+				t.Fatal(err)
+			}
+			return x
+		}
+		before := xmin()
+		if err := db.Migrate(ctx, dsn); err != nil {
+			t.Fatal(err)
+		}
+		var left int
+		if err := d.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sec_cves WHERE record_hash <> '') + (SELECT count(*) FROM sec_nvd WHERE item_hash <> '') +
+			(SELECT count(*) FROM sec_nvd_files) + (SELECT count(*) FROM sec_feeds WHERE name IN ('cvelist', 'nvd') AND version <> '')`).Scan(&left); err != nil {
+			t.Fatal(err)
+		}
+		if left != 0 {
+			t.Errorf("marked %v: %d marks left", marked, left)
+		}
+		if after := xmin(); !marked && after != before {
+			t.Errorf("marks already clear: rows rewritten (xmin %s, then %s)", before, after)
+		} else if marked && after == before {
+			t.Errorf("marked: no row rewritten (xmin %s)", after)
+		}
 	}
 }
 

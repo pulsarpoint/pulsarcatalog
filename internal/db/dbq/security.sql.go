@@ -574,6 +574,56 @@ func (q *Queries) CVEProducts(ctx context.Context, ids json.RawMessage) ([]CVEPr
 	return items, nil
 }
 
+const cVERefused = `-- name: CVERefused :many
+SELECT r.source, r.container, r.vulnerable, r.criteria
+FROM sec_cpe_refused r
+WHERE r.cve_id = $1::text
+ORDER BY r.source COLLATE "C", r.ord
+LIMIT $2::int
+`
+
+type CVERefusedParams struct {
+	CveID     string
+	PageLimit int32
+}
+
+type CVERefusedRow struct {
+	Source     string
+	Container  string
+	Vulnerable bool
+	Criteria   string
+}
+
+// The CPE names of a CVE the cpe package refused, the first page_limit of them by source and
+// order (a byte order of the source, whatever the database's collation).
+func (q *Queries) CVERefused(ctx context.Context, arg CVERefusedParams) ([]CVERefusedRow, error) {
+	rows, err := q.db.QueryContext(ctx, cVERefused, arg.CveID, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CVERefusedRow{}
+	for rows.Next() {
+		var i CVERefusedRow
+		if err := rows.Scan(
+			&i.Source,
+			&i.Container,
+			&i.Vulnerable,
+			&i.Criteria,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const cVESummary = `-- name: CVESummary :one
 SELECT COALESCE((SELECT (f.counts->>'published')::bigint FROM sec_feeds f WHERE f.name = 'cvelist'), 0)::bigint AS published,
     COALESCE((SELECT (f.counts->>'with_cpe')::bigint FROM sec_feeds f WHERE f.name = 'nvd'), 0)::bigint AS with_cpe,
@@ -645,6 +695,17 @@ SELECT count(*) FROM sec_cpe_matches m WHERE m.cve_id = $1::text
 
 func (q *Queries) CountCVEMatches(ctx context.Context, cveID string) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countCVEMatches, cveID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countCVERefused = `-- name: CountCVERefused :one
+SELECT count(*) FROM sec_cpe_refused r WHERE r.cve_id = $1::text
+`
+
+func (q *Queries) CountCVERefused(ctx context.Context, cveID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countCVERefused, cveID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -912,6 +973,16 @@ func (q *Queries) DeleteCVEMatches(ctx context.Context, ids json.RawMessage) err
 	return err
 }
 
+const deleteCVERefused = `-- name: DeleteCVERefused :exec
+DELETE FROM sec_cpe_refused WHERE source IN ('cna', 'adp') AND cve_id IN (SELECT jsonb_array_elements_text($1::jsonb))
+`
+
+// Only the refused names of sources 'cna' and 'adp' go; the NVD's of the same CVEs stay.
+func (q *Queries) DeleteCVERefused(ctx context.Context, ids json.RawMessage) error {
+	_, err := q.db.ExecContext(ctx, deleteCVERefused, ids)
+	return err
+}
+
 const deleteEOL = `-- name: DeleteEOL :exec
 DELETE FROM sec_eol_products
 `
@@ -979,6 +1050,16 @@ DELETE FROM sec_cpe_matches WHERE source = 'nvd' AND cve_id IN (SELECT jsonb_arr
 // Only the rows of source 'nvd' go; the CNA and ADP rows of the same CVEs stay.
 func (q *Queries) DeleteNVDMatches(ctx context.Context, ids json.RawMessage) error {
 	_, err := q.db.ExecContext(ctx, deleteNVDMatches, ids)
+	return err
+}
+
+const deleteNVDRefused = `-- name: DeleteNVDRefused :exec
+DELETE FROM sec_cpe_refused WHERE source = 'nvd' AND cve_id IN (SELECT jsonb_array_elements_text($1::jsonb))
+`
+
+// Only the refused names of source 'nvd' go; the CNA and ADP ones of the same CVEs stay.
+func (q *Queries) DeleteNVDRefused(ctx context.Context, ids json.RawMessage) error {
+	_, err := q.db.ExecContext(ctx, deleteNVDRefused, ids)
 	return err
 }
 
@@ -1291,6 +1372,20 @@ FROM jsonb_to_recordset($1::jsonb) AS u (cve_id text, ord int, part text, vendor
 // is NULL.
 func (q *Queries) InsertNVDMatches(ctx context.Context, rows json.RawMessage) error {
 	_, err := q.db.ExecContext(ctx, insertNVDMatches, rows)
+	return err
+}
+
+const insertRefused = `-- name: InsertRefused :exec
+INSERT INTO sec_cpe_refused (cve_id, source, ord, container, vulnerable, configuration_ord, affected_entry, criteria)
+SELECT u.cve_id, u.source, u.ord, u.container, u.vulnerable, u.configuration_ord, u.affected_entry, u.criteria
+FROM jsonb_to_recordset($1::jsonb) AS u (cve_id text, source text, ord int, container text, vulnerable bool,
+     configuration_ord int, affected_entry int, criteria text)
+`
+
+// The refused names come as a JSON array, the source with each row; a JSON null
+// configuration_ord or affected_entry is NULL.
+func (q *Queries) InsertRefused(ctx context.Context, rows json.RawMessage) error {
+	_, err := q.db.ExecContext(ctx, insertRefused, rows)
 	return err
 }
 

@@ -1867,3 +1867,115 @@ func TestTheCVEPageIsOneView(t *testing.T) {
 		t.Errorf("on its own: %+v (%v)", ms, err)
 	}
 }
+
+// refusedName is a refused name of source at ord, from the configuration cfg.
+func refusedName(source string, ord int, container, criteria string, vulnerable bool) security.RefusedName {
+	cfg := 0
+	return security.RefusedName{Source: source, Ord: ord, Container: container, Vulnerable: vulnerable, ConfigurationOrd: &cfg, Criteria: criteria}
+}
+
+// The names the cpe package refused are written with the record or the item they came from and
+// read back by CVERefused: the NVD's by source, the CVE list's by theirs, neither deleting the
+// other's; a record or item written again without them loses them; a rejected record has none.
+func TestRefusedNamesAreStoredAndReadBack(t *testing.T) {
+	st := catalogue(t)
+	ctx := t.Context()
+	const id = "CVE-2026-0401"
+	entry := 1
+	adp := security.RefusedName{Source: "adp", Ord: 0, Container: "CISA-ADP", Vulnerable: true, AffectedEntry: &entry, Criteria: "not a cpe"}
+	record := func(hash string, refused ...security.RefusedName) {
+		t.Helper()
+		if err := st.WriteCVEs(ctx, []security.CVE{{ID: id, State: "published", Hash: hash, Refused: refused}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	item := func(hash string, refused ...security.RefusedName) {
+		t.Helper()
+		if _, err := st.WriteNVD(ctx, []security.NVDItem{{ID: id, Status: "Analyzed", Hash: hash, Refused: refused}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(step string, want []RefusedRow) {
+		t.Helper()
+		rows, total, err := st.CVERefused(ctx, id)
+		if err != nil || total != int64(len(want)) || !reflect.DeepEqual(rows, want) {
+			t.Errorf("%s: %+v total %d (%v), want %+v", step, rows, total, err, want)
+		}
+	}
+	none, _, err := st.CVERefused(ctx, id)
+	if err != nil || none == nil || len(none) != 0 {
+		t.Fatalf("no rows: %#v (%v)", none, err)
+	}
+	record("r1", refusedName("cna", 0, "acme", "cpe:2.3:x:bad", false), adp)
+	item("h1", refusedName("nvd", 0, "", "cpe:2.3:x:worse", true))
+	read("both written", []RefusedRow{{Source: "adp", Container: "CISA-ADP", Vulnerable: true, Criteria: "not a cpe"},
+		{Source: "cna", Container: "acme", Vulnerable: false, Criteria: "cpe:2.3:x:bad"},
+		{Source: "nvd", Container: "", Vulnerable: true, Criteria: "cpe:2.3:x:worse"}})
+	var cfg, ae sql.NullInt32
+	if err := st.db.QueryRowContext(ctx, `SELECT configuration_ord, affected_entry FROM sec_cpe_refused WHERE cve_id = $1 AND source = 'adp'`, id).
+		Scan(&cfg, &ae); err != nil || cfg.Valid || !ae.Valid || ae.Int32 != 1 {
+		t.Errorf("the adp row: configuration_ord %v, affected_entry %v (%v)", cfg, ae, err)
+	}
+	record("r2", adp) // the publisher's name is gone
+	read("record again", []RefusedRow{{Source: "adp", Container: "CISA-ADP", Vulnerable: true, Criteria: "not a cpe"},
+		{Source: "nvd", Container: "", Vulnerable: true, Criteria: "cpe:2.3:x:worse"}})
+	item("h2") // the NVD's name is gone, the record's stay
+	read("item again", []RefusedRow{{Source: "adp", Container: "CISA-ADP", Vulnerable: true, Criteria: "not a cpe"}})
+	item("h3", refusedName("nvd", 0, "", "cpe:2.3:x:worse", true))
+	if err := st.WriteCVEs(ctx, []security.CVE{{ID: id, State: "rejected", Hash: "r3"}}); err != nil { // as the reader gives a rejected record
+		t.Fatal(err)
+	}
+	read("rejected", []RefusedRow{{Source: "nvd", Container: "", Vulnerable: true, Criteria: "cpe:2.3:x:worse"}})
+}
+
+// CVERefused lists at most 20 names, by source and order, and counts them all.
+func TestCVERefusedListsTwenty(t *testing.T) {
+	st := catalogue(t)
+	const id = "CVE-2026-0402"
+	var refused []security.RefusedName
+	for i := range 25 {
+		refused = append(refused, refusedName("nvd", i, "", fmt.Sprintf("bad-%02d", i), true))
+	}
+	if _, err := st.WriteNVD(t.Context(), []security.NVDItem{{ID: id, Status: "Analyzed", Hash: "h", Refused: refused}}); err != nil {
+		t.Fatal(err)
+	}
+	rows, total, err := st.CVERefused(t.Context(), id)
+	if err != nil || total != 25 || len(rows) != 20 {
+		t.Fatalf("%d rows, total %d (%v)", len(rows), total, err)
+	}
+	for i, r := range rows {
+		if r.Criteria != fmt.Sprintf("bad-%02d", i) {
+			t.Errorf("row %d: %+v", i, r)
+		}
+	}
+}
+
+// The refused names are read in the page's view: a name committed after the view began is not
+// in it.
+func TestTheRefusedNamesAreReadInThePagesView(t *testing.T) {
+	st := catalogue(t)
+	ctx := t.Context()
+	const id = "CVE-2026-0403"
+	if err := st.WriteCVEs(ctx, []security.CVE{{ID: id, State: "published", Hash: "r"}}); err != nil {
+		t.Fatal(err)
+	}
+	var total int64
+	err := st.CVEPageView(ctx, func(v *Store) error {
+		if _, err := v.CVE(ctx, id); err != nil {
+			return err
+		}
+		if _, err := st.WriteNVD(ctx, []security.NVDItem{{ID: id, Status: "Analyzed", Hash: "h",
+			Refused: []security.RefusedName{refusedName("nvd", 0, "", "cpe:2.3:x:bad", true)}}}); err != nil {
+			return err
+		}
+		var err error
+		_, total, err = v.CVERefused(ctx, id)
+		return err
+	})
+	if err != nil || total != 0 {
+		t.Errorf("in the view: total %d (%v), want 0", total, err)
+	}
+	if _, total, err = st.CVERefused(ctx, id); err != nil || total != 1 {
+		t.Errorf("after: total %d (%v), want 1", total, err)
+	}
+}

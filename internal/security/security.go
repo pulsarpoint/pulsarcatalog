@@ -337,6 +337,7 @@ type CVE struct {
 	CPEs                     []CPEMatch      // Source "cna" or "adp"
 	Hash                     string          // sha256 (hex) of the record's file
 	Configurations           []Configuration // the record's stored applicability expressions
+	Refused                  []RefusedName   // the CPE names the cpe package refused, Source "cna" or "adp"
 }
 
 // NVDItem is the NVD's item of one CVE.
@@ -348,6 +349,8 @@ type NVDItem struct {
 	Hash       string
 	// Configurations are the item's stored applicability expressions.
 	Configurations []Configuration
+	// Refused are the CPE names of the item the cpe package refused (Source "nvd").
+	Refused []RefusedName
 }
 
 // KEVEntry is one entry of the CISA Known Exploited Vulnerabilities list.

@@ -148,6 +148,18 @@ SELECT u.cve_id, u.source, u.configuration_ord, u.container, u.configuration
 FROM jsonb_to_recordset(@rows::jsonb) AS u (cve_id text, source text, configuration_ord int, container text,
      configuration jsonb);
 
+-- Only the refused names of source 'nvd' go; the CNA and ADP ones of the same CVEs stay.
+-- name: DeleteNVDRefused :exec
+DELETE FROM sec_cpe_refused WHERE source = 'nvd' AND cve_id IN (SELECT jsonb_array_elements_text(@ids::jsonb));
+
+-- The refused names come as a JSON array, the source with each row; a JSON null
+-- configuration_ord or affected_entry is NULL.
+-- name: InsertRefused :exec
+INSERT INTO sec_cpe_refused (cve_id, source, ord, container, vulnerable, configuration_ord, affected_entry, criteria)
+SELECT u.cve_id, u.source, u.ord, u.container, u.vulnerable, u.configuration_ord, u.affected_entry, u.criteria
+FROM jsonb_to_recordset(@rows::jsonb) AS u (cve_id text, source text, ord int, container text, vulnerable bool,
+     configuration_ord int, affected_entry int, criteria text);
+
 -- name: NVDFileHash :one
 SELECT sha256 FROM sec_nvd_files WHERE year = $1;
 
@@ -200,6 +212,10 @@ DELETE FROM sec_cpe_matches WHERE source IN ('cna', 'adp') AND cve_id IN (SELECT
 -- Only the configurations of sources 'cna' and 'adp' go; the NVD ones of the same CVEs stay.
 -- name: DeleteCVEConfigurations :exec
 DELETE FROM sec_cpe_configurations WHERE source IN ('cna', 'adp') AND cve_id IN (SELECT jsonb_array_elements_text(@ids::jsonb));
+
+-- Only the refused names of sources 'cna' and 'adp' go; the NVD's of the same CVEs stay.
+-- name: DeleteCVERefused :exec
+DELETE FROM sec_cpe_refused WHERE source IN ('cna', 'adp') AND cve_id IN (SELECT jsonb_array_elements_text(@ids::jsonb));
 
 -- A row that gives no source is the CNA's. platforms and changes are JSON arrays; named is false
 -- for a row stored only for its entry's CPE names.
@@ -852,6 +868,18 @@ WHERE c.cve_id = @cve_id::text
 
 -- name: CountCVEMatches :one
 SELECT count(*) FROM sec_cpe_matches m WHERE m.cve_id = @cve_id::text;
+
+-- The CPE names of a CVE the cpe package refused, the first page_limit of them by source and
+-- order (a byte order of the source, whatever the database's collation).
+-- name: CVERefused :many
+SELECT r.source, r.container, r.vulnerable, r.criteria
+FROM sec_cpe_refused r
+WHERE r.cve_id = @cve_id::text
+ORDER BY r.source COLLATE "C", r.ord
+LIMIT @page_limit::int;
+
+-- name: CountCVERefused :one
+SELECT count(*) FROM sec_cpe_refused r WHERE r.cve_id = @cve_id::text;
 
 -- Every "affected" statement of a CVE record, the publisher's first, then the ADP containers',
 -- each in the record's order.

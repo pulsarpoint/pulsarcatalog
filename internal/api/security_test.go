@@ -481,6 +481,31 @@ func TestVulnerabilityAPISaysTheRecordIsPending(t *testing.T) {
 	}
 }
 
+// The CVE's page lists the CPE names that could not be read: an empty list and 0 when none.
+func TestVulnerabilityAPIListsTheRefusedNames(t *testing.T) {
+	e := newEnv(t)
+	c := e.withVulnerabilities()
+	if body := e.do("GET", "/api/vulnerabilities/CVE-2024-6387", "", "", c).Body.String(); !strings.Contains(body, `"refused":{"items":[],"total":0}`) {
+		t.Errorf("none: %s", body)
+	}
+	cfg := 1
+	if _, err := e.st.WriteNVD(t.Context(), []security.NVDItem{{ID: "CVE-2024-6387", Status: "Analyzed", Hash: "n2",
+		Refused: []security.RefusedName{{Source: "nvd", Ord: 0, Vulnerable: false, ConfigurationOrd: &cfg, Criteria: "cpe:2.3:x:<bad>"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	var d struct {
+		Refused struct {
+			Items []map[string]any `json:"items"`
+			Total int              `json:"total"`
+		} `json:"refused"`
+	}
+	get(t, e, c, "/api/vulnerabilities/CVE-2024-6387", &d)
+	want := []map[string]any{{"source": "nvd", "container": "", "vulnerable": false, "criteria": "cpe:2.3:x:<bad>"}}
+	if d.Refused.Total != 1 || !reflect.DeepEqual(d.Refused.Items, want) {
+		t.Errorf("refused %+v", d.Refused)
+	}
+}
+
 // exploitPage is the exploit evidence of GET /api/vulnerabilities/{id}.
 type exploitPage struct {
 	ExploitLevel   int             `json:"exploit_level"`

@@ -499,6 +499,17 @@ type SecCpeMatch struct {
 	AffectedEntry    sql.NullInt32
 }
 
+type SecCpeRefused struct {
+	CveID            string
+	Source           string
+	Ord              int32
+	Container        string
+	Vulnerable       bool
+	ConfigurationOrd sql.NullInt32
+	AffectedEntry    sql.NullInt32
+	Criteria         string
+}
+
 type SecCveName struct {
 	VendorKey  string
 	ProductKey string

@@ -264,6 +264,27 @@ type configurationRow struct {
 	Expr      security.ConfigExpr `json:"configuration"`
 }
 
+// refusedRow is one row of sec_cpe_refused as InsertRefused reads it.
+type refusedRow struct {
+	CVE        string `json:"cve_id"`
+	Source     string `json:"source"`
+	Ord        int    `json:"ord"`
+	Container  string `json:"container"`
+	Vulnerable bool   `json:"vulnerable"`
+	CfgOrd     *int   `json:"configuration_ord"` // null: NULL
+	Entry      *int   `json:"affected_entry"`    // null: NULL
+	Criteria   string `json:"criteria"`
+}
+
+// refusedRows are a CVE's refused CPE names as rows, numbered as the reader numbered them.
+func refusedRows(cve string, names []security.RefusedName) []refusedRow {
+	rows := make([]refusedRow, 0, len(names))
+	for _, r := range names {
+		rows = append(rows, refusedRow{cve, r.Source, r.Ord, r.Container, r.Vulnerable, r.ConfigurationOrd, r.AffectedEntry, r.Criteria})
+	}
+	return rows
+}
+
 // configurationRows are a CVE's stored configurations as rows.
 func configurationRows(cve string, cfgs []security.Configuration) []configurationRow {
 	rows := make([]configurationRow, 0, len(cfgs))
@@ -274,8 +295,8 @@ func configurationRows(cve string, cfgs []security.Configuration) []configuratio
 }
 
 // WriteNVD writes the items whose Hash differs from the stored item_hash (or that are new): the
-// sec_nvd row, and the item's rows of sec_cpe_matches and sec_cpe_configurations with source
-// 'nvd' replaced (rows of other sources stay). Every match and configuration row it writes has
+// sec_nvd row, and the item's rows of sec_cpe_matches, sec_cpe_configurations and
+// sec_cpe_refused with source 'nvd' replaced (rows of other sources stay). Every such row it writes has
 // source 'nvd', whatever Source the item's values carry. One transaction, in statements of
 // batchRows rows. changed is how many it wrote. An id twice in one call is written once, as its
 // last copy.
@@ -337,6 +358,7 @@ func (s *Store) WriteNVD(ctx context.Context, items []security.NVDItem) (changed
 		var nrows []nvdRow
 		var mrows []matchRow
 		var frows []configurationRow
+		var rrows []refusedRow
 		var changedIDs []string
 		for i, it := range chunk {
 			if last[it.ID] != start+i {
@@ -359,6 +381,10 @@ func (s *Store) WriteNVD(ctx context.Context, items []security.NVDItem) (changed
 				r.Source = "nvd" // as InsertNVDMatches writes every match: the delete is for 'nvd' only
 				frows = append(frows, r)
 			}
+			for _, r := range refusedRows(it.ID, it.Refused) {
+				r.Source = "nvd" // the same: the delete is for 'nvd' only
+				rrows = append(rrows, r)
+			}
 		}
 		if len(nrows) == 0 {
 			continue
@@ -373,6 +399,9 @@ func (s *Store) WriteNVD(ctx context.Context, items []security.NVDItem) (changed
 		if err := q.DeleteNVDConfigurations(ctx, changedData); err != nil {
 			return 0, db.CleanError(err)
 		}
+		if err := q.DeleteNVDRefused(ctx, changedData); err != nil {
+			return 0, db.CleanError(err)
+		}
 		if err := insertBatches(nrows, func(data []byte) error { return q.UpsertNVD(ctx, data) }); err != nil {
 			return 0, err
 		}
@@ -380,6 +409,9 @@ func (s *Store) WriteNVD(ctx context.Context, items []security.NVDItem) (changed
 			return 0, err
 		}
 		if err := insertBatches(frows, func(data []byte) error { return q.InsertConfigurations(ctx, data) }); err != nil {
+			return 0, err
+		}
+		if err := insertBatches(rrows, func(data []byte) error { return q.InsertRefused(ctx, data) }); err != nil {
 			return 0, err
 		}
 		changed += len(nrows)
@@ -431,9 +463,10 @@ func (s *Store) CVEHashes(ctx context.Context) (map[string]string, error) {
 }
 
 // WriteCVEs upserts the records and replaces, for each, its sec_cna_affected rows and its
-// sec_cpe_matches and sec_cpe_configurations rows with source 'cna' or 'adp' (rows of source
-// 'nvd' stay). The rows written are the ones the record carries: the CVE list's reader gives a
-// rejected record none, so it keeps its sec_cves row and has no rows in the three others. One
+// sec_cpe_matches, sec_cpe_configurations and sec_cpe_refused rows with source 'cna' or 'adp'
+// (rows of source 'nvd' stay). The rows written are the ones the record carries: the CVE list's
+// reader gives a rejected record none, so it keeps its sec_cves row and has no rows in the four
+// others. One
 // transaction, in statements of batchRows rows. An id twice in one call is written once, the
 // last record winning.
 func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {
@@ -507,6 +540,7 @@ func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {
 		var arows []affectedRow
 		var mrows []matchRow
 		var frows []configurationRow
+		var rrows []refusedRow
 		var ids []string
 		for i := start; i < min(start+batchRows, len(recs)); i++ {
 			r := recs[i]
@@ -558,6 +592,7 @@ func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {
 				ords[m.Source]++
 			}
 			frows = append(frows, configurationRows(r.ID, r.Configurations)...)
+			rrows = append(rrows, refusedRows(r.ID, r.Refused)...)
 		}
 		if len(ids) == 0 {
 			continue
@@ -575,6 +610,9 @@ func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {
 		if err := q.DeleteCVEConfigurations(ctx, idData); err != nil {
 			return db.CleanError(err)
 		}
+		if err := q.DeleteCVERefused(ctx, idData); err != nil {
+			return db.CleanError(err)
+		}
 		if err := insertBatches(crows, func(data []byte) error { return q.UpsertCVEs(ctx, data) }); err != nil {
 			return err
 		}
@@ -585,6 +623,9 @@ func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {
 			return err
 		}
 		if err := insertBatches(frows, func(data []byte) error { return q.InsertConfigurations(ctx, data) }); err != nil {
+			return err
+		}
+		if err := insertBatches(rrows, func(data []byte) error { return q.InsertRefused(ctx, data) }); err != nil {
 			return err
 		}
 	}

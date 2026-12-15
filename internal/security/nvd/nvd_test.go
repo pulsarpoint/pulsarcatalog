@@ -392,3 +392,27 @@ func TestAnOperatorThatIsNotAStringIsUnreadableNotFatal(t *testing.T) {
 		t.Fatalf("matches %+v", it.Matches)
 	}
 }
+
+// A name the cpe package refuses is handed on with the configuration it stood in.
+func TestARefusedNameIsHandedOn(t *testing.T) {
+	text := `{"vulnerabilities":[` +
+		`{"cve":{"id":"CVE-2010-0004","lastModified":"2010-01-02T00:00:00.000","vulnStatus":"Analyzed","configurations":[` +
+		`{"nodes":[{"operator":"OR","negate":false,"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:widget:1.0:*:*:*:*:*:*:*"}]}]},` +
+		`{"nodes":[{"operator":"OR","negate":false,"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:gadget:1.0:*:*:*:*:*:*:*"},` +
+		`{"vulnerable":true,"criteria":"cpe:2.3:x:bad"}]}]}]}}]}`
+	items, refused, err := readAll(t, text)
+	if err != nil || refused != 1 || len(items) != 1 {
+		t.Fatalf("%v (refused %d, %d items)", err, refused, len(items))
+	}
+	it := items[0]
+	if len(it.Refused) != 1 {
+		t.Fatalf("refused %+v", it.Refused)
+	}
+	if r := it.Refused[0]; r.Source != "nvd" || r.Ord != 0 || r.Container != "" || !r.Vulnerable || r.ConfigurationOrd == nil ||
+		*r.ConfigurationOrd != 1 || r.AffectedEntry != nil || r.Criteria != "cpe:2.3:x:bad" {
+		t.Errorf("refused %+v", r)
+	}
+	if len(it.Matches) != 2 || len(it.Configurations) != 0 {
+		t.Errorf("matches %+v configurations %+v", it.Matches, it.Configurations)
+	}
+}

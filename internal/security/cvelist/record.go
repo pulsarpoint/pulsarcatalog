@@ -282,22 +282,32 @@ func changes(raw json.RawMessage) []security.StatusChange {
 }
 
 // counters are the positions that run on through the containers of one source.
-type counters struct{ entry, configuration int }
+type counters struct{ entry, configuration, refused int }
+
+// refuse appends a refused name of the source to c, numbered on through its containers.
+func refuse(c *security.CVE, n *counters, container string, r security.RefusedName) {
+	r.Ord, r.Container = n.refused, container
+	n.refused++
+	c.Refused = append(c.Refused, r)
+}
 
 // readContainer appends what one container of the given source says to c: the rows and CPE
-// names of its affected entries, then its cpeApplicability. It returns the CPE strings
-// ReadCPEMatch refused.
+// names of its affected entries, then its cpeApplicability, and the CPE names ReadCPEMatch
+// refused (c.Refused). It returns how many it refused.
 func readContainer(c *security.CVE, source string, ct *container, n *counters) (refused int) {
 	name := shortName(ct)
 	for i := range ct.Affected {
-		refused += readAffected(c, source, name, n.entry, &ct.Affected[i])
+		refused += readAffected(c, source, name, n, &ct.Affected[i])
 		n.entry++
 	}
 	for _, raw := range ct.CPEApplicab {
 		ord := n.configuration // this configuration's own copy, so each match points at its own
 		n.configuration++
-		matches, expr, keep, bad := security.ReadConfiguration(source, raw)
-		refused += bad
+		matches, expr, keep, bad := security.ReadConfigurationRefused(source, ord, raw)
+		refused += len(bad)
+		for _, r := range bad {
+			refuse(c, n, name, r)
+		}
 		if keep {
 			c.Configurations = append(c.Configurations, security.Configuration{Source: source, Ord: ord, Container: name, Expr: expr})
 			for j := range matches {
@@ -312,13 +322,17 @@ func readContainer(c *security.CVE, source string, ct *container, n *counters) (
 // readAffected appends one affected entry, at position ord of its source, to c. Its CPE names are
 // matches pointing at it. It gives rows when it is the publisher's with a usable product name, or
 // when it lists a CPE name (the rows are then only for the matches: ForMatchOnly): one per
-// version, or one with no version when it has none. It returns the CPE strings ReadCPEMatch
-// refused.
-func readAffected(c *security.CVE, source, container string, ord int, a *affected) (refused int) {
+// version, or one with no version when it has none. The entry is at position n.entry of its
+// source. It appends the CPE strings ReadCPEMatch refused to c.Refused and returns how many.
+func readAffected(c *security.CVE, source, container string, n *counters, a *affected) (refused int) {
+	ord := n.entry
 	for _, s := range a.CPEs {
 		m, err := security.ReadCPEMatch(source, s, "", "", "", "")
 		if err != nil {
 			refused++
+			entry := ord
+			refuse(c, n, container, security.RefusedName{Source: source, Vulnerable: true, AffectedEntry: &entry,
+				Criteria: security.RefusedCriteria(s)})
 			continue
 		}
 		m.AffectedEntry = &ord

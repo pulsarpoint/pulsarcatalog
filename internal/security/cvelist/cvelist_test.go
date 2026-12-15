@@ -961,3 +961,32 @@ func TestARecordWithUPlus0000InAPlatformIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// A CPE name an affected entry lists that the cpe package refuses is handed on with its entry and
+// container, numbered per source on through the containers; the record is read, not refused.
+func TestARefusedNameOfAnEntryIsHandedOn(t *testing.T) {
+	raw := `{"cveMetadata":{"cveId":"CVE-2099-1101","state":"PUBLISHED"},
+	"containers":{"cna":{"providerMetadata":{"shortName":"acme"},
+	  "affected":[{"vendor":"Acme","product":"Widget","cpes":["cpe:2.3:a:acme:widget:1.0:*:*:*:*:*:*:*","cpe:2.3:x:bad"],
+	    "versions":[{"version":"1.0","status":"affected"}]}]},
+	  "adp":[{"providerMetadata":{"shortName":"CISA-ADP"},"affected":[{"vendor":"Acme","product":"Gadget","cpes":["cpe:2.3:a:acme:gadget:*:*:*:*:*:*:*:*"]}]},
+	    {"providerMetadata":{"shortName":"other-ADP"},"affected":[{"vendor":"Acme","product":"Thing","cpes":["not a cpe"]}]}]}}`
+	c, refused, err := Parse([]byte(raw))
+	if err != nil || refused != 2 {
+		t.Fatalf("%v (refused %d)", err, refused)
+	}
+	if len(c.Refused) != 2 {
+		t.Fatalf("refused %+v", c.Refused)
+	}
+	if r := c.Refused[0]; r.Source != "cna" || r.Ord != 0 || r.Container != "acme" || !r.Vulnerable || r.ConfigurationOrd != nil ||
+		r.AffectedEntry == nil || *r.AffectedEntry != 0 || r.Criteria != "cpe:2.3:x:bad" {
+		t.Errorf("the publisher's: %+v", r)
+	}
+	if r := c.Refused[1]; r.Source != "adp" || r.Ord != 0 || r.Container != "other-ADP" || !r.Vulnerable || r.ConfigurationOrd != nil ||
+		r.AffectedEntry == nil || *r.AffectedEntry != 1 || r.Criteria != "not a cpe" {
+		t.Errorf("the ADP's: %+v", r)
+	}
+	if len(c.CPEs) != 2 {
+		t.Errorf("cpes %+v", c.CPEs)
+	}
+}

@@ -6,7 +6,7 @@
 	import { Button } from '#lib/components/ui/button';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
-	import { affectedFrom, affectedPendingNote, affectedRange, conditionText, cveHref, epssPercent, matchVersions, nameHrefs, partLabel, platformsText, scoreSourceLabel, severityLabel, subPageLine } from '#lib/security.js';
+	import { affectedFrom, affectedPendingNote, affectedRange, conditionText, cveHref, epssPercent, matchVersions, nameHrefs, partLabel, platformsText, refusedText, scoreSourceLabel, severityLabel, subPageLine } from '#lib/security.js';
 	import type { CvssView } from '#lib/types.js';
 
 	let { data } = $props();
@@ -19,6 +19,8 @@
 
 	// once above the affected table, when the record was not read since the last upgrade (with or without rows)
 	const affectedNote = $derived(affectedPendingNote(c.record_pending));
+	// the CPE names that could not be read, under the CPE table (also when it has no rows)
+	const refusedLine = $derived(refusedText(c.refused.items, c.refused.total));
 
 	const scores = $derived([
 		{ who: c.record ? scoreSourceLabel(c.record.source) : 'Publisher', v: c.record },
@@ -182,6 +184,7 @@
 					{/each}
 				</Table.Body>
 			</Table.Root>
+			{#if refusedLine}<p class="max-w-4xl whitespace-normal break-words px-6 pt-3 text-sm text-muted-foreground">{refusedLine}</p>{/if}
 		</CardContent>
 	</Card>
 	{#if c.matches.total > 0}

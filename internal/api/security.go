@@ -143,6 +143,13 @@ type subList struct {
 	Total   int64 `json:"total"`
 }
 
+// refusedList is the CPE names of a CVE that could not be read, the first of them (never null)
+// and how many there are.
+type refusedList struct {
+	Items []store.RefusedRow `json:"items"`
+	Total int64              `json:"total"`
+}
+
 // namedPage reads a page number from the query parameter name, as pageParam reads ?page=.
 func namedPage(r *http.Request, name string) int64 {
 	page, err := strconv.ParseInt(r.URL.Query().Get(name), 10, 64)
@@ -155,8 +162,8 @@ func namedPage(r *http.Request, name string) int64 {
 // vulnerability answers GET /api/vulnerabilities/{id}?mpage=&apage=&gpage=&npage=: a CVE's page, with
 // one page of its CPE match rows (mpage), of its "affected" statements (apage) and of its
 // PoC-in-GitHub repositories (gpage, the most stars first) and of the Nuclei templates that name it
-// (npage), all read in one view of the database (store.CVEPageView). 404 for an id that is no
-// CVE; a rejected CVE is found.
+// (npage), and the CPE names that could not be read (refused), all read in one view of the
+// database (store.CVEPageView). 404 for an id that is no CVE; a rejected CVE is found.
 func (s *Server) vulnerability(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	ctx := r.Context()
@@ -166,6 +173,8 @@ func (s *Server) vulnerability(w http.ResponseWriter, r *http.Request) {
 	var affected []store.AffectedRow
 	var github []store.ExploitRow
 	var templates []store.CVENucleiRow
+	var refused []store.RefusedRow
+	var rtotal int64
 	var mmore, amore, gmore, nmore bool
 	var mtotal, atotal, gtotal, ntotal int64
 	// the whole page is one view of the database: an import that commits meanwhile is wholly in or out
@@ -178,6 +187,9 @@ func (s *Server) vulnerability(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if affected, amore, atotal, err = v.CVEAffected(ctx, id, apage); err != nil {
+			return err
+		}
+		if refused, rtotal, err = v.CVERefused(ctx, id); err != nil {
 			return err
 		}
 		if github, gmore, gtotal, err = v.CVEGitHubPoCs(ctx, id, gpage); err != nil {
@@ -203,8 +215,10 @@ func (s *Server) vulnerability(w http.ResponseWriter, r *http.Request) {
 		// Nuclei templates that name the CVE: a display only, never read by the level, the
 		// exploit sources, the list's filter or the summary.
 		Nuclei subList `json:"nuclei"`
+		// The CPE names of the CVE that could not be read: the first ones and how many there are.
+		Refused refusedList `json:"refused"`
 	}{d, subList{matches, mpage, mmore, mtotal}, subList{affected, apage, amore, atotal}, subList{github, gpage, gmore, gtotal},
-		subList{templates, npage, nmore, ntotal}})
+		subList{templates, npage, nmore, ntotal}, refusedList{refused, rtotal}})
 }
 
 // entrySecurity answers GET /api/entries/{key}/security: the security section of a catalogue

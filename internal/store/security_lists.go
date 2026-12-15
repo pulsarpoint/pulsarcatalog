@@ -744,7 +744,7 @@ func cvss(version string, score sql.NullString, severity, vector string) (*CVSSV
 
 // CVEPageView runs fn with a view of the store bound to one read-only REPEATABLE READ
 // transaction, so everything a CVE's page reads through it (CVE, CVEMatches, CVEAffected,
-// CVEGitHubPoCs, CVENucleiTemplates) is one view of the database: an import that commits
+// CVERefused, CVEGitHubPoCs, CVENucleiTemplates) is one view of the database: an import that commits
 // meanwhile is wholly in or wholly out, never one revision's match rows with the next one's
 // configurations. Every statement of those methods goes through the view's queries; the view
 // has no pool, so a method that reached for one would fail rather than silently leave the view.
@@ -892,6 +892,37 @@ func (s *Store) CVEAffected(ctx context.Context, id string, pageNo int64) (rows 
 	}
 	total, err = s.q.CountCVEAffected(ctx, id)
 	return rows, more, total, db.CleanError(err)
+}
+
+// RefusedRow is one CPE name of a CVE that the cpe package refused (sec_cpe_refused): nothing is
+// matched against it; it says the source named something that could not be read. Vulnerable is
+// false for a name that was only a requirement.
+type RefusedRow struct {
+	Source     string `json:"source"`
+	Container  string `json:"container"`
+	Vulnerable bool   `json:"vulnerable"`
+	Criteria   string `json:"criteria"`
+}
+
+// refusedShown is the most refused names a CVE's page lists.
+const refusedShown = 20
+
+// CVERefused lists the first refusedShown CPE names of a CVE the cpe package refused, by source
+// and order, and how many there are. The rows are never nil.
+func (s *Store) CVERefused(ctx context.Context, id string) (rows []RefusedRow, total int64, err error) {
+	got, err := s.q.CVERefused(ctx, dbq.CVERefusedParams{CveID: id, PageLimit: refusedShown})
+	if err != nil {
+		return nil, 0, db.CleanError(err)
+	}
+	rows = make([]RefusedRow, len(got))
+	for i, r := range got {
+		rows[i] = RefusedRow(r)
+	}
+	total, err = s.q.CountCVERefused(ctx, id)
+	if err != nil {
+		return nil, 0, db.CleanError(err)
+	}
+	return rows, total, nil
 }
 
 // EOLReleaseRow is one release cycle of an endoflife.date product, in the file's order; dates

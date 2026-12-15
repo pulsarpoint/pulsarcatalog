@@ -282,10 +282,12 @@ func parseItem(raw json.RawMessage) (security.NVDItem, int, error) {
 	if item.Status == "Rejected" {
 		return item, 0, nil
 	}
-	refused := 0
 	for i, c := range v.CVE.Configurations {
-		matches, expr, keep, n := security.ReadConfiguration("nvd", c)
-		refused += n
+		matches, expr, keep, names := security.ReadConfigurationRefused("nvd", i, c)
+		for _, r := range names {
+			r.Ord = len(item.Refused)
+			item.Refused = append(item.Refused, r)
+		}
 		if keep {
 			ord := i // this configuration's own copy, so each match points at its own
 			item.Configurations = append(item.Configurations, security.Configuration{Source: "nvd", Ord: ord, Expr: expr})
@@ -295,5 +297,5 @@ func parseItem(raw json.RawMessage) (security.NVDItem, int, error) {
 		}
 		item.Matches = append(item.Matches, matches...)
 	}
-	return item, refused, nil
+	return item, len(item.Refused), nil
 }

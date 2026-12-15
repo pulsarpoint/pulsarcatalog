@@ -470,6 +470,8 @@ export type CpeMatch = {
 	/** Not read since the last upgrade: the row has the old shape, so nothing about its applicability can be read from it. */
 	pending: boolean;
 };
+/** A CPE name of a CVE that could not be read: the criteria as the source wrote it (cut to 512 bytes); vulnerable is false for a name that was only a requirement. */
+export type CpeRefused = { source: string; container: string; vulnerable: boolean; criteria: string };
 /** One name of a condition: a CPE name with its versions, in escaped CPE form. */
 export type ConditionName = {
 	part: string;
@@ -549,6 +551,8 @@ export type CveDetail = CveRow & {
 	lists_read: ListRead[];
 	/** The record was not read since the last upgrade: its affected rows, platforms and changes are missing, whether or not it has rows. */
 	record_pending: boolean;
+	/** The CPE names that could not be read: the first ones (at most 20) and how many there are. */
+	refused: { items: CpeRefused[]; total: number };
 };
 
 /** One release cycle of an endoflife.date product; dates are "YYYY-MM-DD" or null. */

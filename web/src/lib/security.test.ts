@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-	SECURITY_SCHEDULE, affectedFrom, affectedPendingNote, affectedRange, conditionText, matchVersions, nameQualifiers, platformsText, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, focusReopens, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, sortHead, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, affectedFrom, affectedPendingNote, affectedRange, conditionText, matchVersions, nameQualifiers, platformsText, refusedText, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, focusReopens, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, sortHead, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
-import type { AffectedName, BackupRun, Condition, ConditionName, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeed, SecurityFeedName, SecurityNames } from './types';
+import type { AffectedName, BackupRun, Condition, ConditionName, CpeMatch, CpeRefused, EolRelease, FilterNames, ImportList, SecurityFeed, SecurityFeedName, SecurityNames } from './types';
 
 const run = (r: Partial<BackupRun>): BackupRun => ({ started_at: '2026-12-10T10:00:00Z', finished_at: null, running: false, result: '', error: '', ...r });
 const feed = (name: SecurityFeedName, r: BackupRun | null): SecurityFeed => ({ feed: name, run: r, version: '', imported_at: null, counts: {}, checked_at: null });
@@ -736,5 +736,29 @@ describe('the end-of-life link', () => {
 		expect(eolLink('https://endoflife.date/nginx')).toBe('https://endoflife.date/nginx');
 		for (const bad of ['https://endoflife.date.evil.example/nginx', 'https://evil.example/endoflife.date', 'https://user@evil.example/', 'javascript:alert(1)', 'endoflife.date/nginx', '', 'https://www.endoflife.date/x'])
 			expect(eolLink(bad)).toBe('');
+	});
+});
+
+describe('the CPE names that could not be read', () => {
+	const r = (criteria: string, vulnerable = true): CpeRefused => ({ source: 'nvd', container: '', vulnerable, criteria });
+	it('say nothing when there are none', () => {
+		expect(refusedText([], 0)).toBe('');
+	});
+	it('name one', () => {
+		expect(refusedText([r('cpe:2.3:x:bad')], 1)).toBe('1 CPE name of this CVE could not be read and is not listed: cpe:2.3:x:bad');
+	});
+	it('name several', () => {
+		expect(refusedText([r('a'), r('b'), r('c')], 3)).toBe('3 CPE names of this CVE could not be read and are not listed: a, b, c');
+	});
+	it('name five, then count the rest', () => {
+		const seven = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((c) => r(c));
+		expect(refusedText(seven, 7)).toBe('7 CPE names of this CVE could not be read and are not listed: a, b, c, d, e and 2 more');
+		expect(refusedText(seven.slice(0, 5), 25)).toBe('25 CPE names of this CVE could not be read and are not listed: a, b, c, d, e and 20 more');
+	});
+	it('say which was only a requirement', () => {
+		expect(refusedText([r('a'), r('b', false)], 2)).toBe('2 CPE names of this CVE could not be read and are not listed: a, b (a requirement)');
+	});
+	it('return a name as written', () => {
+		expect(refusedText([r('<script>alert(1)</script>')], 1)).toBe('1 CPE name of this CVE could not be read and is not listed: <script>alert(1)</script>');
 	});
 });

@@ -319,6 +319,7 @@ year that has rows.
 | `matches-<year>` | `sec_cpe_matches` | `cve_id, source, ord` | `cve_id, source, ord, configuration_ord, affected_entry, part, vendor, product, version_form, version, update, start_including, start_excluding, end_including, end_excluding, rest` |
 | `configurations-<year>` | `sec_cpe_configurations` | `cve_id, source, configuration_ord` | `cve_id, source, configuration_ord, container, configuration` |
 | `affected-<year>` | `sec_cna_affected` | `cve_id, source, ord` | `cve_id, source, ord, entry_ord, container, vendor, product, platforms, default_status, version, less_than, less_than_or_equal, version_type, status, changes` |
+| `refused` | `sec_cpe_refused` | `cve_id, source, ord` | `cve_id, source, ord, container, vulnerable, configuration_ord, affected_entry, criteria` |
 | `cve-names-<year>` | `sec_cve_names` | `cve_id, vendor_key, product_key` | `cve_id, vendor_key, product_key` |
 | `kev` | `sec_kev` | `cve_id` | all columns |
 | `epss` | `sec_epss` | `cve_id` | `cve_id, score, percentile` |
@@ -441,6 +442,14 @@ first published; after that a change of shape is a new `format`.
   or `(no criteria)` when the source gave none (`""`, `null` or no `criteria` at all). A
   reader takes any match without a `part` as unreadable too, so an expression stored before
   the marker was never empty reads the same way.
+- **A refused name is never only counted.** Every CPE name the package refuses, in a
+  configuration (kept or not) or in an `affected` entry's list, is a row of `sec_cpe_refused`
+  (`cve_id`, `source`, `ord`, `container`, `vulnerable`, `configuration_ord` or
+  `affected_entry`, `criteria` as written, cut to 512 bytes). Nothing is matched against it; the
+  CVE page lists these names under "Affected, by CPE", so "the source named something this
+  database could not read" is never shown as "the source named nothing". Migration `0031` adds
+  it and makes every record be read once more, at no cost when it is applied together with
+  `0030`.
 - **Everything is read again once, and every skip is switched off for that run.** There are
   four independent "unchanged" checks, and clearing only some would parse the files again
   while leaving the stored records as they are, without their conditions:

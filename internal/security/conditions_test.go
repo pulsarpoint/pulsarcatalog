@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func vm(criteria string) RawMatch { return RawMatch{Vulnerable: true, Criteria: criteria} }
@@ -407,5 +408,69 @@ func TestALongOddOperatorIsCut(t *testing.T) {
 	}
 	if string(raw.Operator) != long[:MaxRawOperator] {
 		t.Errorf("operator %q", raw.Operator)
+	}
+}
+
+// A name the cpe package refuses is handed on wherever it stands: in a plain list of vulnerable
+// names (not kept) with its configuration, and in a kept expression, where it also stays marked.
+func TestARefusedNameIsHandedOn(t *testing.T) {
+	plain := RawConfig{Nodes: []RawNode{{Operator: "OR", Matches: []RawMatch{
+		vm("cpe:2.3:a:nginx:nginx:1.18.0:*:*:*:*:*:*:*"),
+		vm("cpe:2.3:x:bad"),
+	}}}}
+	ms, expr, keep, refused := ReadConfigurationRefused("nvd", 3, plain)
+	if keep || len(ms) != 1 || len(refused) != 1 || !reflect.DeepEqual(expr, ConfigExpr{}) {
+		t.Fatalf("plain: keep=%v matches=%d refused=%+v", keep, len(ms), refused)
+	}
+	if r := refused[0]; r.Source != "nvd" || !r.Vulnerable || r.ConfigurationOrd == nil || *r.ConfigurationOrd != 3 ||
+		r.AffectedEntry != nil || r.Criteria != "cpe:2.3:x:bad" {
+		t.Errorf("plain: %+v", r)
+	}
+	if _, _, _, n := ReadConfiguration("nvd", plain); n != 1 {
+		t.Errorf("ReadConfiguration counts %d", n)
+	}
+
+	kept := runningOn()
+	kept.Nodes[1].Matches[0] = nm("cpe:2.3:x:bad")
+	_, expr, keep, refused = ReadConfigurationRefused("cna", 0, kept)
+	if !keep || len(refused) != 1 || refused[0].Vulnerable || refused[0].Criteria != "cpe:2.3:x:bad" || refused[0].Source != "cna" {
+		t.Fatalf("kept: keep=%v refused=%+v", keep, refused)
+	}
+	if got := expr.Nodes[1].Matches[0]; got != (ConfigMatch{Unreadable: "cpe:2.3:x:bad"}) {
+		t.Errorf("kept: the expression holds %+v", got)
+	}
+}
+
+// A refused criteria is stored as written, with no U+0000, NoCriteria when empty, and at most
+// MaxRefusedCriteria bytes cut at a rune boundary.
+func TestARefusedCriteriaIsBounded(t *testing.T) {
+	for name, second := range map[string]string{
+		"empty":   `{"vulnerable": true, "criteria": ""}`,
+		"null":    `{"vulnerable": true, "criteria": null}`,
+		"missing": `{"vulnerable": true}`,
+	} {
+		var raw RawConfig
+		if err := json.Unmarshal([]byte(`{"nodes": [{"operator": "OR", "cpeMatch": [`+second+`]}]}`), &raw); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, refused := ReadConfigurationRefused("nvd", 0, raw); len(refused) != 1 || refused[0].Criteria != NoCriteria {
+			t.Errorf("%s: %+v", name, refused)
+		}
+	}
+	// 511 bytes, then a rune of 3 bytes across byte 512, then more
+	long := "cpe:2.3:x:" + strings.Repeat("a", 501) + "€" + strings.Repeat("b", 2000-514)
+	if len(long) != 2000 || utf8.RuneStart(long[512]) {
+		t.Fatalf("the test's text: %d bytes", len(long))
+	}
+	got := RefusedCriteria(long)
+	if len(got) > MaxRefusedCriteria || !utf8.ValidString(got) || got != long[:511] {
+		t.Errorf("cut to %d bytes, valid %v", len(got), utf8.ValidString(got))
+	}
+	if got := RefusedCriteria("cpe:2.3:x:b\x00ad"); strings.ContainsRune(got, 0) || got != "cpe:2.3:x:b�ad" {
+		t.Errorf("U+0000: %q", got)
+	}
+	raw := RawConfig{Nodes: []RawNode{{Matches: []RawMatch{vm("cpe:2.3:x:b\x00ad")}}}}
+	if _, _, _, refused := ReadConfigurationRefused("nvd", 0, raw); len(refused) != 1 || HasNUL(refused) {
+		t.Errorf("U+0000 in %+v", refused)
 	}
 }

@@ -1,5 +1,5 @@
 /** The Security lists cards of the Imports page: eight public lists, each with its last run and its button. */
-import type { AffectedName, BackupRun, Condition, ConditionGroup, ConditionName, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeedName } from './types';
+import type { AffectedName, BackupRun, Condition, ConditionGroup, ConditionName, CpeMatch, CpeRefused, EolRelease, FilterNames, ImportList, SecurityFeedName } from './types';
 
 /** The sentence beside the section's title when the service imports the lists by itself. */
 export const SECURITY_SCHEDULE = 'The service imports each list once a day.';
@@ -419,6 +419,18 @@ export function affectedPendingNote(recordPending: boolean): string {
 	return recordPending
 		? 'This record has not been read since the last upgrade: its platforms and status changes are missing until it is imported again.'
 		: '';
+}
+
+/**
+ * The line under the "Affected, by CPE" table when names of the CVE could not be read: how many
+ * (total), then the first five as written (a name that was only a requirement says so), then how
+ * many more; "" when none. Text, never markup.
+ */
+export function refusedText(items: CpeRefused[], total: number): string {
+	if (total <= 0) return '';
+	const shown = items.slice(0, 5).map((r) => r.criteria + (r.vulnerable ? '' : ' (a requirement)'));
+	const head = total === 1 ? '1 CPE name of this CVE could not be read and is not listed: ' : `${total} CPE names of this CVE could not be read and are not listed: `;
+	return head + shown.join(', ') + (total > shown.length ? ` and ${total - shown.length} more` : '');
 }
 
 /** An affected statement's platforms: up to five, then how many more. */

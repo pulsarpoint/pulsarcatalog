@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // RawMatch, RawNode and RawConfig are an applicability expression as NVD and a CVE record
@@ -84,6 +85,43 @@ const NoCriteria = "(no criteria)"
 // Readable says whether c is a name the cpe package read: no Unreadable marker and a Part.
 func (c ConfigMatch) Readable() bool { return c.Unreadable == "" && c.Part != "" }
 
+// RefusedName is one CPE name of a CVE that the cpe package refused, wherever it stood: in a
+// configuration (kept or not; ConfigurationOrd) or in an affected entry's list of names
+// (AffectedEntry). Ord numbers a CVE's refused names per source, on through the containers of a
+// source; Container is the organisation's short name ("" for the NVD); Vulnerable is false for
+// a name that was only a requirement. Criteria is RefusedCriteria of the text as written. Nothing
+// is matched against it: it says the source named something that could not be read.
+type RefusedName struct {
+	Source           string
+	Ord              int
+	Container        string
+	Vulnerable       bool
+	ConfigurationOrd *int
+	AffectedEntry    *int
+	Criteria         string
+}
+
+// MaxRefusedCriteria is the most bytes kept of a refused criteria. A CPE name is under 200
+// bytes; this bounds what one bad record can store.
+const MaxRefusedCriteria = 512
+
+// RefusedCriteria is a refused criteria as stored: each U+0000 replaced by U+FFFD, NoCriteria
+// when empty, and cut to MaxRefusedCriteria bytes at a rune boundary.
+func RefusedCriteria(criteria string) string {
+	s := strings.ReplaceAll(criteria, "\x00", "\uFFFD")
+	if s == "" {
+		return NoCriteria
+	}
+	if len(s) <= MaxRefusedCriteria {
+		return s
+	}
+	cut := MaxRefusedCriteria
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
 // ConfigNode is one node of a stored expression.
 type ConfigNode struct {
 	Operator string        `json:"operator"` // "AND" or "OR"
@@ -136,11 +174,21 @@ func operator(s RawOperator) (op string, ok bool) {
 	return "", false
 }
 
-// ReadConfiguration reads one expression. matches are its vulnerable matches that ReadCPEMatch
-// reads, in order, with Source set (ConfigurationOrd is the caller's to set). keep says the
-// expression says more than matches do and must be stored as expr. refused counts the criteria
-// ReadCPEMatch refused, vulnerable or not.
+// ReadConfiguration is ReadConfigurationRefused that counts the refused names (refused) instead
+// of handing them on.
 func ReadConfiguration(source string, raw RawConfig) (matches []CPEMatch, expr ConfigExpr, keep bool, refused int) {
+	matches, expr, keep, names := ReadConfigurationRefused(source, 0, raw)
+	return matches, expr, keep, len(names)
+}
+
+// ReadConfigurationRefused reads one expression, the configuration at position ord of its
+// source. matches are its vulnerable matches that ReadCPEMatch reads, in order, with Source set
+// (ConfigurationOrd is the caller's to set). keep says the expression says more than matches do
+// and must be stored as expr. refused are the criteria
+// ReadCPEMatch refused, vulnerable or not, in order, with Source, Vulnerable, ConfigurationOrd
+// (ord) and Criteria set (Ord and Container are the caller's to set); a refused name inside a
+// kept expression is also in the expression, marked unreadable.
+func ReadConfigurationRefused(source string, ord int, raw RawConfig) (matches []CPEMatch, expr ConfigExpr, keep bool, refused []RefusedName) {
 	var bad string // the first operator that is not AND or OR, as written
 	cfgOp, ok := operator(raw.Operator)
 	if !ok {
@@ -163,7 +211,9 @@ func ReadConfiguration(source string, raw RawConfig) (matches []CPEMatch, expr C
 			keep = keep || !rm.Vulnerable
 			m, err := ReadCPEMatch(source, rm.Criteria, rm.StartIncluding, rm.StartExcluding, rm.EndIncluding, rm.EndExcluding)
 			if err != nil {
-				refused++
+				cfgOrd := ord
+				refused = append(refused, RefusedName{Source: source, Vulnerable: rm.Vulnerable, ConfigurationOrd: &cfgOrd,
+					Criteria: RefusedCriteria(rm.Criteria)})
 				// U+0000 becomes U+FFFD: the database refuses U+0000, and a name that does not read
 				// must not cost the whole item or record.
 				unreadable := strings.ReplaceAll(rm.Criteria, "\x00", "\uFFFD")
