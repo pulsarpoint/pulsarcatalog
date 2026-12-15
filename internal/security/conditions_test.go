@@ -1,0 +1,221 @@
+package security
+
+import (
+	"encoding/json"
+	"reflect"
+	"testing"
+)
+
+func vm(criteria string) RawMatch { return RawMatch{Vulnerable: true, Criteria: criteria} }
+func nm(criteria string) RawMatch { return RawMatch{Criteria: criteria} }
+
+func runningOn() RawConfig {
+	apache := vm("cpe:2.3:a:apache:http_server:*:*:*:*:*:*:*:*")
+	apache.EndExcluding = "2.4.60"
+	return RawConfig{Operator: "AND", Nodes: []RawNode{
+		{Operator: "OR", Matches: []RawMatch{apache}},
+		{Operator: "OR", Matches: []RawMatch{
+			nm("cpe:2.3:o:microsoft:windows_10:*:*:*:*:*:*:*:*"),
+			nm("cpe:2.3:o:microsoft:windows_11:*:*:*:*:*:*:*:*"),
+		}},
+	}}
+}
+
+func TestAPlainListIsNotKept(t *testing.T) {
+	raw := RawConfig{Nodes: []RawNode{{Operator: "OR", Matches: []RawMatch{
+		vm("cpe:2.3:a:nginx:nginx:1.18.0:*:*:*:*:*:*:*"),
+		vm("cpe:2.3:a:nginx:nginx:1.19.0:*:*:*:*:*:*:*"),
+	}}}}
+	ms, expr, keep, refused := ReadConfiguration("nvd", raw)
+	if len(ms) != 2 || keep || refused != 0 || !reflect.DeepEqual(expr, ConfigExpr{}) {
+		t.Fatalf("got %d matches keep=%v refused=%d expr=%+v", len(ms), keep, refused, expr)
+	}
+	if ms[0].Source != "nvd" {
+		t.Errorf("source = %q", ms[0].Source)
+	}
+}
+
+func TestRunningOnIsKept(t *testing.T) {
+	ms, expr, keep, refused := ReadConfiguration("nvd", runningOn())
+	if len(ms) != 1 || ms[0].Vendor != "apache" || !keep || refused != 0 {
+		t.Fatalf("got %+v keep=%v refused=%d", ms, keep, refused)
+	}
+	b, err := json.Marshal(expr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"operator":"AND","negate":false,"nodes":[{"operator":"OR","negate":false,"matches":[{"vulnerable":true,"part":"a","vendor":"apache","product":"http_server","end_excluding":"2.4.60"}]},{"operator":"OR","negate":false,"matches":[{"vulnerable":false,"part":"o","vendor":"microsoft","product":"windows_10"},{"vulnerable":false,"part":"o","vendor":"microsoft","product":"windows_11"}]}]}`
+	if string(b) != want {
+		t.Errorf("got  %s\nwant %s", b, want)
+	}
+}
+
+func TestAnAndOverOneOperandIsAPlainList(t *testing.T) {
+	raw := RawConfig{Operator: "AND", Nodes: []RawNode{{Matches: []RawMatch{vm("cpe:2.3:a:nginx:nginx:1.18.0:*:*:*:*:*:*:*")}}}}
+	ms, _, keep, _ := ReadConfiguration("nvd", raw)
+	if keep || len(ms) != 1 {
+		t.Fatalf("keep=%v matches=%d", keep, len(ms))
+	}
+	raw = RawConfig{Nodes: []RawNode{{Operator: "AND", Matches: []RawMatch{vm("cpe:2.3:a:nginx:nginx:1.18.0:*:*:*:*:*:*:*")}}}}
+	if _, _, keep, _ = ReadConfiguration("nvd", raw); keep {
+		t.Error("a node's AND over one match was kept")
+	}
+}
+
+func TestAnAndInsideANodeIsKept(t *testing.T) {
+	raw := RawConfig{Nodes: []RawNode{{Operator: "and", Matches: []RawMatch{
+		vm("cpe:2.3:a:nginx:nginx:1.18.0:*:*:*:*:*:*:*"),
+		vm("cpe:2.3:a:nginx:nginx:1.19.0:*:*:*:*:*:*:*"),
+	}}}}
+	ms, expr, keep, _ := ReadConfiguration("nvd", raw)
+	if !keep || len(ms) != 2 || expr.Nodes[0].Operator != "AND" || len(expr.Nodes[0].Matches) != 2 {
+		t.Fatalf("keep=%v matches=%d expr=%+v", keep, len(ms), expr)
+	}
+	if expr.Operator != "OR" {
+		t.Errorf("operator = %q, want OR", expr.Operator)
+	}
+}
+
+func TestANegationIsKept(t *testing.T) {
+	nodes := []RawNode{{Matches: []RawMatch{vm("cpe:2.3:a:nginx:nginx:1.18.0:*:*:*:*:*:*:*")}}}
+	a := RawConfig{Negate: true, Nodes: nodes}
+	b := RawConfig{Nodes: []RawNode{{Negate: true, Matches: nodes[0].Matches}}}
+	for name, raw := range map[string]RawConfig{"configuration": a, "node": b} {
+		ms, _, keep, _ := ReadConfiguration("nvd", raw)
+		if !keep || len(ms) != 1 {
+			t.Errorf("%s: keep=%v matches=%d", name, keep, len(ms))
+		}
+	}
+}
+
+func TestANameThatIsRefusedIsMarkedNotDropped(t *testing.T) {
+	raw := runningOn()
+	raw.Nodes[1] = RawNode{Operator: "OR", Matches: []RawMatch{nm("cpe:2.3:x:bad")}}
+	_, expr, keep, refused := ReadConfiguration("nvd", raw)
+	if refused != 1 || !keep {
+		t.Fatalf("refused=%d keep=%v", refused, keep)
+	}
+	if got := expr.Nodes[1].Matches[0]; got != (ConfigMatch{Unreadable: "cpe:2.3:x:bad"}) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestAnUnknownOperatorMakesTheExpressionUnreadable(t *testing.T) {
+	raw := runningOn()
+	raw.Operator = "XOR"
+	ms, expr, keep, _ := ReadConfiguration("nvd", raw)
+	if !keep || expr.Unreadable != `operator "XOR"` || expr.Nodes != nil || len(ms) != 1 {
+		t.Fatalf("keep=%v expr=%+v matches=%d", keep, expr, len(ms))
+	}
+	raw = runningOn()
+	raw.Nodes[0].Operator = "NAND"
+	if _, expr, keep, _ = ReadConfiguration("nvd", raw); !keep || expr.Unreadable != `operator "NAND"` {
+		t.Errorf("node level: keep=%v expr=%+v", keep, expr)
+	}
+}
+
+func TestAnExpressionOverACapIsUnreadableNotCut(t *testing.T) {
+	lower := func(t *testing.T, p *int, v int) {
+		old := *p
+		*p = v
+		t.Cleanup(func() { *p = old })
+	}
+	t.Run("matches", func(t *testing.T) {
+		lower(t, &MaxConfigMatches, 2)
+		ms, expr, keep, _ := ReadConfiguration("nvd", runningOn())
+		if !keep || expr.Unreadable != "over the cap of 2 matches" || expr.Operator != "" || expr.Nodes != nil || len(ms) != 1 {
+			t.Fatalf("keep=%v expr=%+v", keep, expr)
+		}
+	})
+	t.Run("nodes", func(t *testing.T) {
+		lower(t, &MaxConfigNodes, 1)
+		_, expr, keep, _ := ReadConfiguration("nvd", runningOn())
+		if !keep || expr.Unreadable != "over the cap of 1 nodes" {
+			t.Fatalf("keep=%v expr=%+v", keep, expr)
+		}
+	})
+	t.Run("bytes", func(t *testing.T) {
+		lower(t, &MaxConfigBytes, 100)
+		_, expr, keep, _ := ReadConfiguration("nvd", runningOn())
+		if !keep || expr.Unreadable != "over the cap of 100 bytes" {
+			t.Fatalf("keep=%v expr=%+v", keep, expr)
+		}
+	})
+}
+
+func TestAPlainListOverTheCapsIsStillNotKept(t *testing.T) {
+	old := MaxConfigMatches
+	MaxConfigMatches = 2
+	t.Cleanup(func() { MaxConfigMatches = old })
+	var raws []RawMatch
+	for _, v := range []string{"1", "2", "3", "4", "5"} {
+		raws = append(raws, vm("cpe:2.3:a:nginx:nginx:"+v+":*:*:*:*:*:*:*"))
+	}
+	ms, expr, keep, _ := ReadConfiguration("nvd", RawConfig{Nodes: []RawNode{{Operator: "OR", Matches: raws}}})
+	if len(ms) != 5 || keep || expr.Unreadable != "" {
+		t.Fatalf("matches=%d keep=%v expr=%+v", len(ms), keep, expr)
+	}
+}
+
+func TestRequires(t *testing.T) {
+	_, expr, _, _ := ReadConfiguration("nvd", runningOn())
+	ms, _, _, _ := ReadConfiguration("nvd", runningOn())
+	m := ms[0]
+
+	groups, ok := expr.Requires(m)
+	if !ok || len(groups) != 1 || len(groups[0]) != 2 || groups[0][0].Product != "windows_10" {
+		t.Fatalf("running-on: %+v ok=%v", groups, ok)
+	}
+
+	orNode := RawConfig{Nodes: []RawNode{{Operator: "OR", Matches: []RawMatch{
+		vm("cpe:2.3:a:nginx:nginx:1.18.0:*:*:*:*:*:*:*"),
+		nm("cpe:2.3:o:microsoft:windows_10:*:*:*:*:*:*:*:*"),
+	}}}}
+	oms, oexpr, _, _ := ReadConfiguration("nvd", orNode)
+	if groups, ok = oexpr.Requires(oms[0]); !ok || len(groups) != 0 {
+		t.Errorf("or node: %+v ok=%v", groups, ok)
+	}
+
+	two := RawConfig{Operator: "AND", Nodes: []RawNode{
+		{Matches: []RawMatch{vm("cpe:2.3:a:a:a:1:*:*:*:*:*:*:*")}},
+		{Matches: []RawMatch{vm("cpe:2.3:a:b:b:1:*:*:*:*:*:*:*")}},
+	}}
+	tms, texpr, keep, _ := ReadConfiguration("nvd", two)
+	if !keep {
+		t.Fatal("AND of two nodes not kept")
+	}
+	if groups, ok = texpr.Requires(tms[0]); !ok || len(groups) != 1 || groups[0][0].Vendor != "b" {
+		t.Errorf("and of two: %+v ok=%v", groups, ok)
+	}
+
+	bad := []struct {
+		name string
+		e    ConfigExpr
+		m    CPEMatch
+	}{
+		{"negated expression", func() ConfigExpr { e := expr; e.Negate = true; return e }(), m},
+		{"negated node", func() ConfigExpr {
+			_, e, _, _ := ReadConfiguration("nvd", runningOn())
+			e.Nodes[1].Negate = true
+			return e
+		}(), m},
+		{"and inside a node", func() ConfigExpr {
+			_, e, _, _ := ReadConfiguration("nvd", runningOn())
+			e.Nodes[1].Operator = "AND"
+			return e
+		}(), m},
+		{"unreadable", ConfigExpr{Unreadable: "over the cap of 2 matches"}, m},
+		{"m in no node", expr, CPEMatch{Part: "a", Vendor: "x", Product: "y"}},
+		{"group with an unreadable name", func() ConfigExpr {
+			raw := runningOn()
+			raw.Nodes[1].Matches[0] = nm("cpe:2.3:x:bad")
+			_, e, _, _ := ReadConfiguration("nvd", raw)
+			return e
+		}(), m},
+	}
+	for _, c := range bad {
+		if groups, ok := c.e.Requires(c.m); ok {
+			t.Errorf("%s: ok with %+v", c.name, groups)
+		}
+	}
+}

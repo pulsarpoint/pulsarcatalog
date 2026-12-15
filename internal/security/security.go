@@ -253,6 +253,12 @@ type CPEMatch struct {
 	Part, Vendor, Product, Version, Update                     string // Part: "a", "o" or "h"
 	StartIncluding, StartExcluding, EndIncluding, EndExcluding string
 	Rest                                                       string
+	// ConfigurationOrd is the position of the stored configuration the match came from; nil
+	// when its configuration is not stored or it has none.
+	ConfigurationOrd *int
+	// AffectedEntry is the position of the affected entry whose cpes gave the name; nil when
+	// the name did not come from an affected entry's cpes.
+	AffectedEntry *int
 }
 
 // ReadCPEMatch reads criteria with cpe.Parse. It fails when the string is refused, the part is
@@ -303,6 +309,18 @@ func attrText(a cpe.Attr) string {
 // NameAffected is one "affected" statement of a CNA record by name.
 type NameAffected struct {
 	Vendor, Product, DefaultStatus, Version, LessThan, LessThanOrEqual, VersionType, Status string
+	Source                                                                                  string         // "cna" or "adp"; the store writes "cna" for ""
+	EntryOrd                                                                                int            // position of the entry in its record's affected list
+	Container                                                                               string         // short name of the organisation whose container gave the entry
+	Platforms                                                                               []string       // the entry's platforms
+	Changes                                                                                 []StatusChange // the entry's version status changes
+	ForMatchOnly                                                                            bool           // stored only because its entry lists CPE names; no page lists it by name
+}
+
+// StatusChange is one change of a version's status as an affected entry writes it.
+type StatusChange struct {
+	At     string `json:"at"`
+	Status string `json:"status"`
 }
 
 // CVE is one record of the CVE list.
@@ -315,8 +333,9 @@ type CVE struct {
 	CVSSSource               string // "", "cna", "adp"
 	SSVC                     SSVC   // CISA's assessment; zero when the record has none
 	Affected                 []NameAffected
-	CPEs                     []CPEMatch // Source "cna" or "adp"
-	Hash                     string     // sha256 (hex) of the record's file
+	CPEs                     []CPEMatch      // Source "cna" or "adp"
+	Hash                     string          // sha256 (hex) of the record's file
+	Configurations           []Configuration // the record's stored applicability expressions
 }
 
 // NVDItem is the NVD's item of one CVE.
@@ -326,6 +345,8 @@ type NVDItem struct {
 	CVSS       CVSS
 	Matches    []CPEMatch
 	Hash       string
+	// Configurations are the item's stored applicability expressions.
+	Configurations []Configuration
 }
 
 // KEVEntry is one entry of the CISA Known Exploited Vulnerabilities list.
