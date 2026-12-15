@@ -234,6 +234,14 @@ of the old version that is still importing while the migration runs would store 
 without its conditions, and that record would not be read again until its source changes it. An
 old binary started after the migration refuses the database.
 
+Migration 0031 ships with it and adds `sec_cpe_refused`: every CPE name of a CVE that could not be
+read, which until then an import only counted (`cpe_refused`); the CVE page lists them under
+"Affected, by CPE". It clears the same marks as 0030, but only where one is set, so applied
+together with 0030 it rewrites nothing and the cost below is the whole cost. On a database that
+already imported after 0030 it forces that full read of both lists once more. Until a CVE has been
+read again its CPE rows say "Applicability data pending reimport" instead of their versions, and
+its page says the record has not been read since the upgrade.
+
 Measured on 2026-12-15 on a database imported that day by the previous version (a laptop's Docker
 Postgres 18.6, the CVE list and the NVD only): the migration took 7 s and wrote 1.0 GB of
 write-ahead log; the CVE list's run after it took 1 min 54 s and wrote 4.9 GB, the NVD's 2 min 7 s
