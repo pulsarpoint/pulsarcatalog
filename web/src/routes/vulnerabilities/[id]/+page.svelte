@@ -6,7 +6,7 @@
 	import { Button } from '#lib/components/ui/button';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
-	import { affectedFrom, affectedRange, conditionText, cveHref, epssPercent, matchVersions, nameHrefs, partLabel, platformsText, scoreSourceLabel, severityLabel, subPageLine } from '#lib/security.js';
+	import { affectedFrom, affectedPendingNote, affectedRange, conditionText, cveHref, epssPercent, matchVersions, nameHrefs, partLabel, platformsText, scoreSourceLabel, severityLabel, subPageLine } from '#lib/security.js';
 	import type { CvssView } from '#lib/types.js';
 
 	let { data } = $props();
@@ -16,6 +16,9 @@
 
 	const when = (t: string | null) => (t ? new Date(t).toLocaleString() : '—');
 	const day = (t: string | null) => (t ? t.slice(0, 10) : '—');
+
+	// once above the affected table, when a row of its page was not read since the last upgrade
+	const affectedNote = $derived(affectedPendingNote(c.affected.items));
 
 	const scores = $derived([
 		{ who: c.record ? scoreSourceLabel(c.record.source) : 'Publisher', v: c.record },
@@ -101,6 +104,7 @@
 	<Card>
 		<CardHeader><CardTitle>Affected, by the publisher</CardTitle></CardHeader>
 		<CardContent class="p-0">
+			{#if affectedNote}<p class="px-6 pb-3 text-sm text-muted-foreground">{affectedNote}</p>{/if}
 			<Table.Root>
 				<Table.Header>
 					<Table.Row>
@@ -158,7 +162,7 @@
 				<Table.Body>
 					{#each c.matches.items as m, i (i)}
 						{@const links = nameHrefs(m)}
-						{@const condition = conditionText(m.condition)}
+						{@const condition = m.pending ? '' : conditionText(m.condition) /* a row not read since the upgrade shows no condition */}
 						<Table.Row>
 							<Table.Cell>{scoreSourceLabel(m.source)}</Table.Cell>
 							<Table.Cell>{partLabel(m.part)}</Table.Cell>

@@ -1391,6 +1391,106 @@ func TestARequiredNameWithNoCriteriaIsUnclear(t *testing.T) {
 	}
 }
 
+// pendingFixture writes a CVE with a publisher's and an ADP's match row and two affected rows
+// (the publisher's and an ADP's) through WriteCVEs, and an NVD match row through WriteNVD, all
+// with a hash: every row is read since the upgrade.
+func pendingFixture(t *testing.T, st *Store, id string) {
+	t.Helper()
+	ctx := t.Context()
+	if err := st.WriteCVEs(ctx, []security.CVE{{ID: id, State: "published", Hash: "r-" + id,
+		Affected: []security.NameAffected{{Vendor: "Acme", Product: "Widget", Version: "1.0", LessThan: "2.0", Status: "affected", Source: "cna"},
+			{Vendor: "Acme", Product: "Widget", Version: "1.0", Status: "affected", Source: "adp", Container: "CISA-ADP"}},
+		CPEs: []security.CPEMatch{{Source: "cna", Part: "a", Vendor: "acme", Product: "widget"},
+			{Source: "adp", Part: "a", Vendor: "acme", Product: "gadget"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.WriteNVD(ctx, []security.NVDItem{{ID: id, Status: "Analyzed", Hash: "h-" + id,
+		Matches: []security.CPEMatch{{Source: "nvd", Part: "a", Vendor: "acme", Product: "widget", EndExcluding: "2.0"}}}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A match row of a record or an NVD item not read since the upgrade (its hash empty, or no row
+// of it at all) is pending: it has the old shape, and the page must not read it as unrestricted.
+func TestAMatchNotReadSinceTheUpgradeIsPending(t *testing.T) {
+	st := catalogue(t)
+	ctx := t.Context()
+	const id = "CVE-2026-0201"
+	pendingFixture(t, st, id)
+	exec := func(q string) {
+		t.Helper()
+		if _, err := st.db.ExecContext(ctx, q, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending := func(step string, want map[string]bool) {
+		t.Helper()
+		ms, _, _, err := st.CVEMatches(ctx, id, 1)
+		if err != nil || len(ms) != len(want) {
+			t.Fatalf("%s: %+v (%v)", step, ms, err)
+		}
+		for _, m := range ms {
+			if m.Pending != want[m.Source] {
+				t.Errorf("%s: the %s row pending=%v, want %v", step, m.Source, m.Pending, want[m.Source])
+			}
+			b, _ := json.Marshal(m)
+			if !strings.Contains(string(b), fmt.Sprintf(`"pending":%v`, want[m.Source])) {
+				t.Errorf("%s: json %s", step, b)
+			}
+		}
+	}
+	pending("both read", map[string]bool{"cna": false, "adp": false, "nvd": false})
+	exec(`UPDATE sec_cves SET record_hash = '' WHERE id = $1`)
+	pending("record not read", map[string]bool{"cna": true, "adp": true, "nvd": false})
+	exec(`UPDATE sec_cves SET record_hash = 'r' WHERE id = $1`)
+	exec(`UPDATE sec_nvd SET item_hash = '' WHERE cve_id = $1`)
+	pending("item not read", map[string]bool{"cna": false, "adp": false, "nvd": true})
+	exec(`UPDATE sec_nvd SET item_hash = 'h' WHERE cve_id = $1`)
+	pending("both read again", map[string]bool{"cna": false, "adp": false, "nvd": false})
+	exec(`DELETE FROM sec_nvd WHERE cve_id = $1`)
+	pending("no item", map[string]bool{"cna": false, "adp": false, "nvd": true})
+}
+
+// An affected row is the record's: pending when the record is not read since the upgrade,
+// whatever the NVD's item.
+func TestAnAffectedRowNotReadSinceTheUpgradeIsPending(t *testing.T) {
+	st := catalogue(t)
+	ctx := t.Context()
+	const id = "CVE-2026-0202"
+	pendingFixture(t, st, id)
+	exec := func(q string) {
+		t.Helper()
+		if _, err := st.db.ExecContext(ctx, q, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending := func(step string, want bool) {
+		t.Helper()
+		as, _, _, err := st.CVEAffected(ctx, id, 1)
+		if err != nil || len(as) != 2 {
+			t.Fatalf("%s: %+v (%v)", step, as, err)
+		}
+		for _, a := range as {
+			if a.Pending != want {
+				t.Errorf("%s: the %s row pending=%v, want %v", step, a.Source, a.Pending, want)
+			}
+			b, _ := json.Marshal(a)
+			if !strings.Contains(string(b), fmt.Sprintf(`"pending":%v`, want)) {
+				t.Errorf("%s: json %s", step, b)
+			}
+		}
+	}
+	pending("read", false)
+	exec(`UPDATE sec_nvd SET item_hash = '' WHERE cve_id = $1`)
+	pending("item not read", false)
+	exec(`DELETE FROM sec_nvd WHERE cve_id = $1`)
+	pending("no item", false)
+	exec(`UPDATE sec_cves SET record_hash = '' WHERE id = $1`)
+	pending("record not read", true)
+	exec(`UPDATE sec_cves SET record_hash = 'r' WHERE id = $1`)
+	pending("record read again", false)
+}
+
 func TestACVEWithoutConditions(t *testing.T) {
 	st := catalogue(t)
 	securityFixture(t, st)

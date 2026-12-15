@@ -418,6 +418,47 @@ func TestVulnerabilityAPI(t *testing.T) {
 	errCode(t, e.do("GET", "/api/vulnerabilities/CVE-2024-6387", "", "", nil), 401, "unauthorized")
 }
 
+// A match row and an affected row say whether they were read since the last upgrade: an NVD
+// row by its item's hash, an affected row by its record's.
+func TestVulnerabilityAPISaysWhatIsPending(t *testing.T) {
+	e := newEnv(t)
+	c := e.withVulnerabilities()
+	var d struct {
+		Matches struct {
+			Items []map[string]any `json:"items"`
+		} `json:"matches"`
+		Affected struct {
+			Items []map[string]any `json:"items"`
+		} `json:"affected"`
+	}
+	check := func(step string, match, affected bool) {
+		t.Helper()
+		get(t, e, c, "/api/vulnerabilities/CVE-2024-6387", &d)
+		if len(d.Matches.Items) != 2 || len(d.Affected.Items) != 2 {
+			t.Fatalf("%s: matches %+v affected %+v", step, d.Matches.Items, d.Affected.Items)
+		}
+		for _, m := range d.Matches.Items {
+			if p, ok := m["pending"]; !ok || p != match {
+				t.Errorf("%s: a match's pending %v (%v), want %v", step, p, ok, match)
+			}
+		}
+		for _, a := range d.Affected.Items {
+			if p, ok := a["pending"]; !ok || p != affected {
+				t.Errorf("%s: an affected row's pending %v (%v), want %v", step, p, ok, affected)
+			}
+		}
+	}
+	check("read", false, false)
+	if _, err := e.d.ExecContext(t.Context(), `UPDATE sec_cves SET record_hash = '' WHERE id = 'CVE-2024-6387'`); err != nil {
+		t.Fatal(err)
+	}
+	check("record not read", false, true) // the two match rows are the NVD's
+	if _, err := e.d.ExecContext(t.Context(), `UPDATE sec_nvd SET item_hash = '' WHERE cve_id = 'CVE-2024-6387'`); err != nil {
+		t.Fatal(err)
+	}
+	check("neither read", true, true)
+}
+
 // exploitPage is the exploit evidence of GET /api/vulnerabilities/{id}.
 type exploitPage struct {
 	ExploitLevel   int             `json:"exploit_level"`

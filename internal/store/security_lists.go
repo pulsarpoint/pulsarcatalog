@@ -133,6 +133,10 @@ type CPEMatchRow struct {
 	// CPE names gave this row; nil: the name came from no such entry. Such a name has no version
 	// and no bound of its own, so the page must not read it as "all versions".
 	AffectedEntry *int `json:"affected_entry"`
+	// Pending says the row was not read since the last upgrade (its record's or NVD item's hash
+	// is empty, or the item has no row): it has the old shape, without its conditions or its
+	// entry, and nothing about its applicability may be read from it.
+	Pending bool `json:"pending"`
 }
 
 // conditionNames is the most names a ConditionGroup lists.
@@ -190,6 +194,9 @@ type AffectedRow struct {
 	Container string                  `json:"container"`
 	Platforms []string                `json:"platforms"` // never nil
 	Changes   []security.StatusChange `json:"changes"`   // never nil
+	// Pending says the record was not read since the last upgrade (its hash is empty): its
+	// platforms and changes are missing, not none.
+	Pending bool `json:"pending"`
 }
 
 var (
@@ -748,7 +755,7 @@ func (s *Store) CVEMatches(ctx context.Context, id string, pageNo int64) (rows [
 	for i, m := range got {
 		rows[i] = CPEMatchRow{Source: m.Source, Part: m.Part, Vendor: m.Vendor, Product: m.Product, Version: m.Version,
 			Update: m.Update, StartIncluding: m.StartIncluding, StartExcluding: m.StartExcluding, EndIncluding: m.EndIncluding,
-			EndExcluding: m.EndExcluding, Rest: m.Rest}
+			EndExcluding: m.EndExcluding, Rest: m.Rest, Pending: m.Pending}
 		rows[i].VendorKey, rows[i].ProductKey = secNameKeys(m.Vendor, m.Product)
 		if m.OwnerKey != "" {
 			rows[i].Owner = &ProductRef{Key: m.OwnerKey, Name: m.OwnerName}
@@ -836,7 +843,8 @@ func (s *Store) CVEAffected(ctx context.Context, id string, pageNo int64) (rows 
 	for i, a := range got {
 		rows[i] = AffectedRow{Vendor: a.Vendor, Product: a.Product, DefaultStatus: a.DefaultStatus, Version: a.Version,
 			LessThan: a.LessThan, LessThanOrEqual: a.LessThanOrEqual, VersionType: a.VersionType, Status: a.Status,
-			Source: a.Source, EntryOrd: int(a.EntryOrd), Container: a.Container, Platforms: []string{}, Changes: []security.StatusChange{}}
+			Source: a.Source, EntryOrd: int(a.EntryOrd), Container: a.Container, Platforms: []string{}, Changes: []security.StatusChange{},
+			Pending: a.Pending}
 		if err := json.Unmarshal(a.Platforms, &rows[i].Platforms); err != nil || rows[i].Platforms == nil {
 			rows[i].Platforms = []string{}
 		}

@@ -360,10 +360,22 @@ export function conditionText(c: Condition | null): string {
 	return 'Only when running on or with: ' + c.groups.map(group).join('; and with: ');
 }
 
-/** The versions a CPE match row shows; a generic name from a publisher's entry points to the publisher's restrictions. */
+/**
+ * The versions a CPE match row shows; a generic name from a publisher's entry points to the
+ * publisher's restrictions. A row not read since the last upgrade says so before anything else:
+ * its old shape would read as all versions.
+ */
 export function matchVersions(m: CpeMatch): string {
+	if (m.pending) return 'Applicability data pending reimport';
 	if (m.affected_entry !== null && !hasVersion(m, ['', '*'])) return "See publisher's version restrictions";
 	return versionRange(m);
+}
+
+/** The line above the affected card's table when a row of the page was not read since the last upgrade; "" when none. */
+export function affectedPendingNote(items: AffectedName[]): string {
+	return items.some((a) => a.pending)
+		? 'This record has not been read since the last upgrade: its platforms and status changes are missing until it is imported again.'
+		: '';
 }
 
 /** An affected statement's platforms: up to five, then how many more. */

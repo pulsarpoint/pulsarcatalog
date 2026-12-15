@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	SECURITY_SCHEDULE, affectedFrom, affectedRange, conditionText, matchVersions, platformsText, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, focusReopens, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, sortHead, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, affectedFrom, affectedPendingNote, affectedRange, conditionText, matchVersions, platformsText, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, focusReopens, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, sortHead, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
 import type { AffectedName, BackupRun, Condition, ConditionName, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeed, SecurityFeedName, SecurityNames } from './types';
 
@@ -441,10 +441,10 @@ describe('the words of a CVE', () => {
 });
 
 const m = (o: Partial<CpeMatch>): CpeMatch => ({
-	source: 'nvd', part: 'a', vendor: 'v', product: 'p', vendor_key: 'v', product_key: 'p', version: '', update: '', start_including: '', start_excluding: '', end_including: '', end_excluding: '', rest: '', owner: null, condition: null, affected_entry: null, ...o
+	source: 'nvd', part: 'a', vendor: 'v', product: 'p', vendor_key: 'v', product_key: 'p', version: '', update: '', start_including: '', start_excluding: '', end_including: '', end_excluding: '', rest: '', owner: null, condition: null, affected_entry: null, pending: false, ...o
 });
 const a = (o: Partial<AffectedName>): AffectedName => ({
-	vendor: 'v', product: 'p', vendor_key: 'v', product_key: 'p', default_status: '', version: '', less_than: '', less_than_or_equal: '', version_type: '', status: '', source: 'cna', entry_ord: 0, container: '', platforms: [], changes: [], ...o
+	vendor: 'v', product: 'p', vendor_key: 'v', product_key: 'p', default_status: '', version: '', less_than: '', less_than_or_equal: '', version_type: '', status: '', source: 'cna', entry_ord: 0, container: '', platforms: [], changes: [], pending: false, ...o
 });
 
 describe('the version range of a CPE match', () => {
@@ -540,6 +540,24 @@ describe('the versions of a CPE match', () => {
 	});
 	it('says no version for a name from an entry whose version is NA', () => {
 		expect(matchVersions(m({ affected_entry: 1, version: '-' }))).toBe('No version');
+	});
+	it('says the data is pending, never all versions, for a row not read since the upgrade', () => {
+		expect(matchVersions(m({ pending: true, affected_entry: null }))).toBe('Applicability data pending reimport');
+		expect(matchVersions(m({ pending: true, affected_entry: null }))).not.toBe('All versions');
+		expect(matchVersions(m({ pending: true, version: '1.18.0' }))).toBe('Applicability data pending reimport');
+		expect(matchVersions(m({ pending: true, end_excluding: '2.0' }))).toBe('Applicability data pending reimport');
+	});
+});
+
+describe('the note of the affected card', () => {
+	it('is empty when no row is pending', () => {
+		expect(affectedPendingNote([])).toBe('');
+		expect(affectedPendingNote([a({}), a({ source: 'adp' })])).toBe('');
+	});
+	it('says once that the record was not read since the upgrade', () => {
+		const note = 'This record has not been read since the last upgrade: its platforms and status changes are missing until it is imported again.';
+		expect(affectedPendingNote([a({ pending: true })])).toBe(note);
+		expect(affectedPendingNote([a({}), a({ pending: true }), a({ pending: true })])).toBe(note);
 	});
 });
 

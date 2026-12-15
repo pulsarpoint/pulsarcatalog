@@ -467,6 +467,8 @@ export type CpeMatch = {
 	condition: Condition | null;
 	/** The publisher's affected entry this generic name came from; null for a name of its own. */
 	affected_entry: number | null;
+	/** Not read since the last upgrade: the row has the old shape, so nothing about its applicability can be read from it. */
+	pending: boolean;
 };
 /** One name of a condition: a CPE name with its versions, in escaped CPE form. */
 export type ConditionName = {
@@ -504,6 +506,8 @@ export type AffectedName = {
 	container: string;
 	platforms: string[];
 	changes: { at: string; status: string }[];
+	/** The record was not read since the last upgrade: its platforms and changes are missing, not none. */
+	pending: boolean;
 };
 /** One entry of an exploit list about a CVE; details is the entry as the list gave it, so any field may be missing or of another type. */
 export type ExploitRow = {
