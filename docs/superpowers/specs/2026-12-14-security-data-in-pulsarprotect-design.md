@@ -330,8 +330,8 @@ read as "this data was removed".
 UTF-8 without a byte order mark; one line, with no newline at its end; no white space outside
 strings; the keys in the order shown above; each string escaped as JSON requires and no
 further (`"` and `\` as `\"` and `\\`; `\b`, `\f`, `\n`, `\r`, `\t` in their short forms; any
-other character below U+0020 as `\u00XX` in lowercase hex; U+2028 and U+2029 as ` ` and
-` `; `<`, `>`, `&` and every other character as it is); numbers as plain integers. A
+other character below U+0020 as `\u00XX` in lowercase hex; U+2028 and U+2029 as `\u2028` and
+`\u2029`; `<`, `>`, `&` and every other character as it is); numbers as plain integers. A
 reader in another language may instead check the fields one by one by the rules of the
 paragraph above; the byte rule is what PulsarCatalog itself enforces, before it writes a
 pointer and when it reads one.
