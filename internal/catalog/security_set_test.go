@@ -961,69 +961,66 @@ func TestAMakeWhoseContextEndsReturnsIt(t *testing.T) {
 	}
 }
 
-// The parts a failed make kept, which no pointer names, are dropped by the next make that is
-// needed, before it reads: never more than the stored set's parts and one make's are kept. A make
-// that is not needed drops nothing.
-func TestAFailedMakesPartsAreDroppedByTheNext(t *testing.T) {
+// partCtids is where each kept part's row is, by SHA-256: a row rewritten moves.
+func (e *env) partCtids() map[string]string {
+	e.t.Helper()
+	rows, err := e.d.QueryContext(e.t.Context(), `SELECT sha256, ctid::text FROM sec_set_parts`)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var sha, ctid string
+		if err := rows.Scan(&sha, &ctid); err != nil {
+			e.t.Fatal(err)
+		}
+		out[sha] = ctid
+	}
+	if err := rows.Err(); err != nil {
+		e.t.Fatal(err)
+	}
+	return out
+}
+
+// A make that fails after it began reading drops every part that neither the stored pointer
+// names nor it kept: the table holds the stored set's parts and that make's own. The same failure
+// again rewrites nothing; a failure with other rows replaces the earlier failed make's parts. A
+// make that lost its lock, waits or is not needed drops nothing. The stored set and its parts stay
+// byte for byte throughout.
+func TestAFailedMakeLeavesOnlyItsOwnPartsBesideTheSet(t *testing.T) {
 	e := newEnv(t)
 	fillSecurity(t, e, securityAt)
 	at := securityMadeAt
 	svc := e.securitySvc(&at)
 	makeSecurity(t, svc, true)
-	stored := e.storedSecurity()
-	set := len(stored.Pointer.Parts)
-	_, storedParts := e.securityRows()
-	// the first three parts are cves-2013, cves-2021 and cves-2024: a new title in each makes
-	// them new parts
-	fail := func(round int) []string {
+	setRow, storedParts := e.securityRows()
+	theSet := func(what string) {
 		t.Helper()
-		e.exec(`UPDATE sec_cves SET title = $1 WHERE id IN ('CVE-2013-4011', 'CVE-2021-44228', 'CVE-2024-3400')`, fmt.Sprintf("round %d", round))
-		if err := e.st.ReplaceEPSS(t.Context(), fmt.Sprintf("2026-12-%d", 16+round), fixtureEPSS, securityAt.Add(time.Hour)); err != nil {
-			t.Fatal(err)
-		}
-		var kept []string
-		reset := catalog.SetSecurityAfterPart(func(n int) error {
-			if c := e.count(`SELECT count(*) FROM sec_set_parts`); c != set+n {
-				t.Errorf("round %d, part %d: %d parts kept, want the set's %d and %d", round, n, c, set, n)
-			}
-			if n == 3 {
-				return errAfterThird
-			}
-			return nil
-		})
-		defer reset()
-		if made, _, err := svc.MakeSecuritySet(t.Context()); !errors.Is(err, errAfterThird) || made {
-			t.Fatalf("round %d: %v, %v", round, made, err)
-		}
-		_, parts := e.securityRows()
-		for sha := range parts {
-			if _, ok := storedParts[sha]; !ok {
-				kept = append(kept, sha)
-			}
+		set, parts := e.securityRows()
+		if set != setRow {
+			t.Errorf("%s: the stored set changed: %s", what, set)
 		}
 		for sha, row := range storedParts {
 			if parts[sha] != row {
-				t.Errorf("round %d: a part of the stored set changed or went", round)
+				t.Errorf("%s: a part of the stored set changed or went", what)
 			}
 		}
-		if len(kept) != 3 {
-			t.Errorf("round %d: %d parts left by the failed make, want 3", round, len(kept))
-		}
-		return kept
 	}
-	first := fail(1)
-	second := fail(2)
-	for _, sha := range first {
-		if slices.Contains(second, sha) {
-			t.Errorf("the first round's part %s is still kept", sha)
+	// own is the kept parts the stored pointer does not name, by SHA-256, with their rows
+	own := func() map[string]string {
+		t.Helper()
+		_, parts := e.securityRows()
+		out := map[string]string{}
+		for sha, row := range parts {
+			if _, ok := storedParts[sha]; !ok {
+				out[sha] = row
+			}
 		}
-	}
-	if set, _ := e.securityRows(); !strings.HasPrefix(set, stored.Raw+"|") {
-		t.Errorf("the stored set changed: %s", set)
+		return out
 	}
 
 	// a make that is not needed drops nothing
-	makeSecurity(t, svc, true)
 	w := secset.NewPartWriter("kev")
 	if err := w.Add(secset.KEV{CVEID: "CVE-2099-0001"}); err != nil {
 		t.Fatal(err)
@@ -1035,11 +1032,84 @@ func TestAFailedMakesPartsAreDroppedByTheNext(t *testing.T) {
 	if err := e.st.KeepSecurityPart(t.Context(), ref, data, securityAt); err != nil {
 		t.Fatal(err)
 	}
-	want := len(e.storedSecurity().Pointer.Parts) + 1
 	makeSecurity(t, svc, false)
-	if n := e.count(`SELECT count(*) FROM sec_set_parts`); n != want {
-		t.Errorf("after a make that was not needed %d parts are kept, want %d", n, want)
+	if got := own(); len(got) != 1 || got[ref.SHA256] == "" {
+		t.Errorf("after a make that was not needed the parts beside the set are %d, want the one kept", len(got))
 	}
+	theSet("a make that was not needed")
+
+	// the first three parts are cves-2013, cves-2021 and cves-2024: a title of each made new makes
+	// them new parts; a new EPSS list makes a make needed
+	if err := e.st.ReplaceEPSS(t.Context(), "2026-12-16", fixtureEPSS, securityAt.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	fail := func(round string, before func(n int)) map[string]string {
+		t.Helper()
+		e.exec(`UPDATE sec_cves SET title = $1 WHERE id IN ('CVE-2013-4011', 'CVE-2021-44228', 'CVE-2024-3400')`, round)
+		reset := catalog.SetSecurityAfterPart(func(n int) error {
+			if before != nil {
+				before(n)
+			}
+			if n == 3 {
+				return errAfterThird
+			}
+			return nil
+		})
+		defer reset()
+		if made, waits, err := svc.MakeSecuritySet(t.Context()); !errors.Is(err, errAfterThird) || made || waits != "" {
+			t.Fatalf("%s: MakeSecuritySet = %v, %q, %v", round, made, waits, err)
+		}
+		theSet(round)
+		return own()
+	}
+	first := fail("first", nil)
+	if len(first) != 3 || first[ref.SHA256] != "" {
+		t.Errorf("first: %d parts beside the set, want the failed make's 3", len(first))
+	}
+	ctids := e.partCtids()
+	again := fail("first", nil)
+	if !maps.Equal(again, first) {
+		t.Error("the same failure again: the parts beside the set changed")
+	}
+	if now := e.partCtids(); !maps.Equal(now, ctids) {
+		t.Error("the same failure again rewrote a part")
+	}
+	second := fail("second", nil)
+	if len(second) != 3 {
+		t.Errorf("second: %d parts beside the set, want the failed make's 3", len(second))
+	}
+	for sha := range first {
+		if _, ok := second[sha]; ok {
+			t.Errorf("a part of the earlier failed make is still kept: %s", first[sha])
+		}
+	}
+
+	// a make that lost its lock drops nothing, not even the earlier failed make's parts
+	killed := false
+	lost := fail("third", func(int) {
+		if !killed {
+			killed = true
+			e.killSecurityMakeLock()
+		}
+	})
+	if len(lost) != 6 {
+		t.Errorf("after a make that lost its lock %d parts are beside the set, want the 3 before and its own 3", len(lost))
+	}
+	for sha, row := range second {
+		if lost[sha] != row {
+			t.Error("a make that lost its lock dropped or changed a part it did not keep")
+		}
+	}
+
+	// a make that waits drops nothing
+	e.exec(`UPDATE sec_feeds SET version = '' WHERE name = 'cvelist'`)
+	if made, waits, err := svc.MakeSecuritySet(t.Context()); err != nil || made || waits == "" {
+		t.Fatalf("MakeSecuritySet = %v, %q, %v; want a wait", made, waits, err)
+	}
+	if got := own(); !maps.Equal(got, lost) {
+		t.Error("a make that waited dropped or changed a part")
+	}
+	theSet("a make that waited")
 }
 
 // securityFixture is the folder of the security set's fixture.

@@ -1422,38 +1422,66 @@ func TestTwoSavesOfTheSetLeaveNoPartMissing(t *testing.T) {
 	}
 }
 
-// The parts no stored pointer names go; the stored set's stay; a stored pointer that is not JSON
-// keeps every part.
-func TestUnnamedSecurityPartsAreDropped(t *testing.T) {
+// The parts go that neither the stored pointer nor keep names; a stored pointer that is not JSON
+// or has no parts names nothing, and so does no stored set.
+func TestDroppingSecurityPartsKeepsTheNamedAndTheKept(t *testing.T) {
 	st := newStore(t)
 	ctx := t.Context()
 	named, namedData := testPart(t, "cves-2099", secset.CVE{ID: "CVE-2099-0001", State: "published"})
-	other, otherData := testPart(t, "cves-2099", secset.CVE{ID: "CVE-2099-0002", State: "published"})
-	keep := func(ref secset.PartRef, data []byte) {
+	mine, mineData := testPart(t, "cves-2099", secset.CVE{ID: "CVE-2099-0002", State: "published"})
+	other, otherData := testPart(t, "cves-2099", secset.CVE{ID: "CVE-2099-0003", State: "published"})
+	keepAll := func() {
 		t.Helper()
-		if err := st.KeepSecurityPart(ctx, ref, data, setAt); err != nil {
+		for _, p := range []struct {
+			ref  secset.PartRef
+			data []byte
+		}{{named, namedData}, {mine, mineData}, {other, otherData}} {
+			if err := st.KeepSecurityPart(ctx, p.ref, p.data, setAt); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	stored := func() []string {
+		t.Helper()
+		var got []string
+		rows, err := st.db.QueryContext(ctx, `SELECT sha256 FROM sec_set_parts ORDER BY sha256`)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	count := func() int {
-		t.Helper()
-		var n int
-		if err := st.db.QueryRowContext(ctx, `SELECT count(*) FROM sec_set_parts`).Scan(&n); err != nil {
+		defer rows.Close()
+		for rows.Next() {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, s)
+		}
+		if err := rows.Err(); err != nil {
 			t.Fatal(err)
 		}
-		return n
+		return got
 	}
-	drop := func(want int64) {
+	drop := func(what string, keep []string, want ...secset.PartRef) {
 		t.Helper()
-		if n, err := st.DropUnnamedSecurityParts(ctx); err != nil || n != want {
-			t.Errorf("dropped %d (%v), want %d", n, err, want)
+		before := len(stored())
+		n, err := st.DropSecurityPartsExcept(ctx, keep)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		var shas []string
+		for _, p := range want {
+			shas = append(shas, p.SHA256)
+		}
+		slices.Sort(shas)
+		if got := stored(); !slices.Equal(got, shas) || n != int64(before-len(shas)) {
+			t.Errorf("%s: kept %v, dropped %d, want %v", what, got, n, shas)
 		}
 	}
-	keep(named, namedData)
-	keep(other, otherData)
-	drop(2) // no set stored: every part goes
-	keep(named, namedData)
-	keep(other, otherData)
+	keepAll()
+	drop("no set, nothing kept", nil)
+	keepAll()
+	drop("no set, one kept", []string{mine.SHA256}, mine)
+	keepAll()
 	p := testPointer(named)
 	raw, err := p.Marshal()
 	if err != nil {
@@ -1462,16 +1490,166 @@ func TestUnnamedSecurityPartsAreDropped(t *testing.T) {
 	if err := st.SaveSecuritySet(ctx, string(raw), p, SecSetInputs{}, setAt); err != nil {
 		t.Fatal(err)
 	}
-	keep(other, otherData)
-	drop(1)
-	if _, ok, err := st.SecurityPartData(ctx, named.SHA256); err != nil || !ok {
-		t.Errorf("the stored set's part went (%v)", err)
-	}
-	drop(0)
-	keep(other, otherData)
+	keepAll()
+	drop("a set, one kept", []string{mine.SHA256}, named, mine)
+	keepAll()
+	drop("a set, nothing kept", []string{}, named)
+	keepAll()
+	drop("a set, its own part kept", []string{named.SHA256}, named)
+	keepAll()
 	st.execT(t, `UPDATE sec_set SET pointer = 'not json'`)
-	drop(0)
-	if n := count(); n != 2 {
-		t.Errorf("with a pointer that is not JSON %d parts are kept, want 2", n)
+	drop("a pointer that is not JSON", []string{mine.SHA256}, mine)
+	keepAll()
+	st.execT(t, `UPDATE sec_set SET pointer = '{"maker": 1}'`)
+	drop("a pointer with no parts", nil)
+}
+
+// twoWaiting is whether two sessions of the test's database wait on a lock: the one held by its
+// pause, and the one started beside it (which waits on the table lock, or on the pause when
+// nothing makes it wait before).
+func twoWaiting(t *testing.T, st *Store) bool {
+	t.Helper()
+	var n int
+	if err := st.db.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+		AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n >= 2
+}
+
+// untilWaiting returns when waiting says so or done ends, whichever comes first; it fails the
+// test after a while.
+func untilWaiting(t *testing.T, waiting func() bool, done chan error) {
+	t.Helper()
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); {
+		select {
+		case err := <-done:
+			done <- err
+			return
+		default:
+		}
+		if waiting() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("nothing waited and nothing ended")
+}
+
+// everyNamedPartIsKept fails the test when the stored pointer names a part that is not kept.
+func everyNamedPartIsKept(t *testing.T, st *Store, what string) {
+	t.Helper()
+	set, ok, err := st.SecuritySet(t.Context())
+	if err != nil {
+		t.Fatalf("%s: %v", what, err)
+	}
+	if !ok {
+		return
+	}
+	for _, p := range set.Pointer.Parts {
+		if _, kept, err := st.SecurityPartData(t.Context(), p.SHA256); err != nil || !kept {
+			t.Errorf("%s: the stored pointer names %s, which is not kept (%v)", what, p.Name, err)
+		}
+	}
+}
+
+// A drop that starts while a save is open waits for it and keeps what the saved pointer names.
+func TestADropBesideAnOpenSaveKeepsWhatItNames(t *testing.T) {
+	for _, before := range []bool{true, false} {
+		t.Run(fmt.Sprintf("a set before: %v", before), func(t *testing.T) {
+			st := newStore(t)
+			ctx := t.Context()
+			old, oldData := testPart(t, "cves-2099", secset.CVE{ID: "CVE-2099-0001", State: "published"})
+			next, nextData := testPart(t, "cves-2099", secset.CVE{ID: "CVE-2099-0002", State: "published"})
+			save := func(p secset.Pointer) error {
+				raw, err := p.Marshal()
+				if err != nil {
+					return err
+				}
+				return st.SaveSecuritySet(ctx, string(raw), p, SecSetInputs{}, setAt)
+			}
+			if before {
+				if err := st.KeepSecurityPart(ctx, old, oldData, setAt); err != nil {
+					t.Fatal(err)
+				}
+				if err := save(testPointer(old)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := st.KeepSecurityPart(ctx, next, nextData, setAt); err != nil {
+				t.Fatal(err)
+			}
+			// the save is held after it counted its parts, before it deletes and commits
+			waiting, resume := pauseBefore(t, st, "sec_set_parts", "DELETE", 7059922)
+			saved := make(chan error, 1)
+			go func() { saved <- save(testPointer(next)) }()
+			untilWaiting(t, waiting, saved)
+			dropped := make(chan error, 1)
+			go func() {
+				_, err := st.DropSecurityPartsExcept(ctx, nil)
+				dropped <- err
+			}()
+			untilWaiting(t, func() bool { return twoWaiting(t, st) }, dropped)
+			resume()
+			if err := <-saved; err != nil {
+				t.Errorf("the save: %v", err)
+			}
+			if err := <-dropped; err != nil {
+				t.Errorf("the drop: %v", err)
+			}
+			everyNamedPartIsKept(t, st, "after the save and the drop")
+			if _, kept, err := st.SecurityPartData(ctx, next.SHA256); err != nil || !kept {
+				t.Errorf("the saved part went (%v)", err)
+			}
+		})
+	}
+}
+
+// A save that starts while a drop is open waits for it, then fails on its count or stores a
+// pointer whose every part is kept.
+func TestASaveBesideAnOpenDropNeverNamesAMissingPart(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	old, oldData := testPart(t, "cves-2099", secset.CVE{ID: "CVE-2099-0001", State: "published"})
+	next, nextData := testPart(t, "cves-2099", secset.CVE{ID: "CVE-2099-0002", State: "published"})
+	save := func(p secset.Pointer) error {
+		raw, err := p.Marshal()
+		if err != nil {
+			return err
+		}
+		return st.SaveSecuritySet(ctx, string(raw), p, SecSetInputs{}, setAt)
+	}
+	if err := st.KeepSecurityPart(ctx, old, oldData, setAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := save(testPointer(old)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.KeepSecurityPart(ctx, next, nextData, setAt); err != nil {
+		t.Fatal(err)
+	}
+	// the drop is held once its transaction is open, at its delete
+	waiting, resume := pauseBefore(t, st, "sec_set_parts", "DELETE", 7059923)
+	dropped := make(chan error, 1)
+	go func() {
+		_, err := st.DropSecurityPartsExcept(ctx, nil)
+		dropped <- err
+	}()
+	untilWaiting(t, waiting, dropped)
+	saved := make(chan error, 1)
+	go func() { saved <- save(testPointer(next)) }()
+	untilWaiting(t, func() bool { return twoWaiting(t, st) }, saved)
+	resume()
+	if err := <-dropped; err != nil {
+		t.Errorf("the drop: %v", err)
+	}
+	err := <-saved
+	everyNamedPartIsKept(t, st, fmt.Sprintf("after the drop and the save (%v)", err))
+	set, ok, serr := st.SecuritySet(ctx)
+	if serr != nil || !ok {
+		t.Fatalf("no set (%v)", serr)
+	}
+	if err == nil && set.Pointer.Parts[0].SHA256 != next.SHA256 {
+		t.Errorf("the save succeeded but the stored pointer names %s", set.Pointer.Parts[0].Name)
 	}
 }

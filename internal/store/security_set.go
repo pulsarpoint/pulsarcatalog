@@ -524,12 +524,33 @@ func (s *Store) SaveSecuritySet(ctx context.Context, raw string, p secset.Pointe
 	return db.CleanError(tx.Commit())
 }
 
-// DropUnnamedSecurityParts deletes every kept part the stored pointer does not name (every part
-// when no set is stored): the parts a make that failed kept. A stored pointer that is not JSON
-// keeps them all. It returns how many went. The make calls it under its lock, before it reads.
-func (s *Store) DropUnnamedSecurityParts(ctx context.Context) (int64, error) {
-	n, err := s.q.DropUnnamedSecSetParts(ctx)
-	return n, db.CleanError(err)
+// DropSecurityPartsExcept deletes every kept part that neither the stored pointer names nor keep
+// holds (keep: SHA-256s), and returns how many went. No stored set, or a stored pointer that is
+// not JSON or has no parts, names nothing. It first locks sec_set (SHARE ROW EXCLUSIVE), in its
+// own transaction: a save that is open is waited for and its pointer seen, and a save that starts
+// later waits and counts its parts after the delete, so a stored pointer never names a part this
+// deleted. A make that failed calls it with the parts it kept.
+func (s *Store) DropSecurityPartsExcept(ctx context.Context, keep []string) (int64, error) {
+	if keep == nil {
+		keep = []string{}
+	}
+	kept, err := json.Marshal(keep)
+	if err != nil {
+		return 0, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, db.CleanError(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE sec_set IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return 0, db.CleanError(err)
+	}
+	n, err := s.q.WithTx(tx).DropSecSetPartsExcept(ctx, kept)
+	if err != nil {
+		return 0, db.CleanError(err)
+	}
+	return n, db.CleanError(tx.Commit())
 }
 
 // SecuritySet reads the stored set; ok is false when none is stored.

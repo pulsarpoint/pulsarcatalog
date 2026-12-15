@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/secset"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security/namekey"
@@ -36,9 +37,15 @@ var securityAfterPart func(kept int) error
 // rows are read in one view (store.ReadSecuritySet) and written part by part: one part's rows
 // and bytes are held at a time, each kept (store.KeepSecurityPart) before the next begins. The
 // pointer is stored only after the read ended and the lock was found still held; a failure
-// anywhere before leaves the stored set and its parts as they were. The parts a make that failed
-// kept, which no pointer names, are dropped by the next make that is needed, before it reads, so
-// at most the stored set's parts and one make's are kept.
+// anywhere before leaves the stored set and its parts as they were.
+//
+// A make that fails after it began reading drops every part that neither the stored pointer names
+// nor it kept itself (dropFailedParts), so the stored set's parts are never dropped, and after a
+// failed make the table holds the stored set's parts and that make's own. A make that fails the
+// same way every tick keeps the same parts and rewrites nothing; with the imports moving on, each
+// failed make replaces the parts of the one before. A make that succeeds, waits or is not needed
+// drops nothing: a save deletes the parts its pointer does not name, and the parts a make kept
+// before it found it must wait stay until a save or a failed make deletes them.
 func (s *Service) MakeSecuritySet(ctx context.Context) (made bool, waits string, err error) {
 	l, taken, err := s.st.TryLockSecurityMake(ctx)
 	if err != nil || !taken {
@@ -55,14 +62,16 @@ func (s *Service) MakeSecuritySet(ctx context.Context) (made bool, waits string,
 	if needed, err := s.securityMakeNeeded(ctx, in); err != nil || !needed {
 		return false, "", err
 	}
-	if _, err := s.st.DropUnnamedSecurityParts(ctx); err != nil {
-		return false, "", fmt.Errorf("security set: dropping the parts of a make that failed: %w", err)
-	}
 
 	if securityBeforeRead != nil {
 		securityBeforeRead()
 	}
 	var parts []secset.PartRef
+	var kept []string // the SHA-256s of the parts this make kept
+	fail := func(err error) (bool, string, error) {
+		s.dropFailedParts(ctx, l, kept)
+		return false, "", err
+	}
 	var w *secset.PartWriter
 	current := ""
 	finished := map[string]bool{}
@@ -75,7 +84,7 @@ func (s *Service) MakeSecuritySet(ctx context.Context) (made bool, waits string,
 		if err := s.st.KeepSecurityPart(ctx, ref, data, s.clock()); err != nil {
 			return fmt.Errorf("security set, part %s: %w", ref.Name, err)
 		}
-		parts = append(parts, ref)
+		parts, kept = append(parts, ref), append(kept, ref.SHA256)
 		if securityAfterPart != nil {
 			return securityAfterPart(len(parts))
 		}
@@ -101,30 +110,46 @@ func (s *Service) MakeSecuritySet(ctx context.Context) (made bool, waits string,
 		return w.Add(r)
 	})
 	if err != nil {
-		return false, "", err
+		return fail(err)
 	}
 	if read.NotReady != "" { // the lists moved between the two reads
 		return false, read.NotReady, nil
 	}
 	if w != nil {
 		if err := finish(); err != nil {
-			return false, "", err
+			return fail(err)
 		}
 	}
 	if err := l.Held(ctx); err != nil {
-		return false, "", fmt.Errorf("security set: the make's lock: %w", err)
+		return fail(fmt.Errorf("security set: the make's lock: %w", err))
 	}
 	now := s.clock()
 	p := secset.Pointer{Format: secset.Format, MadeAt: now.UTC().Format(secset.TimeFormat), Feeds: read.Feeds,
 		NamesBuiltAt: read.NamesBuiltAt, Parts: parts}
 	raw, err := p.Marshal()
 	if err != nil {
-		return false, "", err
+		return fail(err)
 	}
 	if err := s.st.SaveSecuritySet(ctx, string(raw), p, read, now); err != nil {
-		return false, "", err
+		return fail(err)
 	}
 	return true, "", nil
+}
+
+// dropFailedParts is the drop of a make that failed after it began reading: best effort, only
+// while the make still holds its lock (another make may be running otherwise), with a context that
+// does not end with the make's, bounded. Every part goes that neither the stored pointer names nor
+// kept holds; a failure is logged, never returned in place of the make's own error.
+func (s *Service) dropFailedParts(ctx context.Context, l *store.SessionLock, kept []string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if err := l.Held(ctx); err != nil {
+		s.logf("security set: the parts of the failed make are not dropped: the make's lock: %v", err)
+		return
+	}
+	if _, err := s.st.DropSecurityPartsExcept(ctx, kept); err != nil {
+		s.logf("security set: dropping the parts of the failed make: %v", err)
+	}
 }
 
 // securityMakeNeeded says whether the stored set must be made again for the inputs in. A stored

@@ -63,6 +63,21 @@ What a reader must know to read this folder (the full contract is the spec named
   that `entry_ord` hold its versions, and a generic name must never be read as "every version"),
   and neither when the source listed it plainly: it then applies within its own bounds with no
   further condition.
+- A match is written in two shapes. In a `matches-<year>` row every text is always there:
+  `update`, the four bounds and `rest` are `""` when empty (`"update":"","start_including":"",…,
+  "rest":""`). Inside a `configurations-<year>` expression, a readable match always has
+  `vulnerable`, `part`, `vendor`, `product`, `version_form` and `version`, and leaves out its
+  other empty texts: `update`, the four bounds and `rest` are there only when not empty
+  (`{"vulnerable":true,"part":"a","vendor":"acme","product":"gadget","version_form":"any",
+  "version":"","end_excluding":"4.2"}`). Read a missing one as `""`.
+- `version_form` says how to read `version`: `any` (`version` is `""`) — the match names no
+  version; `na` (`version` is `""`) — the CPE says "not applicable"; `value` — `version` is the
+  decoded literal (`1.0+build`, not `1.0\+build`); `pattern` — `version` is the formatted string
+  as stored, a version that holds a CPE wildcard or that cannot be read back as a version
+  (`CVE-2099-1007`: `1.*`). A reader never compares a `pattern` as a version.
+- Of a match's name, `vendor` and `product` are decoded lowercase literals; `version` is as
+  `version_form` says; `update` and `rest` are published as stored (they are shown, not
+  compared); the four bounds are published as stored, raw strings as the source wrote them.
 - "Cannot say", never "affected" or "not affected": a match inside an expression without `part`
   (it has `unreadable`, never empty, `(no criteria)` when the source gave none); an expression
   with `unreadable` (`{"unreadable":…,"negate":false}`, no `operator`, no `nodes`); an expression
