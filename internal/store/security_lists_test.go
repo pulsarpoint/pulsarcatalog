@@ -1731,3 +1731,94 @@ func TestWriteNVDStoresEveryConfigurationAsTheNVDs(t *testing.T) {
 		}
 	}
 }
+
+// The whole of a CVE's page is one view of the database: revision 2 of a CVE, written and
+// committed by another connection after the page's match rows are read and before their
+// configurations are, is wholly out of it (the rows keep revision 1's condition, the affected
+// rows revision 1's versions); the next read of the page shows revision 2.
+func TestTheCVEPageIsOneView(t *testing.T) {
+	st := catalogue(t)
+	ctx := t.Context()
+	const id = "CVE-2026-0301"
+	zero := 0
+	widget := security.CPEMatch{Source: "nvd", Part: "a", Vendor: "acme", Product: "widget", EndExcluding: "2.0", ConfigurationOrd: &zero}
+	windows := security.ConfigMatch{Part: "o", Vendor: "microsoft", Product: "windows"}
+	linux := security.ConfigMatch{Part: "o", Vendor: "linux", Product: "linux_kernel"}
+	revision := func(n int, requires security.ConfigMatch, lessThan string) {
+		t.Helper()
+		if err := st.WriteCVEs(ctx, []security.CVE{{ID: id, State: "published", Hash: fmt.Sprintf("r%d", n),
+			Affected: []security.NameAffected{{Vendor: "Acme", Product: "Widget", Version: "1.0", LessThan: lessThan, Status: "affected"}}}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.WriteNVD(ctx, []security.NVDItem{{ID: id, Status: "Analyzed", Hash: fmt.Sprintf("h%d", n),
+			Matches:        []security.CPEMatch{widget},
+			Configurations: []security.Configuration{{Source: "nvd", Ord: 0, Expr: widgetExpr(requires)}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	revision(1, windows, "2.0")
+
+	requires := func(ms []CPEMatchRow) string {
+		if len(ms) != 1 || ms[0].Condition == nil || ms[0].Condition.Unclear || len(ms[0].Condition.Groups) != 1 ||
+			len(ms[0].Condition.Groups[0].Names) != 1 {
+			return fmt.Sprintf("%+v", ms)
+		}
+		return ms[0].Condition.Groups[0].Names[0].Product
+	}
+	written := false
+	cveMatchesAfterRows = func() {
+		if written {
+			return
+		}
+		written = true
+		revision(2, linux, "3.0")
+	}
+	t.Cleanup(func() { cveMatchesAfterRows = nil })
+
+	var ms []CPEMatchRow
+	var as []AffectedRow
+	err := st.CVEPageView(ctx, func(v *Store) error {
+		if _, err := v.CVE(ctx, id); err != nil {
+			return err
+		}
+		var err error
+		if ms, _, _, err = v.CVEMatches(ctx, id, 1); err != nil {
+			return err
+		}
+		as, _, _, err = v.CVEAffected(ctx, id, 1)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !written {
+		t.Fatal("the seam never ran")
+	}
+	if got := requires(ms); got != "windows" {
+		t.Errorf("in the view: the row requires %s, want windows (revision 1 whole)", got)
+	}
+	if len(as) != 1 || as[0].LessThan != "2.0" {
+		t.Errorf("in the view: affected %+v, want revision 1 (less than 2.0)", as)
+	}
+
+	if err := st.CVEPageView(ctx, func(v *Store) error {
+		var err error
+		if ms, _, _, err = v.CVEMatches(ctx, id, 1); err != nil {
+			return err
+		}
+		as, _, _, err = v.CVEAffected(ctx, id, 1)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := requires(ms); got != "linux_kernel" {
+		t.Errorf("read again: the row requires %s, want linux_kernel", got)
+	}
+	if len(as) != 1 || as[0].LessThan != "3.0" {
+		t.Errorf("read again: affected %+v, want revision 2 (less than 3.0)", as)
+	}
+	// the methods keep working on their own
+	if ms, _, _, err = st.CVEMatches(ctx, id, 1); err != nil || requires(ms) != "linux_kernel" {
+		t.Errorf("on its own: %+v (%v)", ms, err)
+	}
+}

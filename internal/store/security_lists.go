@@ -737,6 +737,29 @@ func cvss(version string, score sql.NullString, severity, vector string) (*CVSSV
 	return &CVSSView{Version: version, Score: *f, Severity: severity, Vector: vector}, nil
 }
 
+// CVEPageView runs fn with a view of the store bound to one read-only REPEATABLE READ
+// transaction, so everything a CVE's page reads through it (CVE, CVEMatches, CVEAffected,
+// CVEGitHubPoCs, CVENucleiTemplates) is one view of the database: an import that commits
+// meanwhile is wholly in or wholly out, never one revision's match rows with the next one's
+// configurations. Every statement of those methods goes through the view's queries; the view
+// has no pool, so a method that reached for one would fail rather than silently leave the view.
+// fn's error is CVEPageView's.
+func (s *Store) CVEPageView(ctx context.Context, fn func(v *Store) error) error {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return db.CleanError(err)
+	}
+	defer tx.Rollback()
+	if err := fn(&Store{q: s.q.WithTx(tx)}); err != nil {
+		return err
+	}
+	return db.CleanError(tx.Commit())
+}
+
+// cveMatchesAfterRows is a test seam, nil in production: called in CVEMatches after the match
+// rows are read and before their configurations are.
+var cveMatchesAfterRows func()
+
 // CVEMatches lists one page of a CVE's CPE match rows, by source and order, with whether more
 // pages follow and how many there are. A row that belongs to a stored configuration carries what
 // that configuration demands beside it (one statement for the page).
@@ -744,6 +767,9 @@ func (s *Store) CVEMatches(ctx context.Context, id string, pageNo int64) (rows [
 	got, err := s.q.CVEMatches(ctx, dbq.CVEMatchesParams{CveID: id, PageLimit: PageSize + 1, PageOffset: int32((Page(pageNo) - 1) * PageSize)})
 	if err != nil {
 		return nil, false, 0, db.CleanError(err)
+	}
+	if cveMatchesAfterRows != nil {
+		cveMatchesAfterRows()
 	}
 	got, more = page(got)
 	rows = make([]CPEMatchRow, len(got))

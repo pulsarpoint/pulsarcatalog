@@ -155,33 +155,40 @@ func namedPage(r *http.Request, name string) int64 {
 // vulnerability answers GET /api/vulnerabilities/{id}?mpage=&apage=&gpage=&npage=: a CVE's page, with
 // one page of its CPE match rows (mpage), of its "affected" statements (apage) and of its
 // PoC-in-GitHub repositories (gpage, the most stars first) and of the Nuclei templates that name it
-// (npage). 404 for an id that is no CVE; a
-// rejected CVE is found.
+// (npage), all read in one view of the database (store.CVEPageView). 404 for an id that is no
+// CVE; a rejected CVE is found.
 func (s *Server) vulnerability(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	d, err := s.st.CVE(r.Context(), id)
-	if errors.Is(err, store.ErrNotFound) {
-		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such CVE")
-		return
-	}
+	ctx := r.Context()
 	mpage, apage, gpage, npage := namedPage(r, "mpage"), namedPage(r, "apage"), namedPage(r, "gpage"), namedPage(r, "npage")
+	var d store.CVEDetail
 	var matches []store.CPEMatchRow
 	var affected []store.AffectedRow
 	var github []store.ExploitRow
 	var templates []store.CVENucleiRow
 	var mmore, amore, gmore, nmore bool
 	var mtotal, atotal, gtotal, ntotal int64
-	if err == nil {
-		matches, mmore, mtotal, err = s.st.CVEMatches(r.Context(), id, mpage)
-	}
-	if err == nil {
-		affected, amore, atotal, err = s.st.CVEAffected(r.Context(), id, apage)
-	}
-	if err == nil {
-		github, gmore, gtotal, err = s.st.CVEGitHubPoCs(r.Context(), id, gpage)
-	}
-	if err == nil {
-		templates, nmore, ntotal, err = s.st.CVENucleiTemplates(r.Context(), id, npage)
+	// the whole page is one view of the database: an import that commits meanwhile is wholly in or out
+	err := s.st.CVEPageView(ctx, func(v *store.Store) error {
+		var err error
+		if d, err = v.CVE(ctx, id); err != nil {
+			return err
+		}
+		if matches, mmore, mtotal, err = v.CVEMatches(ctx, id, mpage); err != nil {
+			return err
+		}
+		if affected, amore, atotal, err = v.CVEAffected(ctx, id, apage); err != nil {
+			return err
+		}
+		if github, gmore, gtotal, err = v.CVEGitHubPoCs(ctx, id, gpage); err != nil {
+			return err
+		}
+		templates, nmore, ntotal, err = v.CVENucleiTemplates(ctx, id, npage)
+		return err
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such CVE")
+		return
 	}
 	if err != nil {
 		slog.Error("vulnerability failed", "err", err)
