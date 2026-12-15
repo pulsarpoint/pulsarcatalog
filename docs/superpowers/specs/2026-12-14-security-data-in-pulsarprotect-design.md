@@ -145,8 +145,13 @@ it touches any application on the company's infrastructure.
     Of the 292, 217 are one `OR` node holding vulnerable and not-vulnerable names together:
     that is a statement of what is not vulnerable, not a requirement (see "The environment
     a CVE requires").
-  - **A generic CPE name beside restricted versions: 42,071 entries of publishers and
-    34,103 of ADPs.** Read alone, each would say "every version".
+  - **A generic CPE name beside restricted versions: 17,686 entries of publishers and
+    14,556 of ADPs** (24,831 and 19,090 generic names). Read alone, each would say "every
+    version". *(Corrected on 2026-12-15: this said 42,071 and 34,103. The first count read
+    the fifth field of a name in the older `cpe:/` form as its version, where it is the
+    update, and so counted names such as `cpe:/a:redhat:enterprise_linux:8::appstream` as
+    generic; 46,633 and 19,884 names were counted wrongly. The rule that follows from the
+    finding does not change.)*
   - An entry with CPE names and no versions: default status `affected` 16,355, `unaffected`
     17,014, `unknown` 2,897.
   - `versions[].changes`: 17,428 version rows in 14,352 records, at most 13 in one row; the
@@ -161,6 +166,35 @@ it touches any application on the company's infrastructure.
     **`rpm` 54,776**, `semver` 13,233, `git` 899. A range starts at `0` in 180,232 rows and
     ends at `*` in 122,325; 1,338 rows hold a wildcard inside a version.
   - Every `platforms`, `cpes` and `changes` in the release has the type the format gives it.
+- **The full read with the conditions kept, measured on 2026-12-15** (plan A1's last task: the
+  NVD's 25 years and the CVE list release of 2026-12-15, 446,647 records, into an empty
+  database; scripts and output in the session's scratch folder):
+  - `sec_cpe_configurations`: 454,749 rows, 248 MB with its index. 454,457 are NVD's, 292
+    the publishers' (the figure counted from the archive beforehand), none an ADP's. **None
+    is unreadable**: no operator other than `AND` and `OR`, none over a cap. No expression
+    and no node is negated in the whole of either list. NVD's kept expressions are an `AND`
+    of nodes in 453,799 cases and an `OR` in 658; 116 of their nodes are an `AND` inside a
+    node (2 in the three years measured before).
+  - The largest kept expression has 1,133 names and 126,643 bytes as stored (CVE-2023-5113,
+    NVD); the most nodes are 18 (CVE-2025-10907, its publisher's; NVD's most is 4). One CVE
+    has 2,879 kept configurations (CVE-2021-3942; three CVEs have 1,000 or more).
+  - `sec_cpe_matches`: 3,279,063 rows, 652 MB, the same rows by source as before the
+    conditions. Of NVD's 2,697,428 rows 649,037 belong to a
+    kept configuration; of the publishers' 449,527 rows 1,686 do, and 158,365 come from an
+    `affected` entry; all 132,108 rows of ADPs come from an entry. 24,940 of the
+    publishers' entry rows and 19,092 of the ADPs' are a generic name. No row points at a
+    configuration or an entry that is not stored.
+  - `sec_cna_affected`: 1,502,362 rows, 326 MB: 1,360,835 of publishers, all named, and
+    141,527 of ADPs, kept for matching only (CISA-ADP 93,013 rows in 20,166 CVEs,
+    redhat-SADP 48,514 in 1,170; siemens-SADP's entries list no CPE name and give no row).
+    17,432 version rows carry changes, in 14,358 records, at most 13, none unreadable;
+    160,001 entries in 19,404 records carry platforms, at most 147, the longest 155
+    characters. These are the figures of 2026-12-14 plus one day of the list (17,428,
+    14,352, 159,992, 19,399).
+  - Time and cost, on a laptop's Docker Postgres 18: the CVE list 119 s with its download,
+    1,893 MiB of WAL, 374 MB of memory at most; the NVD 97 s, 2,163 MiB of WAL, 167 MB. The
+    largest statement carries 2.5 MB of JSON and the largest write 6.1 MB. Before the
+    conditions the two imports took 119 s and 98 s.
 - The importers' drop is at `internal/security/nvd/nvd.go:297-317` and
   `internal/security/cvelist/record.go:244-274` (`if m.Vulnerable`); NVD's `operator` fields
   are not even read.

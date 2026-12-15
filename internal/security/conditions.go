@@ -98,12 +98,19 @@ type Configuration struct {
 	Expr      ConfigExpr
 }
 
-// The caps are four times a figure measured. A kept expression over one is stored as
-// unreadable, never cut. They are variables so a test can lower them.
+// The caps are four times a figure measured on the full read of 2026-12-15 (the NVD's 25 years
+// and the CVE list's release of that day: 454,749 kept expressions, none over a cap). A kept
+// expression over one is stored as unreadable, never cut. They are variables so a test can
+// lower them.
 var (
-	MaxConfigNodes   = 4 * 262    // CVE-2026-14256, CVE list release of 2026-12-14
-	MaxConfigMatches = 4 * 519    // CVE-2022-40982, NVD years 2016, 2022 and 2025
-	MaxConfigBytes   = 4 * 83_730 // CVE-2026-14256 as its record writes it; the stored form is smaller
+	// The largest kept expression has 18 nodes (CVE-2025-10907, its publisher's; the NVD's most
+	// is 4), but a publisher wrote a plain list of 262 nodes (CVE-2026-14256), which one name
+	// that is not vulnerable would make a kept one: the cap follows the larger.
+	MaxConfigNodes = 4 * 262
+	// CVE-2023-5113 (NVD): 1,133 names in one configuration.
+	MaxConfigMatches = 4 * 1133
+	// CVE-2023-5113 as it is stored: 126,643 bytes.
+	MaxConfigBytes = 4 * 126_643
 )
 
 // operator reads an operator without case: "" is OR. ok is false for anything but AND and OR.

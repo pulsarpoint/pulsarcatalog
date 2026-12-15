@@ -209,7 +209,19 @@ var (
 //     NVD's most is 4,891, CVE-2016-1409) and up to 9,196 sec_cna_affected rows
 //     (CVE-2023-20210): a single record nearly fills secBatchRows on its own.
 //
-// The writes stay well under a second, so the values stay.
+// Measured again on 2026-12-15 with the conditions, the platforms, the status changes and the
+// ADPs' entries stored, the same values and the same Postgres, into an empty database:
+//   - NVD: 97 s for 25 years, 444,338 items, 2,697,428 CPE rows and 454,457 configurations;
+//     2,163 MiB of WAL; the process's peak memory 167 MB; the largest statement carries
+//     1,653,045 bytes of JSON and the largest write 3,157,554 in all.
+//   - CVE list: 119 s for 446,647 records, 1,502,362 "affected" rows (141,527 of them the ADPs',
+//     kept for matching only), 581,635 CNA/ADP CPE rows and 292 configurations; 1,893 MiB of
+//     WAL; peak memory 374 MB; the largest statement 2,504,175 bytes, the largest write
+//     6,077,683.
+//
+// Each import takes as long as it did (a single write was not timed again), a statement stays
+// far under 64 MiB and a run under 1 GiB of memory: the values stay, and a batch needs no bound
+// in bytes beside its rows.
 var (
 	secBatch     = 1000
 	secBatchRows = 10000
