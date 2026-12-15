@@ -220,6 +220,48 @@ include the space the two rewrites left behind: vacuum frees it for later writes
 give it back to the disk. The new tables take `sec_exploits` 73 MB and `sec_exploit_levels`
 29 MB.
 
+The upgrade that keeps the conditions of a CVE (migration 0030: `sec_cpe_configurations`, the
+platforms, the status changes and the ADPs' entries) costs once as well. The migration clears the
+hash of every CVE record and of every NVD item, forgets the NVD's yearly files and the versions of
+both lists, so the next run of each list reads and writes everything again. Until that run a
+list's card on the Imports page shows no version, and no CVE already stored has its conditions,
+its platforms or the ADPs' rows. The run is the next daily one, or "Import now" on the CVE list
+and on the NVD. The names for search are built once more after the migration, on unchanged data
+(the versions they were built from are gone).
+
+Stop the old service before the new one starts (the new binary migrates when it starts). A process
+of the old version that is still importing while the migration runs would store a record's hash
+without its conditions, and that record would not be read again until its source changes it. An
+old binary started after the migration refuses the database.
+
+Measured on 2026-12-15 on a database imported that day by the previous version (a laptop's Docker
+Postgres 18.6, the CVE list and the NVD only): the migration took 7 s and wrote 1.0 GB of
+write-ahead log; the CVE list's run after it took 1 min 54 s and wrote 4.9 GB, the NVD's 2 min 7 s
+and 5.7 GB. A first import into an empty database writes 1.8 GB and 2.1 GB and takes as long as
+it did (119 s and 97 s): a run that reads everything again also deletes every row it writes.
+`sec_cves`, `sec_nvd`, `sec_cna_affected`, `sec_cpe_matches` and the new `sec_cpe_configurations`
+grew from 1.3 GB to 2.4 GB together: `sec_cves` 330 to 642 MB and `sec_nvd` 104 to 170 MB (the
+migration's rewrite), `sec_cpe_matches` 623 to 913 MB, `sec_cna_affected` 235 to 447 MB, and
+`sec_cpe_configurations` 248 MB. As after 0028, these sizes include the space the rewrites left
+behind: vacuum frees it for later writes but does not give it back to the disk. A database
+imported fresh with this version holds 1.6 GB in the same five tables (`sec_cna_affected` 326 MB,
+`sec_cpe_matches` 652 MB), 0.4 GB more than before. So the estimate below of about 2.1 GB for a
+machine with every list becomes about 2.5 GB, and about 3.2 GB right after this upgrade.
+
+After both runs have ended, check that no row was left behind:
+
+```sql
+SELECT count(*) FROM sec_cves WHERE record_hash = '';
+SELECT count(*) FROM sec_nvd WHERE item_hash = '';
+```
+
+Both should give 0. A row counted there was not read again (a CVE its source no longer carries,
+or a record the reader refuses): it keeps what it had before the upgrade and has no conditions.
+Each list's stored counts (`sec_feeds.counts`; no page shows them) gain `configurations` and
+`configurations_unreadable`: how many expressions the run kept, and how many of those it could not
+read (none on 2026-12-15, of 454,457 of the NVD and 292 of the CVE list). `cpe_refused` there now
+also counts a refused name that is only a requirement (the NVD's went from 325 to 327).
+
 Each import of an exploit list whose file changed replaces that list's rows and rebuilds the
 levels; PoC-in-GitHub's file changes every day. Measured on 2026-12-14 (the statements in
 rolled-back transactions): the replace writes about 71 MB of write-ahead log for Exploit-DB,
@@ -246,7 +288,8 @@ older lists took 1,464,721,408 bytes after their first import. On 2026-12-14 the
 above, with the names for search and the exploit lists and after the upgrade's rewrites, held
 1,701,257,216 bytes (1.6 GB) of `sec_` tables without any NVD; NVD adds `sec_nvd` (104 MB on
 2026-12-10) and its CPE rows (`sec_cpe_matches` was 616 MB with them, 187 MB on the copy without),
-so a machine with every list should count on about 2.1 GB. Not measured: the write-ahead log of
+so a machine with every list should count on about 2.1 GB (about 2.5 GB with the conditions
+kept since migration 0030, see above). Not measured: the write-ahead log of
 the first import of the five older lists and the service's memory during an import. Check the
 machine's free disk and memory before the first deploy that carries the lists.
 
