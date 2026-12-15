@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	SECURITY_SCHEDULE, affectedFrom, affectedPendingNote, affectedRange, conditionText, matchVersions, platformsText, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, focusReopens, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, sortHead, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, affectedFrom, affectedPendingNote, affectedRange, conditionText, matchVersions, nameQualifiers, platformsText, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, focusReopens, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, sortHead, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
 import type { AffectedName, BackupRun, Condition, ConditionName, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeed, SecurityFeedName, SecurityNames } from './types';
 
@@ -521,10 +521,39 @@ describe('the condition of a CPE match', () => {
 		expect(conditionText(cond([{ names: [cn({})] }, { names: [cn({ vendor: '' })] }]))).toBe(unclear);
 		expect(conditionText(cond([{ names: [cn({ product: '' })] }]))).toBe(unclear);
 	});
+	it('keeps a required name’s update and architecture', () => {
+		const win7 = { product: 'windows_7', version: '-', update: 'sp1', rest: '*:*:*:*:x64:*' };
+		expect(conditionText(cond([{ names: [cn(win7)] }]))).toBe('Only when running on or with: microsoft windows_7 sp1 (x64)');
+		expect(conditionText(cond([{ names: [cn({ ...win7, update: '', rest: '' })] }]))).toBe('Only when running on or with: microsoft windows_7');
+		expect(conditionText(cond([{ names: [cn({ ...win7, version: '6.1' })] }]))).toBe('Only when running on or with: microsoft windows_7 6.1 sp1 (x64)');
+		expect(conditionText(cond([{ names: [cn({ end_excluding: '10.0', update: '', rest: 'enterprise:*:*:*:x86:*' })] }]))).toBe(
+			'Only when running on or with: microsoft windows up to (not including) 10.0 (enterprise, x86)'
+		);
+	});
 	it('words the versions of a name that has a bound', () => {
 		const n = cn({ product: 'linux_kernel', end_excluding: '5.10' });
 		expect(conditionText(cond([{ names: [n] }])).endsWith(' ' + versionRange(n))).toBe(true);
 		expect(versionRange(n)).toBe('up to (not including) 5.10');
+	});
+});
+
+describe('the qualifiers of a required name', () => {
+	it('are its update, then its other attributes in parentheses', () => {
+		expect(nameQualifiers(cn({ update: 'sp1', rest: '*:*:*:*:x64:*' }))).toBe('sp1 (x64)');
+		expect(nameQualifiers(cn({ update: 'sp1' }))).toBe('sp1');
+		expect(nameQualifiers(cn({ rest: 'enterprise:*:*:*:x86:*' }))).toBe('(enterprise, x86)');
+		expect(nameQualifiers(cn({ rest: 'a:b:c:d:e:f' }))).toBe('(a, b, c, d, e, f)');
+	});
+	it('are nothing for any, none or empty', () => {
+		expect(nameQualifiers(cn({}))).toBe('');
+		expect(nameQualifiers(cn({ update: '*', rest: '*:*:*:*:*:*' }))).toBe('');
+		expect(nameQualifiers(cn({ update: '-', rest: '-:*:*:*:*:*' }))).toBe('');
+	});
+	it('split on unescaped colons only, and unescape', () => {
+		expect(nameQualifiers(cn({ rest: '*:*:*:foo\\:bar:*:*' }))).toBe('(foo:bar)');
+		expect(nameQualifiers(cn({ update: 'beta\\-2' }))).toBe('beta-2');
+		expect(conditionText(cond([{ names: [cn({ rest: '*:*:*:foo\\:bar:*:*' })] }]))).toBe('Only when running on or with: microsoft windows (foo:bar)');
+		expect(conditionText(cond([{ names: [cn({ rest: '-:*:*:*:*:*' })] }]))).toBe('Only when running on or with: microsoft windows');
 	});
 });
 

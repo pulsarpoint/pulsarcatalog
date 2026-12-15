@@ -1,5 +1,5 @@
 /** The Security lists cards of the Imports page: eight public lists, each with its last run and its button. */
-import type { AffectedName, BackupRun, Condition, ConditionGroup, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeedName } from './types';
+import type { AffectedName, BackupRun, Condition, ConditionGroup, ConditionName, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeedName } from './types';
 
 /** The sentence beside the section's title when the service imports the lists by itself. */
 export const SECURITY_SCHEDULE = 'The service imports each list once a day.';
@@ -344,6 +344,36 @@ function hasVersion(n: Pick<CpeMatch, 'version' | 'start_including' | 'start_exc
 	return !none.includes(n.version) || !!(n.start_including || n.start_excluding || n.end_including || n.end_excluding);
 }
 
+/** A CPE attribute that says something: none of empty, ANY ("*") and NA ("-"). */
+const saysSomething = (v: string) => v !== '' && v !== '*' && v !== '-';
+
+/** A CPE text split on its unescaped colons (an escaped colon, a backslash and a colon, is part of a value). */
+function splitCpe(s: string): string[] {
+	const out: string[] = [];
+	let cur = '';
+	for (let i = 0; i < s.length; i++) {
+		if (s[i] === '\\' && i + 1 < s.length) {
+			cur += s[i] + s[i + 1];
+			i++;
+		} else if (s[i] === ':') {
+			out.push(cur);
+			cur = '';
+		} else cur += s[i];
+	}
+	out.push(cur);
+	return out;
+}
+
+/**
+ * What tells a required name apart beyond its vendor, product and versions: its update, then in
+ * parentheses the attributes of rest (edition, language, sw_edition, target_sw, target_hw, other,
+ * in formatted form joined by unescaped colons) that say something, all unescaped; "" when none.
+ */
+export function nameQualifiers(n: Pick<ConditionName, 'update' | 'rest'>): string {
+	const rest = n.rest === '' ? [] : splitCpe(n.rest).slice(0, 6).filter(saysSomething).map(unescapeCpe);
+	return [saysSomething(n.update) ? unescapeCpe(n.update) : '', rest.length ? `(${rest.join(', ')})` : ''].filter(Boolean).join(' ');
+}
+
 /**
  * What a CPE match requires beside itself, in words; "" when nothing. A name shows its versions
  * only when it has some. A group holding a name without a part, vendor or product (a name that
@@ -354,9 +384,12 @@ export function conditionText(c: Condition | null): string {
 	const unclear = 'Only under a further condition this page cannot spell out.';
 	if (c.unclear || c.groups.length === 0) return unclear; // never "", which would say "no condition"
 	if (c.groups.some((g) => g.names.some((n) => !n.part || !n.vendor || !n.product))) return unclear;
-	const group = (g: ConditionGroup) =>
-		g.names.map((n) => `${n.vendor} ${n.product}` + (hasVersion(n, ['', '*', '-']) ? ' ' + versionRange(n) : '')).join(', ') +
-		(g.more > 0 ? ` and ${g.more} more` : '');
+	// the versions without the update, which nameQualifiers says (versionRange appends it to an exact version)
+	const name = (n: ConditionName) => {
+		const q = nameQualifiers(n);
+		return `${n.vendor} ${n.product}` + (hasVersion(n, ['', '*', '-']) ? ' ' + versionRange({ ...n, update: '' }) : '') + (q ? ' ' + q : '');
+	};
+	const group = (g: ConditionGroup) => g.names.map(name).join(', ') + (g.more > 0 ? ` and ${g.more} more` : '');
 	return 'Only when running on or with: ' + c.groups.map(group).join('; and with: ');
 }
 
