@@ -1,7 +1,7 @@
 COMPOSE := docker compose -f compose.dev.yml -p pulsarcatalog-dev
 GO_TEST := go test -count=1 -p 2
 
-.PHONY: pull-prod guard-prod guard-committed deploy dev-db test-db fixtures gen sqlc-check fmt-check test check web web-dev build up down logs
+.PHONY: pull-prod guard-prod guard-committed deploy dev-db test-db fixtures security-fixture gen sqlc-check fmt-check test check web web-dev build up down logs
 
 # the development Postgres (compose.dev.yml, port 55443, database pc)
 dev-db:
@@ -17,6 +17,12 @@ test-db:
 fixtures: test-db
 	@test -n "$(BASELINE)" || { echo "BASELINE=<path of PulsarProtect's provider-recon-baseline.json.gz> is required"; exit 1; }
 	PC_FIXTURE_BASELINE="$(BASELINE)" $(GO_TEST) -tags fixtures -run '^TestBuildPublishedFixtures$$' ./internal/catalog/
+
+# rebuild testdata/published-security/ (the security set's fixture, PulsarProtect's loader's input)
+# in a throwaway database of the tests' Postgres: TestTheSecurityFixtureIsWhatTheMakeGives in
+# internal/catalog/security_set_test.go writes latest.json and parts/ instead of comparing them
+security-fixture: test-db
+	PC_UPDATE_SECURITY_FIXTURE=1 $(GO_TEST) -run '^TestTheSecurityFixtureIsWhatTheMakeGives$$' ./internal/catalog/
 
 gen:
 	cd internal/db && sqlc generate

@@ -34,3 +34,18 @@ func SetNucleiBeforePack(f func(sourceID int32) error) (reset func()) {
 	nucleiBeforePack = f
 	return func() { nucleiBeforePack = nil }
 }
+
+// SetSecurityBeforeRead installs the seam called just before a make of the security set reads
+// its rows; the returned function removes it.
+func SetSecurityBeforeRead(f func()) (reset func()) {
+	securityBeforeRead = f
+	return func() { securityBeforeRead = nil }
+}
+
+// SetSecurityAfterPart installs the seam called after each part of a make of the security set
+// is kept, with the number kept so far (its error fails the make); the returned function
+// removes it.
+func SetSecurityAfterPart(f func(kept int) error) (reset func()) {
+	securityAfterPart = f
+	return func() { securityAfterPart = nil }
+}
