@@ -10,7 +10,10 @@ with the owner on 2026-12-14 and from a read of both repositories on that day. L
 of this document, with plan A1 to proceed once ADP containers and the publisher's status
 changes were settled (both are, below), and with the consistency of a load and the
 environment in the derived tables to be settled before plan B (both are written here and are
-looked at again when plan B is written).
+looked at again when plan B is written). Plan A2 (`docs/superpowers/plans/2026-12-15-security-published-set.md`)
+amended "The published set" and "Making and pushing the set" on 2026-12-15: its own choices are
+marked *(my call)*, and the corrections from the owner's review of that plan *(owner's review,
+2026-12-15)*.
 
 Two repositories are touched: PulsarCatalog (`github.com/pulsarpoint/pulsarcatalog`, this one)
 and PulsarProtect (`github.com/pulsarpoint/pulsarprotect-go`, checkout `pulsarprotectmail`).
@@ -286,11 +289,15 @@ it later it can move then.
   "format": "pulsarcatalog-security/v1",
   "made_at": "2026-12-14T09:00:00.000Z",
   "feeds": {
-    "cvelist": {"version": "...", "imported_at": "..."},
+    "cvelist": {"version": "...", "imported_at": "2026-12-14T08:00:00.000Z"},
     "nvd": {"version": "...", "imported_at": "..."},
-    "kev": {}, "epss": {}, "exploitdb": {}, "metasploit": {}, "pocgithub": {}
+    "kev": {"version": "...", "imported_at": "..."},
+    "epss": {"version": "...", "imported_at": "..."},
+    "exploitdb": {"version": "...", "imported_at": "..."},
+    "metasploit": {"version": "...", "imported_at": "..."},
+    "pocgithub": {"version": "...", "imported_at": "..."}
   },
-  "names_built_at": "...",
+  "names_built_at": "2026-12-14T08:30:00.000Z",
   "parts": [
     {"name": "cves-2024", "sha256": "...", "bytes": 1234, "rows": 39924},
     {"name": "matches-2024", "sha256": "...", "bytes": 1234, "rows": 250000}
@@ -298,27 +305,51 @@ it later it can move then.
 }
 ```
 
-`feeds` repeats `sec_feeds` (version and time of each list as imported). `parts` is sorted by
-name. A reader refuses another `format`, an unknown field, a part name it does not know the
-shape of, and a pointer over its size cap.
+(Shown on several lines; it is written on one, with no white space between its tokens and no
+newline at its end.) `feeds` repeats `sec_feeds` (version and time of each list as imported):
+it has exactly the seven keys `cvelist, nvd, kev, epss, exploitdb, metasploit, pocgithub`, in
+that order, each `{"version", "imported_at"}`. The pointer is made once, by the make, and
+stored with the set; every target is written the same bytes *(my call)*. `parts` is sorted by
+name, byte by byte; each part has its `name`, the lowercase hex `sha256` of its bytes, its
+`bytes` and its `rows`. Its times are in the form of the parts' times.
+
+**The pointer is refused unless it is whole** *(owner's review, 2026-12-15)*. A reader refuses
+a pointer over its size cap (PulsarCatalog neither makes nor reads one over 1 MiB), a text that
+is not JSON or has data after the pointer, another `format`, an unknown field, a part name it
+does not know the shape of, a part named twice, and a `sha256` that is not 64 lowercase hex
+digits. It refuses as well: a text that is not exactly what the writer gives for the pointer
+it decodes to (so a missing field, a field written twice, a key in another case or order,
+white space); a list among the seven with an empty `version` or an `imported_at` that is not a
+time in that form; a `made_at` or `names_built_at` that is not one; `parts` missing, `null` or
+empty; no `cves-<year>` part; a part with `bytes` or `rows` below 1. PulsarCatalog's writer
+refuses the same, so it never writes such a pointer. A reader drops a part it had loaded only
+when a pointer that passes all this no longer names it: a pointer that is not whole is never
+read as "this data was removed".
 
 ### Parts
 
 Each part is gzip-compressed JSON Lines: one JSON object per line, UTF-8, `\n` after every
-line, keys in a fixed order, rows in the order of the part's key. The same rows always give
-the same bytes (fixed compression level, no name or time in the gzip header). Times are
-RFC 3339 UTC with milliseconds; dates are `YYYY-MM-DD`; a missing time, date or number is left
-out.
+line (the last too), keys in the fixed order of the table below, no white space between
+tokens, `<`, `>` and `&` not escaped, rows in the order of the part's key. That order compares
+each text key byte by byte (`COLLATE "C"`), so `CVE-2024-10000` comes before `CVE-2024-9999`,
+and `adp` before `cna` before `nvd`; numbers (`ord`, `configuration_ord`) are compared as
+numbers *(my call)*. The same rows always give the same bytes (fixed compression level, no
+name or time in the gzip header). Times are RFC 3339 UTC with milliseconds
+(`2026-12-14T09:00:00.000Z`); dates are `YYYY-MM-DD`; a missing time, date or number is left
+out. A text is always written, empty or not; a list (`cwes`, `platforms`, `changes`,
+`sources`) is always written, `[]` when empty. A number that is a decimal (`cvss_score`,
+`nvd_cvss_score`, `score`, `percentile`) is a JSON number with exactly the digits Postgres
+prints (`7.5`, `10.0`, `0.00043`), never passed through a float *(my call)*.
 
-`<year>` is the year in the CVE id (`CVE-2024-…` → 2024). One part of a kind exists for every
-year that has rows.
+`<year>` is the year in the CVE id, its four digits after `CVE-` (`CVE-2024-…` → 2024). One part
+of a kind exists for every year that has rows; a part with no rows is not made.
 
 | Part | From | Key order | Fields |
 |---|---|---|---|
-| `cves-<year>` | `sec_cves` with `sec_nvd` | `id` | `id, state, published_at, updated_at, assigner, title, summary, cwes, cvss_version, cvss_score, cvss_severity, cvss_vector, cvss_source, ssvc_exploitation, ssvc_automatable, ssvc_technical_impact, ssvc_at, nvd_status, nvd_modified_at, nvd_cvss_version, nvd_cvss_score, nvd_cvss_severity, nvd_cvss_vector` |
+| `cves-<year>` | `sec_cves` with `sec_nvd` | `id` | `id, state, published_at, updated_at, assigner, title, summary, cwes, cvss_version, cvss_score, cvss_severity, cvss_vector, cvss_source, ssvc_exploitation, ssvc_automatable, ssvc_technical_impact, ssvc_at, nvd_status, nvd_modified_at, nvd_cvss_version, nvd_cvss_score, nvd_cvss_severity, nvd_cvss_vector, record_pending, nvd_pending` |
 | `matches-<year>` | `sec_cpe_matches` | `cve_id, source, ord` | `cve_id, source, ord, configuration_ord, affected_entry, part, vendor, product, version_form, version, update, start_including, start_excluding, end_including, end_excluding, rest` |
 | `configurations-<year>` | `sec_cpe_configurations` | `cve_id, source, configuration_ord` | `cve_id, source, configuration_ord, container, configuration` |
-| `affected-<year>` | `sec_cna_affected` | `cve_id, source, ord` | `cve_id, source, ord, entry_ord, container, vendor, product, platforms, default_status, version, less_than, less_than_or_equal, version_type, status, changes` |
+| `affected-<year>` | `sec_cna_affected` | `cve_id, source, ord` | `cve_id, source, ord, entry_ord, container, named, vendor, product, platforms, default_status, version, less_than, less_than_or_equal, version_type, status, changes` |
 | `refused` | `sec_cpe_refused` | `cve_id, source, ord` | `cve_id, source, ord, container, vulnerable, configuration_ord, affected_entry, criteria` |
 | `cve-names-<year>` | `sec_cve_names` | `cve_id, vendor_key, product_key` | `cve_id, vendor_key, product_key` |
 | `kev` | `sec_kev` | `cve_id` | all columns |
@@ -331,6 +362,39 @@ year that has rows.
 Both published and rejected CVE records are in `cves-<year>` (the page marks a rejected one);
 only published ones are matched. Bookkeeping columns (`record_hash`, `item_hash`) are not
 published.
+
+**Every row of every part names a CVE that a `cves-<year>` part holds** *(my call)*. A match
+of the NVD, a refused name, a KEV entry, an EPSS score, an exploit or a name whose CVE the CVE
+list does not have is left out (the admin shows none of them either); a reader may rely on it.
+`names` and `vendors` carry no CVE id and are published whole.
+
+**Rows not read since the last upgrade are left out, and their CVE says so** *(my call)*. The
+match, configuration, `affected` and refused-name rows that come from a CVE record whose
+`record_hash` is empty (`source` `cna` and `adp`), and those from an NVD item whose
+`item_hash` is empty (`source` `nvd`), are not in the set: they may lack their conditions and
+would read as unconditional (see "What a reader of these tables may rely on after the
+upgrade"). The CVE itself stays in `cves-<year>`, and its row ends with two marks, always
+written: `record_pending` (its CVE record has not been read since the last migration that
+clears the marks) and `nvd_pending` (the same of its NVD item; `false` when the NVD has no item
+for it). A reader shows "Applicability data pending reimport" for such a CVE and never "no CPE
+data", and never matches it as unrestricted. The two counts are kept with the set and shown on
+the Publishing page when above zero. Measured on 2026-12-15: none after a full read of both
+lists.
+
+`affected-<year>` has `named`, after `container` *(my call)*: `false` for a row whose product
+has no usable name. A CVE's page lists every row of the part, the ADPs' and the ones with
+`named` false included, exactly as the admin's CVE page does (`CVEAffected` has no such
+filter); the search by name and its counts read only rows with `named` true, as
+`sec_cve_names` is built; matching reads all.
+
+**The refused names are one part, `refused`** *(my call)*: every row of `sec_cpe_refused`
+whose CVE is in the set and whose record or item is not pending (above), in the order
+`cve_id, source, ord`. `configuration_ord` and `affected_entry` are left out when NULL
+(exactly one is there). A `configuration_ord` may name a configuration that no
+`configurations` part holds (a plain list of vulnerable names has none). Nothing is matched
+against this part; a reader shows the names on the CVE's page, as text, so "the source named
+something that could not be read" is never shown as "the source named nothing". The part is
+not made when the table is empty.
 
 In `matches-<year>` the version is published in a form a reader need not unescape:
 
@@ -380,15 +444,24 @@ Read alone, the generic name would say "every version". A reader must never do t
 ```
 
 Each match inside it has the fields of a `matches` row (without `cve_id`, `source`, `ord`)
-plus `vulnerable`. Every configuration is stored and published except the one trivial kind:
-a pure `OR` of vulnerable matches, with every operator `OR` (or absent) and no negation
-anywhere. That kind is fully described by its match rows and has no configuration row
+plus `vulnerable`; its empty texts are left out, as `sec_cpe_configurations` stores them, but
+`vulnerable`, and for a readable match `part`, `vendor`, `product`, `version_form` and
+`version`, are always written. Every configuration is stored and published except the one
+trivial kind: a pure `OR` of vulnerable matches, with every operator `OR` (or absent) and no
+negation anywhere. That kind is fully described by its match rows and has no configuration row
 *(my call)*. Anything else is kept whole: a match that is not vulnerable, an `AND` at the
 configuration **or inside a single node**, a negation at either level.
 
-A match the `cpe` package refused is
+**What cannot be read is carried, not dropped, and its mark is never empty** *(my call)*. A
+match the `cpe` package refused is
 `{"vulnerable": …, "unreadable": "<the criteria as written, each U+0000 replaced by U+FFFD, or (no criteria)>"}`
-with no name fields; a reader takes a match without `part` as unreadable and answers "cannot say".
+with no name fields, so `unreadable` is never `""` (`(no criteria)` is `security.NoCriteria`,
+for a source that gave none). A stored match that has neither a `part` nor an `unreadable`
+text (written before that rule; `ConfigMatch.Readable()` is false for it) is published as
+`{"vulnerable": …, "unreadable": "(no criteria)"}`. A configuration that could not be kept
+whole is `{"unreadable": "<why>", "negate": false}` with no `operator` and no `nodes`. A
+reader answers "cannot say" for all three, and takes a match without `part` as unreadable
+whatever else it holds.
 
 If the copied list, names and detail queries turn out to read a column or table not listed
 here, it is added to the part it belongs to (or as a new whole part) before the format is
@@ -396,10 +469,18 @@ first published; after that a change of shape is a new `format`.
 
 ### What a reader may rely on
 
-- Every part the pointer names is on the target before the pointer is written.
+- Every part the pointer names is on the target, with the pointer's `bytes` by a listing made
+  in the push that writes it, before the pointer is written *(owner's review, 2026-12-15)*.
 - A part's name is the hash of its bytes; a part with a known name has not changed.
-- All parts of one pointer were made from one consistent read of PulsarCatalog's tables.
+- All parts of one pointer were made from one consistent read of PulsarCatalog's tables, at a
+  moment when no import of the CVE list or the NVD was left half-done *(owner's review,
+  2026-12-15)*.
 - A part is not deleted while the current pointer or the one it replaced names it.
+- A pointer is whole (see "Pointer"): a part leaves what a reader holds only when a whole
+  pointer no longer names it *(owner's review, 2026-12-15)*.
+- Every row names a CVE of a `cves-<year>` part (`names` and `vendors` name none), and no row
+  comes from a record or an NVD item not read since the last upgrade; such a CVE says so in
+  `record_pending` and `nvd_pending` *(my call)*.
 
 ## In PulsarCatalog
 
@@ -476,28 +557,69 @@ first published; after that a change of shape is a new `format`.
   the first full read, named in a comment; an expression over a cap is counted and stored as
   unreadable, never cut.
 
-**What a reader of these tables may rely on after the upgrade.** A record whose `record_hash` is empty, and an NVD item whose `item_hash` is empty, has not been read since the last migration that clears the marks (`0030`, `0031`): its rows may carry no conditions, no entry links, no platforms and no refused names, and must not be matched as if it had none. The admin's CVE page says so: such a match row shows "Applicability data pending reimport" instead of its versions, and the publisher's card says the record has not been read since the upgrade. A feed whose version is empty has had no complete run since. An id that a source no longer carries is never read again and stays in that state; the published set (plan A2) leaves such rows out or marks them.
+**What a reader of these tables may rely on after the upgrade.** A record whose `record_hash` is empty, and an NVD item whose `item_hash` is empty, has not been read since the last migration that clears the marks (`0030`, `0031`): its rows may carry no conditions, no entry links, no platforms and no refused names, and must not be matched as if it had none. The admin's CVE page says so: such a match row shows "Applicability data pending reimport" instead of its versions, and the publisher's card says the record has not been read since the upgrade. A feed whose version is empty has had no complete run since. An id that a source no longer carries is never read again and stays in that state; the published set (plan A2) leaves such rows out and marks their CVE (`record_pending`, `nvd_pending`; see "The published set").
 
 ### Making and pushing the set
 
-- **Making.** A security import or a names build that ends sets "a make is needed". The
-  5-minute tick makes when needed: in one read-only snapshot it streams each part's rows into
-  its bytes and hash; a part whose hash equals the stored one is kept. Parts are stored in a
-  table of their own with a `sec_` name (bytes included), so they stay out of backups and are
-  made again after a restore. The flag is cleared only after every part is stored and only if
-  nothing asked for a make meanwhile (the rule the Nuclei make ends with after its final
-  review).
-- **Never an empty set.** No set is made while any feed the set carries has never been
-  imported in this database, or while the names were never built. After a restore the `sec_`
-  tables are empty; nothing is published until the imports have run again.
+- **Making.** There is no "a make is needed" flag: the stored pointer already says what its
+  set was made from (`feeds`, `names_built_at`), so a make is needed exactly when those differ
+  from `sec_feeds` and `sec_names_build` now, or when the stored set was made by another
+  `Maker` (a number in the code, raised when the make's output changes for the same rows).
+  Nothing is set and nothing is cleared *(my call)*. The 5-minute tick makes when needed, then
+  pushes: in one read-only snapshot (`REPEATABLE READ, READ ONLY`) it streams each part's rows
+  into its bytes and hash; a part whose hash equals the stored one is kept. Parts are stored in
+  a table of their own with a `sec_` name (bytes included), so they stay out of backups and are
+  made again after a restore. The stored pointer is replaced in one transaction, after every
+  part it names is stored.
+- **Never an empty or a half set.** No set is made while any feed the set carries has never
+  been imported in this database or has an empty version, or while the names were never built.
+  Nor is one made while the names are older than the lists (`sec_names_build`'s
+  `cvelist_version` or `nvd_version` is not the one in `sec_feeds`), which would give two sets
+  for every daily import, the first holding names that do not fit its matches, or while they
+  were built by another rule of the keys than the code's (`sec_names_build.rule` is not
+  `namekey.Version`), as the names' own schedule waits (`namesDue`) *(my call)*. The Publishing
+  page says why the set waits. After a restore the `sec_` tables are empty; nothing is
+  published until the imports have run again.
+- **A list whose import is not whole stops the make** *(owner's review, 2026-12-15)*. Both big
+  importers commit their batches before they record the list's version, so one consistent
+  view of the database can hold half of an import: a run that failed on a file's checksum
+  after writing, a run cut off, a run still going. A table `sec_imports_open (feed, opened_at)`
+  holds a row for `cvelist` or `nvd` from before the run's first write until the statement
+  that records the list's version, which deletes it in the same statement (a table and not a
+  column of `sec_feeds`, because a list that was never imported has no row there). No set is
+  made while either row exists; the set stored before stays and is still pushed. While a
+  list's row exists, its next run takes no shortcut: the CVE list's run reads its archive even
+  when the release is the one recorded, and the NVD's run reads every year whatever its file's
+  saved hash, so the rows a failed run left are written over by a whole read before the row
+  goes. Migration `0032` opens both (nothing says whether an earlier run of this database
+  failed half-way), which costs one read of each list in which the records already stored
+  whole are skipped by their hash. The five small lists replace their rows and record their
+  version in one transaction and need no row.
 - **Pushing.** A per-target switch "Security data", off by default, beside the catalogue and
-  templates switches. A push uploads the parts the target lacks, writes the pointer, records
-  what was written, and deletes parts under `v1/security/parts/` that neither the new pointer
-  nor the replaced one names. The target's key needs the delete right there, as it does for
-  `v1/nuclei/archives/`. It has its own push lock, like the templates. There is no "target
-  ahead" rule: this data carries no decision of a person, and the newest import wins.
+  templates switches. A push does not make: the tick makes when needed and then pushes, and
+  "Publish security data now" pushes the set that is stored. A target is never written while no
+  set is stored *(my call)*. A push uploads the parts the target lacks, writes the pointer,
+  records what was written, and, only after the pointer is written, deletes parts under
+  `v1/security/parts/` that neither the new pointer nor the replaced one names. The target's
+  key needs the delete right there, as it does for `v1/nuclei/archives/`. It has its own push
+  lock, like the templates. There is no "target ahead" rule: this data carries no decision of
+  a person, and the newest import wins.
+- **A target's set is checked, and a lost part is put back** *(owner's review, 2026-12-15)*. A
+  part "is there" when a listing of `v1/security/parts/` has its key with the pointer's
+  `bytes`. Before a pointer is written, every part it names is there (not only the ones the
+  target's old pointer lacked): what is missing or of another size is uploaded. When the
+  target already holds the stored pointer, a tick's push does nothing more than read it,
+  except when the target's parts were last checked more than a day ago
+  (`securityVerifyEvery`) or never: then it lists, uploads what is missing or of another size,
+  and records the check. "Publish security data now" always checks.
+- **The pointer written is the stored one at the moment of writing** *(owner's review,
+  2026-12-15)*. A push reads the stored set again immediately before it writes `latest.json`;
+  when the text is no longer the one it uploaded parts for, it starts again (within the three
+  tries a templates push has), so a set made during a push is never followed by the older pointer.
 - **The Publishing page** gains a line per target for security data (when pushed, how many
-  parts and bytes, the last error) and the set's `made_at`.
+  parts and bytes, when its parts were last checked, the last error) and the set's `made_at`,
+  with the counts of CVEs whose record or NVD item is pending when above zero and, while no
+  set can be made, why it waits.
 - **Nothing of this is exposed over MCP.**
 
 ## In PulsarProtect
