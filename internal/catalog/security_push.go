@@ -33,8 +33,15 @@ var securityBeforePartRead func()
 // has uploaded the parts it lacked, before it checks its lock and reads the stored set again.
 var securityBeforeRecheck func()
 
-// errSecuritySetUnreadable begins the error of a push that could not read the stored set.
-const errSecuritySetUnreadable = "the stored security set cannot be read"
+// storedSetErr is the error of a push whose read of the stored set failed: one whose pointer
+// does not parse says so itself (store.ErrSecuritySetUnreadable); an error of the database is
+// said as a failed read.
+func storedSetErr(err error) error {
+	if errors.Is(err, store.ErrSecuritySetUnreadable) {
+		return err
+	}
+	return fmt.Errorf("reading the stored security set: %w", err)
+}
 
 // PushSecurity pushes the stored security set to target id, under the target's security push
 // lock taken without waiting (Busy when a security push of it runs; the catalogue's and the
@@ -132,7 +139,7 @@ func (s *Service) pushSecurityOnce(ctx context.Context, lock *store.SessionLock,
 	}
 	set, ok, err := s.st.SecuritySet(ctx)
 	if err != nil {
-		p.r.Outcome, p.r.Err = Failed, fmt.Errorf("%s: %w", errSecuritySetUnreadable, err)
+		p.r.Outcome, p.r.Err = Failed, storedSetErr(err)
 		return p.r
 	}
 	if !ok {
@@ -186,7 +193,7 @@ func (s *Service) pushSecurityOnce(ctx context.Context, lock *store.SessionLock,
 	again, ok, err := s.st.SecuritySet(ctx)
 	switch {
 	case err != nil:
-		p.r.Outcome, p.r.Err = Failed, fmt.Errorf("%s: %w", errSecuritySetUnreadable, err)
+		p.r.Outcome, p.r.Err = Failed, storedSetErr(err)
 		return p.r
 	case !ok || again.Raw != set.Raw:
 		p.r.Outcome = moved // made again since it was read: the newer set is pushed

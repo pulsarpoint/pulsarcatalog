@@ -38,6 +38,7 @@ const secSet = (s: Partial<SecuritySet> = {}): SecuritySet => ({
 	rows: 1234567,
 	waits: '',
 	due: false,
+	error: '',
 	left_out_records: 0,
 	left_out_nvd: 0,
 	...s
@@ -318,6 +319,17 @@ describe('the security set line', () => {
 			'Security data: set of 2026-12-06 09:00 · 150 parts, 50.0 MB, 1,234,567 rows; a newer one is made at the next tick'
 		);
 	});
+	it('says the last make failed, in place of when a newer one is made', () => {
+		expect(securitySetLine(secSet({ due: true, error: 'security set: the disk is full' }), at)).toBe(
+			'Security data: set of 2026-12-06 09:00 · 150 parts, 50.0 MB, 1,234,567 rows; the last make failed: security set: the disk is full'
+		);
+		expect(securitySetLine(secSet({ waits: 'x', error: 'security set: the disk is full' }), at)).toBe(
+			'Security data: set of 2026-12-06 09:00 · 150 parts, 50.0 MB, 1,234,567 rows; the last make failed: security set: the disk is full'
+		);
+		expect(securitySetLine(secSet({ made_at: undefined, parts: 0, bytes: 0, rows: 0, due: true, error: 'security set: the disk is full' }), at)).toBe(
+			'Security data: no set yet — the last make failed: security set: the disk is full.'
+		);
+	});
 });
 
 describe('the security left-out line', () => {
@@ -356,24 +368,40 @@ describe('a target\'s security line', () => {
 		expect(securityTargetLine(t({ ...never, error: 'boom' }), at)).toBe('Security data: not pushed yet');
 	});
 	it('says the set it holds and when it was pushed', () => {
-		expect(securityTargetLine(t({ verified_at: undefined }), at)).toBe('Security data: set of 2026-12-06 09:00, pushed 2026-12-06 10:00');
+		expect(securityTargetLine(t({ verified_at: undefined }), at)).toBe('Security data: set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00');
 		expect(securityTargetLine(t({ made_at: undefined, verified_at: undefined }), at)).toBe('Security data: pushed 2026-12-06 10:00');
+		expect(securityTargetLine(t({ verified_at: undefined, parts: 1, bytes: 900 }), at)).toBe(
+			'Security data: set of 2026-12-06 09:00 (1 part, 900 B), pushed 2026-12-06 10:00'
+		);
+	});
+	it('says a target that is switched off is off, and what it still holds', () => {
+		const off = (d: Partial<SecurityDelivery> = {}) => target({ enabled: false, security: secDelivery(d) });
+		expect(securityTargetLine(off({ pending: true }), at)).toBe(
+			'Security data: off. The target still holds the set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00; newer sets do not reach it.'
+		);
+		expect(securityTargetLine(off({ pushed_at: undefined }), at)).toBe(
+			'Security data: off. The target still holds the set of 2026-12-06 09:00 (150 parts, 50.0 MB); newer sets do not reach it.'
+		);
+		expect(securityTargetLine(off({ pushed_at: undefined, verified_at: undefined, made_at: undefined, parts: 0, bytes: 0 }), at)).toBe('Security data: off');
+		expect(securityTargetLine(off({ running: true }), at)).toBe(
+			'Security data: off. The target still holds the set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00; newer sets do not reach it.'
+		);
 	});
 	it('says a newer set waits, when the parts were checked, and the old parts not deleted', () => {
 		expect(securityTargetLine(t({ verified_at: undefined, pending: true }), at)).toBe(
-			'Security data: set of 2026-12-06 09:00, pushed 2026-12-06 10:00 · a newer set waits to be pushed'
+			'Security data: set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00 · a newer set waits to be pushed'
 		);
-		expect(securityTargetLine(t(), at)).toBe('Security data: set of 2026-12-06 09:00, pushed 2026-12-06 10:00 · parts checked 2026-12-06 11:00');
+		expect(securityTargetLine(t(), at)).toBe('Security data: set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00 · parts checked 2026-12-06 11:00');
 		expect(securityTargetLine(t({ verified_at: undefined, cleanup_failed: 1 }), at)).toBe(
-			'Security data: set of 2026-12-06 09:00, pushed 2026-12-06 10:00 · 1 old part could not be deleted'
+			'Security data: set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00 · 1 old part could not be deleted'
 		);
 		expect(securityTargetLine(t({ pending: true, cleanup_failed: 1234 }), at)).toBe(
-			'Security data: set of 2026-12-06 09:00, pushed 2026-12-06 10:00 · a newer set waits to be pushed · parts checked 2026-12-06 11:00 · 1,234 old parts could not be deleted'
+			'Security data: set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00 · a newer set waits to be pushed · parts checked 2026-12-06 11:00 · 1,234 old parts could not be deleted'
 		);
 	});
 	it('never puts the error in the line, and says it on its own', () => {
 		expect(securityTargetLine(t({ verified_at: undefined, error: 'push: writing failed' }), at)).toBe(
-			'Security data: set of 2026-12-06 09:00, pushed 2026-12-06 10:00'
+			'Security data: set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00'
 		);
 		expect(securityErrorLine(t({ error: 'push: writing failed' }))).toBe('Security data: the last push failed: push: writing failed');
 		expect(securityErrorLine(t())).toBe('');

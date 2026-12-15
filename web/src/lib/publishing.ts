@@ -202,13 +202,18 @@ export function nucleiTargetLine(t: PublishTarget, revision: number, at: (s: str
 const num = (x: number) => x.toLocaleString('en-US');
 const counted = (n: number, one: string, many: string) => `${num(n)} ${n === 1 ? one : many}`;
 
-/** The stored security set in one line (the page's header): when it was made and its size, or why there is none; at formats a time. */
+/**
+ * The stored security set in one line (the page's header): when it was made and its size, or why there is none; the last make's
+ * error, when it failed, in place of when a newer one is made or why it waits; at formats a time.
+ */
 export function securitySetLine(v: SecuritySet, at: (s: string) => string): string {
 	if (!v.made_at) {
+		if (v.error) return `Security data: no set yet — the last make failed: ${v.error}.`;
 		return v.waits ? 'Security data: no set yet — ' + v.waits + '.' : 'Security data: no set yet; one is made at the next tick.';
 	}
 	let line = `Security data: set of ${at(v.made_at)} · ${counted(v.parts, 'part', 'parts')}, ${formatBytes(v.bytes)}, ${counted(v.rows, 'row', 'rows')}`;
-	if (v.due) line += '; a newer one is made at the next tick';
+	if (v.error) line += `; the last make failed: ${v.error}`;
+	else if (v.due) line += '; a newer one is made at the next tick';
 	else if (v.waits) line += `; a newer one waits: ${v.waits}`;
 	return line;
 }
@@ -224,15 +229,22 @@ export function securityLeftOut(v: SecuritySet): string {
 }
 
 /**
- * What the target holds of the security data, in one line ('' when it does not take it); at formats a time. Its error is never in
- * this line: securityErrorLine says it on its own.
+ * What the target holds of the security data, in one line ('' when it does not take it); at formats a time. A target that is off
+ * and holds a set keeps it: the line says so, and that newer sets do not reach it. Its error is never in this line:
+ * securityErrorLine says it on its own.
  */
 export function securityTargetLine(t: PublishTarget, at: (s: string) => string): string {
 	const s = t.security;
 	if (!s.on) return '';
+	const held = s.made_at ? `set of ${at(s.made_at)} (${counted(s.parts, 'part', 'parts')}, ${formatBytes(s.bytes)})` : '';
+	if (!t.enabled) {
+		if (!held) return 'Security data: off';
+		const pushed = s.pushed_at ? `, pushed ${at(s.pushed_at)}` : '';
+		return `Security data: off. The target still holds the ${held}${pushed}; newer sets do not reach it.`;
+	}
 	if (s.running) return 'Security data: being pushed now';
 	if (!s.pushed_at) return 'Security data: not pushed yet';
-	let line = s.made_at ? `Security data: set of ${at(s.made_at)}, pushed ${at(s.pushed_at)}` : `Security data: pushed ${at(s.pushed_at)}`;
+	let line = held ? `Security data: ${held}, pushed ${at(s.pushed_at)}` : `Security data: pushed ${at(s.pushed_at)}`;
 	if (s.pending) line += ' · a newer set waits to be pushed';
 	if (s.verified_at) line += ` · parts checked ${at(s.verified_at)}`;
 	if (s.cleanup_failed > 0) line += ` · ${counted(s.cleanup_failed, 'old part', 'old parts')} could not be deleted`;

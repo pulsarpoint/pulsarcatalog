@@ -619,7 +619,7 @@ func TestAStoredSetThatCannotBeReadIsAFailure(t *testing.T) {
 	e.exec(`UPDATE sec_set SET pointer = replace(pointer, '"format":', '"format" :')`)
 	r := e.pushSecurity(svc, id, true, catalog.Failed)
 	if r.Err == nil || !strings.Contains(r.Err.Error(), "the stored security set cannot be read") ||
-		strings.Contains(r.Err.Error(), "s3.example") {
+		strings.Count(r.Err.Error(), "the stored security set") != 1 || strings.Contains(r.Err.Error(), "s3.example") {
 		t.Fatalf("%+v", r)
 	}
 	if e.opened != 0 {

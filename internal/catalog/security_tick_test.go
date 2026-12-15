@@ -63,30 +63,79 @@ func TestTheTickMakesThenPushes(t *testing.T) {
 	}
 }
 
-func TestTheTickPushesNothingWhenTheMakeFails(t *testing.T) {
+// A make that fails does not hold back the pushes: the set stored before is pushed in the same
+// round, and the page's view carries the make's error until a make returns without one.
+func TestTheTickPushesTheStoredSetWhenTheMakeFails(t *testing.T) {
 	e := newEnv(t)
 	var now time.Time
-	svc := securitySet(t, e, &now) // set A is stored: a push could write it
+	svc := securitySet(t, e, &now) // set A is stored: a push writes it
 	stored := e.storedSecurity()
 	e.addSecurity(svc, "r2")
 	background(t, svc)
 	if err := e.st.ReplaceEPSS(t.Context(), "2026-12-15", fixtureEPSS[:2], securityAt.Add(time.Hour)); err != nil { // a make is needed
 		t.Fatal(err)
 	}
-	defer catalog.SetSecurityAfterPart(func(int) error { return errors.New("the disk is full") })()
+	reset := catalog.SetSecurityAfterPart(func(int) error { return errors.New("the disk is full") })
+	defer reset()
+	now = now.Add(time.Hour)
+	before := e.logged()
+	tickSecurity(svc)
+	if e.storedSecurity().Raw != stored.Raw {
+		t.Fatal("the stored set changed")
+	}
+	e.holdsSet("r2", stored.Pointer, stored.Raw)
+	if s := e.securityTarget("r2"); s.err != "" || s.pointer != stored.Raw {
+		t.Errorf("%+v", s)
+	}
+	const said = "security set: the make failed; the set stored before, if any, is still pushed, and the make is tried again at the next tick: "
+	if l := strings.TrimPrefix(e.logged(), before); !strings.Contains(l, said) || !strings.Contains(l, "the disk is full") {
+		t.Errorf("the log: %q", l)
+	}
+	rows, _, err := e.st.PublishTargets(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _, err := svc.SecurityDelivery(t.Context(), rows)
+	if err != nil || !strings.Contains(v.Error, "the disk is full") || v.MadeAt.IsZero() || !v.Due {
+		t.Fatalf("after the failed make: %+v %v", v, err)
+	}
+
+	// the next make succeeds: the error is gone
+	reset()
+	now = now.Add(time.Hour)
+	tickSecurity(svc)
+	if e.storedSecurity().Raw == stored.Raw {
+		t.Fatal("the second make stored nothing")
+	}
+	if v, _, err = svc.SecurityDelivery(t.Context(), rows); err != nil || v.Error != "" {
+		t.Fatalf("after a make that succeeded: %+v %v", v, err)
+	}
+}
+
+// A make whose service is stopping (its context ended) pushes nothing and records no error.
+func TestATickStoppedDuringTheMakePushesNothing(t *testing.T) {
+	e := newEnv(t)
+	var now time.Time
+	svc := securitySet(t, e, &now)
+	e.addSecurity(svc, "r2")
+	bg, stop := context.WithCancel(t.Context())
+	svc.Background(bg)
+	t.Cleanup(func() { stop(); svc.Wait() })
+	if err := e.st.ReplaceEPSS(t.Context(), "2026-12-15", fixtureEPSS[:2], securityAt.Add(time.Hour)); err != nil { // a make is needed
+		t.Fatal(err)
+	}
+	defer catalog.SetSecurityBeforeNeeded(stop)()
 	now = now.Add(time.Hour)
 	tickSecurity(svc)
 	if raw, parts := e.securityIn("r2"); raw != "" || len(parts) != 0 {
-		t.Errorf("the target was written in a round whose make failed: %q %v", raw, parts)
+		t.Errorf("the target was written by a tick that stopped: %q %v", raw, parts)
 	}
-	if s := e.securityTarget("r2"); s.err != "" || s.pointer != "" {
-		t.Errorf("%+v", s)
+	v, _, err := svc.SecurityDelivery(t.Context(), nil)
+	if err != nil || v.Error != "" {
+		t.Fatalf("%+v %v", v, err)
 	}
-	if e.storedSecurity().Raw != stored.Raw {
-		t.Error("the stored set changed")
-	}
-	if n := e.lines(); n != 1 || !strings.Contains(e.logged(), "the disk is full") {
-		t.Errorf("%d lines: %q", n, e.logged())
+	if strings.Contains(e.logged(), "the make failed") {
+		t.Errorf("the log: %q", e.logged())
 	}
 }
 
@@ -164,7 +213,9 @@ func TestDeliverySaysWhatWaits(t *testing.T) {
 	older := e.addSecurity(svc, "older")
 	same := e.addSecurity(svc, "same")
 	without := e.add(svc, "without", "")
-	e.exec(`UPDATE publish_targets SET security_pointer = 'an older pointer' WHERE id IN ($1, $2)`, older, without)
+	off := e.addSecurity(svc, "off") // takes the set, switched off: nothing is pushed to it, so nothing is pending
+	e.exec(`UPDATE publish_targets SET enabled = false WHERE id = $1`, off)
+	e.exec(`UPDATE publish_targets SET security_pointer = 'an older pointer' WHERE id IN ($1, $2, $3)`, older, without, off)
 	e.exec(`UPDATE publish_targets SET security_pointer = $1 WHERE id = $2`, set.Raw, same)
 	// a part kept beside the set that the pointer does not name (as a failed make leaves): the
 	// sizes are the pointer's, never a sum over the kept parts
@@ -203,8 +254,8 @@ func TestDeliverySaysWhatWaits(t *testing.T) {
 	if v != want {
 		t.Fatalf("got  %+v\nwant %+v", v, want)
 	}
-	if !pending[older] || pending[same] || pending[without] {
-		t.Fatalf("pending %v (older %d, same %d, without %d)", pending, older, same, without)
+	if !pending[older] || pending[same] || pending[without] || pending[off] {
+		t.Fatalf("pending %v (older %d, same %d, without %d, off %d)", pending, older, same, without, off)
 	}
 
 	// an import of the CVE list is open: the make waits, the stored set is still shown

@@ -299,7 +299,8 @@ func configurationRows(cve string, cfgs []security.Configuration) []configuratio
 // sec_cpe_refused with source 'nvd' replaced (rows of other sources stay). Every such row it writes has
 // source 'nvd', whatever Source the item's values carry. One transaction, in statements of
 // batchRows rows. changed is how many it wrote. An id twice in one call is written once, as its
-// last copy.
+// last copy. An import must write through WriteNVDOfImport, which holds the import's mark; this
+// one is for tests and for writers that are not an import.
 func (s *Store) WriteNVD(ctx context.Context, items []security.NVDItem) (changed int, err error) {
 	return s.writeNVD(ctx, items, "")
 }
@@ -484,7 +485,8 @@ func (s *Store) CVEHashes(ctx context.Context) (map[string]string, error) {
 // reader gives a rejected record none, so it keeps its sec_cves row and has no rows in the four
 // others. One
 // transaction, in statements of batchRows rows. An id twice in one call is written once, the
-// last record winning.
+// last record winning. An import must write through WriteCVEsOfImport, which holds the import's
+// mark; this one is for tests and for writers that are not an import.
 func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {
 	return s.writeCVEs(ctx, recs, "")
 }

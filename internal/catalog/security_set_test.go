@@ -961,6 +961,36 @@ func TestAMakeWhoseContextEndsReturnsIt(t *testing.T) {
 	}
 }
 
+// An error of the database on the read of the stored set (not a pointer that does not parse) is
+// the make's error: nothing is made.
+func TestAMakeReturnsAnErrorOfTheDatabaseOnTheStoredSet(t *testing.T) {
+	e := newEnv(t)
+	fillSecurity(t, e, securityAt)
+	at := securityMadeAt
+	svc := e.securitySvc(&at)
+	makeSecurity(t, svc, true)
+	before, beforeParts := e.securityRows()
+	reads := 0
+	defer catalog.SetSecurityBeforeRead(func() { reads++ })()
+	reset := catalog.SetSecurityBeforeNeeded(func() { e.exec(`ALTER TABLE sec_set RENAME TO sec_set_away`) })
+	at = at.Add(time.Hour)
+	made, waits, err := svc.MakeSecuritySet(t.Context())
+	reset()
+	e.exec(`ALTER TABLE sec_set_away RENAME TO sec_set`)
+	if err == nil || errors.Is(err, store.ErrSecuritySetUnreadable) || made || waits != "" {
+		t.Fatalf("MakeSecuritySet = %v, %q, %v", made, waits, err)
+	}
+	if reads != 0 {
+		t.Errorf("the make read the set's rows %d times", reads)
+	}
+	if after, afterParts := e.securityRows(); after != before || !maps.Equal(afterParts, beforeParts) {
+		t.Error("the stored set changed")
+	}
+	if strings.Contains(e.logged(), "made again") {
+		t.Errorf("the log says %q", e.logged())
+	}
+}
+
 // partCtids is where each kept part's row is, by SHA-256: a row rewritten moves.
 func (e *env) partCtids() map[string]string {
 	e.t.Helper()

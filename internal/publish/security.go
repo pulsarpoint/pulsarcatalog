@@ -44,7 +44,7 @@ func ReadSecurityPointer(ctx context.Context, b *blob.Bucket) (p secset.Pointer,
 		return secset.Pointer{}, "", false, err
 	}
 	if p, err = secset.ParsePointer(data); err != nil {
-		return secset.Pointer{}, "", false, fmt.Errorf("publish: %s is not a pointer of %s: %s", SecurityLatestKey, secset.Format, clip(err.Error()))
+		return secset.Pointer{}, "", false, fmt.Errorf("publish: %s is not a pointer of %s: %s", SecurityLatestKey, secset.Format, Clip(err.Error()))
 	}
 	return p, string(data), true, nil
 }
@@ -53,8 +53,9 @@ func ReadSecurityPointer(ctx context.Context, b *blob.Bucket) (p secset.Pointer,
 // can quote the target's object (up to secset.MaxPointer), and it is stored and logged.
 const maxReasonBytes = 200
 
-// clip is s cut to maxReasonBytes at a rune boundary, its control characters replaced by spaces.
-func clip(s string) string {
+// Clip is s cut to maxReasonBytes at a rune boundary, its control characters replaced by spaces:
+// a text that is stored and logged, kept short and on one line.
+func Clip(s string) string {
 	s = strings.ToValidUTF8(s, "\uFFFD")
 	if len(s) > maxReasonBytes {
 		cut := maxReasonBytes

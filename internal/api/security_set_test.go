@@ -108,7 +108,7 @@ func TestTheTargetsListCarriesSecurity(t *testing.T) {
 	e.addTarget(c, secTargetBody("plain", true, nil))
 	e.cat.Wait()
 	by, set := e.secTargets(c)
-	if want := `{"parts":0,"bytes":0,"rows":0,"waits":"the list cvelist was never imported","due":false,"left_out_records":0,"left_out_nvd":0}`; set != want {
+	if want := `{"parts":0,"bytes":0,"rows":0,"waits":"the list cvelist was never imported","due":false,"error":"","left_out_records":0,"left_out_nvd":0}`; set != want {
 		t.Fatalf("security_set with none stored:\n got %s\nwant %s", set, want)
 	}
 	if want := `{"on":true,"parts":0,"bytes":0,"error":"","cleanup_failed":0,"pending":false,"running":false}`; by["never"] != want {
@@ -138,7 +138,7 @@ func TestTheTargetsListCarriesSecurity(t *testing.T) {
 	by, set = e.secTargets(c)
 	b := p.Parts[0].Bytes
 	if want := compact(t, fmt.Sprintf(`{"made_at":"2026-12-06T09:00:00Z","parts":1,"bytes":%d,"rows":1,"waits":"the list cvelist was never imported",
-		"due":false,"left_out_records":2,"left_out_nvd":1}`, b)); set != want {
+		"due":false,"error":"","left_out_records":2,"left_out_nvd":1}`, b)); set != want {
 		t.Fatalf("security_set:\n got %s\nwant %s", set, want)
 	}
 	for name, want := range map[string]string{

@@ -372,7 +372,8 @@ export type SecurityDelivery = {
 };
 /**
  * The stored security set: made_at is left out when none is stored (or it cannot be read); waits is why a make waits ("" when
- * it can run or none is needed), due whether a make is due; the left-out counts are the rows not read since the last upgrade.
+ * it can run or none is needed), due whether a make is due, error the last make's error ("" when the last make did not fail);
+ * the left-out counts are the rows not read since the last upgrade.
  */
 export type SecuritySet = {
 	made_at?: string;
@@ -381,6 +382,7 @@ export type SecuritySet = {
 	rows: number;
 	waits: string;
 	due: boolean;
+	error: string; // the last make's error; "" when it did not fail
 	left_out_records: number; // records of the CVE list
 	left_out_nvd: number; // items of the NVD
 };

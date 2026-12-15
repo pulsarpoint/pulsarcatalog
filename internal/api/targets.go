@@ -71,7 +71,8 @@ type targetSecurityView struct {
 
 // securitySetView is the stored security set: when it was made (left out when none is stored, or
 // it cannot be read), its parts and their bytes and rows, why a make waits ("" when it can run or
-// none is needed), whether a make is due, and the rows left out as not read since the last
+// none is needed), whether a make is due, the last make's error ("" when the last make did not
+// fail), and the rows left out as not read since the last
 // upgrade (records of the CVE list, items of the NVD).
 type securitySetView struct {
 	MadeAt         *time.Time `json:"made_at,omitempty"`
@@ -80,6 +81,7 @@ type securitySetView struct {
 	Rows           int64      `json:"rows"`
 	Waits          string     `json:"waits"`
 	Due            bool       `json:"due"`
+	Error          string     `json:"error"`
 	LeftOutRecords int64      `json:"left_out_records"`
 	LeftOutNVD     int64      `json:"left_out_nvd"`
 }
@@ -164,7 +166,7 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 	a["waiting_for"] = s.cat.WaitingFor()
 	a["nuclei_revision"] = revision
 	a["security_set"] = securitySetView{MadeAt: timeOrNil(set.MadeAt), Parts: set.Parts, Bytes: set.Bytes, Rows: set.Rows, Waits: set.Waits,
-		Due: set.Due, LeftOutRecords: set.LeftOutRecords, LeftOutNVD: set.LeftOutNVD}
+		Due: set.Due, Error: set.Error, LeftOutRecords: set.LeftOutRecords, LeftOutNVD: set.LeftOutNVD}
 	httpx.WriteJSON(w, http.StatusOK, a)
 }
 

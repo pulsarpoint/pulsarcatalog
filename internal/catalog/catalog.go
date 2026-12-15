@@ -63,9 +63,11 @@ type Service struct {
 	waiting map[int32]string
 
 	// securityWaitSaid is the reason the security set waits that was last logged ("": none), so
-	// that a set that waits is logged once per reason (StartSecuritySet).
-	securityWaitMu   sync.Mutex
-	securityWaitSaid string
+	// that a set that waits is logged once per reason (StartSecuritySet). securityMakeError is
+	// the last make's error that StartSecuritySet started, capped ("": it did not fail).
+	securityWaitMu    sync.Mutex
+	securityWaitSaid  string
+	securityMakeError string
 }
 
 // Option changes a Service.

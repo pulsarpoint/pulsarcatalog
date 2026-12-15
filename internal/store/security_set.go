@@ -560,7 +560,9 @@ var ErrSecuritySetUnreadable = errors.New("the stored security set cannot be rea
 // unreadableSetError is SecuritySet's error for a stored pointer that does not parse.
 type unreadableSetError struct{ err error }
 
-func (e unreadableSetError) Error() string        { return "the stored security set: " + e.err.Error() }
+func (e unreadableSetError) Error() string {
+	return ErrSecuritySetUnreadable.Error() + ": " + e.err.Error()
+}
 func (e unreadableSetError) Unwrap() error        { return e.err }
 func (e unreadableSetError) Is(target error) bool { return target == ErrSecuritySetUnreadable }
 

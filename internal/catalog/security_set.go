@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/secset"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security/namekey"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
@@ -47,6 +48,11 @@ var securityAfterPart func(kept int) error
 // failed make replaces the parts of the one before. A make that succeeds, waits or is not needed
 // drops nothing: a save deletes the parts its pointer does not name, and the parts a make kept
 // before it found it must wait stay until a save or a failed make deletes them.
+//
+// That bound has exceptions: it does not hold while every make loses its lock before its drop
+// (dropFailedParts drops nothing then), while the process is killed in every make, or while the
+// drop times out every time; in each, the parts stay until the next make that ends (saved, or
+// failed with its drop done) removes them.
 func (s *Service) MakeSecuritySet(ctx context.Context) (made bool, waits string, err error) {
 	l, taken, err := s.st.TryLockSecurityMake(ctx)
 	if err != nil || !taken {
@@ -154,7 +160,9 @@ func (s *Service) dropFailedParts(ctx context.Context, l *store.SessionLock, kep
 }
 
 // securityMakeNeeded says whether the stored set must be made again for the inputs in. A stored
-// set that cannot be read is logged and made again, unless ctx has ended (then that is the error).
+// set whose pointer cannot be read (store.ErrSecuritySetUnreadable) is logged and made again; any
+// other error (of the database) is returned, and nothing is made; when ctx has ended, that is the
+// error.
 func (s *Service) securityMakeNeeded(ctx context.Context, in store.SecSetInputs) (bool, error) {
 	if securityBeforeNeeded != nil {
 		securityBeforeNeeded()
@@ -163,9 +171,12 @@ func (s *Service) securityMakeNeeded(ctx context.Context, in store.SecSetInputs)
 	if err != nil && ctx.Err() != nil {
 		return false, ctx.Err()
 	}
-	if err != nil {
+	if errors.Is(err, store.ErrSecuritySetUnreadable) {
 		s.logf("security set: %v; it is made again", err)
 		return true, nil
+	}
+	if err != nil {
+		return false, err
 	}
 	return !ok || securityNeeded(set, in), nil
 }
@@ -188,8 +199,12 @@ func rowCVE(r secset.Row) string {
 }
 
 // StartSecuritySet does, in the background, what a tick does for the security data: a make when
-// one is needed, then a push of every target that takes it. A make that fails is logged and
-// nothing is pushed in that round; a set that waits is logged once per reason, not every tick.
+// one is needed, then a push of every target that takes it. A make that fails does not hold the
+// pushes back: it is logged, its error is kept for the page (SecuritySetView.Error) until a make
+// returns without one, and the set stored before, if any, is pushed (and its parts checked) as
+// in any round; the make is tried again at the next tick. A make that ends because the service
+// stops pushes nothing and keeps no error. A set that waits is logged once per reason, not every
+// tick.
 //
 // The make ends (made, waits, not needed or failed) before any push starts. Two calls at once do
 // not make twice: the second's make finds the make lock taken and returns at once, as not needed,
@@ -203,16 +218,37 @@ func (s *Service) StartSecuritySet() {
 	}
 	s.wg.Go(func() {
 		_, waits, err := s.MakeSecuritySet(ctx)
-		if err != nil {
-			s.securityWaitSaidOnce("")
-			s.logf("security set: the make failed, so nothing is pushed in this round; it is tried again at the next tick: %v", err)
+		if err != nil && ctx.Err() != nil { // serve is stopping
 			return
 		}
-		if s.securityWaitSaidOnce(waits) {
+		s.securityMadeWith(err)
+		if err != nil {
+			s.securityWaitSaidOnce("")
+			s.logf("security set: the make failed; the set stored before, if any, is still pushed, and the make is tried again at the next tick: %v", err)
+		} else if s.securityWaitSaidOnce(waits) {
 			s.logf("security set: not made now, as %s; the set stored before, if any, is still pushed", waits)
 		}
 		s.pushSecurityAll(ctx)
 	})
+}
+
+// securityMadeWith keeps the error of a make StartSecuritySet started (capped, on one line), or
+// forgets the one kept when err is nil.
+func (s *Service) securityMadeWith(err error) {
+	text := ""
+	if err != nil {
+		text = publish.Clip(err.Error())
+	}
+	s.securityWaitMu.Lock()
+	defer s.securityWaitMu.Unlock()
+	s.securityMakeError = text
+}
+
+// securityMakeErr is the last make's error that StartSecuritySet keeps ("": it did not fail).
+func (s *Service) securityMakeErr() string {
+	s.securityWaitMu.Lock()
+	defer s.securityWaitMu.Unlock()
+	return s.securityMakeError
 }
 
 // securityWaitSaidOnce says whether waits, the reason a make waits, is to be logged: it is when
@@ -240,6 +276,7 @@ type SecuritySetView struct {
 	Bytes, Rows int64
 	Waits       string // why a make cannot run now, "" when it can or none is needed; but see securityUnreadable
 	Due         bool   // a make is needed and can run
+	Error       string // the last make's error (capped, on one line), "" when the last make did not fail
 
 	LeftOutRecords, LeftOutNVD int64
 }
@@ -252,8 +289,10 @@ var securityBeforeDeliveryRead func()
 const securityUnreadable = "the stored security set cannot be read; it is made again at the next make"
 
 // SecurityDelivery reads the stored security set and what a make would be made from, and says,
-// for each target given, whether it is pending: it takes the set (its switch is on) and the
-// pointer it was last left holding is not the stored one. No bucket is read and nothing is made.
+// for each target given, whether it is pending: it is on and takes the set (its switch is on), and
+// the pointer it was last left holding is not the stored one; a target that is off is pushed
+// nothing, so nothing is pending for it. Error is the last make's error that StartSecuritySet
+// keeps. No bucket is read and nothing is made.
 // A stored set that cannot be read is said in Waits (with the reason a make waits after it, when
 // one does), with no MadeAt and nothing pending; it is no error, an error of the database is.
 func (s *Service) SecurityDelivery(ctx context.Context, targets []store.PublishTarget) (SecuritySetView, map[int32]bool, error) {
@@ -270,7 +309,7 @@ func (s *Service) SecurityDelivery(ctx context.Context, targets []store.PublishT
 	if err != nil && !unreadable {
 		return SecuritySetView{}, nil, err
 	}
-	v.Waits = in.NotReady
+	v.Waits, v.Error = in.NotReady, s.securityMakeErr()
 	switch {
 	case unreadable:
 		v.Waits = securityUnreadable
@@ -284,7 +323,7 @@ func (s *Service) SecurityDelivery(ctx context.Context, targets []store.PublishT
 	v.Due = in.NotReady == "" && (unreadable || !ok || securityNeeded(set, in))
 	pending := map[int32]bool{}
 	for _, t := range targets {
-		if t.Security {
+		if t.Security && t.Enabled {
 			pending[t.ID] = ok && t.SecurityPointer != set.Raw
 		}
 	}
