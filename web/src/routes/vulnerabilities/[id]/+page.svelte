@@ -114,14 +114,15 @@
 				<Table.Body>
 					{#each c.affected.items as a, i (i)}
 						{@const links = nameHrefs(a)}
+						{@const from = affectedFrom(a)}
 						<Table.Row>
 							<Table.Cell>{@render nameLink(a.vendor || '—', links.vendor)}</Table.Cell>
 							<Table.Cell>
 								{@render nameLink(a.product || '—', links.product)}
-								{#if affectedFrom(a)}<div class="text-xs text-muted-foreground">{affectedFrom(a)}</div>{/if}
+								{#if from}<div class="max-w-xl whitespace-normal break-words text-xs text-muted-foreground">{from}</div>{/if}
 							</Table.Cell>
-							<Table.Cell>{affectedRange(a)}</Table.Cell>
-							<Table.Cell>{platformsText(a.platforms)}</Table.Cell>
+							<Table.Cell class="max-w-xl whitespace-normal break-words">{affectedRange(a)}</Table.Cell>
+							<Table.Cell class="max-w-xl whitespace-normal break-words">{platformsText(a.platforms)}</Table.Cell>
 							<Table.Cell>{a.status || a.default_status || '—'}</Table.Cell>
 						</Table.Row>
 					{:else}
@@ -157,15 +158,16 @@
 				<Table.Body>
 					{#each c.matches.items as m, i (i)}
 						{@const links = nameHrefs(m)}
+						{@const condition = conditionText(m.condition)}
 						<Table.Row>
 							<Table.Cell>{scoreSourceLabel(m.source)}</Table.Cell>
 							<Table.Cell>{partLabel(m.part)}</Table.Cell>
 							<Table.Cell>{@render nameLink(m.vendor, links.vendor)}</Table.Cell>
 							<Table.Cell>
 								{@render nameLink(m.product, links.product)}
-								{#if conditionText(m.condition)}<div class="text-xs text-muted-foreground">{conditionText(m.condition)}</div>{/if}
+								{#if condition}<div class="max-w-xl whitespace-normal break-words text-xs text-muted-foreground">{condition}</div>{/if}
 							</Table.Cell>
-							<Table.Cell>{matchVersions(m)}</Table.Cell>
+							<Table.Cell class="max-w-xl whitespace-normal break-words">{matchVersions(m)}</Table.Cell>
 							<Table.Cell class="font-mono text-xs">{m.rest || '—'}</Table.Cell>
 							<Table.Cell>
 								{#if m.owner}<a class="text-primary hover:underline" href={'/entries/' + encodeURIComponent(m.owner.key)}>{m.owner.name}</a>{:else}—{/if}

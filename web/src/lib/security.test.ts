@@ -494,7 +494,7 @@ describe('the condition of a CPE match', () => {
 		expect(conditionText(null)).toBe('');
 	});
 	it('says the running-on condition', () => {
-		expect(conditionText(cond([{ names: [cn({ product: 'windows_10' }), cn({ product: 'windows_11' })] }]))).toBe(
+		expect(conditionText(cond([{ names: [cn({ product: 'windows_10', version: '-' }), cn({ product: 'windows_11', version: '-' })] }]))).toBe(
 			'Only when running on or with: microsoft windows_10, microsoft windows_11'
 		);
 	});
@@ -505,6 +505,14 @@ describe('the condition of a CPE match', () => {
 	});
 	it('says when it is unclear', () => {
 		expect(conditionText(cond([], true))).toBe('Only under a further condition this page cannot spell out.');
+	});
+	it('is unclear, never empty, when it names no group', () => {
+		expect(conditionText(cond([]))).toBe('Only under a further condition this page cannot spell out.');
+	});
+	it('shows a version only when the name has one', () => {
+		expect(conditionText(cond([{ names: [cn({ version: '*' }), cn({ product: 'windows_10', version: '1809' })] }]))).toBe(
+			'Only when running on or with: microsoft windows, microsoft windows_10 1809'
+		);
 	});
 	it('words the versions of a name that has a bound', () => {
 		const n = cn({ product: 'linux_kernel', end_excluding: '5.10' });
@@ -522,6 +530,9 @@ describe('the versions of a CPE match', () => {
 	});
 	it('shows the version a name from an entry has', () => {
 		expect(matchVersions(m({ affected_entry: 1, version: '1.18.0' }))).toBe('1.18.0');
+	});
+	it('says no version for a name from an entry whose version is NA', () => {
+		expect(matchVersions(m({ affected_entry: 1, version: '-' }))).toBe('No version');
 	});
 });
 

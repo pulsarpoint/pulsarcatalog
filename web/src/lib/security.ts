@@ -339,22 +339,25 @@ export function affectedRange(a: AffectedName): string {
 	return r;
 }
 
-/** What a CPE match requires beside itself, in words; "" when nothing. */
+/** Whether a name has a bound, or a version that is none of the versions given. */
+function hasVersion(n: Pick<CpeMatch, 'version' | 'start_including' | 'start_excluding' | 'end_including' | 'end_excluding'>, none: string[]): boolean {
+	return !none.includes(n.version) || !!(n.start_including || n.start_excluding || n.end_including || n.end_excluding);
+}
+
+/** What a CPE match requires beside itself, in words; "" when nothing. A name shows its versions only when it has some. */
 export function conditionText(c: Condition | null): string {
 	if (!c) return '';
-	if (c.unclear) return 'Only under a further condition this page cannot spell out.';
+	const unclear = 'Only under a further condition this page cannot spell out.';
+	if (c.unclear || c.groups.length === 0) return unclear; // never "", which would say "no condition"
 	const group = (g: ConditionGroup) =>
-		g.names.map((n) => {
-			const hasVersion = n.version !== '' && n.version !== '*' || !!(n.start_including || n.start_excluding || n.end_including || n.end_excluding);
-			return `${n.vendor} ${n.product}` + (hasVersion ? ' ' + versionRange(n) : '');
-		}).join(', ') + (g.more > 0 ? ` and ${g.more} more` : '');
+		g.names.map((n) => `${n.vendor} ${n.product}` + (hasVersion(n, ['', '*', '-']) ? ' ' + versionRange(n) : '')).join(', ') +
+		(g.more > 0 ? ` and ${g.more} more` : '');
 	return 'Only when running on or with: ' + c.groups.map(group).join('; and with: ');
 }
 
 /** The versions a CPE match row shows; a generic name from a publisher's entry points to the publisher's restrictions. */
 export function matchVersions(m: CpeMatch): string {
-	const hasVersion = m.version !== '' && m.version !== '*' || !!(m.start_including || m.start_excluding || m.end_including || m.end_excluding);
-	if (m.affected_entry !== null && !hasVersion) return "See publisher's version restrictions";
+	if (m.affected_entry !== null && !hasVersion(m, ['', '*'])) return "See publisher's version restrictions";
 	return versionRange(m);
 }
 
