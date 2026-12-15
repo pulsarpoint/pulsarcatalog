@@ -255,4 +255,17 @@ func TestSwitchingSecurityOnStartsAPush(t *testing.T) {
 	if !e.holdsSecurity("later", raw) {
 		t.Fatal("a target switched on was not pushed")
 	}
+	// a target saved off with its switch on, then switched on by a PUT that leaves the field out
+	enabled := e.addTarget(c, secTargetBody("enabled-later", false, true))
+	e.cat.Wait()
+	if e.holdsSecurity("enabled-later", raw) {
+		t.Fatal("a target that is off was pushed")
+	}
+	if w := e.do("PUT", fmt.Sprintf("/api/publish-targets/%d", enabled), secTargetBody("enabled-later", true, nil), "", c); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	e.cat.Wait()
+	if !e.holdsSecurity("enabled-later", raw) {
+		t.Fatal("a target switched on, with its switch on, was not pushed")
+	}
 }

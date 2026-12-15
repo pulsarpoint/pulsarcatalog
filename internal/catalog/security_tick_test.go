@@ -11,6 +11,7 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
+	"github.com/pulsarpoint/pulsarcatalog/internal/secset"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security/namekey"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
@@ -165,6 +166,22 @@ func TestDeliverySaysWhatWaits(t *testing.T) {
 	without := e.add(svc, "without", "")
 	e.exec(`UPDATE publish_targets SET security_pointer = 'an older pointer' WHERE id IN ($1, $2)`, older, without)
 	e.exec(`UPDATE publish_targets SET security_pointer = $1 WHERE id = $2`, set.Raw, same)
+	// a part kept beside the set that the pointer does not name (as a failed make leaves): the
+	// sizes are the pointer's, never a sum over the kept parts
+	w := secset.NewPartWriter("cves-2098")
+	if err := w.Add(secset.CVE{ID: "CVE-2098-0001", State: "PUBLISHED", CWEs: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	ref, data, err := w.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.KeepSecurityPart(ctx, ref, data, securityMadeAt); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT count(*) FROM sec_set_parts`); n != len(set.Pointer.Parts)+1 {
+		t.Fatalf("%d parts kept, want the set's %d and one more", n, len(set.Pointer.Parts))
+	}
 	rows, _, err := e.st.PublishTargets(ctx, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -230,10 +247,22 @@ func TestDeliveryOfAStoredSetThatCannotBeRead(t *testing.T) {
 		pending[on] {
 		t.Fatalf("%+v %v %v", v, pending, err)
 	}
+	// a list's import is open as well: the reason follows, and no make is due
+	if err := e.st.OpenSecImport(t.Context(), "cvelist", securityAt.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	v, _, err = svc.SecurityDelivery(t.Context(), rows)
+	if want := (catalog.SecuritySetView{Waits: "the stored security set cannot be read; it is made again at the next make; " +
+		"an import of the list cvelist is running or did not finish"}); err != nil || v != want {
+		t.Fatalf("got  %+v (%v)\nwant %+v", v, err, want)
+	}
+	// an error of the database in the read of the stored set itself is returned, not said as a set
+	// that cannot be read
 	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, _, err := svc.SecurityDelivery(ctx, rows); err == nil {
-		t.Fatal("no error from a database that cannot be read")
+	defer catalog.SetSecurityBeforeDeliveryRead(cancel)()
+	v, _, err = svc.SecurityDelivery(ctx, rows)
+	if err == nil || strings.Contains(v.Waits, "cannot be read") {
+		t.Fatalf("%+v %v", v, err)
 	}
 }
 

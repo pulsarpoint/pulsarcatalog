@@ -89,3 +89,10 @@ func SetSecurityBeforeRecheck(f func()) (reset func()) {
 
 // SecurityLine is the line a security push's result is logged with.
 func SecurityLine(r PushResult) string { return securityLine(r) }
+
+// SetSecurityBeforeDeliveryRead installs the seam called by SecurityDelivery between its read of
+// the inputs and its read of the stored set; the returned function removes it.
+func SetSecurityBeforeDeliveryRead(f func()) (reset func()) {
+	securityBeforeDeliveryRead = f
+	return func() { securityBeforeDeliveryRead = nil }
+}

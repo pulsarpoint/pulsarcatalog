@@ -230,15 +230,23 @@ func (s *Service) securityWaitSaidOnce(waits string) bool {
 // SecuritySetView is the stored security set as the Publishing page shows it, and whether a make
 // waits or is due. MadeAt, Parts, Bytes and Rows are the stored pointer's (its parts' sizes and
 // rows summed), the left-out counts the stored set's.
+//
+// One Waits text comes with Due true: a stored set that cannot be read, while nothing else waits,
+// is said as securityUnreadable, and the next make makes it again. While a reason also waits,
+// Waits is securityUnreadable, "; " and that reason, and Due is false.
 type SecuritySetView struct {
 	MadeAt      time.Time // zero: none stored, or the stored one cannot be read
 	Parts       int
 	Bytes, Rows int64
-	Waits       string // why a make cannot run now; "" when it can or none is needed
+	Waits       string // why a make cannot run now, "" when it can or none is needed; but see securityUnreadable
 	Due         bool   // a make is needed and can run
 
 	LeftOutRecords, LeftOutNVD int64
 }
+
+// securityBeforeDeliveryRead is a test seam, nil in production: called by SecurityDelivery after
+// it read the inputs and before it reads the stored set.
+var securityBeforeDeliveryRead func()
 
 // securityUnreadable is Waits for a stored set that cannot be read.
 const securityUnreadable = "the stored security set cannot be read; it is made again at the next make"
@@ -252,6 +260,9 @@ func (s *Service) SecurityDelivery(ctx context.Context, targets []store.PublishT
 	in, err := s.st.SecuritySetInputs(ctx, namekey.Version)
 	if err != nil {
 		return SecuritySetView{}, nil, err
+	}
+	if securityBeforeDeliveryRead != nil {
+		securityBeforeDeliveryRead()
 	}
 	var v SecuritySetView
 	set, ok, err := s.st.SecuritySet(ctx)
