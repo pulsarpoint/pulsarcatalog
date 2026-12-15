@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-	NO_SECRET_KEY, NUCLEI_LAYOUT_NOTE, NUCLEI_SHEET_NOTE, POLLS_AFTER_PUSH, REMOVE_TARGET_TEXT, anyRunning, publishAnywayText, publishAnywayTitle, canAdd, keepLooking, credentialsLine, emptyForm, formError, iconsLine, keyLabel, nextPoll, nucleiTargetLine,
+	NO_SECRET_KEY, NUCLEI_LAYOUT_NOTE, NUCLEI_SHEET_NOTE, POLLS_AFTER_PUSH, REMOVE_TARGET_TEXT, SECURITY_NOTE, anyRunning, securityErrorLine, securityLeftOut, securitySetLine,
+	securityTargetLine, publishAnywayText, publishAnywayTitle, canAdd, keepLooking, credentialsLine, emptyForm, formError, iconsLine, keyLabel, nextPoll, nucleiTargetLine,
 	publishingHref, stateLine, targetBody, targetForm, waitingLine
 } from './publishing';
-import type { NucleiDelivery, PublishTarget, PublishTargetsView } from './types';
+import type { NucleiDelivery, PublishTarget, PublishTargetsView, SecurityDelivery, SecuritySet } from './types';
 
 const delivery = (d: Partial<NucleiDelivery> = {}): NucleiDelivery => ({
 	on: true,
@@ -15,6 +16,31 @@ const delivery = (d: Partial<NucleiDelivery> = {}): NucleiDelivery => ({
 	pending: false,
 	running: false,
 	...d
+});
+
+const secDelivery = (d: Partial<SecurityDelivery> = {}): SecurityDelivery => ({
+	on: true,
+	pushed_at: '2026-12-06T10:00:00Z',
+	verified_at: '2026-12-06T11:00:00Z',
+	made_at: '2026-12-06T09:00:00Z',
+	parts: 150,
+	bytes: 52428800,
+	error: '',
+	cleanup_failed: 0,
+	pending: false,
+	running: false,
+	...d
+});
+const secSet = (s: Partial<SecuritySet> = {}): SecuritySet => ({
+	made_at: '2026-12-06T09:00:00Z',
+	parts: 150,
+	bytes: 52428800,
+	rows: 1234567,
+	waits: '',
+	due: false,
+	left_out_records: 0,
+	left_out_nvd: 0,
+	...s
 });
 
 const target = (t: Partial<PublishTarget> = {}): PublishTarget => ({
@@ -32,6 +58,7 @@ const target = (t: Partial<PublishTarget> = {}): PublishTarget => ({
 	running: false,
 	icons_pushed: 7019,
 	nuclei: delivery({ on: false, revision: 0, pushed_at: null }),
+	security: { on: false, parts: 0, bytes: 0, error: '', cleanup_failed: 0, pending: false, running: false },
 	...t
 });
 const view = (v: Partial<PublishTargetsView> = {}): PublishTargetsView => ({
@@ -43,6 +70,7 @@ const view = (v: Partial<PublishTargetsView> = {}): PublishTargetsView => ({
 		icons: { names: 7153, products: 7021, vendors: 132, files: 7151 }, icon_objects: 7151
 	},
 	items: [target()],
+	security_set: secSet(),
 	page: 1,
 	page_size: 50,
 	has_more: false,
@@ -58,11 +86,11 @@ describe('the target form', () => {
 		expect(f.secret_key).toBe('');
 		expect(f).toEqual({
 			name: 'r2', endpoint: 'https://acc.r2.cloudflarestorage.com', region: 'auto', bucket: 'catalog', prefix: '', enabled: true,
-			nuclei: false, access_key: '', secret_key: ''
+			nuclei: false, security: false, access_key: '', secret_key: ''
 		});
 		expect(targetForm(target({ nuclei: delivery() })).nuclei).toBe(true);
 		expect(emptyForm()).toEqual({
-			name: '', endpoint: '', region: 'auto', bucket: '', prefix: '', enabled: true, nuclei: false, access_key: '', secret_key: ''
+			name: '', endpoint: '', region: 'auto', bucket: '', prefix: '', enabled: true, nuclei: false, security: false, access_key: '', secret_key: ''
 		});
 	});
 	it('takes a whole target', () => {
@@ -104,9 +132,16 @@ describe('the target form', () => {
 		const f = { ...emptyForm(), name: ' r2 ', endpoint: ' https://s3.example/ ', region: ' auto ', bucket: ' catalog ', prefix: ' pc ', enabled: false,
 			nuclei: true };
 		expect(targetBody(f)).toEqual({
-			name: 'r2', endpoint: 'https://s3.example', region: 'auto', bucket: 'catalog', prefix: 'pc', enabled: false, nuclei: true, access_key: '',
+			name: 'r2', endpoint: 'https://s3.example', region: 'auto', bucket: 'catalog', prefix: 'pc', enabled: false, nuclei: true, security: false, access_key: '',
 			secret_key: ''
 		});
+	});
+	it('has the security data off in a new form, the stored value in an edit, and sends it', () => {
+		expect(emptyForm().security).toBe(false);
+		expect(targetForm(target()).security).toBe(false);
+		expect(targetForm(target({ security: secDelivery() })).security).toBe(true);
+		expect(targetBody({ ...emptyForm(), security: true }).security).toBe(true);
+		expect(targetBody({ ...emptyForm(), security: false }).security).toBe(false);
 	});
 });
 
@@ -144,11 +179,14 @@ describe('a target state', () => {
 		expect(keepLooking(view())).toBe(false);
 		expect(keepLooking(view({ items: [target({ running: true })] }))).toBe(true);
 		expect(keepLooking(view({ waiting_for: ['slow'] }))).toBe(true);
+		expect(keepLooking(view({ items: [target({ security: secDelivery({ running: true }) })] }))).toBe(true);
 	});
 	it('knows when a push runs', () => {
 		expect(anyRunning(view())).toBe(false);
 		expect(anyRunning(view({ items: [target(), target({ id: 2, running: true })] }))).toBe(true);
 		expect(anyRunning(view({ items: [target({ nuclei: delivery({ running: true }) })] }))).toBe(true);
+		expect(anyRunning(view({ items: [target({ security: secDelivery({ running: true }) })] }))).toBe(true);
+		expect(anyRunning(view({ items: [target({ security: secDelivery() })] }))).toBe(false);
 	});
 	it('names the targets the first make waits for', () => {
 		expect(waitingLine([])).toBe('');
@@ -249,5 +287,103 @@ describe('the templates texts', () => {
 		expect(REMOVE_TARGET_TEXT).toContain('v1/latest.json');
 		expect(REMOVE_TARGET_TEXT).toContain('v1/nuclei/');
 		expect(REMOVE_TARGET_TEXT).toContain('until the files are deleted in the store itself');
+	});
+});
+
+describe('the security set line', () => {
+	it('says no set is made yet, and why it waits', () => {
+		const none = { made_at: undefined, parts: 0, bytes: 0, rows: 0 };
+		expect(securitySetLine(secSet({ ...none, waits: 'the names for search were never built' }), at)).toBe(
+			'Security data: no set yet — the names for search were never built.'
+		);
+		expect(securitySetLine(secSet({ ...none, waits: 'the names for search were never built', due: true }), at)).toBe(
+			'Security data: no set yet — the names for search were never built.'
+		);
+		expect(securitySetLine(secSet({ ...none, due: true }), at)).toBe('Security data: no set yet; one is made at the next tick.');
+		expect(securitySetLine(secSet({ ...none }), at)).toBe('Security data: no set yet; one is made at the next tick.');
+	});
+	it('says the stored set, its size and its rows', () => {
+		expect(securitySetLine(secSet(), at)).toBe('Security data: set of 2026-12-06 09:00 · 150 parts, 50.0 MB, 1,234,567 rows');
+		expect(securitySetLine(secSet({ parts: 1, bytes: 900, rows: 1 }), at)).toBe('Security data: set of 2026-12-06 09:00 · 1 parts, 900 B, 1 rows');
+	});
+	it('says a newer set is made at the next tick, or why it waits', () => {
+		expect(securitySetLine(secSet({ due: true }), at)).toBe(
+			'Security data: set of 2026-12-06 09:00 · 150 parts, 50.0 MB, 1,234,567 rows; a newer one is made at the next tick'
+		);
+		expect(securitySetLine(secSet({ waits: 'an import of the list nvd is running or did not finish' }), at)).toBe(
+			'Security data: set of 2026-12-06 09:00 · 150 parts, 50.0 MB, 1,234,567 rows; a newer one waits: an import of the list nvd is running or did not finish'
+		);
+		expect(securitySetLine(secSet({ due: true, waits: 'x' }), at)).toBe(
+			'Security data: set of 2026-12-06 09:00 · 150 parts, 50.0 MB, 1,234,567 rows; a newer one is made at the next tick'
+		);
+	});
+});
+
+describe('the security left-out line', () => {
+	const rest = ' since the last upgrade; what they say about affected software is left out of the set.';
+	it('says nothing when nothing is left out', () => {
+		expect(securityLeftOut(secSet())).toBe('');
+	});
+	it('counts the CVE records alone', () => {
+		expect(securityLeftOut(secSet({ left_out_records: 1 }))).toBe('1 CVE record was not read' + rest);
+		expect(securityLeftOut(secSet({ left_out_records: 2 }))).toBe('2 CVE records were not read' + rest);
+		expect(securityLeftOut(secSet({ left_out_records: 12345 }))).toBe('12,345 CVE records were not read' + rest);
+	});
+	it('counts the NVD items alone', () => {
+		expect(securityLeftOut(secSet({ left_out_nvd: 1 }))).toBe('1 NVD item was not read' + rest);
+		expect(securityLeftOut(secSet({ left_out_nvd: 3 }))).toBe('3 NVD items were not read' + rest);
+	});
+	it('counts both', () => {
+		expect(securityLeftOut(secSet({ left_out_records: 1, left_out_nvd: 1 }))).toBe('1 CVE record and 1 NVD item were not read' + rest);
+		expect(securityLeftOut(secSet({ left_out_records: 2, left_out_nvd: 1 }))).toBe('2 CVE records and 1 NVD item were not read' + rest);
+		expect(securityLeftOut(secSet({ left_out_records: 1, left_out_nvd: 1000 }))).toBe('1 CVE record and 1,000 NVD items were not read' + rest);
+	});
+});
+
+describe('a target\'s security line', () => {
+	const t = (d: Partial<SecurityDelivery> = {}) => target({ security: secDelivery(d) });
+	it('says nothing for a target that does not take it', () => {
+		expect(securityTargetLine(target(), at)).toBe('');
+		expect(securityTargetLine(t({ on: false, error: 'boom' }), at)).toBe('');
+	});
+	it('says a push runs', () => {
+		expect(securityTargetLine(t({ running: true, pending: true, error: 'boom' }), at)).toBe('Security data: being pushed now');
+	});
+	it('says nothing is pushed yet', () => {
+		const never = { pushed_at: undefined, verified_at: undefined, made_at: undefined, parts: 0, bytes: 0 };
+		expect(securityTargetLine(t(never), at)).toBe('Security data: not pushed yet');
+		expect(securityTargetLine(t({ ...never, error: 'boom' }), at)).toBe('Security data: not pushed yet');
+	});
+	it('says the set it holds and when it was pushed', () => {
+		expect(securityTargetLine(t({ verified_at: undefined }), at)).toBe('Security data: set of 2026-12-06 09:00, pushed 2026-12-06 10:00');
+		expect(securityTargetLine(t({ made_at: undefined, verified_at: undefined }), at)).toBe('Security data: pushed 2026-12-06 10:00');
+	});
+	it('says a newer set waits, when the parts were checked, and the old parts not deleted', () => {
+		expect(securityTargetLine(t({ verified_at: undefined, pending: true }), at)).toBe(
+			'Security data: set of 2026-12-06 09:00, pushed 2026-12-06 10:00 · a newer set waits to be pushed'
+		);
+		expect(securityTargetLine(t(), at)).toBe('Security data: set of 2026-12-06 09:00, pushed 2026-12-06 10:00 · parts checked 2026-12-06 11:00');
+		expect(securityTargetLine(t({ verified_at: undefined, cleanup_failed: 1 }), at)).toBe(
+			'Security data: set of 2026-12-06 09:00, pushed 2026-12-06 10:00 · 1 old part could not be deleted'
+		);
+		expect(securityTargetLine(t({ pending: true, cleanup_failed: 1234 }), at)).toBe(
+			'Security data: set of 2026-12-06 09:00, pushed 2026-12-06 10:00 · a newer set waits to be pushed · parts checked 2026-12-06 11:00 · 1,234 old parts could not be deleted'
+		);
+	});
+	it('never puts the error in the line, and says it on its own', () => {
+		expect(securityTargetLine(t({ verified_at: undefined, error: 'push: writing failed' }), at)).toBe(
+			'Security data: set of 2026-12-06 09:00, pushed 2026-12-06 10:00'
+		);
+		expect(securityErrorLine(t({ error: 'push: writing failed' }))).toBe('Security data: the last push failed: push: writing failed');
+		expect(securityErrorLine(t())).toBe('');
+		expect(securityErrorLine(t({ on: false, error: 'push: writing failed' }))).toBe('');
+	});
+});
+
+describe('the security note', () => {
+	it('says beside the checkbox what is written, what the key needs and what switching off does', () => {
+		expect(SECURITY_NOTE).toBe(
+			'A target that takes the security data is also written v1/security/latest.json and v1/security/parts/<sha256>.jsonl.gz (the CVE list, NVD, CISA KEV, EPSS and the exploit lists, about 150 parts); its key then needs to list and delete under v1/security/parts/ (without the delete, old parts stay and are counted here). Once a day, and whenever "Publish security data now" is pressed, the parts on the target are checked and a missing one is put back. Switching this off stops the pushes and deletes nothing.'
+		);
 	});
 });

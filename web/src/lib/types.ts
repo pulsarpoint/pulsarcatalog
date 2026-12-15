@@ -352,6 +352,37 @@ export type PublishTarget = {
 	running: boolean; // a push of it runs now
 	icons_pushed: number; // of the newest version's icon objects (NewestVersion.icon_objects), how many it holds
 	nuclei: NucleiDelivery;
+	security: SecurityDelivery;
+};
+/**
+ * What a target holds of the security set. The times are left out when there is none; made_at, parts and bytes are those of the
+ * set the target was last left holding (made_at left out, and zeros, when there is none or its pointer does not parse).
+ */
+export type SecurityDelivery = {
+	on: boolean; // the target takes the security data
+	pushed_at?: string; // when its pointer was last written
+	verified_at?: string; // when its parts were last checked
+	made_at?: string; // when the set it holds was made
+	parts: number;
+	bytes: number;
+	error: string; // the last security push's failure; "" when it worked
+	cleanup_failed: number; // the old parts its last cleanup could not delete
+	pending: boolean; // the stored set is not the one it holds
+	running: boolean; // a security push of it runs now
+};
+/**
+ * The stored security set: made_at is left out when none is stored (or it cannot be read); waits is why a make waits ("" when
+ * it can run or none is needed), due whether a make is due; the left-out counts are the rows not read since the last upgrade.
+ */
+export type SecuritySet = {
+	made_at?: string;
+	parts: number;
+	bytes: number;
+	rows: number;
+	waits: string;
+	due: boolean;
+	left_out_records: number; // records of the CVE list
+	left_out_nvd: number; // items of the NVD
 };
 /** What a target holds of the Nuclei templates. */
 export type NucleiDelivery = {
@@ -380,6 +411,7 @@ export type PublishTargetsView = {
 	nuclei_revision: number; // the decisions' revision of the Nuclei templates in this database
 	newest: NewestVersion | null;
 	items: PublishTarget[];
+	security_set: SecuritySet; // the stored security set
 	page: number;
 	page_size: number;
 	has_more: boolean;

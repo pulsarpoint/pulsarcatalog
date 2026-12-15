@@ -4,7 +4,8 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { api, ApiError } from '#lib/api.js';
 	import {
-		NO_SECRET_KEY, NUCLEI_LAYOUT_NOTE, NUCLEI_SHEET_NOTE, POLLS_AFTER_PUSH, REMOVE_TARGET_TEXT, anyRunning, publishAnywayText, publishAnywayTitle, canAdd, keepLooking, credentialsLine, emptyForm, formError, iconsLine, keyLabel, nextPoll,
+		NO_SECRET_KEY, NUCLEI_LAYOUT_NOTE, NUCLEI_SHEET_NOTE, POLLS_AFTER_PUSH, REMOVE_TARGET_TEXT, SECURITY_NOTE, anyRunning, securityErrorLine, securityLeftOut,
+		securitySetLine, securityTargetLine, publishAnywayText, publishAnywayTitle, canAdd, keepLooking, credentialsLine, emptyForm, formError, iconsLine, keyLabel, nextPoll,
 		nucleiTargetLine, publishingHref, stateLine, targetBody, targetForm, waitingLine, type TargetForm
 	} from '#lib/publishing.js';
 	import { formatBytes } from '#lib/lists.js';
@@ -158,6 +159,8 @@
 				set). Push now also lists the target's icon files and uploads any that is missing.
 			</p>
 			<p class="mt-1 text-sm text-muted-foreground">{NUCLEI_LAYOUT_NOTE}</p>
+			<p class="mt-1 text-sm break-words text-muted-foreground">{securitySetLine(v.security_set, when)}</p>
+			{#if securityLeftOut(v.security_set)}<p class="mt-1 text-sm text-muted-foreground">{securityLeftOut(v.security_set)}</p>{/if}
 		</div>
 		<div class="flex gap-2">
 			<Button variant="outline" disabled={v.items.length === 0} onclick={() => push(api.pushAllPublishTargets)}>Push to all</Button>
@@ -229,6 +232,14 @@
 									<p class={t.enabled && t.nuclei.on && (t.nuclei.error || t.nuclei.ahead) ? 'text-destructive' : 'text-muted-foreground'}>
 										{nucleiTargetLine(t, v.nuclei_revision, when)}
 									</p>
+									{#if securityTargetLine(t, when)}
+										<p class={t.enabled && t.security.on && t.security.error ? 'text-destructive' : 'text-muted-foreground'}>
+											{securityTargetLine(t, when)}
+										</p>
+									{/if}
+									{#if securityErrorLine(t)}
+										<p class="break-words {t.enabled ? 'text-destructive' : 'text-muted-foreground'}">{securityErrorLine(t)}</p>
+									{/if}
 								</Table.Cell>
 								<Table.Cell class="text-right align-top">
 									<div class="flex flex-wrap justify-end gap-2">
@@ -257,6 +268,14 @@
 													onclick={() => push(() => api.pushNucleiTarget(t.id))}>Publish templates now</Button
 												>
 											{/if}
+										{/if}
+										{#if t.enabled && t.security.on}
+											<Button
+												variant="outline"
+												size="sm"
+												disabled={t.security.running}
+												onclick={() => push(() => api.pushSecurityTarget(t.id))}>Publish security data now</Button
+											>
 										{/if}
 										<Button variant="outline" size="sm" disabled={!canAdd(v)} onclick={() => openEdit(t)}>Edit</Button>
 										<Button
@@ -337,6 +356,11 @@
 			<Label for="target-nuclei">Nuclei templates</Label>
 		</div>
 		<p class="text-muted-foreground">{NUCLEI_SHEET_NOTE}</p>
+		<div class="flex items-center gap-2">
+			<Checkbox id="target-security" checked={form.security} onCheckedChange={(c) => (form.security = c === true)} />
+			<Label for="target-security">Security data</Label>
+		</div>
+		<p class="text-muted-foreground">{SECURITY_NOTE}</p>
 		{#if tried && error}<p class="text-destructive">{error}</p>{/if}
 		{#if saveError}<p class="text-destructive" role="alert">{saveError}</p>{/if}
 		<div class="flex justify-end gap-2">

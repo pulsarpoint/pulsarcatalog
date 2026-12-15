@@ -1,5 +1,6 @@
 /** The texts, checks and address of the Publishing page (the publish targets). */
-import type { NewestVersion, PublishTarget, PublishTargetsView } from './types';
+import { formatBytes } from './lists';
+import type { NewestVersion, PublishTarget, PublishTargetsView, SecuritySet } from './types';
 
 /** The one line the page shows when the machine has no secret key: no target can be saved. */
 export const NO_SECRET_KEY =
@@ -13,6 +14,13 @@ export const NUCLEI_LAYOUT_NOTE =
 export const NUCLEI_SHEET_NOTE =
 	'A target that takes the templates is also written v1/nuclei/; its key then needs to delete under v1/nuclei/archives/ (without it, old archives stay and are counted here). ' +
 	'Switching this off stops sending. What the target already holds stays there, and later decisions do not reach it.';
+
+/** The note beside the sheet's "Security data" checkbox: what is written, what the key needs, and what switching it off does. */
+export const SECURITY_NOTE =
+	'A target that takes the security data is also written v1/security/latest.json and v1/security/parts/<sha256>.jsonl.gz (the CVE list, NVD, CISA KEV, EPSS and the exploit lists, about 150 parts); ' +
+	'its key then needs to list and delete under v1/security/parts/ (without the delete, old parts stay and are counted here). ' +
+	'Once a day, and whenever "Publish security data now" is pressed, the parts on the target are checked and a missing one is put back. ' +
+	'Switching this off stops the pushes and deletes nothing.';
 
 /** The removal's confirmation: what the target's bucket keeps. */
 export const REMOVE_TARGET_TEXT =
@@ -47,17 +55,19 @@ export type TargetForm = {
 	prefix: string;
 	enabled: boolean;
 	nuclei: boolean; // the target takes the Nuclei templates
+	security: boolean; // the target takes the security data
 	access_key: string;
 	secret_key: string;
 };
 
 export function emptyForm(): TargetForm {
-	return { name: '', endpoint: '', region: 'auto', bucket: '', prefix: '', enabled: true, nuclei: false, access_key: '', secret_key: '' };
+	return { name: '', endpoint: '', region: 'auto', bucket: '', prefix: '', enabled: true, nuclei: false, security: false, access_key: '', secret_key: '' };
 }
 
 export function targetForm(t: PublishTarget): TargetForm {
 	return {
-		name: t.name, endpoint: t.endpoint, region: t.region, bucket: t.bucket, prefix: t.prefix, enabled: t.enabled, nuclei: t.nuclei.on, access_key: '',
+		name: t.name, endpoint: t.endpoint, region: t.region, bucket: t.bucket, prefix: t.prefix, enabled: t.enabled, nuclei: t.nuclei.on, security: t.security.on,
+		access_key: '',
 		secret_key: ''
 	};
 }
@@ -119,6 +129,7 @@ export function targetBody(f: TargetForm): TargetForm {
 		prefix: f.prefix.trim(),
 		enabled: f.enabled,
 		nuclei: f.nuclei,
+		security: f.security,
 		access_key: f.access_key.trim(),
 		secret_key: f.secret_key.trim()
 	};
@@ -160,9 +171,9 @@ export function keepLooking(v: Pick<PublishTargetsView, 'items' | 'waiting_for'>
 	return anyRunning(v) || v.waiting_for.length > 0;
 }
 
-/** Whether a push (of the catalogue or of the templates) runs: the page then looks again every few seconds. */
+/** Whether a push (of the catalogue, of the templates or of the security data) runs: the page then looks again every few seconds. */
 export function anyRunning(v: Pick<PublishTargetsView, 'items'>): boolean {
-	return v.items.some((t) => t.running || t.nuclei.running);
+	return v.items.some((t) => t.running || t.nuclei.running || t.security.running);
 }
 
 /**
@@ -186,6 +197,51 @@ export function nucleiTargetLine(t: PublishTarget, revision: number, at: (s: str
 	else line = `Templates: revision ${n.revision}` + (n.pushed_at ? `, pushed ${at(n.pushed_at)}` : '');
 	if (n.cleanup_failed > 0) line += `, ${n.cleanup_failed} old archive${n.cleanup_failed === 1 ? '' : 's'} could not be deleted`;
 	return line;
+}
+
+const num = (x: number) => x.toLocaleString('en-US');
+const counted = (n: number, one: string, many: string) => `${num(n)} ${n === 1 ? one : many}`;
+
+/** The stored security set in one line (the page's header): when it was made and its size, or why there is none; at formats a time. */
+export function securitySetLine(v: SecuritySet, at: (s: string) => string): string {
+	if (!v.made_at) {
+		return v.waits ? 'Security data: no set yet — ' + v.waits + '.' : 'Security data: no set yet; one is made at the next tick.';
+	}
+	let line = `Security data: set of ${at(v.made_at)} · ${v.parts} parts, ${formatBytes(v.bytes)}, ${num(v.rows)} rows`;
+	if (v.due) line += '; a newer one is made at the next tick';
+	else if (v.waits) line += `; a newer one waits: ${v.waits}`;
+	return line;
+}
+
+/** The rows the stored set left out as not read since the last upgrade, in one sentence; '' when there are none. */
+export function securityLeftOut(v: SecuritySet): string {
+	const parts: string[] = [];
+	if (v.left_out_records > 0) parts.push(counted(v.left_out_records, 'CVE record', 'CVE records'));
+	if (v.left_out_nvd > 0) parts.push(counted(v.left_out_nvd, 'NVD item', 'NVD items'));
+	if (parts.length === 0) return '';
+	const one = parts.length === 1 && v.left_out_records + v.left_out_nvd === 1;
+	return `${parts.join(' and ')} ${one ? 'was' : 'were'} not read since the last upgrade; what they say about affected software is left out of the set.`;
+}
+
+/**
+ * What the target holds of the security data, in one line ('' when it does not take it); at formats a time. Its error is never in
+ * this line: securityErrorLine says it on its own.
+ */
+export function securityTargetLine(t: PublishTarget, at: (s: string) => string): string {
+	const s = t.security;
+	if (!s.on) return '';
+	if (s.running) return 'Security data: being pushed now';
+	if (!s.pushed_at) return 'Security data: not pushed yet';
+	let line = s.made_at ? `Security data: set of ${at(s.made_at)}, pushed ${at(s.pushed_at)}` : `Security data: pushed ${at(s.pushed_at)}`;
+	if (s.pending) line += ' · a newer set waits to be pushed';
+	if (s.verified_at) line += ` · parts checked ${at(s.verified_at)}`;
+	if (s.cleanup_failed > 0) line += ` · ${counted(s.cleanup_failed, 'old part', 'old parts')} could not be deleted`;
+	return line;
+}
+
+/** The last security push's failure of a target that takes the security data, on its own line; '' when there is none. */
+export function securityErrorLine(t: PublishTarget): string {
+	return t.security.on && t.security.error ? `Security data: the last push failed: ${t.security.error}` : '';
 }
 
 /** The page's address with its page of targets. */

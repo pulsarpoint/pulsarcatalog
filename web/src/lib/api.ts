@@ -168,6 +168,8 @@ export const api = {
 	/** "Publish templates now": what is pending is made and the templates pushed, in the background (202). */
 	pushNucleiTarget: (id: number) => request<{ ok: boolean }>('POST', '/api/publish-targets/' + id + '/nuclei/push'),
 	pushNucleiAll: () => request<{ ok: boolean }>('POST', '/api/publish-targets/nuclei/push'),
+	/** "Publish security data now": the stored set is pushed and the parts on the target are checked (409 when it does not take it). */
+	pushSecurityTarget: (id: number) => request<{ ok: boolean }>('POST', '/api/publish-targets/' + id + '/security/push'),
 	/** Raises the decisions' revision above the one a target marked ahead holds; its templates are then pushed. */
 	publishNucleiAnyway: (id: number) => request<{ ok: boolean }>('POST', '/api/publish-targets/' + id + '/nuclei/publish-anyway'),
 	keys: () => request<KeysView>('GET', '/api/keys'),
