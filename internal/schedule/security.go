@@ -576,12 +576,31 @@ func noChange(version string, err error) (string, error) {
 
 // importNVD reads each yearly file whose .meta hash is not the one saved for it, in batches,
 // and saves the file's hash after its items are written: a run cut off keeps the years it
-// finished. The newest year's file may not be there yet (January 1).
+// finished. The newest year's file may not be there yet (January 1). Before its first write the
+// run marks the list's import as not whole (OpenSecImport); the statement that records the
+// version (SaveSecFeed) removes the mark. While the mark is there (a run that failed or was cut
+// off after it wrote), the run reads every year whatever its saved hash and never ends as "no
+// change", so what the run before left is written over by a whole read.
 func (s *Schedules) importNVD(ctx context.Context) (string, error) {
 	src, st, name := s.c.Security, s.c.Store, securityName(security.NVD)
 	last := s.c.Clock().UTC().Year()
 	if src.NVDLastYear != nil {
 		last = src.NVDLastYear()
+	}
+	open, err := st.SecImportOpen(ctx, string(security.NVD))
+	if err != nil {
+		return "", err
+	}
+	opened := false
+	opening := func() error { // once, before the run's first write
+		if opened {
+			return nil
+		}
+		if err := st.OpenSecImport(ctx, string(security.NVD), s.c.Clock()); err != nil {
+			return err
+		}
+		opened = true
+		return nil
 	}
 	files := sha256.New() // the version: every (year, sha256) pair
 	years, read, changed, refused, skipped, configs, unreadable := 0, 0, 0, 0, 0, 0, 0
@@ -599,11 +618,11 @@ func (s *Schedules) importNVD(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if saved == sum {
+		if saved == sum && !open {
 			continue
 		}
 		s.step(ctx, name, fmt.Sprintf("year %d of %d", year, last))
-		n, r, sk, cf, un, err := s.readNVDYear(ctx, year, sum)
+		n, r, sk, cf, un, err := s.readNVDYear(ctx, year, sum, opening)
 		changed += n
 		if err != nil {
 			return "", err
@@ -626,7 +645,7 @@ func (s *Schedules) importNVD(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if ok && stored.Version == version {
+		if ok && stored.Version == version && !open {
 			return "no change", nil
 		}
 		// a new version with no year read (the newest year's file not there yet, a run cut off
@@ -665,8 +684,9 @@ func (s *Schedules) importNVD(ctx context.Context) (string, error) {
 // skipped the items the reader left out (nvd.Read), configs the configurations of the items
 // handed to the store and unreadable those of them stored as unreadable. A file whose hash is not
 // sum (its .meta's) fails after its items were written; its hash is then not saved, so the next
-// run reads it again.
-func (s *Schedules) readNVDYear(ctx context.Context, year int, sum string) (changed, refused, skipped, configs, unreadable int, err error) {
+// run reads it again, and the list's import stays marked as not whole. opening is called before
+// each write.
+func (s *Schedules) readNVDYear(ctx context.Context, year int, sum string, opening func() error) (changed, refused, skipped, configs, unreadable int, err error) {
 	src := s.c.Security
 	rc, err := nvd.Open(ctx, src.Client, src.NVDBase, year, sum)
 	if err != nil {
@@ -676,6 +696,9 @@ func (s *Schedules) readNVDYear(ctx context.Context, year int, sum string) (chan
 	var batch []security.NVDItem
 	rows := 0
 	flush := func() error {
+		if err := opening(); err != nil {
+			return err
+		}
 		n, err := s.c.Store.WriteNVD(ctx, batch)
 		changed += n
 		batch, rows = batch[:0], 0
@@ -716,14 +739,21 @@ func configFigures(cfgs []security.Configuration) (names, unreadable int) {
 // one, writes the records whose hash changed in batches, rebuilds the exploit levels (the
 // records' SSVC feeds them), and removes the archive after the import and when it is
 // unreadable; after any other failure the archive (whole and readable) is kept for the next
-// run, which then downloads nothing.
+// run, which then downloads nothing. Before its first write the run marks the list's import as
+// not whole (OpenSecImport); the statement that records the version (SaveSecFeed) removes the
+// mark. While the mark is there (a run that failed or was cut off after it wrote), the release
+// last imported is read again, so what the run before left is written over by a whole read.
 func (s *Schedules) importCVEList(ctx context.Context) (string, error) {
 	src, st, name := s.c.Security, s.c.Store, securityName(security.CVEList)
 	rel, err := cvelist.Latest(ctx, src.Client, src.GitHubAPI)
 	if err != nil {
 		return "", err
 	}
-	if same, err := s.imported(ctx, security.CVEList, rel.Name); err != nil || same {
+	open, err := st.SecImportOpen(ctx, string(security.CVEList))
+	if err != nil {
+		return "", err
+	}
+	if same, err := s.imported(ctx, security.CVEList, rel.Name); err != nil || same && !open {
 		return noChange(rel.Name, err)
 	}
 	s.step(ctx, name, "downloading archive")
@@ -742,7 +772,14 @@ func (s *Schedules) importCVEList(ctx context.Context) (string, error) {
 	s.step(ctx, name, "reading archive")
 	var batch []security.CVE
 	rows, changed, configs, unreadable := 0, 0, 0, 0
+	opened := false
 	flush := func() error {
+		if !opened { // once, before the run's first write
+			if err := st.OpenSecImport(ctx, string(security.CVEList), s.c.Clock()); err != nil {
+				return err
+			}
+			opened = true
+		}
 		if err := st.WriteCVEs(ctx, batch); err != nil {
 			return err
 		}

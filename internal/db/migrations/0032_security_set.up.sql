@@ -1,0 +1,48 @@
+-- The published security set (docs/superpowers/specs/2026-12-14-security-data-in-pulsarprotect-design.md,
+-- "The published set (the contract)" and "Making and pushing the set"; plan
+-- docs/superpowers/plans/2026-12-15-security-published-set.md). Every table here is sec_ data:
+-- left out of backups (--exclude-table-data=sec_*), empty after a restore, filled again by the
+-- imports and the next make.
+
+-- ============================================================================================
+-- The set and its parts
+-- ============================================================================================
+
+-- One row per part kept: its bytes (gzip-compressed JSON Lines), named by the SHA-256 of those
+-- bytes. A part the stored pointer does not name is deleted when the pointer is replaced.
+CREATE TABLE sec_set_parts (
+    sha256  TEXT PRIMARY KEY CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+    name    TEXT NOT NULL,
+    bytes   BIGINT NOT NULL,
+    rows    BIGINT NOT NULL,
+    data    BYTEA NOT NULL,
+    made_at TIMESTAMPTZ(3) NOT NULL
+);
+
+-- The stored set: at most one row. pointer is latest.json exactly as a push writes it; maker is
+-- the secset.Maker that made it; the two counts are the CVEs whose record (left_out_records) or
+-- NVD item (left_out_nvd) was not read since the last upgrade, whose rows the set leaves out.
+CREATE TABLE sec_set (
+    "only"           BOOLEAN PRIMARY KEY DEFAULT true CHECK ("only"),
+    pointer          TEXT NOT NULL,      -- latest.json exactly as a push writes it
+    made_at          TIMESTAMPTZ(3) NOT NULL,
+    maker            INT NOT NULL,
+    left_out_records BIGINT NOT NULL DEFAULT 0,
+    left_out_nvd     BIGINT NOT NULL DEFAULT 0
+);
+
+-- ============================================================================================
+-- The mark of an import that is not whole (amendment 12)
+-- ============================================================================================
+
+-- A list whose import has written rows that its recorded version does not cover (amendment 12).
+-- An import of the CVE list or the NVD writes the row, in a statement of its own, before its
+-- first batch; the statement that records the list's version (SaveSecFeed) deletes it. No set
+-- is made while a row exists, and the list's next run takes no shortcut.
+CREATE TABLE sec_imports_open (
+    feed      TEXT PRIMARY KEY CHECK (feed IN ('cvelist', 'nvd')),
+    opened_at TIMESTAMPTZ(3) NOT NULL
+);
+-- Nothing says whether an earlier run of this database stopped half-way: both are open until
+-- each list's next whole run (which skips the records already stored whole by their hash).
+INSERT INTO sec_imports_open (feed, opened_at) VALUES ('cvelist', now()), ('nvd', now());

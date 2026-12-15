@@ -577,6 +577,11 @@ type SecFeed struct {
 	CheckedAt  sql.NullTime
 }
 
+type SecImportsOpen struct {
+	Feed     string
+	OpenedAt time.Time
+}
+
 type SecKev struct {
 	CveID            string
 	VendorProject    string
@@ -743,6 +748,24 @@ type SecProductEol struct {
 type SecProductSpelling struct {
 	Product    string
 	ProductKey string
+}
+
+type SecSet struct {
+	Only           bool
+	Pointer        string
+	MadeAt         time.Time
+	Maker          int32
+	LeftOutRecords int64
+	LeftOutNvd     int64
+}
+
+type SecSetPart struct {
+	Sha256 string
+	Name   string
+	Bytes  int64
+	Rows   int64
+	Data   []byte
+	MadeAt time.Time
 }
 
 type SecVendor struct {

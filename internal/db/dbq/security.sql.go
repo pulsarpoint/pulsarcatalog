@@ -2637,6 +2637,22 @@ func (q *Queries) NVDHashes(ctx context.Context, ids json.RawMessage) ([]NVDHash
 	return items, nil
 }
 
+const openSecImport = `-- name: OpenSecImport :exec
+INSERT INTO sec_imports_open (feed, opened_at) VALUES ($1, $2) ON CONFLICT (feed) DO NOTHING
+`
+
+type OpenSecImportParams struct {
+	Feed     string
+	OpenedAt time.Time
+}
+
+// An import of the CVE list or the NVD is about to write rows its recorded version does not
+// cover; a mark already there keeps its time. Only SaveSecFeed removes it.
+func (q *Queries) OpenSecImport(ctx context.Context, arg OpenSecImportParams) error {
+	_, err := q.db.ExecContext(ctx, openSecImport, arg.Feed, arg.OpenedAt)
+	return err
+}
+
 const productExists = `-- name: ProductExists :one
 SELECT EXISTS (SELECT 1 FROM products WHERE key = $1::text)
 `
@@ -2665,6 +2681,7 @@ func (q *Queries) SaveNVDFile(ctx context.Context, arg SaveNVDFileParams) error 
 }
 
 const saveSecFeed = `-- name: SaveSecFeed :exec
+WITH closed AS (DELETE FROM sec_imports_open WHERE feed = $1)
 INSERT INTO sec_feeds (name, version, imported_at, counts) VALUES ($1, $2, $3, $4)
 ON CONFLICT (name) DO UPDATE SET version = EXCLUDED.version, imported_at = EXCLUDED.imported_at,
     counts = EXCLUDED.counts
@@ -2677,6 +2694,9 @@ type SaveSecFeedParams struct {
 	Counts     json.RawMessage
 }
 
+// Recording a list's version also ends its import that was not whole (sec_imports_open,
+// amendment 12), in this one statement: a view of the database holds either the version and no
+// mark, or the mark. A list with no mark (the five small ones) loses nothing.
 func (q *Queries) SaveSecFeed(ctx context.Context, arg SaveSecFeedParams) error {
 	_, err := q.db.ExecContext(ctx, saveSecFeed,
 		arg.Name,
@@ -2728,6 +2748,45 @@ func (q *Queries) SecFeedsCheckedAt(ctx context.Context, names json.RawMessage) 
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const secImportOpen = `-- name: SecImportOpen :one
+SELECT EXISTS (SELECT 1 FROM sec_imports_open WHERE feed = $1)
+`
+
+func (q *Queries) SecImportOpen(ctx context.Context, feed string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, secImportOpen, feed)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const secImportsOpen = `-- name: SecImportsOpen :many
+SELECT feed FROM sec_imports_open ORDER BY feed COLLATE "C"
+`
+
+// The lists whose import is not whole, cvelist before nvd.
+func (q *Queries) SecImportsOpen(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, secImportsOpen)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var feed string
+		if err := rows.Scan(&feed); err != nil {
+			return nil, err
+		}
+		items = append(items, feed)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

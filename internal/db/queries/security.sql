@@ -1,10 +1,26 @@
 -- name: SecFeed :one
 SELECT * FROM sec_feeds WHERE name = $1;
 
+-- Recording a list's version also ends its import that was not whole (sec_imports_open,
+-- amendment 12), in this one statement: a view of the database holds either the version and no
+-- mark, or the mark. A list with no mark (the five small ones) loses nothing.
 -- name: SaveSecFeed :exec
+WITH closed AS (DELETE FROM sec_imports_open WHERE feed = @name)
 INSERT INTO sec_feeds (name, version, imported_at, counts) VALUES (@name, @version, @imported_at, @counts)
 ON CONFLICT (name) DO UPDATE SET version = EXCLUDED.version, imported_at = EXCLUDED.imported_at,
     counts = EXCLUDED.counts;
+
+-- An import of the CVE list or the NVD is about to write rows its recorded version does not
+-- cover; a mark already there keeps its time. Only SaveSecFeed removes it.
+-- name: OpenSecImport :exec
+INSERT INTO sec_imports_open (feed, opened_at) VALUES (@feed, @opened_at) ON CONFLICT (feed) DO NOTHING;
+
+-- name: SecImportOpen :one
+SELECT EXISTS (SELECT 1 FROM sec_imports_open WHERE feed = @feed);
+
+-- The lists whose import is not whole, cvelist before nvd.
+-- name: SecImportsOpen :many
+SELECT feed FROM sec_imports_open ORDER BY feed COLLATE "C";
 
 -- A run's longest wait for data joins the counts of the feed's last import (no row: nothing).
 -- name: SetSecFeedLongestWait :exec

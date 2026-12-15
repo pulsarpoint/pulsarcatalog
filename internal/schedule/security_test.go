@@ -24,8 +24,10 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
+	"github.com/pulsarpoint/pulsarcatalog/internal/secset"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security/cvelist"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/namekey"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security/nvd"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
@@ -566,7 +568,8 @@ func TestAnNVDYearNotMatchingItsMetaIsReadAgain(t *testing.T) {
 	}
 	sr.f.set(func() { sr.f.hook = nil })
 	sr.clk.add(time.Hour)
-	if r := sr.importNow(security.NVD); r.Run.Error != "" || r.Run.Result != "1 of 2 years read, 1 CVE changed"+wait("0") {
+	// the NVD's import is not whole (amendment 12): the next run reads every year again
+	if r := sr.importNow(security.NVD); r.Run.Error != "" || r.Run.Result != "2 of 2 years read, 1 CVE changed"+wait("0") {
 		t.Fatalf("the next run %+v", r.Run)
 	}
 	if n := sr.count(`SELECT count(*) FROM sec_nvd WHERE cve_id = 'CVE-2003-0001' AND modified_at = '2026-01-01T00:00:00Z'`); n != 1 {
@@ -630,10 +633,11 @@ func TestACancelledRunKeepsWhatItCommitted(t *testing.T) {
 	}
 	sr.clk.add(time.Hour)
 	sr.s.Security(t.Context())
-	if a, b := sr.f.hit(nvdPath(nvd.FirstYear, "json.gz")), sr.f.hit(second); a != 1 || b != 2 {
-		t.Errorf("downloads: first year %d, second year %d; want 1 and 2", a, b)
+	// the NVD's import is not whole (amendment 12): the next run reads the finished year again too
+	if a, b := sr.f.hit(nvdPath(nvd.FirstYear, "json.gz")), sr.f.hit(second); a != 2 || b != 2 {
+		t.Errorf("downloads: first year %d, second year %d; want 2 and 2", a, b)
 	}
-	if r := sr.runs()[security.NVD]; r.Run.Error != "" || r.Run.Result != "1 of 2 years read, 1 CVE changed"+wait("0") || sr.count(`SELECT count(*) FROM sec_nvd`) != 4 {
+	if r := sr.runs()[security.NVD]; r.Run.Error != "" || r.Run.Result != "2 of 2 years read, 1 CVE changed"+wait("0") || sr.count(`SELECT count(*) FROM sec_nvd`) != 4 {
 		t.Errorf("the next run %+v", r.Run)
 	}
 }
@@ -1606,5 +1610,396 @@ func TestRecordsImportedBeforeTheUpgradeGetTheirConditions(t *testing.T) {
 	}
 	if h := text(hashesText); h != oldHashes {
 		t.Errorf("the second runs changed the stored hashes:\n%s\nwant\n%s", h, oldHashes)
+	}
+}
+
+// The NVD's newest year in the set's tests: nvdOld is a file whose item of CVE-2025-1000 (a
+// record of the CVE list's archive) has no match; nvdTwoMatches is the same item with two.
+const (
+	nvdOld        = `{"vulnerabilities":[{"cve":{"id":"CVE-2025-1000","lastModified":"2026-01-01T00:00:00.000","vulnStatus":"Analyzed"}}]}`
+	nvdOther      = `{"vulnerabilities":[{"cve":{"id":"CVE-2025-1000","lastModified":"2026-01-15T00:00:00.000","vulnStatus":"Modified"}}]}`
+	nvdTwoMatches = `{"vulnerabilities":[{"cve":{"id":"CVE-2025-1000","lastModified":"2026-02-01T00:00:00.000","vulnStatus":"Analyzed",` +
+		`"configurations":[{"nodes":[{"operator":"OR","negate":false,"cpeMatch":[` +
+		`{"vulnerable":true,"criteria":"cpe:2.3:a:acme:widget:1.0:*:*:*:*:*:*:*","matchCriteriaId":"A"},` +
+		`{"vulnerable":true,"criteria":"cpe:2.3:a:acme:gadget:*:*:*:*:*:*:*:*","versionEndExcluding":"2.0","matchCriteriaId":"B"}]}]}]}}]}`
+	releaseB = "2026-12-11_all_CVEs_at_midnight.zip.zip"
+	notWhole = "an import of the list %s is running or did not finish"
+)
+
+// buildNames builds the names, as their schedule does after an import of either big list.
+func (sr *secRig) buildNames() {
+	sr.t.Helper()
+	if _, err := sr.st.BuildSecNames(sr.t.Context(), sr.clk.now(), nil); err != nil {
+		sr.t.Fatal(err)
+	}
+}
+
+// notReady is what a make would wait for now ("" when it could go on).
+func (sr *secRig) notReady() string {
+	sr.t.Helper()
+	in, err := sr.st.SecuritySetInputs(sr.t.Context(), namekey.Version)
+	if err != nil {
+		sr.t.Fatal(err)
+	}
+	return in.NotReady
+}
+
+// readSet reads the set: what it waits for and its rows by part.
+func (sr *secRig) readSet() (string, map[string][]secset.Row) {
+	sr.t.Helper()
+	parts := map[string][]secset.Row{}
+	in, err := sr.st.ReadSecuritySet(sr.t.Context(), namekey.Version, func(r secset.Row) error {
+		parts[r.PartName()] = append(parts[r.PartName()], r)
+		return nil
+	})
+	if err != nil {
+		sr.t.Fatal(err)
+	}
+	return in.NotReady, parts
+}
+
+// open is the lists with a sec_imports_open row.
+func (sr *secRig) open() string {
+	sr.t.Helper()
+	var s string
+	if err := sr.d.QueryRowContext(sr.t.Context(), `SELECT COALESCE(string_agg(feed, ',' ORDER BY feed), '') FROM sec_imports_open`).Scan(&s); err != nil {
+		sr.t.Fatal(err)
+	}
+	return s
+}
+
+// ready imports every list on the first tick and builds the names: a set could be made.
+func (sr *secRig) ready() {
+	sr.t.Helper()
+	sr.s.Security(sr.t.Context())
+	for feed, r := range sr.runs() {
+		if r.Run.Error != "" {
+			sr.t.Fatalf("%s: %+v", feed, r.Run)
+		}
+	}
+	sr.buildNames()
+	if nr := sr.notReady(); nr != "" || sr.open() != "" {
+		sr.t.Fatalf("after every list's import: not ready (%s), open %q", nr, sr.open())
+	}
+}
+
+// failNVD makes the next NVD run fail as the owner saw it: the newest year's .meta describes
+// another file than the one served, which holds CVE-2025-1000 with two matches; the run writes
+// the items, then fails on the file's sha256 (with batches of one item: a batch is written as
+// soon as it is full, the sha256 is checked at the file's end).
+func (sr *secRig) failNVD() {
+	sr.t.Helper()
+	sr.f.set(func() {
+		sr.f.nvd[lastYear] = []byte(nvdOther)
+		sr.f.hook = func(w http.ResponseWriter, r *http.Request) bool {
+			if r.URL.Path != nvdPath(lastYear, "json.gz") {
+				return false
+			}
+			_, _ = w.Write(gzipped(sr.t, []byte(nvdTwoMatches)))
+			return true
+		}
+	})
+	sr.clk.add(time.Hour)
+	if r := sr.importNow(security.NVD); !strings.Contains(r.Run.Error, fmt.Sprintf("nvd %d: the file's sha256 is not the one its .meta gives", lastYear)) {
+		sr.t.Fatalf("the NVD run that should fail: %+v", r.Run)
+	}
+	sr.f.set(func() { sr.f.hook = nil })
+}
+
+// nvdMatches is how many of the NVD's match rows CVE-2025-1000 has.
+func (sr *secRig) nvdMatches() int {
+	return sr.count(`SELECT count(*) FROM sec_cpe_matches WHERE cve_id = 'CVE-2025-1000' AND source = 'nvd'`)
+}
+
+// holdWrite makes the nth statement that inserts into table (a batch of an import) wait, inside
+// its transaction, on a lock the test holds: the batches before it are committed, it is not.
+// waiting says the run is there; release lets it go on and removes the hold.
+func (sr *secRig) holdWrite(table string, nth int) (waiting func() bool, release func()) {
+	sr.t.Helper()
+	ctx := sr.t.Context()
+	const hold = 7059902
+	conn, err := sr.d.Conn(ctx)
+	if err != nil {
+		sr.t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, hold); err != nil {
+		sr.t.Fatal(err)
+	}
+	sr.exec(fmt.Sprintf(`CREATE SEQUENCE test_writes;
+		CREATE FUNCTION test_hold() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF nextval('test_writes') = %d THEN PERFORM pg_advisory_xact_lock(%d); END IF; RETURN NULL; END $$;
+		CREATE TRIGGER test_hold BEFORE INSERT ON %s FOR EACH STATEMENT EXECUTE FUNCTION test_hold()`, nth, hold, table))
+	waiting = func() bool {
+		var w bool
+		if err := sr.d.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND objid::bigint = $1)`, hold).Scan(&w); err != nil {
+			sr.t.Fatal(err)
+		}
+		return w
+	}
+	release = func() {
+		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, hold); err != nil {
+			sr.t.Fatal(err)
+		}
+		conn.Close()
+		sr.exec(`DROP TRIGGER test_hold ON ` + table + `; DROP FUNCTION test_hold(); DROP SEQUENCE test_writes`)
+	}
+	return waiting, release
+}
+
+// serveReleaseB makes the CVE list's newest release B, in which two records changed.
+func (sr *secRig) serveReleaseB() {
+	sr.t.Helper()
+	archive := cveArchive(sr.t, func(id string, b []byte) []byte {
+		if id == "CVE-2024-0002" {
+			return b
+		}
+		return append([]byte(" "), b...) // another file, the same record
+	})
+	sr.f.set(func() { sr.f.archiveName, sr.f.archive = releaseB, archive })
+}
+
+// cutCVEListRun runs the CVE list's import until its second batch is being written, calls
+// during (when not nil) there, and then cuts the run off (cut) or lets it end.
+func (sr *secRig) cutCVEListRun(cut bool, during func()) schedule.SecurityRun {
+	sr.t.Helper()
+	return sr.heldRun(security.CVEList, "sec_cves", 2, cut, during)
+}
+
+// heldRun runs the list's import until its nth write into table, calls during (when not nil)
+// there, and then cuts the run off (cut) or lets it end.
+func (sr *secRig) heldRun(feed security.Feed, table string, nth int, cut bool, during func()) schedule.SecurityRun {
+	sr.t.Helper()
+	ctx, cancel := context.WithCancel(sr.t.Context())
+	defer cancel()
+	waiting, release := sr.holdWrite(table, nth)
+	run, err := sr.s.StartSecurity(ctx, feed, "goran")
+	if err != nil {
+		sr.t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { run(); close(done) }()
+	for !waiting() {
+		select {
+		case <-done:
+			release()
+			sr.t.Fatalf("the run ended before its write %d", nth)
+		default:
+		}
+	}
+	if during != nil {
+		during()
+	}
+	if cut {
+		cancel()
+		<-done
+		release()
+	} else {
+		release()
+		<-done
+	}
+	return sr.runs()[feed]
+}
+
+// The owner's reproduction: every list imported and the names built; an NVD run writes two new
+// matches and fails on its file's checksum, so the NVD's version stays the old one; EPSS moves on.
+// No set may be made from that; the next whole run of the NVD lets it go on.
+func TestAnImportThatDidNotFinishStopsTheSet(t *testing.T) {
+	t.Run("nvd", func(t *testing.T) {
+		t.Cleanup(schedule.SetSecBatch(1, 10000)) // each item is written as it is read, before the file's end
+		sr := newSecRig(t)
+		sr.f.set(func() { sr.f.nvd[lastYear] = []byte(nvdOld) })
+		sr.ready()
+		old := sr.runs()[security.NVD].Version
+		sr.failNVD()
+		sr.f.set(func() {
+			sr.f.epss = gzipped(t, []byte(strings.Replace(epssCSV, "score_date:2026-12-10", "score_date:2026-12-11", 1)))
+		})
+		if r := sr.importNow(security.EPSS); r.Run.Error != "" || r.Version != "2026-12-11T12:00:21Z" {
+			t.Fatalf("EPSS: %+v", r)
+		}
+
+		if v := sr.runs()[security.NVD].Version; v != old {
+			t.Errorf("the NVD's version is %s, want the old %s", v, old)
+		}
+		if n := sr.nvdMatches(); n != 2 {
+			t.Errorf("%d of the failed run's matches are stored, want 2", n)
+		}
+		want := fmt.Sprintf(notWhole, "nvd")
+		if nr := sr.notReady(); nr != want {
+			t.Errorf("SecuritySetInputs: %q, want %q", nr, want)
+		}
+		if nr, parts := sr.readSet(); nr != want || len(parts) != 0 {
+			t.Errorf("ReadSecuritySet: %q and %d parts, want %q and none", nr, len(parts), want)
+		}
+
+		sr.f.set(func() { sr.f.nvd[lastYear] = []byte(nvdTwoMatches) })
+		sr.clk.add(time.Hour)
+		if r := sr.importNow(security.NVD); r.Run.Error != "" {
+			t.Fatalf("the good run: %+v", r.Run)
+		}
+		if o := sr.open(); o != "" {
+			t.Errorf("after the good run open: %q", o)
+		}
+		sr.buildNames()
+		nr, parts := sr.readSet()
+		if nr != "" {
+			t.Fatalf("after the good run: %s", nr)
+		}
+		n := 0
+		for _, r := range parts["matches-2025"] {
+			if m := r.(secset.Match); m.CVEID == "CVE-2025-1000" && m.Source == "nvd" {
+				n++
+			}
+		}
+		if n != 2 {
+			t.Errorf("matches-2025 holds %d of the NVD's matches of CVE-2025-1000, want 2", n)
+		}
+	})
+	t.Run("cvelist", func(t *testing.T) {
+		t.Cleanup(schedule.SetSecBatch(1, 10000)) // every record is a write of its own
+		sr := newSecRig(t)
+		sr.ready()
+		sr.serveReleaseB()
+		if r := sr.cutCVEListRun(true, nil); r.Run.Error == "" || r.Version != archiveName {
+			t.Fatalf("the cut-off run %+v", r)
+		}
+		want := fmt.Sprintf(notWhole, "cvelist")
+		if o := sr.open(); o != "cvelist" {
+			t.Errorf("after the cut-off run open: %q", o)
+		}
+		if nr := sr.notReady(); nr != want {
+			t.Errorf("SecuritySetInputs: %q, want %q", nr, want)
+		}
+		if nr, parts := sr.readSet(); nr != want || len(parts) != 0 {
+			t.Errorf("ReadSecuritySet: %q and %d parts, want %q and none", nr, len(parts), want)
+		}
+		sr.clk.add(time.Hour)
+		if r := sr.importNow(security.CVEList); r.Run.Error != "" || r.Version != releaseB {
+			t.Fatalf("the next run %+v", r)
+		}
+		if o := sr.open(); o != "" {
+			t.Errorf("after the next run open: %q", o)
+		}
+		sr.buildNames()
+		if nr := sr.notReady(); nr != "" {
+			t.Errorf("after the next run: %s", nr)
+		}
+	})
+}
+
+// While a list's mark is open its next run reads everything, even what its version says is
+// already stored, so the rows the failed run left are written over.
+func TestARunAfterAFailedOneTakesNoShortcut(t *testing.T) {
+	t.Run("nvd", func(t *testing.T) {
+		t.Cleanup(schedule.SetSecBatch(1, 10000)) // each item is written as it is read, before the file's end
+		sr := newSecRig(t)
+		sr.f.set(func() { sr.f.nvd[lastYear] = []byte(nvdOld) })
+		sr.ready()
+		sr.failNVD()
+		if n := sr.nvdMatches(); n != 2 {
+			t.Fatalf("the failed run left %d matches", n)
+		}
+		// the source serves the year's old file again: the hash sec_nvd_files has
+		sr.f.set(func() { sr.f.nvd[lastYear] = []byte(nvdOld) })
+		before := sr.f.hit(nvdPath(lastYear, "json.gz"))
+		sr.clk.add(time.Hour)
+		r := sr.importNow(security.NVD)
+		if r.Run.Error != "" || strings.HasPrefix(r.Run.Result, "no change") {
+			t.Fatalf("the run after the failed one: %+v", r.Run)
+		}
+		if n := sr.f.hit(nvdPath(lastYear, "json.gz")) - before; n != 1 {
+			t.Errorf("the year was downloaded %d times, want 1", n)
+		}
+		if n := sr.nvdMatches(); n != 0 {
+			t.Errorf("%d of the failed run's matches are left", n)
+		}
+		if o := sr.open(); o != "" {
+			t.Errorf("open: %q", o)
+		}
+		if r.Version == "" || !r.ImportedAt.Equal(sr.clk.now()) {
+			t.Errorf("the version was not recorded: %+v", r)
+		}
+	})
+	t.Run("cvelist", func(t *testing.T) {
+		t.Cleanup(schedule.SetSecBatch(1, 10000))
+		sr := newSecRig(t)
+		sr.ready()
+		recorded := sr.runs()[security.CVEList]
+		sr.serveReleaseB()
+		sr.cutCVEListRun(true, nil)
+		// the source names release A again, the one recorded
+		sr.f.set(func() { sr.f.archiveName, sr.f.archive = archiveName, cveArchive(t, nil) })
+		sr.clk.add(time.Hour)
+		r := sr.importNow(security.CVEList)
+		if r.Run.Error != "" || strings.HasPrefix(r.Run.Result, "no change") ||
+			r.Run.Result != "3 records, 1 changed, 0 not read ("+archiveName+")"+wait("0") {
+			t.Fatalf("the run after the cut-off one: %+v", r.Run)
+		}
+		if o := sr.open(); o != "" {
+			t.Errorf("open: %q", o)
+		}
+		if r.Version != recorded.Version || !r.ImportedAt.After(recorded.ImportedAt) {
+			t.Errorf("the version: %+v, before %+v", r, recorded)
+		}
+	})
+}
+
+// A run that writes nothing takes no mark: an NVD run in which no year's file changed and a CVE
+// list run on the recorded release end as "no change", as they always have.
+func TestARunThatWritesNothingOpensNothing(t *testing.T) {
+	sr := newSecRig(t)
+	sr.ready()
+	sr.clk.add(time.Hour)
+	if r := sr.importNow(security.NVD); r.Run.Error != "" || r.Run.Result != "no change"+wait("0") {
+		t.Errorf("nvd: %+v", r.Run)
+	}
+	if r := sr.importNow(security.CVEList); r.Run.Error != "" || r.Run.Result != "no change ("+archiveName+")"+wait("0") {
+		t.Errorf("cvelist: %+v", r.Run)
+	}
+	if o := sr.open(); o != "" {
+		t.Errorf("open: %q", o)
+	}
+}
+
+// Between two batches of one run of the CVE list, a make sees the run and waits.
+func TestAMakeDuringARunSeesNoHalf(t *testing.T) {
+	t.Cleanup(schedule.SetSecBatch(1, 10000))
+	sr := newSecRig(t)
+	sr.ready()
+	sr.serveReleaseB()
+	var during string
+	r := sr.cutCVEListRun(false, func() { during = sr.notReady() })
+	if want := fmt.Sprintf(notWhole, "cvelist"); during != want {
+		t.Errorf("between two batches: %q, want %q", during, want)
+	}
+	if r.Run.Error != "" || r.Version != releaseB {
+		t.Fatalf("the run %+v", r)
+	}
+	if o := sr.open(); o != "" {
+		t.Errorf("after the run open: %q", o)
+	}
+}
+
+// Each big list's mark is committed before its run's first write: while the first batch is
+// being written, the mark is there.
+func TestTheMarkComesBeforeTheFirstWrite(t *testing.T) {
+	t.Cleanup(schedule.SetSecBatch(1, 10000))
+	sr := newSecRig(t)
+	sr.ready()
+	sr.serveReleaseB()
+	sr.f.set(func() { sr.f.nvd[lastYear] = []byte(nvdTwoMatches) })
+	for _, c := range []struct {
+		feed  security.Feed
+		table string
+	}{{security.CVEList, "sec_cves"}, {security.NVD, "sec_nvd"}} {
+		var open, notReady string
+		r := sr.heldRun(c.feed, c.table, 1, false, func() { open, notReady = sr.open(), sr.notReady() })
+		if open != string(c.feed) || notReady != fmt.Sprintf(notWhole, c.feed) {
+			t.Errorf("%s: during the first write open %q, not ready %q", c.feed, open, notReady)
+		}
+		if r.Run.Error != "" || sr.open() != "" {
+			t.Errorf("%s: the run %+v, then open %q", c.feed, r.Run, sr.open())
+		}
 	}
 }
