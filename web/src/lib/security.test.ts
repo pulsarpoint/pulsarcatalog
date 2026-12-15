@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-	SECURITY_SCHEDULE, affectedRange, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, focusReopens, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, sortHead, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, affectedFrom, affectedRange, conditionText, matchVersions, platformsText, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, focusReopens, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, sortHead, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
-import type { AffectedName, BackupRun, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeed, SecurityFeedName, SecurityNames } from './types';
+import type { AffectedName, BackupRun, Condition, ConditionName, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeed, SecurityFeedName, SecurityNames } from './types';
 
 const run = (r: Partial<BackupRun>): BackupRun => ({ started_at: '2026-12-10T10:00:00Z', finished_at: null, running: false, result: '', error: '', ...r });
 const feed = (name: SecurityFeedName, r: BackupRun | null): SecurityFeed => ({ feed: name, run: r, version: '', imported_at: null, counts: {}, checked_at: null });
@@ -441,10 +441,10 @@ describe('the words of a CVE', () => {
 });
 
 const m = (o: Partial<CpeMatch>): CpeMatch => ({
-	source: 'nvd', part: 'a', vendor: 'v', product: 'p', vendor_key: 'v', product_key: 'p', version: '', update: '', start_including: '', start_excluding: '', end_including: '', end_excluding: '', rest: '', owner: null, ...o
+	source: 'nvd', part: 'a', vendor: 'v', product: 'p', vendor_key: 'v', product_key: 'p', version: '', update: '', start_including: '', start_excluding: '', end_including: '', end_excluding: '', rest: '', owner: null, condition: null, affected_entry: null, ...o
 });
 const a = (o: Partial<AffectedName>): AffectedName => ({
-	vendor: 'v', product: 'p', vendor_key: 'v', product_key: 'p', default_status: '', version: '', less_than: '', less_than_or_equal: '', version_type: '', status: '', ...o
+	vendor: 'v', product: 'p', vendor_key: 'v', product_key: 'p', default_status: '', version: '', less_than: '', less_than_or_equal: '', version_type: '', status: '', source: 'cna', entry_ord: 0, container: '', platforms: [], changes: [], ...o
 });
 
 describe('the version range of a CPE match', () => {
@@ -479,6 +479,83 @@ describe('the range of an affected statement', () => {
 	it('shows a lone version, or all versions', () => {
 		expect(affectedRange(a({ version: '4.4' }))).toBe('4.4');
 		expect(affectedRange(a({}))).toBe('All versions');
+	});
+});
+
+const cn = (o: Partial<ConditionName>): ConditionName => ({
+	part: 'o', vendor: 'microsoft', product: 'windows', version: '', update: '', start_including: '', start_excluding: '', end_including: '', end_excluding: '', rest: '', ...o
+});
+const cond = (groups: { names: ConditionName[]; more?: number }[], unclear = false): Condition => ({
+	groups: groups.map((g) => ({ names: g.names, more: g.more ?? 0 })), unclear
+});
+
+describe('the condition of a CPE match', () => {
+	it('is empty for no condition', () => {
+		expect(conditionText(null)).toBe('');
+	});
+	it('says the running-on condition', () => {
+		expect(conditionText(cond([{ names: [cn({ product: 'windows_10' }), cn({ product: 'windows_11' })] }]))).toBe(
+			'Only when running on or with: microsoft windows_10, microsoft windows_11'
+		);
+	});
+	it('joins two groups, with the names left out counted', () => {
+		expect(conditionText(cond([{ names: [cn({})] }, { names: [cn({ vendor: 'intel', product: 'core_i7' })], more: 3 }]))).toBe(
+			'Only when running on or with: microsoft windows; and with: intel core_i7 and 3 more'
+		);
+	});
+	it('says when it is unclear', () => {
+		expect(conditionText(cond([], true))).toBe('Only under a further condition this page cannot spell out.');
+	});
+	it('words the versions of a name that has a bound', () => {
+		const n = cn({ product: 'linux_kernel', end_excluding: '5.10' });
+		expect(conditionText(cond([{ names: [n] }])).endsWith(' ' + versionRange(n))).toBe(true);
+		expect(versionRange(n)).toBe('up to (not including) 5.10');
+	});
+});
+
+describe('the versions of a CPE match', () => {
+	it('never says all versions for a name from a publisher entry', () => {
+		expect(matchVersions(m({ affected_entry: 1 }))).toBe("See publisher's version restrictions");
+	});
+	it('says all versions for a name of its own', () => {
+		expect(matchVersions(m({ affected_entry: null }))).toBe('All versions');
+	});
+	it('shows the version a name from an entry has', () => {
+		expect(matchVersions(m({ affected_entry: 1, version: '1.18.0' }))).toBe('1.18.0');
+	});
+});
+
+describe('the platforms of an affected statement', () => {
+	it('are empty for none', () => {
+		expect(platformsText([])).toBe('');
+	});
+	it('list up to five', () => {
+		expect(platformsText(['A', 'B', 'C'])).toBe('A, B, C');
+	});
+	it('count the rest after five', () => {
+		expect(platformsText(['A', 'B', 'C', 'D', 'E', 'F'])).toBe('A, B, C, D, E and 1 more');
+	});
+});
+
+describe('where an affected statement came from', () => {
+	it('is empty for the publisher', () => {
+		expect(affectedFrom(a({ source: 'cna' }))).toBe('');
+	});
+	it('names the ADP container, or says an ADP', () => {
+		expect(affectedFrom(a({ source: 'adp', container: 'CISA-ADP' }))).toBe('added by CISA-ADP');
+		expect(affectedFrom(a({ source: 'adp', container: '' }))).toBe('added by an ADP');
+	});
+});
+
+describe('the changes of an affected statement', () => {
+	it('end its range, in order', () => {
+		const r = affectedRange(a({ version: '1.0', changes: [{ at: '1.5', status: 'unaffected' }, { at: '1.8', status: 'affected' }] }));
+		expect(r.endsWith('; from 1.5: unaffected; from 1.8: affected')).toBe(true);
+		expect(r).toBe('1.0; from 1.5: unaffected; from 1.8: affected');
+	});
+	it('say once that a change could not be read', () => {
+		const r = affectedRange(a({ version: '1.0', changes: [{ at: '', status: 'x' }, { at: '', status: 'y' }] }));
+		expect(r).toBe('1.0; with changes that could not be read');
 	});
 });
 

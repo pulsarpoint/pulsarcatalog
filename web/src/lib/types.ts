@@ -463,7 +463,28 @@ export type CpeMatch = {
 	end_excluding: string;
 	rest: string;
 	owner: CveProduct | null;
+	/** What the match applies only together with; null when it stands alone. */
+	condition: Condition | null;
+	/** The publisher's affected entry this generic name came from; null for a name of its own. */
+	affected_entry: number | null;
 };
+/** One name of a condition: a CPE name with its versions, in escaped CPE form. */
+export type ConditionName = {
+	part: string;
+	vendor: string;
+	product: string;
+	version: string;
+	update: string;
+	start_including: string;
+	start_excluding: string;
+	end_including: string;
+	end_excluding: string;
+	rest: string;
+};
+/** Names that apply together; more counts the names left out. */
+export type ConditionGroup = { names: ConditionName[]; more: number };
+/** What a match applies only together with: every group must hold. */
+export type Condition = { groups: ConditionGroup[]; unclear: boolean };
 /** One "affected" statement of the record's publisher. */
 export type AffectedName = {
 	vendor: string;
@@ -477,6 +498,12 @@ export type AffectedName = {
 	less_than_or_equal: string;
 	version_type: string;
 	status: string;
+	/** "cna" is the record's publisher, "adp" an ADP container. */
+	source: 'cna' | 'adp';
+	entry_ord: number;
+	container: string;
+	platforms: string[];
+	changes: { at: string; status: string }[];
 };
 /** One entry of an exploit list about a CVE; details is the entry as the list gave it, so any field may be missing or of another type. */
 export type ExploitRow = {

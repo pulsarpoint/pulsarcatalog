@@ -1,5 +1,5 @@
 /** The Security lists cards of the Imports page: eight public lists, each with its last run and its button. */
-import type { AffectedName, BackupRun, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeedName } from './types';
+import type { AffectedName, BackupRun, Condition, ConditionGroup, CpeMatch, EolRelease, FilterNames, ImportList, SecurityFeedName } from './types';
 
 /** The sentence beside the section's title when the service imports the lists by itself. */
 export const SECURITY_SCHEDULE = 'The service imports each list once a day.';
@@ -314,7 +314,7 @@ function bounds(from: string, after: string, upTo: string, below: string): strin
 const unescapeCpe = (s: string) => s.replace(/\\(.)/g, '$1');
 
 /** A CPE match's versions in words; version and update are in escaped CPE form. */
-export function versionRange(m: CpeMatch): string {
+export function versionRange(m: Pick<CpeMatch, 'version' | 'update' | 'start_including' | 'start_excluding' | 'end_including' | 'end_excluding'>): string {
 	const r = bounds(m.start_including, m.start_excluding, m.end_including, m.end_excluding);
 	if (r) return r;
 	if (m.version === '-') return 'No version';
@@ -324,11 +324,49 @@ export function versionRange(m: CpeMatch): string {
 	return u ? `${v} ${u}` : v;
 }
 
-/** An "affected" statement's versions in words. */
+/** An "affected" statement's versions in words, then its changes: "; from 1.5: unaffected". */
 export function affectedRange(a: AffectedName): string {
 	const from = a.version === '*' || a.version === 'unspecified' ? '' : a.version;
-	if (a.less_than || a.less_than_or_equal) return bounds(from, '', a.less_than_or_equal, a.less_than);
-	return from || 'All versions';
+	let r = a.less_than || a.less_than_or_equal ? bounds(from, '', a.less_than_or_equal, a.less_than) : from || 'All versions';
+	let unreadable = false;
+	for (const c of a.changes) {
+		if (c.at) r += `; from ${c.at}: ${c.status}`;
+		else if (!unreadable) {
+			unreadable = true;
+			r += '; with changes that could not be read';
+		}
+	}
+	return r;
+}
+
+/** What a CPE match requires beside itself, in words; "" when nothing. */
+export function conditionText(c: Condition | null): string {
+	if (!c) return '';
+	if (c.unclear) return 'Only under a further condition this page cannot spell out.';
+	const group = (g: ConditionGroup) =>
+		g.names.map((n) => {
+			const hasVersion = n.version !== '' && n.version !== '*' || !!(n.start_including || n.start_excluding || n.end_including || n.end_excluding);
+			return `${n.vendor} ${n.product}` + (hasVersion ? ' ' + versionRange(n) : '');
+		}).join(', ') + (g.more > 0 ? ` and ${g.more} more` : '');
+	return 'Only when running on or with: ' + c.groups.map(group).join('; and with: ');
+}
+
+/** The versions a CPE match row shows; a generic name from a publisher's entry points to the publisher's restrictions. */
+export function matchVersions(m: CpeMatch): string {
+	const hasVersion = m.version !== '' && m.version !== '*' || !!(m.start_including || m.start_excluding || m.end_including || m.end_excluding);
+	if (m.affected_entry !== null && !hasVersion) return "See publisher's version restrictions";
+	return versionRange(m);
+}
+
+/** An affected statement's platforms: up to five, then how many more. */
+export function platformsText(platforms: string[]): string {
+	const text = platforms.slice(0, 5).join(', ');
+	return platforms.length > 5 ? `${text} and ${platforms.length - 5} more` : text;
+}
+
+/** Where an affected statement came from: "" for the publisher, else the ADP that added it. */
+export function affectedFrom(a: AffectedName): string {
+	return a.source === 'cna' ? '' : 'added by ' + (a.container || 'an ADP');
 }
 
 /** The address of a CVE's page with its four pagers' pages (1 is left out; gpage 0 is the GitHub list's short view, left out too). */

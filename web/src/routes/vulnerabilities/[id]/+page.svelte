@@ -6,7 +6,7 @@
 	import { Button } from '#lib/components/ui/button';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
-	import { affectedRange, cveHref, epssPercent, nameHrefs, partLabel, scoreSourceLabel, severityLabel, subPageLine, versionRange } from '#lib/security.js';
+	import { affectedFrom, affectedRange, conditionText, cveHref, epssPercent, matchVersions, nameHrefs, partLabel, platformsText, scoreSourceLabel, severityLabel, subPageLine } from '#lib/security.js';
 	import type { CvssView } from '#lib/types.js';
 
 	let { data } = $props();
@@ -107,6 +107,7 @@
 						<Table.Head>Vendor</Table.Head>
 						<Table.Head>Product</Table.Head>
 						<Table.Head>Versions</Table.Head>
+						<Table.Head>Platforms</Table.Head>
 						<Table.Head>Status</Table.Head>
 					</Table.Row>
 				</Table.Header>
@@ -115,12 +116,16 @@
 						{@const links = nameHrefs(a)}
 						<Table.Row>
 							<Table.Cell>{@render nameLink(a.vendor || '—', links.vendor)}</Table.Cell>
-							<Table.Cell>{@render nameLink(a.product || '—', links.product)}</Table.Cell>
+							<Table.Cell>
+								{@render nameLink(a.product || '—', links.product)}
+								{#if affectedFrom(a)}<div class="text-xs text-muted-foreground">{affectedFrom(a)}</div>{/if}
+							</Table.Cell>
 							<Table.Cell>{affectedRange(a)}</Table.Cell>
+							<Table.Cell>{platformsText(a.platforms)}</Table.Cell>
 							<Table.Cell>{a.status || a.default_status || '—'}</Table.Cell>
 						</Table.Row>
 					{:else}
-						<Table.Row><Table.Cell colspan={4} class="text-muted-foreground">The publisher names no products.</Table.Cell></Table.Row>
+						<Table.Row><Table.Cell colspan={5} class="text-muted-foreground">The publisher names no products.</Table.Cell></Table.Row>
 					{/each}
 				</Table.Body>
 			</Table.Root>
@@ -156,8 +161,11 @@
 							<Table.Cell>{scoreSourceLabel(m.source)}</Table.Cell>
 							<Table.Cell>{partLabel(m.part)}</Table.Cell>
 							<Table.Cell>{@render nameLink(m.vendor, links.vendor)}</Table.Cell>
-							<Table.Cell>{@render nameLink(m.product, links.product)}</Table.Cell>
-							<Table.Cell>{versionRange(m)}</Table.Cell>
+							<Table.Cell>
+								{@render nameLink(m.product, links.product)}
+								{#if conditionText(m.condition)}<div class="text-xs text-muted-foreground">{conditionText(m.condition)}</div>{/if}
+							</Table.Cell>
+							<Table.Cell>{matchVersions(m)}</Table.Cell>
 							<Table.Cell class="font-mono text-xs">{m.rest || '—'}</Table.Cell>
 							<Table.Cell>
 								{#if m.owner}<a class="text-primary hover:underline" href={'/entries/' + encodeURIComponent(m.owner.key)}>{m.owner.name}</a>{:else}—{/if}
