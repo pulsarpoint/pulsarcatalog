@@ -465,22 +465,38 @@ type SecCnaAffected struct {
 	LessThanOrEqual string
 	VersionType     string
 	Status          string
+	Source          string
+	EntryOrd        int32
+	Container       string
+	Platforms       json.RawMessage
+	Changes         json.RawMessage
+	Named           bool
+}
+
+type SecCpeConfiguration struct {
+	CveID            string
+	Source           string
+	ConfigurationOrd int32
+	Container        string
+	Configuration    json.RawMessage
 }
 
 type SecCpeMatch struct {
-	CveID          string
-	Source         string
-	Ord            int32
-	Part           string
-	Vendor         string
-	Product        string
-	Version        string
-	Update         string
-	StartIncluding string
-	StartExcluding string
-	EndIncluding   string
-	EndExcluding   string
-	Rest           string
+	CveID            string
+	Source           string
+	Ord              int32
+	Part             string
+	Vendor           string
+	Product          string
+	Version          string
+	Update           string
+	StartIncluding   string
+	StartExcluding   string
+	EndIncluding     string
+	EndExcluding     string
+	Rest             string
+	ConfigurationOrd sql.NullInt32
+	AffectedEntry    sql.NullInt32
 }
 
 type SecCveName struct {

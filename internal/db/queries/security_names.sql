@@ -8,17 +8,18 @@
 -- The rows that count: a publisher's row unless it is marked unaffected (status 'unaffected',
 -- or no status and default_status 'unaffected': the SQL function sec_affected_counts of
 -- migration 0025, the only place that rule is written), and every CPE row; of published CVEs
--- only.
+-- only. A publisher's row is read only when named (migration 0030): a row stored only for its
+-- entry's CPE names names nothing.
 
 -- name: SecVendorSpellingsInUse :many
 SELECT vendor FROM sec_cna_affected
-WHERE sec_affected_counts(status, default_status)
+WHERE named AND sec_affected_counts(status, default_status)
 UNION
 SELECT vendor FROM sec_cpe_matches;
 
 -- name: SecProductSpellingsInUse :many
 SELECT product FROM sec_cna_affected
-WHERE sec_affected_counts(status, default_status)
+WHERE named AND sec_affected_counts(status, default_status)
 UNION
 SELECT product FROM sec_cpe_matches;
 
@@ -51,7 +52,7 @@ INSERT INTO sec_cve_names (vendor_key, product_key, cve_id)
 SELECT DISTINCT vs.vendor_key, ps.product_key, r.cve_id
 FROM (
     SELECT a.cve_id, a.vendor, a.product FROM sec_cna_affected a
-    WHERE sec_affected_counts(a.status, a.default_status)
+    WHERE a.named AND sec_affected_counts(a.status, a.default_status)
     UNION ALL
     SELECT m.cve_id, m.vendor, m.product FROM sec_cpe_matches m
 ) r
@@ -72,7 +73,7 @@ WITH uses AS (
     SELECT r.src, r.vendor, count(DISTINCT r.cve_id) AS cves
     FROM (
         SELECT 0 AS src, a.cve_id, a.vendor FROM sec_cna_affected a
-        WHERE sec_affected_counts(a.status, a.default_status)
+        WHERE a.named AND sec_affected_counts(a.status, a.default_status)
         UNION ALL
         SELECT 1, m.cve_id, m.vendor FROM sec_cpe_matches m
     ) r
@@ -100,7 +101,7 @@ WITH uses AS (
     SELECT r.src, vs.vendor_key, r.product, count(DISTINCT r.cve_id) AS cves
     FROM (
         SELECT 0 AS src, a.cve_id, a.vendor, a.product FROM sec_cna_affected a
-        WHERE sec_affected_counts(a.status, a.default_status)
+        WHERE a.named AND sec_affected_counts(a.status, a.default_status)
         UNION ALL
         SELECT 1, m.cve_id, m.vendor, m.product FROM sec_cpe_matches m
     ) r

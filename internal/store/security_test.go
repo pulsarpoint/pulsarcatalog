@@ -639,3 +639,212 @@ func TestWriteCVEsTakesARecordWithAYear0000SSVCTime(t *testing.T) {
 		t.Fatalf("%q %v", e, at)
 	}
 }
+
+// runningOn is a configuration that says more than its vulnerable match: the product is
+// vulnerable only on the platform the second node names.
+func runningOn() security.ConfigExpr {
+	return security.ConfigExpr{Operator: "AND", Nodes: []security.ConfigNode{
+		{Operator: "OR", Matches: []security.ConfigMatch{{Vulnerable: true, Part: "a", Vendor: "acme", Product: "widget", EndExcluding: "2.0"}}},
+		{Operator: "OR", Matches: []security.ConfigMatch{{Part: "o", Vendor: "microsoft", Product: "windows"}}},
+	}}
+}
+
+// storedConfigurations reads a CVE's sec_cpe_configurations rows as "source:ord:container".
+func storedConfigurations(t *testing.T, d *sql.DB, cve string) []string {
+	t.Helper()
+	rows, err := d.QueryContext(t.Context(), `SELECT source || ':' || configuration_ord || ':' || container FROM sec_cpe_configurations
+		WHERE cve_id = $1 ORDER BY source, configuration_ord`, cve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestWriteNVDStoresConfigurations(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	zero := 0
+	it := security.NVDItem{ID: "CVE-2026-0001", Status: "Analyzed", Hash: "h1",
+		Matches:        []security.CPEMatch{{Source: "nvd", Part: "a", Vendor: "acme", Product: "widget", EndExcluding: "2.0", ConfigurationOrd: &zero}},
+		Configurations: []security.Configuration{{Source: "nvd", Ord: 0, Expr: runningOn()}}}
+	if changed, err := st.WriteNVD(ctx, []security.NVDItem{it}); err != nil || changed != 1 {
+		t.Fatalf("changed %d, %v", changed, err)
+	}
+	var cfgOrd, entry sql.NullInt64
+	if err := d.QueryRowContext(ctx, `SELECT configuration_ord, affected_entry FROM sec_cpe_matches WHERE cve_id = $1 AND source = 'nvd' AND ord = 0`, it.ID).Scan(&cfgOrd, &entry); err != nil {
+		t.Fatal(err)
+	}
+	if !cfgOrd.Valid || cfgOrd.Int64 != 0 || entry.Valid {
+		t.Fatalf("configuration_ord %v, affected_entry %v", cfgOrd, entry)
+	}
+	if got, want := storedConfigurations(t, d, it.ID), []string{"nvd:0:"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("configurations %q, want %q", got, want)
+	}
+	var raw string
+	if err := d.QueryRowContext(ctx, `SELECT configuration::text FROM sec_cpe_configurations WHERE cve_id = $1`, it.ID).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var got security.ConfigExpr
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("%s: %v", raw, err)
+	}
+	if want := runningOn(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("configuration %+v, want %+v", got, want)
+	}
+}
+
+func TestAnItemThatLosesItsConfigurationsLosesTheRows(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	it := security.NVDItem{ID: "CVE-2026-0001", Hash: "h1", Configurations: []security.Configuration{{Source: "nvd", Ord: 0, Expr: runningOn()}}}
+	if _, err := st.WriteNVD(ctx, []security.NVDItem{it}); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedConfigurations(t, d, it.ID); len(got) != 1 {
+		t.Fatalf("first: %q", got)
+	}
+	it.Hash, it.Configurations = "h2", nil
+	if changed, err := st.WriteNVD(ctx, []security.NVDItem{it}); err != nil || changed != 1 {
+		t.Fatalf("changed %d, %v", changed, err)
+	}
+	if got := storedConfigurations(t, d, it.ID); len(got) != 0 {
+		t.Fatalf("left %q", got)
+	}
+}
+
+func TestTheNVDAndTheCVEListKeepTheirOwnConfigurations(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	const id = "CVE-2026-0001"
+	rec := security.CVE{ID: id, State: "published", Hash: "r1", Configurations: []security.Configuration{
+		{Source: "cna", Ord: 0, Container: "acme", Expr: runningOn()},
+		{Source: "adp", Ord: 0, Container: "CISA-ADP", Expr: runningOn()},
+	}}
+	item := security.NVDItem{ID: id, Hash: "n1", Configurations: []security.Configuration{{Source: "nvd", Ord: 0, Expr: runningOn()}}}
+	if err := st.WriteCVEs(ctx, []security.CVE{rec}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.WriteNVD(ctx, []security.NVDItem{item}); err != nil {
+		t.Fatal(err)
+	}
+	all := []string{"adp:0:CISA-ADP", "cna:0:acme", "nvd:0:"}
+	if got := storedConfigurations(t, d, id); !reflect.DeepEqual(got, all) {
+		t.Fatalf("written %q, want %q", got, all)
+	}
+
+	item.Hash = "n2"
+	if changed, err := st.WriteNVD(ctx, []security.NVDItem{item}); err != nil || changed != 1 {
+		t.Fatalf("changed %d, %v", changed, err)
+	}
+	if got := storedConfigurations(t, d, id); !reflect.DeepEqual(got, all) {
+		t.Fatalf("after the NVD item changed %q, want %q", got, all)
+	}
+
+	rec.Hash = "r2"
+	if err := st.WriteCVEs(ctx, []security.CVE{rec}); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedConfigurations(t, d, id); !reflect.DeepEqual(got, all) {
+		t.Fatalf("after the record changed %q, want %q", got, all)
+	}
+}
+
+func TestARejectedRecordHasNoConfigurations(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	const id = "CVE-2026-0001"
+	rec := security.CVE{ID: id, State: "published", Hash: "r1", Configurations: []security.Configuration{
+		{Source: "cna", Ord: 0, Container: "acme", Expr: runningOn()},
+		{Source: "adp", Ord: 0, Container: "CISA-ADP", Expr: runningOn()},
+	}}
+	if err := st.WriteCVEs(ctx, []security.CVE{rec}); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedConfigurations(t, d, id); len(got) != 2 {
+		t.Fatalf("first: %q", got)
+	}
+	if err := st.WriteCVEs(ctx, []security.CVE{{ID: id, State: "rejected", Hash: "r2"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedConfigurations(t, d, id); len(got) != 0 {
+		t.Fatalf("left %q", got)
+	}
+}
+
+func TestWriteCVEsStoresEntriesPlatformsAndChanges(t *testing.T) {
+	st, d := newStoreDB(t)
+	ctx := t.Context()
+	const id = "CVE-2026-0001"
+	zero := 0
+	rec := security.CVE{ID: id, State: "published", Hash: "r1",
+		Affected: []security.NameAffected{
+			{Vendor: "Acme", Product: "Widget", Status: "affected", EntryOrd: 1, Platforms: []string{"Windows", "Linux"},
+				Changes: []security.StatusChange{{At: "1.5", Status: "unaffected"}}},
+			{Vendor: "acme", Product: "widget", Source: "adp", EntryOrd: 0, Container: "CISA-ADP", ForMatchOnly: true},
+		},
+		CPEs: []security.CPEMatch{{Source: "adp", Part: "a", Vendor: "acme", Product: "widget", AffectedEntry: &zero}},
+	}
+	if err := st.WriteCVEs(ctx, []security.CVE{rec}); err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		Source, Product string
+		Ord, EntryOrd   int
+		Container       string
+		Platforms       []string
+		Changes         []security.StatusChange
+		Named           bool
+	}
+	rows, err := d.QueryContext(ctx, `SELECT source, product, ord, entry_ord, container, platforms::text, changes::text, named
+		FROM sec_cna_affected WHERE cve_id = $1 ORDER BY source DESC`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []row
+	for rows.Next() {
+		var r row
+		var platforms, changes string
+		if err := rows.Scan(&r.Source, &r.Product, &r.Ord, &r.EntryOrd, &r.Container, &platforms, &changes, &r.Named); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(platforms), &r.Platforms); err != nil || r.Platforms == nil {
+			t.Fatalf("platforms %s: %v", platforms, err)
+		}
+		if err := json.Unmarshal([]byte(changes), &r.Changes); err != nil || r.Changes == nil {
+			t.Fatalf("changes %s: %v", changes, err)
+		}
+		got = append(got, r)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := []row{
+		{Source: "cna", Product: "Widget", Ord: 0, EntryOrd: 1, Container: "", Platforms: []string{"Windows", "Linux"},
+			Changes: []security.StatusChange{{At: "1.5", Status: "unaffected"}}, Named: true},
+		{Source: "adp", Product: "widget", Ord: 0, EntryOrd: 0, Container: "CISA-ADP", Platforms: []string{},
+			Changes: []security.StatusChange{}, Named: false},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("rows %+v, want %+v", got, want)
+	}
+	var cfgOrd, entry sql.NullInt64
+	if err := d.QueryRowContext(ctx, `SELECT configuration_ord, affected_entry FROM sec_cpe_matches WHERE cve_id = $1 AND source = 'adp' AND ord = 0`, id).Scan(&cfgOrd, &entry); err != nil {
+		t.Fatal(err)
+	}
+	if cfgOrd.Valid || !entry.Valid || entry.Int64 != 0 {
+		t.Fatalf("configuration_ord %v, affected_entry %v", cfgOrd, entry)
+	}
+}

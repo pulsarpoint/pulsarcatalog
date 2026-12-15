@@ -255,10 +255,28 @@ func insertBatches[T any](rows []T, insert func(data []byte) error) error {
 	return nil
 }
 
+// configurationRow is one row of sec_cpe_configurations as InsertConfigurations reads it.
+type configurationRow struct {
+	CVE       string              `json:"cve_id"`
+	Source    string              `json:"source"`
+	Ord       int                 `json:"configuration_ord"`
+	Container string              `json:"container"`
+	Expr      security.ConfigExpr `json:"configuration"`
+}
+
+// configurationRows are a CVE's stored configurations as rows.
+func configurationRows(cve string, cfgs []security.Configuration) []configurationRow {
+	rows := make([]configurationRow, 0, len(cfgs))
+	for _, c := range cfgs {
+		rows = append(rows, configurationRow{cve, c.Source, c.Ord, c.Container, c.Expr})
+	}
+	return rows
+}
+
 // WriteNVD writes the items whose Hash differs from the stored item_hash (or that are new): the
-// sec_nvd row, and the item's rows of sec_cpe_matches with source 'nvd' replaced (rows of other
-// sources stay). One transaction, in statements of batchRows rows. changed is how many it wrote.
-// An id twice in one call is written once, as its last copy.
+// sec_nvd row, and the item's rows of sec_cpe_matches and sec_cpe_configurations with source
+// 'nvd' replaced (rows of other sources stay). One transaction, in statements of batchRows rows.
+// changed is how many it wrote. An id twice in one call is written once, as its last copy.
 func (s *Store) WriteNVD(ctx context.Context, items []security.NVDItem) (changed int, err error) {
 	type nvdRow struct {
 		CVE      string  `json:"cve_id"`
@@ -283,6 +301,8 @@ func (s *Store) WriteNVD(ctx context.Context, items []security.NVDItem) (changed
 		EndIn   string `json:"end_including"`
 		EndEx   string `json:"end_excluding"`
 		Rest    string `json:"rest"`
+		CfgOrd  *int   `json:"configuration_ord"` // null: NULL
+		Entry   *int   `json:"affected_entry"`    // null: NULL
 	}
 	last := make(map[string]int, len(items))
 	for i, it := range items {
@@ -314,6 +334,7 @@ func (s *Store) WriteNVD(ctx context.Context, items []security.NVDItem) (changed
 		}
 		var nrows []nvdRow
 		var mrows []matchRow
+		var frows []configurationRow
 		var changedIDs []string
 		for i, it := range chunk {
 			if last[it.ID] != start+i {
@@ -330,8 +351,9 @@ func (s *Store) WriteNVD(ctx context.Context, items []security.NVDItem) (changed
 			changedIDs = append(changedIDs, it.ID)
 			for i, m := range it.Matches {
 				mrows = append(mrows, matchRow{it.ID, i, m.Part, m.Vendor, m.Product, m.Version, m.Update,
-					m.StartIncluding, m.StartExcluding, m.EndIncluding, m.EndExcluding, m.Rest})
+					m.StartIncluding, m.StartExcluding, m.EndIncluding, m.EndExcluding, m.Rest, m.ConfigurationOrd, m.AffectedEntry})
 			}
+			frows = append(frows, configurationRows(it.ID, it.Configurations)...)
 		}
 		if len(nrows) == 0 {
 			continue
@@ -343,10 +365,16 @@ func (s *Store) WriteNVD(ctx context.Context, items []security.NVDItem) (changed
 		if err := q.DeleteNVDMatches(ctx, changedData); err != nil {
 			return 0, db.CleanError(err)
 		}
+		if err := q.DeleteNVDConfigurations(ctx, changedData); err != nil {
+			return 0, db.CleanError(err)
+		}
 		if err := insertBatches(nrows, func(data []byte) error { return q.UpsertNVD(ctx, data) }); err != nil {
 			return 0, err
 		}
 		if err := insertBatches(mrows, func(data []byte) error { return q.InsertNVDMatches(ctx, data) }); err != nil {
+			return 0, err
+		}
+		if err := insertBatches(frows, func(data []byte) error { return q.InsertConfigurations(ctx, data) }); err != nil {
 			return 0, err
 		}
 		changed += len(nrows)
@@ -398,9 +426,10 @@ func (s *Store) CVEHashes(ctx context.Context) (map[string]string, error) {
 }
 
 // WriteCVEs upserts the records and replaces, for each, its sec_cna_affected rows and its
-// sec_cpe_matches rows with source 'cna' or 'adp' (rows of source 'nvd' stay). A rejected record
-// keeps its sec_cves row and has no rows in the two others. One transaction, in statements of
-// batchRows rows. An id twice in one call is written once, the last record winning.
+// sec_cpe_matches and sec_cpe_configurations rows with source 'cna' or 'adp' (rows of source
+// 'nvd' stay). A rejected record keeps its sec_cves row and has no rows in the three others. One
+// transaction, in statements of batchRows rows. An id twice in one call is written once, the
+// last record winning.
 func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {
 	type cveRow struct {
 		ID        string   `json:"id"`
@@ -423,16 +452,22 @@ func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {
 		SSVCAt    string   `json:"ssvc_at"`
 	}
 	type affectedRow struct {
-		CVE     string `json:"cve_id"`
-		Ord     int    `json:"ord"`
-		Vendor  string `json:"vendor"`
-		Product string `json:"product"`
-		Default string `json:"default_status"`
-		Version string `json:"version"`
-		Less    string `json:"less_than"`
-		LessEq  string `json:"less_than_or_equal"`
-		Type    string `json:"version_type"`
-		Status  string `json:"status"`
+		CVE       string                  `json:"cve_id"`
+		Source    string                  `json:"source"`
+		Ord       int                     `json:"ord"`
+		EntryOrd  int                     `json:"entry_ord"`
+		Container string                  `json:"container"`
+		Vendor    string                  `json:"vendor"`
+		Product   string                  `json:"product"`
+		Default   string                  `json:"default_status"`
+		Version   string                  `json:"version"`
+		Less      string                  `json:"less_than"`
+		LessEq    string                  `json:"less_than_or_equal"`
+		Type      string                  `json:"version_type"`
+		Status    string                  `json:"status"`
+		Platforms []string                `json:"platforms"` // never null: [] when none
+		Changes   []security.StatusChange `json:"changes"`   // never null: [] when none
+		Named     bool                    `json:"named"`
 	}
 	type matchRow struct {
 		CVE     string `json:"cve_id"`
@@ -448,6 +483,8 @@ func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {
 		EndIn   string `json:"end_including"`
 		EndEx   string `json:"end_excluding"`
 		Rest    string `json:"rest"`
+		CfgOrd  *int   `json:"configuration_ord"` // null: NULL
+		Entry   *int   `json:"affected_entry"`    // null: NULL
 	}
 	last := make(map[string]int, len(recs))
 	for i, r := range recs {
@@ -463,6 +500,7 @@ func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {
 		var crows []cveRow
 		var arows []affectedRow
 		var mrows []matchRow
+		var frows []configurationRow
 		var ids []string
 		for i := start; i < min(start+batchRows, len(recs)); i++ {
 			r := recs[i]
@@ -487,16 +525,33 @@ func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {
 				row.Updated = r.Updated.UTC().Format(time.RFC3339Nano)
 			}
 			crows = append(crows, row)
-			for j, a := range r.Affected {
-				arows = append(arows, affectedRow{r.ID, j, a.Vendor, a.Product, a.DefaultStatus, a.Version,
-					a.LessThan, a.LessThanOrEqual, a.VersionType, a.Status})
+			// A row's ord is its position among the CVE's rows of the same source.
+			aords := map[string]int{}
+			for _, a := range r.Affected {
+				source := a.Source
+				if source == "" {
+					source = "cna"
+				}
+				platforms, changes := a.Platforms, a.Changes
+				if platforms == nil {
+					platforms = []string{}
+				}
+				if changes == nil {
+					changes = []security.StatusChange{}
+				}
+				arows = append(arows, affectedRow{r.ID, source, aords[source], a.EntryOrd, a.Container, a.Vendor, a.Product,
+					a.DefaultStatus, a.Version, a.LessThan, a.LessThanOrEqual, a.VersionType, a.Status, platforms, changes,
+					!a.ForMatchOnly})
+				aords[source]++
 			}
 			ords := map[string]int{}
 			for _, m := range r.CPEs {
 				mrows = append(mrows, matchRow{r.ID, m.Source, ords[m.Source], m.Part, m.Vendor, m.Product, m.Version,
-					m.Update, m.StartIncluding, m.StartExcluding, m.EndIncluding, m.EndExcluding, m.Rest})
+					m.Update, m.StartIncluding, m.StartExcluding, m.EndIncluding, m.EndExcluding, m.Rest,
+					m.ConfigurationOrd, m.AffectedEntry})
 				ords[m.Source]++
 			}
+			frows = append(frows, configurationRows(r.ID, r.Configurations)...)
 		}
 		if len(ids) == 0 {
 			continue
@@ -511,6 +566,9 @@ func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {
 		if err := q.DeleteCVEMatches(ctx, idData); err != nil {
 			return db.CleanError(err)
 		}
+		if err := q.DeleteCVEConfigurations(ctx, idData); err != nil {
+			return db.CleanError(err)
+		}
 		if err := insertBatches(crows, func(data []byte) error { return q.UpsertCVEs(ctx, data) }); err != nil {
 			return err
 		}
@@ -518,6 +576,9 @@ func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {
 			return err
 		}
 		if err := insertBatches(mrows, func(data []byte) error { return q.InsertCVEMatches(ctx, data) }); err != nil {
+			return err
+		}
+		if err := insertBatches(frows, func(data []byte) error { return q.InsertConfigurations(ctx, data) }); err != nil {
 			return err
 		}
 	}

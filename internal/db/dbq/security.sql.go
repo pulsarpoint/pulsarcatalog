@@ -810,6 +810,16 @@ func (q *Queries) DeleteCVEAffected(ctx context.Context, ids json.RawMessage) er
 	return err
 }
 
+const deleteCVEConfigurations = `-- name: DeleteCVEConfigurations :exec
+DELETE FROM sec_cpe_configurations WHERE source IN ('cna', 'adp') AND cve_id IN (SELECT jsonb_array_elements_text($1::jsonb))
+`
+
+// Only the configurations of sources 'cna' and 'adp' go; the NVD ones of the same CVEs stay.
+func (q *Queries) DeleteCVEConfigurations(ctx context.Context, ids json.RawMessage) error {
+	_, err := q.db.ExecContext(ctx, deleteCVEConfigurations, ids)
+	return err
+}
+
 const deleteCVEMatches = `-- name: DeleteCVEMatches :exec
 DELETE FROM sec_cpe_matches WHERE source IN ('cna', 'adp') AND cve_id IN (SELECT jsonb_array_elements_text($1::jsonb))
 `
@@ -867,6 +877,16 @@ DELETE FROM sec_kev
 
 func (q *Queries) DeleteKEV(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, deleteKEV)
+	return err
+}
+
+const deleteNVDConfigurations = `-- name: DeleteNVDConfigurations :exec
+DELETE FROM sec_cpe_configurations WHERE source = 'nvd' AND cve_id IN (SELECT jsonb_array_elements_text($1::jsonb))
+`
+
+// Only the configurations of source 'nvd' go; the CNA and ADP ones of the same CVEs stay.
+func (q *Queries) DeleteNVDConfigurations(ctx context.Context, ids json.RawMessage) error {
+	_, err := q.db.ExecContext(ctx, deleteNVDConfigurations, ids)
 	return err
 }
 
@@ -1014,14 +1034,18 @@ func (q *Queries) EntryEOLProducts(ctx context.Context, productKey string) ([]En
 }
 
 const insertCVEAffected = `-- name: InsertCVEAffected :exec
-INSERT INTO sec_cna_affected (cve_id, ord, vendor, product, default_status, version, less_than, less_than_or_equal,
-    version_type, status)
-SELECT u.cve_id, u.ord, u.vendor, u.product, u.default_status, u.version, u.less_than, u.less_than_or_equal,
-       u.version_type, u.status
-FROM jsonb_to_recordset($1::jsonb) AS u (cve_id text, ord int, vendor text, product text, default_status text,
-     version text, less_than text, less_than_or_equal text, version_type text, status text)
+INSERT INTO sec_cna_affected (cve_id, source, ord, entry_ord, container, vendor, product, default_status, version,
+    less_than, less_than_or_equal, version_type, status, platforms, changes, named)
+SELECT u.cve_id, COALESCE(NULLIF(u.source, ''), 'cna'), u.ord, u.entry_ord, u.container, u.vendor, u.product,
+       u.default_status, u.version, u.less_than, u.less_than_or_equal, u.version_type, u.status, u.platforms,
+       u.changes, u.named
+FROM jsonb_to_recordset($1::jsonb) AS u (cve_id text, source text, ord int, entry_ord int, container text,
+     vendor text, product text, default_status text, version text, less_than text, less_than_or_equal text,
+     version_type text, status text, platforms jsonb, changes jsonb, named bool)
 `
 
+// A row that gives no source is the CNA's. platforms and changes are JSON arrays; named is false
+// for a row stored only for its entry's CPE names.
 func (q *Queries) InsertCVEAffected(ctx context.Context, rows json.RawMessage) error {
 	_, err := q.db.ExecContext(ctx, insertCVEAffected, rows)
 	return err
@@ -1029,17 +1053,32 @@ func (q *Queries) InsertCVEAffected(ctx context.Context, rows json.RawMessage) e
 
 const insertCVEMatches = `-- name: InsertCVEMatches :exec
 INSERT INTO sec_cpe_matches (cve_id, source, ord, part, vendor, product, version, "update", start_including,
-    start_excluding, end_including, end_excluding, rest)
+    start_excluding, end_including, end_excluding, rest, configuration_ord, affected_entry)
 SELECT u.cve_id, u.source, u.ord, u.part, u.vendor, u.product, u.version, u."update", u.start_including,
-       u.start_excluding, u.end_including, u.end_excluding, u.rest
+       u.start_excluding, u.end_including, u.end_excluding, u.rest, u.configuration_ord, u.affected_entry
 FROM jsonb_to_recordset($1::jsonb) AS u (cve_id text, source text, ord int, part text, vendor text, product text,
      version text, "update" text, start_including text, start_excluding text, end_including text, end_excluding text,
-     rest text)
+     rest text, configuration_ord int, affected_entry int)
 `
 
-// "update" is quoted: UPDATE is a reserved word. The source comes with each row.
+// "update" is quoted: UPDATE is a reserved word. The source comes with each row. A JSON null
+// configuration_ord or affected_entry is NULL.
 func (q *Queries) InsertCVEMatches(ctx context.Context, rows json.RawMessage) error {
 	_, err := q.db.ExecContext(ctx, insertCVEMatches, rows)
+	return err
+}
+
+const insertConfigurations = `-- name: InsertConfigurations :exec
+INSERT INTO sec_cpe_configurations (cve_id, source, configuration_ord, container, configuration)
+SELECT u.cve_id, u.source, u.configuration_ord, u.container, u.configuration
+FROM jsonb_to_recordset($1::jsonb) AS u (cve_id text, source text, configuration_ord int, container text,
+     configuration jsonb)
+`
+
+// The rows come as a JSON array; configuration is the expression's JSON object. The source comes
+// with each row.
+func (q *Queries) InsertConfigurations(ctx context.Context, rows json.RawMessage) error {
+	_, err := q.db.ExecContext(ctx, insertConfigurations, rows)
 	return err
 }
 
@@ -1158,14 +1197,16 @@ func (q *Queries) InsertKEV(ctx context.Context, rows json.RawMessage) error {
 
 const insertNVDMatches = `-- name: InsertNVDMatches :exec
 INSERT INTO sec_cpe_matches (cve_id, source, ord, part, vendor, product, version, "update", start_including,
-    start_excluding, end_including, end_excluding, rest)
+    start_excluding, end_including, end_excluding, rest, configuration_ord, affected_entry)
 SELECT u.cve_id, 'nvd', u.ord, u.part, u.vendor, u.product, u.version, u."update", u.start_including,
-       u.start_excluding, u.end_including, u.end_excluding, u.rest
+       u.start_excluding, u.end_including, u.end_excluding, u.rest, u.configuration_ord, u.affected_entry
 FROM jsonb_to_recordset($1::jsonb) AS u (cve_id text, ord int, part text, vendor text, product text, version text,
-     "update" text, start_including text, start_excluding text, end_including text, end_excluding text, rest text)
+     "update" text, start_including text, start_excluding text, end_including text, end_excluding text, rest text,
+     configuration_ord int, affected_entry int)
 `
 
-// "update" is quoted: UPDATE is a reserved word.
+// "update" is quoted: UPDATE is a reserved word. A JSON null configuration_ord or affected_entry
+// is NULL.
 func (q *Queries) InsertNVDMatches(ctx context.Context, rows json.RawMessage) error {
 	_, err := q.db.ExecContext(ctx, insertNVDMatches, rows)
 	return err

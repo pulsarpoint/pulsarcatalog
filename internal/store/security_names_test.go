@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security/namekey"
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
@@ -224,6 +227,41 @@ func TestUnaffectedRowsAreNoNames(t *testing.T) {
 	}
 	if names := r.names(); len(names) != 2 {
 		t.Errorf("names %v", names)
+	}
+}
+
+// A row stored only for its entry's CPE names (named false) names nothing: the build and the
+// spellings read only the rows the table held before such rows were stored.
+func TestRowsThatAreNotNamedAreNotInTheNames(t *testing.T) {
+	st, d := newStoreDB(t)
+	r := secRows{t, d}
+	ctx := t.Context()
+	rec := security.CVE{ID: "CVE-2026-0001", State: "published", Hash: "h1", Affected: []security.NameAffected{
+		{Vendor: "zzcorp", Product: "zzwidget", Status: "affected", ForMatchOnly: true},
+	}}
+	if err := st.WriteCVEs(ctx, []security.CVE{rec}); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.strings(`SELECT cve_id FROM sec_cna_affected WHERE NOT named`); len(n) != 1 {
+		t.Fatalf("rows not named: %q", n)
+	}
+
+	buildNames(t, st)
+
+	if got := r.strings(`SELECT vendor_key || '|' || product_key FROM sec_cve_names WHERE cve_id = 'CVE-2026-0001'`); len(got) != 0 {
+		t.Errorf("pairs %q", got)
+	}
+	q := dbq.New(d)
+	vendors, err := q.SecVendorSpellingsInUse(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	products, err := q.SecProductSpellingsInUse(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(vendors, "zzcorp") || slices.Contains(products, "zzwidget") {
+		t.Errorf("spellings in use: vendors %q, products %q", vendors, products)
 	}
 }
 
