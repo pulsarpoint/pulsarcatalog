@@ -13,6 +13,7 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security"
 )
 
 // The vulnerabilities pages: the list of published CVEs and a CVE's page. The statements and
@@ -125,6 +126,45 @@ type CPEMatchRow struct {
 	Owner          *ProductRef `json:"owner"`
 	VendorKey      string      `json:"vendor_key"`
 	ProductKey     string      `json:"product_key"`
+	// Condition is what the row's configuration demands beside it; nil: the row applies as it
+	// stands.
+	Condition *Condition `json:"condition"`
+	// AffectedEntry is the entry (AffectedRow.EntryOrd, same source) of the CVE record whose
+	// CPE names gave this row; nil: the name came from no such entry. Such a name has no version
+	// and no bound of its own, so the page must not read it as "all versions".
+	AffectedEntry *int `json:"affected_entry"`
+}
+
+// conditionNames is the most names a ConditionGroup lists.
+const conditionNames = 10
+
+// ConditionName is one name a match requires beside itself.
+type ConditionName struct {
+	Part           string `json:"part"`
+	Vendor         string `json:"vendor"`
+	Product        string `json:"product"`
+	Version        string `json:"version"`
+	Update         string `json:"update"`
+	StartIncluding string `json:"start_including"`
+	StartExcluding string `json:"start_excluding"`
+	EndIncluding   string `json:"end_including"`
+	EndExcluding   string `json:"end_excluding"`
+	Rest           string `json:"rest"`
+}
+
+// ConditionGroup is the names of one other node: the row applies only with one of them. Names
+// holds at most conditionNames; More is how many are left out.
+type ConditionGroup struct {
+	Names []ConditionName `json:"names"`
+	More  int             `json:"more"`
+}
+
+// Condition is what a match's configuration demands beside it. Unclear: it demands something
+// this page cannot spell out (a negation, an AND inside a node, an unreadable expression, a
+// configuration row that is missing).
+type Condition struct {
+	Groups  []ConditionGroup `json:"groups"`
+	Unclear bool             `json:"unclear"`
 }
 
 // AffectedRow is one "affected" statement of a CVE record by name, with the keys of its vendor
@@ -141,6 +181,15 @@ type AffectedRow struct {
 	Status          string `json:"status"`
 	VendorKey       string `json:"vendor_key"`
 	ProductKey      string `json:"product_key"`
+	// Source is whose container gave the row, "cna" or "adp"; EntryOrd is the entry's position
+	// among the CVE's entries of that source (CPEMatchRow.AffectedEntry points at it); Container
+	// is the short name of the organisation. Both keys are "" for a row that is not the
+	// publisher's own named row (an ADP's, or one stored for its CPE names only).
+	Source    string                  `json:"source"`
+	EntryOrd  int                     `json:"entry_ord"`
+	Container string                  `json:"container"`
+	Platforms []string                `json:"platforms"` // never nil
+	Changes   []security.StatusChange `json:"changes"`   // never nil
 }
 
 var (
@@ -682,7 +731,8 @@ func cvss(version string, score sql.NullString, severity, vector string) (*CVSSV
 }
 
 // CVEMatches lists one page of a CVE's CPE match rows, by source and order, with whether more
-// pages follow and how many there are.
+// pages follow and how many there are. A row that belongs to a stored configuration carries what
+// that configuration demands beside it (one statement for the page).
 func (s *Store) CVEMatches(ctx context.Context, id string, pageNo int64) (rows []CPEMatchRow, more bool, total int64, err error) {
 	got, err := s.q.CVEMatches(ctx, dbq.CVEMatchesParams{CveID: id, PageLimit: PageSize + 1, PageOffset: int32((Page(pageNo) - 1) * PageSize)})
 	if err != nil {
@@ -690,6 +740,11 @@ func (s *Store) CVEMatches(ctx context.Context, id string, pageNo int64) (rows [
 	}
 	got, more = page(got)
 	rows = make([]CPEMatchRow, len(got))
+	type pair struct {
+		Source string `json:"source"`
+		Ord    int32  `json:"ord"`
+	}
+	var pairs []pair
 	for i, m := range got {
 		rows[i] = CPEMatchRow{Source: m.Source, Part: m.Part, Vendor: m.Vendor, Product: m.Product, Version: m.Version,
 			Update: m.Update, StartIncluding: m.StartIncluding, StartExcluding: m.StartExcluding, EndIncluding: m.EndIncluding,
@@ -698,13 +753,75 @@ func (s *Store) CVEMatches(ctx context.Context, id string, pageNo int64) (rows [
 		if m.OwnerKey != "" {
 			rows[i].Owner = &ProductRef{Key: m.OwnerKey, Name: m.OwnerName}
 		}
+		if m.AffectedEntry.Valid {
+			n := int(m.AffectedEntry.Int32)
+			rows[i].AffectedEntry = &n
+		}
+		if m.ConfigurationOrd.Valid {
+			p := pair{m.Source, m.ConfigurationOrd.Int32}
+			if !slices.Contains(pairs, p) {
+				pairs = append(pairs, p)
+			}
+		}
+	}
+	if len(pairs) > 0 {
+		b, err := json.Marshal(pairs)
+		if err != nil {
+			return nil, false, 0, err
+		}
+		cfgs, err := s.q.CVEConfigurations(ctx, dbq.CVEConfigurationsParams{CveID: id, Pairs: b})
+		if err != nil {
+			return nil, false, 0, db.CleanError(err)
+		}
+		byKey := make(map[pair]json.RawMessage, len(cfgs))
+		for _, c := range cfgs {
+			byKey[pair{c.Source, c.ConfigurationOrd}] = c.Configuration
+		}
+		for i, m := range got {
+			if m.ConfigurationOrd.Valid {
+				rows[i].Condition = conditionOf(byKey[pair{m.Source, m.ConfigurationOrd.Int32}], rows[i])
+			}
+		}
 	}
 	total, err = s.q.CountCVEMatches(ctx, id)
 	return rows, more, total, db.CleanError(err)
 }
 
-// CVEAffected lists one page of a CVE record's "affected" statements in the record's order,
-// with whether more pages follow and how many there are.
+// conditionOf reads what a stored configuration (raw; empty when the row is missing) demands
+// beside the match row m. nil: the row applies as it stands. Anything the page cannot spell out
+// is Unclear, with no groups (never null).
+func conditionOf(raw json.RawMessage, m CPEMatchRow) *Condition {
+	unclear := &Condition{Groups: []ConditionGroup{}, Unclear: true}
+	var expr security.ConfigExpr
+	if len(raw) == 0 || json.Unmarshal(raw, &expr) != nil {
+		return unclear
+	}
+	groups, ok := expr.Requires(security.CPEMatch{Source: m.Source, Part: m.Part, Vendor: m.Vendor, Product: m.Product,
+		Version: m.Version, Update: m.Update, StartIncluding: m.StartIncluding, StartExcluding: m.StartExcluding,
+		EndIncluding: m.EndIncluding, EndExcluding: m.EndExcluding, Rest: m.Rest})
+	if !ok {
+		return unclear
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+	c := &Condition{Groups: make([]ConditionGroup, len(groups))}
+	for i, g := range groups {
+		shown := g[:min(len(g), conditionNames)]
+		names := make([]ConditionName, len(shown))
+		for j, n := range shown {
+			names[j] = ConditionName{Part: n.Part, Vendor: n.Vendor, Product: n.Product, Version: n.Version, Update: n.Update,
+				StartIncluding: n.StartIncluding, StartExcluding: n.StartExcluding, EndIncluding: n.EndIncluding,
+				EndExcluding: n.EndExcluding, Rest: n.Rest}
+		}
+		c.Groups[i] = ConditionGroup{Names: names, More: len(g) - len(shown)}
+	}
+	return c
+}
+
+// CVEAffected lists one page of a CVE record's "affected" statements with whether more pages
+// follow and how many there are: the publisher's first, then each ADP container's, in the
+// record's order. A row has keys only when the publisher's own list names it and it counts.
 func (s *Store) CVEAffected(ctx context.Context, id string, pageNo int64) (rows []AffectedRow, more bool, total int64, err error) {
 	got, err := s.q.CVEAffected(ctx, dbq.CVEAffectedParams{CveID: id, PageLimit: PageSize + 1, PageOffset: int32((Page(pageNo) - 1) * PageSize)})
 	if err != nil {
@@ -714,8 +831,15 @@ func (s *Store) CVEAffected(ctx context.Context, id string, pageNo int64) (rows 
 	rows = make([]AffectedRow, len(got))
 	for i, a := range got {
 		rows[i] = AffectedRow{Vendor: a.Vendor, Product: a.Product, DefaultStatus: a.DefaultStatus, Version: a.Version,
-			LessThan: a.LessThan, LessThanOrEqual: a.LessThanOrEqual, VersionType: a.VersionType, Status: a.Status}
-		if a.Counts { // a row the names do not count would link to a list without this CVE
+			LessThan: a.LessThan, LessThanOrEqual: a.LessThanOrEqual, VersionType: a.VersionType, Status: a.Status,
+			Source: a.Source, EntryOrd: int(a.EntryOrd), Container: a.Container, Platforms: []string{}, Changes: []security.StatusChange{}}
+		if err := json.Unmarshal(a.Platforms, &rows[i].Platforms); err != nil || rows[i].Platforms == nil {
+			rows[i].Platforms = []string{}
+		}
+		if err := json.Unmarshal(a.Changes, &rows[i].Changes); err != nil || rows[i].Changes == nil {
+			rows[i].Changes = []security.StatusChange{}
+		}
+		if a.Named && a.Counts { // a row the names do not count would link to a list without this CVE
 			rows[i].VendorKey, rows[i].ProductKey = secNameKeys(a.Vendor, a.Product)
 		}
 	}

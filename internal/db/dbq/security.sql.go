@@ -14,10 +14,11 @@ import (
 
 const cVEAffected = `-- name: CVEAffected :many
 SELECT a.vendor, a.product, a.default_status, a.version, a.less_than, a.less_than_or_equal, a.version_type, a.status,
-    sec_affected_counts(a.status, a.default_status)::bool AS counts
+    sec_affected_counts(a.status, a.default_status)::bool AS counts, a.named, a.source, a.entry_ord, a.container,
+    a.platforms, a.changes
 FROM sec_cna_affected a
 WHERE a.cve_id = $1::text
-ORDER BY a.ord
+ORDER BY (a.source <> 'cna'), a.ord
 LIMIT $3::int OFFSET $2::int
 `
 
@@ -37,10 +38,19 @@ type CVEAffectedRow struct {
 	VersionType     string
 	Status          string
 	Counts          bool
+	Named           bool
+	Source          string
+	EntryOrd        int32
+	Container       string
+	Platforms       json.RawMessage
+	Changes         json.RawMessage
 }
 
-// A CVE's "affected" statements by name, in the record's order.
-// counts: whether the row names its CVE (sec_affected_counts, as the names for search read it).
+// Every "affected" statement of a CVE record, the publisher's first, then the ADP containers',
+// each in the record's order.
+// counts says whether the row names its CVE (sec_affected_counts, as the names for search read
+// it), and the column named whether the publisher's row has a usable product name. The row's
+// keys are for the lists that read the names, so the caller sets them only when both are true.
 func (q *Queries) CVEAffected(ctx context.Context, arg CVEAffectedParams) ([]CVEAffectedRow, error) {
 	rows, err := q.db.QueryContext(ctx, cVEAffected, arg.CveID, arg.PageOffset, arg.PageLimit)
 	if err != nil {
@@ -60,6 +70,12 @@ func (q *Queries) CVEAffected(ctx context.Context, arg CVEAffectedParams) ([]CVE
 			&i.VersionType,
 			&i.Status,
 			&i.Counts,
+			&i.Named,
+			&i.Source,
+			&i.EntryOrd,
+			&i.Container,
+			&i.Platforms,
+			&i.Changes,
 		); err != nil {
 			return nil, err
 		}
@@ -196,6 +212,49 @@ func (q *Queries) CVEByID(ctx context.Context, id string) (CVEByIDRow, error) {
 		&i.ExploitSources,
 	)
 	return i, err
+}
+
+const cVEConfigurations = `-- name: CVEConfigurations :many
+SELECT c.source, c.configuration_ord, c.configuration
+FROM sec_cpe_configurations c
+WHERE c.cve_id = $1::text
+  AND (c.source, c.configuration_ord) IN (SELECT p.source, p.ord FROM jsonb_to_recordset($2::jsonb) AS p(source text, ord int))
+`
+
+type CVEConfigurationsParams struct {
+	CveID string
+	Pairs json.RawMessage
+}
+
+type CVEConfigurationsRow struct {
+	Source           string
+	ConfigurationOrd int32
+	Configuration    json.RawMessage
+}
+
+// The stored configurations of one CVE named by a page's match rows: pairs is a JSON array of
+// {"source": "nvd", "ord": 0}. One statement per page, at most a page's worth of pairs.
+func (q *Queries) CVEConfigurations(ctx context.Context, arg CVEConfigurationsParams) ([]CVEConfigurationsRow, error) {
+	rows, err := q.db.QueryContext(ctx, cVEConfigurations, arg.CveID, arg.Pairs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CVEConfigurationsRow{}
+	for rows.Next() {
+		var i CVEConfigurationsRow
+		if err := rows.Scan(&i.Source, &i.ConfigurationOrd, &i.Configuration); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const cVEExploitLevels = `-- name: CVEExploitLevels :many
@@ -381,7 +440,8 @@ func (q *Queries) CVEHashes(ctx context.Context) ([]CVEHashesRow, error) {
 
 const cVEMatches = `-- name: CVEMatches :many
 SELECT m.source, m.part, m.vendor, m.product, m.version, m."update", m.start_including, m.start_excluding,
-    m.end_including, m.end_excluding, m.rest, COALESCE(p.key, '')::text AS owner_key, COALESCE(p.name, '')::text AS owner_name
+    m.end_including, m.end_excluding, m.rest, COALESCE(p.key, '')::text AS owner_key, COALESCE(p.name, '')::text AS owner_name,
+    m.configuration_ord, m.affected_entry
 FROM sec_cpe_matches m
 LEFT JOIN product_cpes pc ON m.part = 'a' AND pc.cpe_vendor = m.vendor AND pc.cpe_product = m.product
 LEFT JOIN products p ON p.key = pc.product_key
@@ -397,23 +457,26 @@ type CVEMatchesParams struct {
 }
 
 type CVEMatchesRow struct {
-	Source         string
-	Part           string
-	Vendor         string
-	Product        string
-	Version        string
-	Update         string
-	StartIncluding string
-	StartExcluding string
-	EndIncluding   string
-	EndExcluding   string
-	Rest           string
-	OwnerKey       string
-	OwnerName      string
+	Source           string
+	Part             string
+	Vendor           string
+	Product          string
+	Version          string
+	Update           string
+	StartIncluding   string
+	StartExcluding   string
+	EndIncluding     string
+	EndExcluding     string
+	Rest             string
+	OwnerKey         string
+	OwnerName        string
+	ConfigurationOrd sql.NullInt32
+	AffectedEntry    sql.NullInt32
 }
 
 // A CVE's CPE match rows by source and order, each with the catalogue product that owns its
-// application CPE, if one does.
+// application CPE, if one does. configuration_ord and affected_entry are NULL when the row has
+// none (see CVEConfigurations and the CVE's "affected" rows).
 func (q *Queries) CVEMatches(ctx context.Context, arg CVEMatchesParams) ([]CVEMatchesRow, error) {
 	rows, err := q.db.QueryContext(ctx, cVEMatches, arg.CveID, arg.PageOffset, arg.PageLimit)
 	if err != nil {
@@ -437,6 +500,8 @@ func (q *Queries) CVEMatches(ctx context.Context, arg CVEMatchesParams) ([]CVEMa
 			&i.Rest,
 			&i.OwnerKey,
 			&i.OwnerName,
+			&i.ConfigurationOrd,
+			&i.AffectedEntry,
 		); err != nil {
 			return nil, err
 		}

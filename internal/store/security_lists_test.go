@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,7 +14,9 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/cvelist"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security/namekey"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/nvd"
 )
 
 // secDay is midnight UTC of a YYYY-MM-DD day.
@@ -562,9 +565,9 @@ func TestCVEDetail(t *testing.T) {
 	as, more, total, err := st.CVEAffected(ctx, "CVE-2024-6387", 1)
 	if err != nil || more || total != 2 || !reflect.DeepEqual(as, []AffectedRow{
 		{Vendor: "OpenBSD", Product: "OpenSSH", DefaultStatus: "unaffected", Version: "8.5p1", LessThan: "9.8p1", VersionType: "custom", Status: "affected",
-			VendorKey: "openbsd", ProductKey: "openssh"},
+			VendorKey: "openbsd", ProductKey: "openssh", Source: "cna", Platforms: []string{}, Changes: []security.StatusChange{}},
 		{Vendor: "Red Hat", Product: "Red Hat Enterprise Linux 9", DefaultStatus: "affected", Version: "0", LessThanOrEqual: "9.4", VersionType: "rpm", Status: "affected",
-			VendorKey: "redhat", ProductKey: "red hat enterprise linux 9"},
+			VendorKey: "redhat", ProductKey: "red hat enterprise linux 9", Source: "cna", Platforms: []string{}, Changes: []security.StatusChange{}},
 	}) {
 		t.Errorf("affected %+v more %v total %d (%v)", as, more, total, err)
 	}
@@ -1242,5 +1245,188 @@ func TestACVEsRowsCarryTheirKeys(t *testing.T) {
 	if err != nil || len(as) != 2 || as[0].VendorKey != "fortinet" || as[0].ProductKey != "fortimanager" ||
 		as[1].Vendor != "n/a" || as[1].VendorKey != "" || as[1].ProductKey != "widget" {
 		t.Errorf("B's affected %+v (%v)", as, err)
+	}
+}
+
+// writeNVDFixture writes the items of internal/security/testdata/nvd-conditions.json.
+func writeNVDFixture(t *testing.T, st *Store) {
+	t.Helper()
+	f, err := os.Open("../security/testdata/nvd-conditions.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var items []security.NVDItem
+	if _, _, err := nvd.Read(f, func(it security.NVDItem) error { items = append(items, it); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.WriteNVD(t.Context(), items); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeCVEFixture writes a record of internal/security/testdata/cve-conditions.
+func writeCVEFixture(t *testing.T, st *Store, id string) {
+	t.Helper()
+	b, err := os.ReadFile("../security/testdata/cve-conditions/" + id + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := cvelist.Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteCVEs(t.Context(), []security.CVE{c}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeExpr writes an NVD item whose one match row (acme:widget) belongs to the expression expr
+// stored as configuration 0 (none stored when expr is nil, the row still pointing at it).
+func writeExpr(t *testing.T, st *Store, id string, ord int, expr *security.ConfigExpr) {
+	t.Helper()
+	it := security.NVDItem{ID: id, Status: "Analyzed", Hash: "h-" + id,
+		Matches: []security.CPEMatch{{Source: "nvd", Part: "a", Vendor: "acme", Product: "widget", EndExcluding: "2.0", ConfigurationOrd: &ord}}}
+	if expr != nil {
+		it.Configurations = []security.Configuration{{Source: "nvd", Ord: ord, Expr: *expr}}
+	}
+	if _, err := st.WriteNVD(t.Context(), []security.NVDItem{it}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func widgetExpr(second ...security.ConfigMatch) security.ConfigExpr {
+	return security.ConfigExpr{Operator: "AND", Nodes: []security.ConfigNode{
+		{Operator: "OR", Matches: []security.ConfigMatch{{Vulnerable: true, Part: "a", Vendor: "acme", Product: "widget", EndExcluding: "2.0"}}},
+		{Operator: "OR", Matches: second},
+	}}
+}
+
+func TestAMatchShowsWhatItRequires(t *testing.T) {
+	st := catalogue(t)
+	writeNVDFixture(t, st)
+	ms, _, _, err := st.CVEMatches(t.Context(), "CVE-2099-0001", 1)
+	if err != nil || len(ms) != 1 {
+		t.Fatalf("%+v (%v)", ms, err)
+	}
+	c := ms[0].Condition
+	if c == nil || c.Unclear || len(c.Groups) != 1 || c.Groups[0].More != 0 || len(c.Groups[0].Names) != 2 ||
+		c.Groups[0].Names[0].Product != "windows_10" || c.Groups[0].Names[1].Product != "windows_11" ||
+		c.Groups[0].Names[0].Vendor != "microsoft" || c.Groups[0].Names[0].Part != "o" || c.Groups[0].Names[0].Version != "-" {
+		t.Errorf("condition %+v", c)
+	}
+	if ms[0].AffectedEntry != nil {
+		t.Errorf("affected_entry %v", *ms[0].AffectedEntry)
+	}
+}
+
+func TestAGroupListsTenNamesAndCountsTheRest(t *testing.T) {
+	st := catalogue(t)
+	var names []security.ConfigMatch
+	for i := range 13 {
+		names = append(names, security.ConfigMatch{Part: "o", Vendor: "microsoft", Product: fmt.Sprintf("windows_%02d", i)})
+	}
+	expr := widgetExpr(names...)
+	writeExpr(t, st, "CVE-2026-0001", 0, &expr)
+	ms, _, _, err := st.CVEMatches(t.Context(), "CVE-2026-0001", 1)
+	if err != nil || len(ms) != 1 || ms[0].Condition == nil || len(ms[0].Condition.Groups) != 1 {
+		t.Fatalf("%+v (%v)", ms, err)
+	}
+	g := ms[0].Condition.Groups[0]
+	if len(g.Names) != 10 || g.More != 3 || g.Names[0].Product != "windows_00" || g.Names[9].Product != "windows_09" {
+		t.Errorf("group %+v", g)
+	}
+}
+
+func TestAMatchWhoseConfigurationIsMissingIsUnclear(t *testing.T) {
+	st := catalogue(t)
+	writeExpr(t, st, "CVE-2026-0001", 3, nil)
+	ms, _, _, err := st.CVEMatches(t.Context(), "CVE-2026-0001", 1)
+	if err != nil || len(ms) != 1 || !reflect.DeepEqual(ms[0].Condition, &Condition{Groups: []ConditionGroup{}, Unclear: true}) {
+		t.Fatalf("%+v (%v)", ms, err)
+	}
+	b, _ := json.Marshal(ms[0].Condition)
+	if string(b) != `{"groups":[],"unclear":true}` {
+		t.Errorf("json %s", b)
+	}
+}
+
+func TestANegatedExpressionIsUnclear(t *testing.T) {
+	st := catalogue(t)
+	expr := widgetExpr(security.ConfigMatch{Part: "o", Vendor: "microsoft", Product: "windows"})
+	expr.Negate = true
+	writeExpr(t, st, "CVE-2026-0001", 0, &expr)
+	ms, _, _, err := st.CVEMatches(t.Context(), "CVE-2026-0001", 1)
+	if err != nil || len(ms) != 1 || !reflect.DeepEqual(ms[0].Condition, &Condition{Groups: []ConditionGroup{}, Unclear: true}) {
+		t.Fatalf("%+v (%v)", ms, err)
+	}
+}
+
+func TestACVEWithoutConditions(t *testing.T) {
+	st := catalogue(t)
+	securityFixture(t, st)
+	ctx := t.Context()
+	for _, id := range []string{"CVE-2024-6387", "CVE-2025-1000"} {
+		ms, _, _, err := st.CVEMatches(ctx, id, 1)
+		if err != nil || len(ms) == 0 {
+			t.Fatalf("%s: %+v (%v)", id, ms, err)
+		}
+		for _, m := range ms {
+			if m.Condition != nil || m.AffectedEntry != nil {
+				t.Errorf("%s: %+v", id, m)
+			}
+			b, _ := json.Marshal(m)
+			if !strings.Contains(string(b), `"condition":null`) || !strings.Contains(string(b), `"affected_entry":null`) {
+				t.Errorf("json %s", b)
+			}
+		}
+	}
+	as, _, _, err := st.CVEAffected(ctx, "CVE-2024-6387", 1)
+	if err != nil || len(as) != 2 {
+		t.Fatalf("%+v (%v)", as, err)
+	}
+	for _, a := range as {
+		b, _ := json.Marshal(a)
+		if a.Platforms == nil || a.Changes == nil || !strings.Contains(string(b), `"platforms":[]`) || !strings.Contains(string(b), `"changes":[]`) {
+			t.Errorf("row %+v json %s", a, b)
+		}
+	}
+}
+
+func TestAMatchFromAnEntrySaysWhichEntry(t *testing.T) {
+	st := catalogue(t)
+	writeCVEFixture(t, st, "CVE-2099-1002")
+	writeNVDFixture(t, st)
+	ctx := t.Context()
+	ms, _, _, err := st.CVEMatches(ctx, "CVE-2099-1002", 1)
+	if err != nil || len(ms) != 1 || ms[0].Source != "cna" || ms[0].Vendor != "acme" || ms[0].Product != "widget" ||
+		ms[0].AffectedEntry == nil || *ms[0].AffectedEntry != 1 || ms[0].Condition != nil {
+		t.Fatalf("%+v (%v)", ms, err)
+	}
+	as, _, _, err := st.CVEAffected(ctx, "CVE-2099-1002", 1)
+	if err != nil || len(as) != 1 || as[0].EntryOrd != 1 || as[0].Source != "cna" || as[0].LessThan != "1.19.2" {
+		t.Fatalf("%+v (%v)", as, err)
+	}
+	nm, _, _, err := st.CVEMatches(ctx, "CVE-2099-0001", 1)
+	if err != nil || len(nm) != 1 || nm[0].AffectedEntry != nil {
+		t.Fatalf("%+v (%v)", nm, err)
+	}
+}
+
+func TestTheAffectedCardListsEveryRowThePublishersFirst(t *testing.T) {
+	st := catalogue(t)
+	writeCVEFixture(t, st, "CVE-2099-1003")
+	as, more, total, err := st.CVEAffected(t.Context(), "CVE-2099-1003", 1)
+	if err != nil || more || total != 3 || len(as) != 3 {
+		t.Fatalf("%+v more %v total %d (%v)", as, more, total, err)
+	}
+	if as[0].Source != "cna" || as[0].Vendor != "Acme" || as[0].VendorKey != "acme" || as[0].ProductKey != "widget" {
+		t.Errorf("publisher's row %+v", as[0])
+	}
+	for i, container := range []string{"CISA-ADP", "redhat-SADP"} {
+		a := as[i+1]
+		if a.Source != "adp" || a.Container != container || a.EntryOrd != i || a.VendorKey != "" || a.ProductKey != "" {
+			t.Errorf("adp row %d: %+v", i, a)
+		}
 	}
 }

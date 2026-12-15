@@ -82,10 +82,47 @@ func TestANegationIsKept(t *testing.T) {
 	a := RawConfig{Negate: true, Nodes: nodes}
 	b := RawConfig{Nodes: []RawNode{{Negate: true, Matches: nodes[0].Matches}}}
 	for name, raw := range map[string]RawConfig{"configuration": a, "node": b} {
-		ms, _, keep, _ := ReadConfiguration("nvd", raw)
+		ms, expr, keep, _ := ReadConfiguration("nvd", raw)
 		if !keep || len(ms) != 1 {
 			t.Errorf("%s: keep=%v matches=%d", name, keep, len(ms))
 		}
+		// the stored expression says so: the page never reads a negation as a plain list
+		if (name == "configuration" && !expr.Negate) || (name == "node" && (expr.Negate || len(expr.Nodes) != 1 || !expr.Nodes[0].Negate)) {
+			t.Errorf("%s: stored %+v", name, expr)
+		}
+	}
+}
+
+func TestRequiresRefusesAnOperatorThatIsNotANDOrOR(t *testing.T) {
+	ms, expr, _, _ := ReadConfiguration("nvd", runningOn())
+	for name, e := range map[string]ConfigExpr{
+		"expression":                func() ConfigExpr { _, e, _, _ := ReadConfiguration("nvd", runningOn()); e.Operator = "XOR"; return e }(),
+		"empty expression operator": func() ConfigExpr { _, e, _, _ := ReadConfiguration("nvd", runningOn()); e.Operator = ""; return e }(),
+		"node": func() ConfigExpr {
+			_, e, _, _ := ReadConfiguration("nvd", runningOn())
+			e.Nodes[1].Operator = "NAND"
+			return e
+		}(),
+		"own node": func() ConfigExpr {
+			_, e, _, _ := ReadConfiguration("nvd", runningOn())
+			e.Nodes[0].Operator = ""
+			return e
+		}(),
+	} {
+		if groups, ok := e.Requires(ms[0]); ok {
+			t.Errorf("%s: ok with %+v", name, groups)
+		}
+	}
+	if _, ok := expr.Requires(ms[0]); !ok {
+		t.Error("the plain expression is refused")
+	}
+}
+
+func TestRequiresRefusesAGroupWithNoNames(t *testing.T) {
+	ms, e, _, _ := ReadConfiguration("nvd", runningOn())
+	e.Nodes[1].Matches = []ConfigMatch{}
+	if groups, ok := e.Requires(ms[0]); ok {
+		t.Errorf("ok with %+v", groups)
 	}
 }
 

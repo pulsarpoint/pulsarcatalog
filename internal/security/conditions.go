@@ -192,13 +192,13 @@ func (c ConfigMatch) holds(m CPEMatch) bool {
 // applying only together with a name of every group. ok is false when e cannot be put that
 // way.
 func (e ConfigExpr) Requires(m CPEMatch) (groups [][]ConfigMatch, ok bool) {
-	if e.Unreadable != "" || e.Negate {
+	if e.Unreadable != "" || e.Negate || (e.Operator != "AND" && e.Operator != "OR") {
 		return nil, false
 	}
 	found := false
 	holding := make([]bool, len(e.Nodes))
 	for i, n := range e.Nodes {
-		if n.Negate || (n.Operator == "AND" && len(n.Matches) > 1) {
+		if n.Negate || (n.Operator != "AND" && n.Operator != "OR") || (n.Operator == "AND" && len(n.Matches) > 1) {
 			return nil, false
 		}
 		for _, c := range n.Matches {
@@ -216,6 +216,9 @@ func (e ConfigExpr) Requires(m CPEMatch) (groups [][]ConfigMatch, ok bool) {
 	for i, n := range e.Nodes {
 		if holding[i] {
 			continue
+		}
+		if len(n.Matches) == 0 { // a group with no name can never be met
+			return nil, false
 		}
 		for _, c := range n.Matches {
 			if c.Unreadable != "" {

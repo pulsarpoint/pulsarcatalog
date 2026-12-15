@@ -379,6 +379,14 @@ func TestVulnerabilityAPI(t *testing.T) {
 	if m := d.Matches.Items[1]; m["vendor_key"] != "redhat" || m["product_key"] != "enterprise linux" {
 		t.Errorf("a match's keys: %+v", m)
 	}
+	// the new fields: a plain row has no condition, an NVD row no entry; an affected row says whose it is
+	if m := d.Matches.Items[0]; m["condition"] != nil || m["affected_entry"] != nil {
+		t.Errorf("a plain match: %+v", m)
+	}
+	if a := d.Affected.Items[0]; a["source"] != "cna" || a["entry_ord"] != float64(0) || a["container"] != "" ||
+		!reflect.DeepEqual(a["platforms"], []any{}) || !reflect.DeepEqual(a["changes"], []any{}) {
+		t.Errorf("an affected row: %+v", a)
+	}
 	if a := d.Affected.Items[1]; a["vendor_key"] != "redhat" || a["product_key"] != "enterprise linux" {
 		t.Errorf("an affected row's keys: %+v", a)
 	}
