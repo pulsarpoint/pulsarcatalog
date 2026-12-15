@@ -45,7 +45,8 @@ const errSecuritySetUnreadable = "the stored security set cannot be read"
 //  1. the target's pointer is read: one that cannot be read as the format is not written over
 //     (the push fails, nothing is written);
 //  2. when it is the stored pointer's text, the tick's push (verify false) of a target whose
-//     parts were checked within securityVerifyEvery ends there: UpToDate, recorded;
+//     parts were checked within securityVerifyEvery, and whose last security push did not fail
+//     (a failed check is checked again by the next push), ends there: UpToDate, recorded;
 //  3. otherwise the parts are listed once, and every part the stored pointer names that the
 //     listing does not show with the pointer's bytes is read from the store and uploaded, one
 //     after another (a part the store no longer holds, or whose bytes are not its name, means
@@ -156,7 +157,7 @@ func (s *Service) pushSecurityOnce(ctx context.Context, lock *store.SessionLock,
 		return p.fail(err) // one that cannot be understood is not written over
 	}
 	same := has && heldRaw == set.Raw
-	if same && !verify && t.SecurityPointer == set.Raw && !t.SecurityVerifiedAt.IsZero() && // 2
+	if same && !verify && t.SecurityError == "" && t.SecurityPointer == set.Raw && !t.SecurityVerifiedAt.IsZero() && // 2
 		!s.clock().After(t.SecurityVerifiedAt.Add(securityVerifyEvery)) {
 		p.r.Outcome = UpToDate
 		return p.record(set.Raw, t.SecurityCleanupFailed, false)

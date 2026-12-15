@@ -74,6 +74,8 @@ func (r PushResult) Line() string {
 		return fmt.Sprintf("%s: no version is made yet", r.Name)
 	case Checked:
 		return fmt.Sprintf("%s: checked, not ahead of this database", r.Name)
+	case NoSet:
+		return fmt.Sprintf("%s: no security set is made yet", r.Name)
 	}
 	return fmt.Sprintf("%s: removed", r.Name)
 }

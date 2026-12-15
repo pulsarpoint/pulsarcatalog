@@ -9,6 +9,8 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"gocloud.dev/blob"
 	"gocloud.dev/blob/memblob"
@@ -214,5 +216,31 @@ func TestThePointerIsWrittenAsMade(t *testing.T) {
 func TestTheTimeFormatsAreOne(t *testing.T) {
 	if secset.TimeFormat != publish.TimeFormat {
 		t.Fatalf("%q %q", secset.TimeFormat, publish.TimeFormat)
+	}
+}
+
+// What ReadSecurityPointer says of an object that does not parse is bounded and on one line: the
+// object is the target's, of any content up to the cap, and the error is stored and logged.
+func TestAnUnreadablePointersErrorIsShort(t *testing.T) {
+	b := memblob.OpenBucket(nil)
+	defer b.Close()
+	ctx := t.Context()
+	for name, s := range map[string]string{
+		"large":                  `{"format":"` + strings.Repeat("é", 330_000) + `"}`,
+		"an unknown large field": `{"` + strings.Repeat("y", 600_000) + `":1}`,
+		"control characters":     "{\"format\":\"a\nb\x1b[31mred\r\"}",
+	} {
+		if err := b.WriteAll(ctx, publish.SecurityLatestKey, []byte(s), nil); err != nil {
+			t.Fatal(err)
+		}
+		_, _, ok, err := publish.ReadSecurityPointer(ctx, b)
+		if err == nil || ok {
+			t.Fatalf("%s: %v %v", name, ok, err)
+		}
+		text := err.Error()
+		if len(text) > 300 || !utf8.ValidString(text) || strings.ContainsFunc(text, unicode.IsControl) ||
+			!strings.HasPrefix(text, "publish: "+publish.SecurityLatestKey+" is not a pointer of "+secset.Format+": ") {
+			t.Errorf("%s: %d bytes: %q", name, len(text), text)
+		}
 	}
 }

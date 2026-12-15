@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"gocloud.dev/blob"
 	"gocloud.dev/gcerrors"
@@ -34,16 +37,38 @@ var securityPartKey = regexp.MustCompile(`^v1/security/parts/[0-9a-f]{64}\.jsonl
 // the bucket has none. An object over secset.MaxPointer, and a text secset.ParsePointer refuses
 // (another format, an unknown field, a text not written as the format writes it), are errors: a
 // pointer that cannot be read is not written over. An error never carries the bucket's name or
-// its endpoint.
+// its endpoint, and holds at most maxReasonBytes of the parse error's text, on one line.
 func ReadSecurityPointer(ctx context.Context, b *blob.Bucket) (p secset.Pointer, raw string, ok bool, err error) {
 	data, ok, err := readBounded(ctx, b, SecurityLatestKey, secset.MaxPointer)
 	if !ok || err != nil {
 		return secset.Pointer{}, "", false, err
 	}
 	if p, err = secset.ParsePointer(data); err != nil {
-		return secset.Pointer{}, "", false, fmt.Errorf("publish: %s is not a pointer of %s: %w", SecurityLatestKey, secset.Format, err)
+		return secset.Pointer{}, "", false, fmt.Errorf("publish: %s is not a pointer of %s: %s", SecurityLatestKey, secset.Format, clip(err.Error()))
 	}
 	return p, string(data), true, nil
+}
+
+// maxReasonBytes is the most of a parse error's text ReadSecurityPointer passes on: the error
+// can quote the target's object (up to secset.MaxPointer), and it is stored and logged.
+const maxReasonBytes = 200
+
+// clip is s cut to maxReasonBytes at a rune boundary, its control characters replaced by spaces.
+func clip(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	if len(s) > maxReasonBytes {
+		cut := maxReasonBytes
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = s[:cut] + "…"
+	}
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
 }
 
 // WriteSecurityPointer writes the pointer's text raw, as the make stored it. A text

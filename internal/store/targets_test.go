@@ -433,6 +433,7 @@ func TestTheTargetsThatTakeSecurityDataAndTheirLock(t *testing.T) {
 	}
 	var classid, objid int64
 	if err := d.QueryRowContext(ctx, `SELECT classid::bigint, objid::bigint FROM pg_locks WHERE locktype = 'advisory' AND granted
+		AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
 		AND classid::bigint = 7050247 AND objsubid = 1`).Scan(&classid, &objid); err != nil || objid != int64(ids["on-with"]) {
 		t.Fatalf("the lock's key: %d %d (%v)", classid, objid, err)
 	}

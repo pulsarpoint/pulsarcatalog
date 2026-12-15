@@ -1,7 +1,6 @@
 package catalog_test
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -106,9 +105,8 @@ func (e *env) holdsSet(name string, set secset.Pointer, raw string) {
 		if err != nil {
 			e.t.Fatal(err)
 		}
-		want, ok, err := e.st.SecurityPartData(e.t.Context(), ref.SHA256)
-		if err == nil && ok && !bytes.Equal(data, want) {
-			e.t.Fatalf("%s: part %s is not the stored bytes", name, ref.Name)
+		if got := sum(data); got != ref.SHA256 {
+			e.t.Fatalf("%s: part %s holds bytes of SHA-256 %s, want %s", name, ref.Name, got, ref.SHA256)
 		}
 	}
 }
@@ -593,6 +591,22 @@ func TestNothingIsPushedWhileNoSetIsStored(t *testing.T) {
 	if raw, parts := e.securityIn("r2"); raw != held || len(parts) != 0 {
 		t.Fatalf("%q %v", raw, parts)
 	}
+	// in the background, a NoSet is not logged
+	bg, stop := context.WithCancel(t.Context())
+	svc.Background(bg)
+	t.Cleanup(func() { stop(); svc.Wait() })
+	svc.StartSecurityPush(id)
+	svc.StartSecurityPushAll()
+	svc.Wait()
+	if l := e.logged(); l != "" {
+		t.Errorf("logged %q", l)
+	}
+	if e.opened != 0 {
+		t.Fatalf("the bucket was opened %d times", e.opened)
+	}
+	if line := (catalog.PushResult{Name: "r2", Outcome: catalog.NoSet}).Line(); line != "r2: no security set is made yet" {
+		t.Errorf("the catalogue's line of a NoSet: %q", line)
+	}
 }
 
 // A stored pointer that does not parse (a release tightened the format) is a failed push, not
@@ -662,6 +676,16 @@ func TestATargetThatDoesNotTakeSecurityDataIsOff(t *testing.T) {
 			t.Errorf("%s: %+v", name, s)
 		}
 	}
+	// in the background, an Off is not logged
+	bg, stop := context.WithCancel(t.Context())
+	svc.Background(bg)
+	t.Cleanup(func() { stop(); svc.Wait() })
+	svc.StartSecurityPush(plain)
+	svc.StartSecurityPush(off)
+	svc.Wait()
+	if l := e.logged(); l != "" {
+		t.Errorf("logged %q", l)
+	}
 }
 
 func TestASecurityPushRunsBesideTheOthers(t *testing.T) {
@@ -713,12 +737,18 @@ func TestPushAllPushesEveryTargetThatTakesIt(t *testing.T) {
 	if !strings.Contains(e.logged(), "on-with: ") {
 		t.Errorf("the log: %s", e.logged())
 	}
-	// a push of an unchanged set is not logged
+	// the tick, an hour on, does not check the parts again (verify false), and an unchanged set is
+	// not logged
 	before := e.logged()
+	rec := e.record("on-with")
+	now = now.Add(time.Hour)
 	svc.StartSecurityPushAll()
 	svc.Wait()
 	if after := e.logged(); after != before {
 		t.Errorf("logged %q", strings.TrimPrefix(after, before))
+	}
+	if ops := rec.take(); !slices.Equal(ops, []string{"read " + publish.SecurityLatestKey}) {
+		t.Fatalf("calls %v", ops)
 	}
 }
 
@@ -823,5 +853,171 @@ func TestALostSecurityLockWritesNoPointerAndDeletesNothing(t *testing.T) {
 	}
 	if s := e.securityTarget("r2"); s.pointer != c.Raw || s.err != "" {
 		t.Fatalf("%+v", s)
+	}
+}
+
+// A push that failed (the check found a part missing and could not put it back) is not forgotten
+// by the next tick: the target's error sends it past the cheap path, so it lists again.
+func TestAFailedCheckIsCheckedAgainByTheNextTick(t *testing.T) {
+	e := newEnv(t)
+	var now time.Time
+	svc := securitySet(t, e, &now)
+	set := e.storedSecurity()
+	id := e.addSecurity(svc, "r2")
+	e.pushSecurity(svc, id, false, catalog.Pushed)
+	checked := now
+	gone := publish.SecurityPartKey(set.Pointer.Parts[0].SHA256)
+	if err := e.bucket("r2").Delete(t.Context(), gone); err != nil {
+		t.Fatal(err)
+	}
+	rec := e.record("r2")
+	refuse := func(what string) {
+		rec.failWith(func(op, _ string) error {
+			if op == what {
+				return errDenied
+			}
+			return nil
+		})
+	}
+	// "Publish security data now": the put is refused
+	refuse("put")
+	now = now.Add(time.Hour)
+	e.pushSecurity(svc, id, true, catalog.Failed)
+	if s := e.securityTarget("r2"); s.err == "" || !at(s.verifiedAt, checked) {
+		t.Fatalf("%+v", s)
+	}
+	// the tick lists again; a listing that still fails keeps its error
+	refuse("list")
+	rec.take()
+	now = now.Add(5 * time.Minute)
+	e.pushSecurity(svc, id, false, catalog.Failed)
+	if ops := rec.take(); count(ops, "list ") != 1 {
+		t.Fatalf("calls %v", ops)
+	}
+	if s := e.securityTarget("r2"); s.err == "" {
+		t.Fatalf("the error was cleared: %+v", s)
+	}
+	// the next tick puts the part back and clears the error
+	rec.failWith(nil)
+	now = now.Add(5 * time.Minute)
+	if r := e.pushSecurity(svc, id, false, catalog.Pushed); r.Restored != 1 {
+		t.Fatalf("%+v", r)
+	}
+	e.holdsSet("r2", set.Pointer, set.Raw)
+	if s := e.securityTarget("r2"); s.err != "" || !at(s.verifiedAt, now) {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// "Publish security data now" checks the parts, however recent the last check.
+func TestTheButtonChecksTheParts(t *testing.T) {
+	e := newEnv(t)
+	var now time.Time
+	svc := securitySet(t, e, &now)
+	set := e.storedSecurity()
+	id := e.addSecurity(svc, "r2")
+	e.pushSecurity(svc, id, false, catalog.Pushed)
+	gone := publish.SecurityPartKey(set.Pointer.Parts[0].SHA256)
+	if err := e.bucket("r2").Delete(t.Context(), gone); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour)
+	bg, stop := context.WithCancel(t.Context())
+	svc.Background(bg)
+	t.Cleanup(func() { stop(); svc.Wait() })
+	svc.StartSecurityPush(id)
+	svc.Wait()
+	e.holdsSet("r2", set.Pointer, set.Raw)
+	if l := e.logged(); !strings.Contains(l, "r2: ") || !strings.Contains(l, "1 part was put back") {
+		t.Errorf("the log: %q", l)
+	}
+}
+
+// The tick's cheap path rests on the target's own latest.json, not on the database's record of
+// it: a pointer deleted on the target, or replaced by an older set's, is written again once the
+// parts are checked.
+func TestTheTickReadsTheTargetsOwnPointer(t *testing.T) {
+	e := newEnv(t)
+	var now time.Time
+	svc := securitySet(t, e, &now)
+	a := e.storedSecurity()
+	id := e.addSecurity(svc, "r2")
+	e.pushSecurity(svc, id, false, catalog.Pushed)
+	now = now.Add(time.Hour)
+	e.remakeSecurity(svc, 1)
+	bset := e.storedSecurity()
+	e.pushSecurity(svc, id, false, catalog.Pushed)
+	b := e.bucket("r2")
+	rec := e.record("r2")
+	for name, damage := range map[string]func() error{
+		"deleted":  func() error { return b.Delete(t.Context(), publish.SecurityLatestKey) },
+		"replaced": func() error { return b.WriteAll(t.Context(), publish.SecurityLatestKey, []byte(a.Raw), nil) },
+	} {
+		if err := damage(); err != nil {
+			t.Fatal(err)
+		}
+		rec.take()
+		now = now.Add(time.Minute)
+		e.pushSecurity(svc, id, false, catalog.Pushed)
+		ops := rec.take()
+		list, pointer := slices.Index(ops, "list "+publish.SecurityPartsPrefix), slices.Index(ops, putPointer)
+		if list < 0 || pointer < list {
+			t.Fatalf("%s: calls %v", name, ops)
+		}
+		e.holdsSet("r2", bset.Pointer, bset.Raw)
+	}
+}
+
+// A target moved to another place during its push is pushed again where it is now: the new place
+// holds the whole set, the switch stays, the record is the new place's.
+func TestATargetMovedDuringItsSecurityPushIsPushedWhereItIsNow(t *testing.T) {
+	e := newEnv(t)
+	var now time.Time
+	svc := securitySet(t, e, &now)
+	set := e.storedSecurity()
+	id := e.addSecurity(svc, "r2")
+	moved := false
+	defer catalog.SetSecurityBeforeRecheck(func() {
+		if !moved {
+			moved = true
+			if err := svc.EditTarget(t.Context(), id, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "elsewhere",
+				Enabled: true}, "owner"); err != nil {
+				t.Error(err)
+			}
+		}
+	})()
+	e.pushSecurity(svc, id, false, catalog.Pushed)
+	if !moved {
+		t.Fatal("the seam did not run")
+	}
+	e.holdsSet("elsewhere", set.Pointer, set.Raw)
+	if s := e.securityTarget("r2"); s.pointer != set.Raw || s.err != "" || !at(s.verifiedAt, now) {
+		t.Fatalf("%+v", s)
+	}
+	if g, err := e.st.PublishTarget(t.Context(), id); err != nil || !g.Security || g.Bucket != "elsewhere" {
+		t.Fatalf("%+v %v", g, err)
+	}
+}
+
+// A target that held no pointer has nothing of ours to clean up: an object of the part form put
+// there before the first push stays, and goes with the push of the next new pointer.
+func TestTheFirstPushDeletesNothing(t *testing.T) {
+	e := newEnv(t)
+	var now time.Time
+	svc := securitySet(t, e, &now)
+	id := e.addSecurity(svc, "r2")
+	stray := publish.SecurityPartKey(sumOf("a part of someone else's"))
+	if err := e.bucket("r2").WriteAll(t.Context(), stray, []byte("x"), nil); err != nil {
+		t.Fatal(err)
+	}
+	e.pushSecurity(svc, id, false, catalog.Pushed)
+	if ok, _ := e.bucket("r2").Exists(t.Context(), stray); !ok {
+		t.Fatal("the first push deleted")
+	}
+	now = now.Add(time.Hour)
+	e.remakeSecurity(svc, 1)
+	e.pushSecurity(svc, id, false, catalog.Pushed)
+	if ok, _ := e.bucket("r2").Exists(t.Context(), stray); ok {
+		t.Fatal("the stray part stayed after the next new pointer")
 	}
 }
