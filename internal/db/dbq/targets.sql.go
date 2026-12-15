@@ -146,8 +146,8 @@ func (q *Queries) EnabledSecurityTargets(ctx context.Context) ([]EnabledSecurity
 
 const insertPublishTarget = `-- name: InsertPublishTarget :one
 
-INSERT INTO publish_targets (name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, nuclei, updated_by, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+INSERT INTO publish_targets (name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, nuclei, security, updated_by, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 RETURNING id
 `
 
@@ -162,6 +162,7 @@ type InsertPublishTargetParams struct {
 	SecretKey   []byte
 	Enabled     bool
 	Nuclei      bool
+	Security    bool
 	UpdatedBy   string
 	UpdatedAt   time.Time
 }
@@ -180,6 +181,7 @@ func (q *Queries) InsertPublishTarget(ctx context.Context, arg InsertPublishTarg
 		arg.SecretKey,
 		arg.Enabled,
 		arg.Nuclei,
+		arg.Security,
 		arg.UpdatedBy,
 		arg.UpdatedAt,
 	)
@@ -560,7 +562,8 @@ func (q *Queries) SetNucleiFloors(ctx context.Context) error {
 const updatePublishTarget = `-- name: UpdatePublishTarget :execrows
 UPDATE publish_targets SET name = $1, endpoint = $2, endpoint_key = $3, region = $4, bucket = $5, prefix = $6,
     access_key = COALESCE($7::bytea, access_key), secret_key = COALESCE($8::bytea, secret_key),
-    enabled = $9, nuclei = $10, updated_by = $11, updated_at = $12,
+    enabled = $9, nuclei = $10, security = COALESCE($11::boolean, security),
+    updated_by = $12, updated_at = $13,
     pushed_version = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN pushed_version ELSE 0 END,
     pushed_at = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN pushed_at END,
     last_error = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN last_error ELSE '' END,
@@ -575,7 +578,7 @@ UPDATE publish_targets SET name = $1, endpoint = $2, endpoint_key = $3, region =
     security_error = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN security_error ELSE '' END,
     security_cleanup_failed = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN security_cleanup_failed ELSE 0 END,
     security_verified_at = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN security_verified_at END
-WHERE id = $13
+WHERE id = $14
 `
 
 type UpdatePublishTargetParams struct {
@@ -589,12 +592,14 @@ type UpdatePublishTargetParams struct {
 	SecretKey   []byte
 	Enabled     bool
 	Nuclei      bool
+	Security    sql.NullBool
 	UpdatedBy   string
 	UpdatedAt   time.Time
 	ID          int32
 }
 
-// An edit: a key left out (NULL) keeps the stored one. A target moved to another place
+// An edit: a key left out (NULL) keeps the stored one, and so does the security switch left out
+// (NULL). A target moved to another place
 // (endpoint, bucket or prefix) holds no version, no templates and no security set there yet: its
 // state, the catalogue's, the templates' and the security set's, starts again.
 func (q *Queries) UpdatePublishTarget(ctx context.Context, arg UpdatePublishTargetParams) (int64, error) {
@@ -609,6 +614,7 @@ func (q *Queries) UpdatePublishTarget(ctx context.Context, arg UpdatePublishTarg
 		arg.SecretKey,
 		arg.Enabled,
 		arg.Nuclei,
+		arg.Security,
 		arg.UpdatedBy,
 		arg.UpdatedAt,
 		arg.ID,

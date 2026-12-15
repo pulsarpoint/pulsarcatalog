@@ -14,12 +14,13 @@ import (
 )
 
 // TargetInput is a target as an admin saves it. On an edit, a key left empty keeps the stored
-// one.
+// one, and so does Security left nil.
 type TargetInput struct {
 	Name, Endpoint, Region, Bucket, Prefix string
 	AccessKey, SecretKey                   string
 	Enabled                                bool
-	Nuclei                                 bool // the target takes the Nuclei templates
+	Nuclei                                 bool  // the target takes the Nuclei templates
+	Security                               *bool // the target takes the security set; nil: off for a new target, the stored value on an edit
 }
 
 // The refusals of a save. Their texts are shown as they are: none repeats an endpoint, a
@@ -46,7 +47,8 @@ func hasControl(s string) bool { return strings.ContainsFunc(s, unicode.IsContro
 // trailing slash, the prefix as publish.CleanPrefix gives it. newTarget asks for both keys.
 func (s *Service) clean(in TargetInput, newTarget bool) (store.PublishTarget, error) {
 	t := store.PublishTarget{Name: strings.TrimSpace(in.Name), Endpoint: strings.TrimRight(strings.TrimSpace(in.Endpoint), "/"),
-		Region: strings.TrimSpace(in.Region), Bucket: strings.TrimSpace(in.Bucket), Enabled: in.Enabled, Nuclei: in.Nuclei}
+		Region: strings.TrimSpace(in.Region), Bucket: strings.TrimSpace(in.Bucket), Enabled: in.Enabled, Nuclei: in.Nuclei,
+		Security: in.Security != nil && *in.Security}
 	if t.Name == "" || hasControl(t.Name) {
 		return t, bad("Give the target a name (one line of text).")
 	}
@@ -88,7 +90,7 @@ func (s *Service) clean(in TargetInput, newTarget bool) (store.PublishTarget, er
 }
 
 // AddTarget adds a target and returns its id; when it is on, its first push (and, when it takes
-// them, its first template push) starts in the background. Refused: no machine key (ErrNoSecretKey), a field as typed (*BadTargetError),
+// them, its first template push and its first security push) starts in the background. Refused: no machine key (ErrNoSecretKey), a field as typed (*BadTargetError),
 // the backup bucket (ErrBackupBucket), a name or a place another target has.
 func (s *Service) AddTarget(ctx context.Context, in TargetInput, by string) (int32, error) {
 	if s.key == nil {
@@ -108,15 +110,20 @@ func (s *Service) AddTarget(ctx context.Context, in TargetInput, by string) (int
 		if t.Nuclei {
 			s.StartNucleiPush(id)
 		}
+		if t.Security {
+			s.StartSecurityPush(id)
+		}
 	}
 	return id, nil
 }
 
 // EditTarget saves an edit of target id, refused as AddTarget is (store.ErrNotFound when
 // there is no such target); a key left empty keeps the stored one, but keys that do not open
-// with this machine's key are entered both again. When the target is on, a push (and a template
-// push, when it takes them) starts in the background (a target switched on gets the newest
-// version); switched off, the first make no longer waits for its check.
+// with this machine's key are entered both again; in.Security nil keeps the stored switch. When
+// the target is on, a push (and a template push, when it takes them) starts in the background (a
+// target switched on gets the newest version), and a security push when it now takes the security
+// set and did not before (switched on, or its Security switched on); switched off, the first make
+// no longer waits for its check.
 func (s *Service) EditTarget(ctx context.Context, id int32, in TargetInput, by string) error {
 	if s.key == nil {
 		return ErrNoSecretKey
@@ -133,13 +140,19 @@ func (s *Service) EditTarget(ctx context.Context, id int32, in TargetInput, by s
 		return err
 	}
 	t.ID, t.UpdatedBy, t.UpdatedAt = id, by, s.clock()
-	if err := s.st.UpdatePublishTarget(ctx, t); err != nil {
+	if err := s.st.EditPublishTarget(ctx, t, in.Security); err != nil {
 		return err
+	}
+	if in.Security == nil {
+		t.Security = stored.Security
 	}
 	if t.Enabled {
 		s.StartPush(id)
 		if t.Nuclei {
 			s.StartNucleiPush(id)
+		}
+		if t.Security && !(stored.Enabled && stored.Security) {
+			s.StartSecurityPush(id)
 		}
 	} else {
 		s.checked(id) // the first make no longer waits for its check

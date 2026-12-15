@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -166,7 +167,7 @@ func (s *Service) securityMakeNeeded(ctx context.Context, in store.SecSetInputs)
 		s.logf("security set: %v; it is made again", err)
 		return true, nil
 	}
-	return !ok || set.Maker != secset.Maker || !set.Pointer.SameInputs(secset.Pointer{Feeds: in.Feeds, NamesBuiltAt: in.NamesBuiltAt}), nil
+	return !ok || securityNeeded(set, in), nil
 }
 
 // rowCVE is the CVE id of a row of a yearly part, the only rows whose part can be "".
@@ -184,4 +185,130 @@ func rowCVE(r secset.Row) string {
 		return v.CVEID
 	}
 	return fmt.Sprintf("%T", r)
+}
+
+// StartSecuritySet does, in the background, what a tick does for the security data: a make when
+// one is needed, then a push of every target that takes it. A make that fails is logged and
+// nothing is pushed in that round; a set that waits is logged once per reason, not every tick.
+//
+// The make ends (made, waits, not needed or failed) before any push starts. Two calls at once do
+// not make twice: the second's make finds the make lock taken and returns at once, as not needed,
+// and that call pushes the set stored then; a target's push lock is taken by one of the two
+// calls' pushes, the other's is Busy (not logged), and a push whose set is made again before it
+// writes the pointer starts again with the newer one.
+func (s *Service) StartSecuritySet() {
+	ctx := s.background()
+	if ctx == nil || ctx.Err() != nil { // none, or serve is stopping
+		return
+	}
+	s.wg.Go(func() {
+		_, waits, err := s.MakeSecuritySet(ctx)
+		if err != nil {
+			s.securityWaitSaidOnce("")
+			s.logf("security set: the make failed, so nothing is pushed in this round; it is tried again at the next tick: %v", err)
+			return
+		}
+		if s.securityWaitSaidOnce(waits) {
+			s.logf("security set: not made now, as %s; the set stored before, if any, is still pushed", waits)
+		}
+		s.pushSecurityAll(ctx)
+	})
+}
+
+// securityWaitSaidOnce says whether waits, the reason a make waits, is to be logged: it is when
+// it is not the reason last logged. "" (nothing waits, or a make ran) forgets the reason.
+func (s *Service) securityWaitSaidOnce(waits string) bool {
+	s.securityWaitMu.Lock()
+	defer s.securityWaitMu.Unlock()
+	if waits == s.securityWaitSaid {
+		return false
+	}
+	s.securityWaitSaid = waits
+	return waits != ""
+}
+
+// SecuritySetView is the stored security set as the Publishing page shows it, and whether a make
+// waits or is due. MadeAt, Parts, Bytes and Rows are the stored pointer's (its parts' sizes and
+// rows summed), the left-out counts the stored set's.
+type SecuritySetView struct {
+	MadeAt      time.Time // zero: none stored, or the stored one cannot be read
+	Parts       int
+	Bytes, Rows int64
+	Waits       string // why a make cannot run now; "" when it can or none is needed
+	Due         bool   // a make is needed and can run
+
+	LeftOutRecords, LeftOutNVD int64
+}
+
+// securityUnreadable is Waits for a stored set that cannot be read.
+const securityUnreadable = "the stored security set cannot be read; it is made again at the next make"
+
+// SecurityDelivery reads the stored security set and what a make would be made from, and says,
+// for each target given, whether it is pending: it takes the set (its switch is on) and the
+// pointer it was last left holding is not the stored one. No bucket is read and nothing is made.
+// A stored set that cannot be read is said in Waits (with the reason a make waits after it, when
+// one does), with no MadeAt and nothing pending; it is no error, an error of the database is.
+func (s *Service) SecurityDelivery(ctx context.Context, targets []store.PublishTarget) (SecuritySetView, map[int32]bool, error) {
+	in, err := s.st.SecuritySetInputs(ctx, namekey.Version)
+	if err != nil {
+		return SecuritySetView{}, nil, err
+	}
+	var v SecuritySetView
+	set, ok, err := s.st.SecuritySet(ctx)
+	unreadable := errors.Is(err, store.ErrSecuritySetUnreadable)
+	if err != nil && !unreadable {
+		return SecuritySetView{}, nil, err
+	}
+	v.Waits = in.NotReady
+	switch {
+	case unreadable:
+		v.Waits = securityUnreadable
+		if in.NotReady != "" {
+			v.Waits += "; " + in.NotReady
+		}
+	case ok:
+		v.MadeAt, v.Parts, v.Bytes, v.Rows = pointerSizes(set.Pointer)
+		v.LeftOutRecords, v.LeftOutNVD = set.LeftOutRecords, set.LeftOutNVD
+	}
+	v.Due = in.NotReady == "" && (unreadable || !ok || securityNeeded(set, in))
+	pending := map[int32]bool{}
+	for _, t := range targets {
+		if t.Security {
+			pending[t.ID] = ok && t.SecurityPointer != set.Raw
+		}
+	}
+	return v, pending, nil
+}
+
+// securityNeeded says whether the stored set (read) must be made again for the inputs in: it was
+// made by another secset.Maker, or from other lists or names.
+func securityNeeded(set store.SecSet, in store.SecSetInputs) bool {
+	return set.Maker != secset.Maker || !set.Pointer.SameInputs(secset.Pointer{Feeds: in.Feeds, NamesBuiltAt: in.NamesBuiltAt})
+}
+
+// pointerSizes is when a pointer's set was made (zero when its text is not a time), its parts and
+// their bytes and rows summed.
+func pointerSizes(p secset.Pointer) (madeAt time.Time, parts int, bytes, rows int64) {
+	madeAt, err := time.Parse(secset.TimeFormat, p.MadeAt)
+	if err != nil {
+		madeAt = time.Time{}
+	}
+	for _, ref := range p.Parts {
+		bytes, rows = bytes+ref.Bytes, rows+ref.Rows
+	}
+	return madeAt.UTC(), len(p.Parts), bytes, rows
+}
+
+// SecurityHeld reads a pointer's text that a target was last left holding: when its set was made
+// and its parts and their bytes. No text, or one that does not parse, gives zeros.
+func SecurityHeld(raw string) (madeAt time.Time, parts int, bytes int64) {
+	if raw == "" {
+		return time.Time{}, 0, 0
+	}
+	p, err := secset.ParsePointer([]byte(raw))
+	if err != nil {
+		return time.Time{}, 0, 0
+	}
+	madeAt, parts, bytes, _ = pointerSizes(p)
+	return madeAt, parts, bytes
 }

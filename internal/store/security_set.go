@@ -553,7 +553,19 @@ func (s *Store) DropSecurityPartsExcept(ctx context.Context, keep []string) (int
 	return n, db.CleanError(tx.Commit())
 }
 
-// SecuritySet reads the stored set; ok is false when none is stored.
+// ErrSecuritySetUnreadable is what SecuritySet's error is (errors.Is) when the stored pointer does
+// not parse; an error of the database is not.
+var ErrSecuritySetUnreadable = errors.New("the stored security set cannot be read")
+
+// unreadableSetError is SecuritySet's error for a stored pointer that does not parse.
+type unreadableSetError struct{ err error }
+
+func (e unreadableSetError) Error() string        { return "the stored security set: " + e.err.Error() }
+func (e unreadableSetError) Unwrap() error        { return e.err }
+func (e unreadableSetError) Is(target error) bool { return target == ErrSecuritySetUnreadable }
+
+// SecuritySet reads the stored set; ok is false when none is stored. A stored pointer that does
+// not parse is an error that is ErrSecuritySetUnreadable.
 func (s *Store) SecuritySet(ctx context.Context) (set SecSet, ok bool, err error) {
 	r, err := s.q.SecSet(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -564,7 +576,7 @@ func (s *Store) SecuritySet(ctx context.Context) (set SecSet, ok bool, err error
 	}
 	p, err := secset.ParsePointer([]byte(r.Pointer))
 	if err != nil {
-		return SecSet{}, false, fmt.Errorf("the stored security set: %w", err)
+		return SecSet{}, false, unreadableSetError{err}
 	}
 	return SecSet{Pointer: p, Raw: r.Pointer, MadeAt: r.MadeAt.UTC(), Maker: int(r.Maker), LeftOutRecords: r.LeftOutRecords,
 		LeftOutNVD: r.LeftOutNvd}, true, nil

@@ -335,16 +335,19 @@ func periodic(ctx context.Context, every time.Duration, jobs ...func(context.Con
 // import that is not merged (its merge failed, Service.MergeUnmerged), so its version is the
 // one the snapshot names, then the make while pending, then a push of every target that is on
 // and behind (in the background, each on its own: a target that failed is tried again here).
-// Then the Nuclei templates: their archives are made while a change waits, and pushed to every
-// target that is on and takes them (in the background, each on its own; a push makes what is
-// still pending first, and pushes nothing when that fails). While an import is being written
-// (store.ErrNucleiWriting) neither is done in this round: one line says so, nothing is recorded
-// on a target, and the next tick does both.
+// Then the security set (Service.StartSecuritySet, in the background: a make when one is needed,
+// then a push of every target that takes it), before the templates, so that their early return
+// never skips it. Then the Nuclei templates: their archives are made while a change waits, and
+// pushed to every target that is on and takes them (in the background, each on its own; a push
+// makes what is still pending first, and pushes nothing when that fails). While an import of
+// templates is being written (store.ErrNucleiWriting) neither is done in this round: one line
+// says so, nothing is recorded on a target, and the next tick does both.
 func publishTick(svc *catalog.Service, logf func(string, ...any)) func(context.Context) {
 	return func(ctx context.Context) {
 		mergeUnmergedLogged(ctx, svc, logf)
 		makeLogged(ctx, svc.MakeIfPending, logf)
 		svc.StartPushAll(true)
+		svc.StartSecuritySet()
 		_, err := svc.MakeNucleiIfPending(ctx)
 		switch {
 		case errors.Is(err, store.ErrNucleiWriting):

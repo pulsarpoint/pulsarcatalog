@@ -2,17 +2,19 @@
 -- pg_locks there (sqlc does not know the view).
 
 -- name: InsertPublishTarget :one
-INSERT INTO publish_targets (name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, nuclei, updated_by, updated_at)
-VALUES (@name, @endpoint, @endpoint_key, @region, @bucket, @prefix, @access_key, @secret_key, @enabled, @nuclei, @updated_by, @updated_at)
+INSERT INTO publish_targets (name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, nuclei, security, updated_by, updated_at)
+VALUES (@name, @endpoint, @endpoint_key, @region, @bucket, @prefix, @access_key, @secret_key, @enabled, @nuclei, @security, @updated_by, @updated_at)
 RETURNING id;
 
--- An edit: a key left out (NULL) keeps the stored one. A target moved to another place
+-- An edit: a key left out (NULL) keeps the stored one, and so does the security switch left out
+-- (NULL). A target moved to another place
 -- (endpoint, bucket or prefix) holds no version, no templates and no security set there yet: its
 -- state, the catalogue's, the templates' and the security set's, starts again.
 -- name: UpdatePublishTarget :execrows
 UPDATE publish_targets SET name = @name, endpoint = @endpoint, endpoint_key = @endpoint_key, region = @region, bucket = @bucket, prefix = @prefix,
     access_key = COALESCE(sqlc.narg(access_key)::bytea, access_key), secret_key = COALESCE(sqlc.narg(secret_key)::bytea, secret_key),
-    enabled = @enabled, nuclei = @nuclei, updated_by = @updated_by, updated_at = @updated_at,
+    enabled = @enabled, nuclei = @nuclei, security = COALESCE(sqlc.narg(security)::boolean, security),
+    updated_by = @updated_by, updated_at = @updated_at,
     pushed_version = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN pushed_version ELSE 0 END,
     pushed_at = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN pushed_at END,
     last_error = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN last_error ELSE '' END,

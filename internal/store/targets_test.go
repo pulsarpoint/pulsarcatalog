@@ -442,3 +442,51 @@ func TestTheTargetsThatTakeSecurityDataAndTheirLock(t *testing.T) {
 		t.Fatalf("after: %v", r)
 	}
 }
+
+// The security switch is written by an insert and by an edit that gives it; an edit that leaves it
+// out (UpdatePublishTarget, or EditPublishTarget with nil) keeps the stored value.
+func TestTheSecuritySwitchIsSaved(t *testing.T) {
+	st, _ := newStoreAndDB(t)
+	ctx := t.Context()
+	on := target("on", "https://r2.example", "on", "")
+	on.Security = true
+	id, err := st.InsertPublishTarget(ctx, on)
+	if err != nil {
+		t.Fatal(err)
+	}
+	off, err := st.InsertPublishTarget(ctx, target("off", "https://r2.example", "off", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	switchOf := func(id int32) bool {
+		t.Helper()
+		g, err := st.PublishTarget(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.Security
+	}
+	if !switchOf(id) || switchOf(off) {
+		t.Fatalf("after the inserts: %v %v", switchOf(id), switchOf(off))
+	}
+	edit := target("on", "https://r2.example", "on", "")
+	edit.ID, edit.AccessKey, edit.SecretKey = id, nil, nil
+	no, yes := false, true
+	for _, step := range []struct {
+		security *bool
+		want     bool
+	}{{nil, true}, {&no, false}, {nil, false}, {&yes, true}} {
+		if err := st.EditPublishTarget(ctx, edit, step.security); err != nil {
+			t.Fatal(err)
+		}
+		if got := switchOf(id); got != step.want {
+			t.Fatalf("after an edit with %v: %v, want %v", step.security, got, step.want)
+		}
+	}
+	if err := st.UpdatePublishTarget(ctx, edit); err != nil || !switchOf(id) {
+		t.Fatalf("an edit without the switch: %v %v", switchOf(id), err)
+	}
+	if err := st.EditPublishTarget(ctx, store.PublishTarget{ID: 9999, Name: "x", Endpoint: "https://x.example", Bucket: "x"}, &yes); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("no such target: %v", err)
+	}
+}

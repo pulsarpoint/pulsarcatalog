@@ -100,7 +100,7 @@ func (s *Store) InsertPublishTarget(ctx context.Context, t PublishTarget) (int32
 	id, err := s.q.InsertPublishTarget(ctx, dbq.InsertPublishTargetParams{Name: t.Name, Endpoint: t.Endpoint,
 		EndpointKey: config.EndpointKey(t.Endpoint), Region: t.Region,
 		Bucket: t.Bucket, Prefix: t.Prefix, AccessKey: t.AccessKey, SecretKey: t.SecretKey, Enabled: t.Enabled, Nuclei: t.Nuclei,
-		UpdatedBy: t.UpdatedBy, UpdatedAt: t.UpdatedAt.UTC().Truncate(time.Millisecond)})
+		Security: t.Security, UpdatedBy: t.UpdatedBy, UpdatedAt: t.UpdatedAt.UTC().Truncate(time.Millisecond)})
 	if err != nil {
 		return 0, targetSaveError(err)
 	}
@@ -111,13 +111,24 @@ func (s *Store) InsertPublishTarget(ctx context.Context, t PublishTarget) (int32
 // target moved to another place (endpoint, bucket or prefix) starts with no version pushed, no
 // icon object recorded and nothing of the templates or the security set recorded (no pointer,
 // time, error, ahead mark or count): the new place holds nothing. The Nuclei switch is saved
-// from t; the Security switch is not changed by an edit. ErrNotFound when there is no such
-// target; ErrTargetNameUsed or ErrTargetPlaceUsed as for an insert.
+// from t; the Security switch is not changed (EditPublishTarget saves it). ErrNotFound when there
+// is no such target; ErrTargetNameUsed or ErrTargetPlaceUsed as for an insert.
 //
 // The target's row is locked first: a push's record of an icon (TargetIconPushed, which reads
 // the row FOR SHARE) either commits before the lock, and is then cleared here, or waits for the
 // edit and finds the target moved.
 func (s *Store) UpdatePublishTarget(ctx context.Context, t PublishTarget) error {
+	return s.EditPublishTarget(ctx, t, nil)
+}
+
+// EditPublishTarget is UpdatePublishTarget that also saves the Security switch: security nil
+// keeps the stored value (t.Security is not read), as an edit that leaves the switch out. A
+// target moved keeps its switch and loses the rest of its security state.
+func (s *Store) EditPublishTarget(ctx context.Context, t PublishTarget, security *bool) error {
+	var sec sql.NullBool
+	if security != nil {
+		sec = sql.NullBool{Bool: *security, Valid: true}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return db.CleanError(err)
@@ -135,7 +146,7 @@ func (s *Store) UpdatePublishTarget(ctx context.Context, t PublishTarget) error 
 	n, err := q.UpdatePublishTarget(ctx, dbq.UpdatePublishTargetParams{ID: t.ID, Name: t.Name, Endpoint: t.Endpoint,
 		EndpointKey: key, Region: t.Region,
 		Bucket: t.Bucket, Prefix: t.Prefix, AccessKey: t.AccessKey, SecretKey: t.SecretKey, Enabled: t.Enabled, Nuclei: t.Nuclei,
-		UpdatedBy: t.UpdatedBy, UpdatedAt: t.UpdatedAt.UTC().Truncate(time.Millisecond)})
+		Security: sec, UpdatedBy: t.UpdatedBy, UpdatedAt: t.UpdatedAt.UTC().Truncate(time.Millisecond)})
 	if err != nil {
 		return targetSaveError(err)
 	}

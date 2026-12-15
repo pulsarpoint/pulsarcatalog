@@ -1,0 +1,293 @@
+package catalog_test
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
+	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
+	"github.com/pulsarpoint/pulsarcatalog/internal/security/namekey"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
+)
+
+// background gives svc a background context that ends with the test.
+func background(t *testing.T, svc *catalog.Service) {
+	t.Helper()
+	bg, stop := context.WithCancel(t.Context())
+	svc.Background(bg)
+	t.Cleanup(func() { stop(); svc.Wait() })
+}
+
+// tickSecurity is the tick's security step, waited for.
+func tickSecurity(svc *catalog.Service) {
+	svc.StartSecuritySet()
+	svc.Wait()
+}
+
+// lines is the number of lines logged.
+func (e *env) lines() int { return strings.Count(e.logged(), "\n") }
+
+func TestTheTickMakesThenPushes(t *testing.T) {
+	e := newEnv(t)
+	fillSecurity(t, e, securityAt)
+	now := securityMadeAt
+	svc := e.pushSvc(&now)
+	e.addSecurity(svc, "r2")
+	background(t, svc)
+	tickSecurity(svc) // no set is stored: the make stores one, then the push writes it
+	set := e.storedSecurity()
+	e.holdsSet("r2", set.Pointer, set.Raw)
+	if s := e.securityTarget("r2"); s.pointer != set.Raw || s.err != "" {
+		t.Fatalf("%+v", s)
+	}
+
+	before, beforeParts := e.securityRows()
+	rec := e.record("r2")
+	logged := e.logged()
+	now = now.Add(time.Hour)
+	tickSecurity(svc)
+	if after, afterParts := e.securityRows(); after != before || !maps.Equal(afterParts, beforeParts) {
+		t.Error("the second tick made the set again")
+	}
+	if ops := rec.take(); !slices.Equal(ops, []string{"read " + publish.SecurityLatestKey}) {
+		t.Errorf("the second tick's calls: %v", ops)
+	}
+	if after := e.logged(); after != logged {
+		t.Errorf("the second tick logged %q", strings.TrimPrefix(after, logged))
+	}
+}
+
+func TestTheTickPushesNothingWhenTheMakeFails(t *testing.T) {
+	e := newEnv(t)
+	var now time.Time
+	svc := securitySet(t, e, &now) // set A is stored: a push could write it
+	stored := e.storedSecurity()
+	e.addSecurity(svc, "r2")
+	background(t, svc)
+	if err := e.st.ReplaceEPSS(t.Context(), "2026-12-15", fixtureEPSS[:2], securityAt.Add(time.Hour)); err != nil { // a make is needed
+		t.Fatal(err)
+	}
+	defer catalog.SetSecurityAfterPart(func(int) error { return errors.New("the disk is full") })()
+	now = now.Add(time.Hour)
+	tickSecurity(svc)
+	if raw, parts := e.securityIn("r2"); raw != "" || len(parts) != 0 {
+		t.Errorf("the target was written in a round whose make failed: %q %v", raw, parts)
+	}
+	if s := e.securityTarget("r2"); s.err != "" || s.pointer != "" {
+		t.Errorf("%+v", s)
+	}
+	if e.storedSecurity().Raw != stored.Raw {
+		t.Error("the stored set changed")
+	}
+	if n := e.lines(); n != 1 || !strings.Contains(e.logged(), "the disk is full") {
+		t.Errorf("%d lines: %q", n, e.logged())
+	}
+}
+
+func TestASetThatWaitsIsSaidOnce(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	fillSecurity(t, e, securityAt)
+	now := securityMadeAt
+	svc := e.pushSvc(&now)
+	background(t, svc)
+	reason := func() string {
+		t.Helper()
+		in, err := e.st.SecuritySetInputs(ctx, namekey.Version)
+		if err != nil || in.NotReady == "" {
+			t.Fatalf("%+v %v", in, err)
+		}
+		return in.NotReady
+	}
+	e.exec(`UPDATE sec_feeds SET version = '' WHERE name = 'cvelist'`)
+	first := reason()
+	for range 3 {
+		tickSecurity(svc)
+	}
+	if n := strings.Count(e.logged(), first); n != 1 || e.lines() != 1 {
+		t.Fatalf("%d lines say %q: %q", n, first, e.logged())
+	}
+
+	// another reason: said once more
+	e.exec(`UPDATE sec_feeds SET version = '2026-12-15_all_CVEs_at_midnight.zip.zip' WHERE name = 'cvelist'`)
+	if err := e.st.OpenSecImport(ctx, "nvd", securityAt.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	second := reason()
+	if second == first {
+		t.Fatal("the reason did not change")
+	}
+	for range 3 {
+		tickSecurity(svc)
+	}
+	if n := strings.Count(e.logged(), second); n != 1 || e.lines() != 2 {
+		t.Fatalf("%d lines say %q: %q", n, second, e.logged())
+	}
+
+	// nothing waits and the make runs: the reason is forgotten, and said again when it comes back
+	if err := e.st.SaveSecFeed(ctx, store.SecFeed{Name: "nvd", Version: "2026-12-14T23:00:00.000Z", ImportedAt: securityAt.Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	tickSecurity(svc)
+	if _, ok, err := e.st.SecuritySet(ctx); err != nil || !ok {
+		t.Fatalf("no set was made: %v %v; %q", ok, err, e.logged())
+	}
+	if err := e.st.OpenSecImport(ctx, "nvd", securityAt.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	tickSecurity(svc)
+	tickSecurity(svc)
+	if n := strings.Count(e.logged(), second); n != 2 || e.lines() != 3 {
+		t.Fatalf("%d lines say %q: %q", n, second, e.logged())
+	}
+}
+
+func TestDeliverySaysWhatWaits(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	now := securityMadeAt
+	svc := e.pushSvc(&now)
+	v, pending, err := svc.SecurityDelivery(ctx, nil)
+	if err != nil || v != (catalog.SecuritySetView{Waits: "the list cvelist was never imported"}) || len(pending) != 0 {
+		t.Fatalf("before anything: %+v %v %v", v, pending, err)
+	}
+
+	fillSecurity(t, e, securityAt)
+	makeSecurity(t, svc, true)
+	set := e.storedSecurity()
+	older := e.addSecurity(svc, "older")
+	same := e.addSecurity(svc, "same")
+	without := e.add(svc, "without", "")
+	e.exec(`UPDATE publish_targets SET security_pointer = 'an older pointer' WHERE id IN ($1, $2)`, older, without)
+	e.exec(`UPDATE publish_targets SET security_pointer = $1 WHERE id = $2`, set.Raw, same)
+	rows, _, err := e.st.PublishTargets(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bytes, nrows int64
+	for _, p := range set.Pointer.Parts {
+		bytes, nrows = bytes+p.Bytes, nrows+p.Rows
+	}
+	want := catalog.SecuritySetView{MadeAt: securityMadeAt, Parts: len(set.Pointer.Parts), Bytes: bytes, Rows: nrows,
+		LeftOutRecords: set.LeftOutRecords, LeftOutNVD: set.LeftOutNVD}
+	if want.LeftOutRecords == 0 || want.LeftOutNVD == 0 {
+		t.Fatalf("the fixture leaves nothing out: %+v", set)
+	}
+	v, pending, err = svc.SecurityDelivery(ctx, rows)
+	if err != nil || !v.MadeAt.Equal(want.MadeAt) {
+		t.Fatalf("%+v %v", v, err)
+	}
+	v.MadeAt = want.MadeAt
+	if v != want {
+		t.Fatalf("got  %+v\nwant %+v", v, want)
+	}
+	if !pending[older] || pending[same] || pending[without] {
+		t.Fatalf("pending %v (older %d, same %d, without %d)", pending, older, same, without)
+	}
+
+	// an import of the CVE list is open: the make waits, the stored set is still shown
+	if err := e.st.OpenSecImport(ctx, "cvelist", securityAt.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if v, _, err = svc.SecurityDelivery(ctx, rows); err != nil || v.Waits != "an import of the list cvelist is running or did not finish" ||
+		v.Due || v.Parts != want.Parts {
+		t.Fatalf("an import open: %+v %v", v, err)
+	}
+	// it ended, and the names were built again: a make is due
+	if err := e.st.SaveSecFeed(ctx, store.SecFeed{Name: "cvelist", Version: "2026-12-16_all_CVEs_at_midnight.zip.zip",
+		ImportedAt: securityAt.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.BuildSecNames(ctx, securityAt.Add(70*time.Minute), nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, _, err = svc.SecurityDelivery(ctx, rows); err != nil || v.Waits != "" || !v.Due || v.Parts != want.Parts {
+		t.Fatalf("an import ended: %+v %v", v, err)
+	}
+}
+
+// A stored set that cannot be read is said in Waits, with no made_at, and is no error; an error
+// of the database is.
+func TestDeliveryOfAStoredSetThatCannotBeRead(t *testing.T) {
+	e := newEnv(t)
+	fillSecurity(t, e, securityAt)
+	now := securityMadeAt
+	svc := e.pushSvc(&now)
+	makeSecurity(t, svc, true)
+	on := e.addSecurity(svc, "on")
+	e.exec(`UPDATE sec_set SET pointer = replace(pointer, '"format":', '"format" :')`)
+	rows, _, err := e.st.PublishTargets(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, pending, err := svc.SecurityDelivery(t.Context(), rows)
+	if err != nil || v != (catalog.SecuritySetView{Waits: "the stored security set cannot be read; it is made again at the next make", Due: true}) ||
+		pending[on] {
+		t.Fatalf("%+v %v %v", v, pending, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := svc.SecurityDelivery(ctx, rows); err == nil {
+		t.Fatal("no error from a database that cannot be read")
+	}
+}
+
+// The switch is saved through the form: on when given on a new target, kept by an edit that
+// leaves it out, written by one that gives it. A target saved on starts a push of the set, and so
+// does an edit that switches it from off to on.
+func TestTheSecuritySwitchThroughTheForm(t *testing.T) {
+	e := newEnv(t)
+	var now time.Time
+	svc := securitySet(t, e, &now)
+	set := e.storedSecurity()
+	background(t, svc)
+	yes, no := true, false
+	input := func(name string, security *bool) catalog.TargetInput {
+		return catalog.TargetInput{Name: name, Endpoint: "https://s3.example", Region: "auto", Bucket: name,
+			AccessKey: "access-" + name, SecretKey: "secret-" + name, Enabled: true, Security: security}
+	}
+	switchOf := func(id int32) bool {
+		t.Helper()
+		g, err := e.st.PublishTarget(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.Security
+	}
+	on, err := svc.AddTarget(t.Context(), input("on", &yes), "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := svc.AddTarget(t.Context(), input("plain", nil), "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Wait()
+	if !switchOf(on) || switchOf(plain) {
+		t.Fatalf("after the adds: %v %v", switchOf(on), switchOf(plain))
+	}
+	e.holdsSet("on", set.Pointer, set.Raw)
+	if raw, _ := e.securityIn("plain"); raw != "" {
+		t.Fatal("a target that does not take the set was written")
+	}
+	for _, step := range []struct {
+		security *bool
+		want     bool
+	}{{nil, false}, {&yes, true}, {nil, true}, {&no, false}} {
+		if err := svc.EditTarget(t.Context(), plain, input("plain", step.security), "owner"); err != nil {
+			t.Fatal(err)
+		}
+		svc.Wait()
+		if got := switchOf(plain); got != step.want {
+			t.Fatalf("after an edit with %v: %v, want %v", step.security, got, step.want)
+		}
+		if step.security == &yes { // switched from off to on: pushed
+			e.holdsSet("plain", set.Pointer, set.Raw)
+		}
+	}
+}

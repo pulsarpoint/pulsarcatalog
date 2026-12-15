@@ -17,20 +17,21 @@ import (
 // open with this machine's key ("set" or "unreadable"). The endpoint, bucket, prefix and
 // region are shown here, to signed-in admins, and nowhere else.
 type targetView struct {
-	ID            int32      `json:"id"`
-	Name          string     `json:"name"`
-	Endpoint      string     `json:"endpoint"`
-	Region        string     `json:"region"`
-	Bucket        string     `json:"bucket"`
-	Prefix        string     `json:"prefix"`
-	Enabled       bool       `json:"enabled"`
-	Credentials   string     `json:"credentials"`
-	PushedVersion int64      `json:"pushed_version"`
-	PushedAt      *time.Time `json:"pushed_at"`
-	LastError     string     `json:"last_error"`
-	Running       bool       `json:"running"`
-	IconsPushed   int64      `json:"icons_pushed"` // of the newest version's icon objects (newest.icons), how many it holds
-	Nuclei        nucleiView `json:"nuclei"`
+	ID            int32              `json:"id"`
+	Name          string             `json:"name"`
+	Endpoint      string             `json:"endpoint"`
+	Region        string             `json:"region"`
+	Bucket        string             `json:"bucket"`
+	Prefix        string             `json:"prefix"`
+	Enabled       bool               `json:"enabled"`
+	Credentials   string             `json:"credentials"`
+	PushedVersion int64              `json:"pushed_version"`
+	PushedAt      *time.Time         `json:"pushed_at"`
+	LastError     string             `json:"last_error"`
+	Running       bool               `json:"running"`
+	IconsPushed   int64              `json:"icons_pushed"` // of the newest version's icon objects (newest.icons), how many it holds
+	Nuclei        nucleiView         `json:"nuclei"`
+	Security      targetSecurityView `json:"security"`
 }
 
 // nucleiView is what a target holds of the Nuclei templates: on (it takes them), the decisions'
@@ -49,12 +50,56 @@ type nucleiView struct {
 	Running       bool       `json:"running"`
 }
 
+// targetSecurityView is what a target holds of the security set: on (it takes it), when the
+// pointer it was last left holding was written to it and when its parts were last checked there
+// (both left out when never), when that pointer's set was made and its parts and their bytes
+// (read from the pointer's text: made_at left out, and zeros, when there is none or it does not
+// parse), its security error, the old parts its last cleanup could not delete, whether the stored
+// set is not the one it holds (pending), and whether a security push of it runs.
+type targetSecurityView struct {
+	On            bool       `json:"on"`
+	PushedAt      *time.Time `json:"pushed_at,omitempty"`
+	VerifiedAt    *time.Time `json:"verified_at,omitempty"`
+	MadeAt        *time.Time `json:"made_at,omitempty"`
+	Parts         int        `json:"parts"`
+	Bytes         int64      `json:"bytes"`
+	Error         string     `json:"error"`
+	CleanupFailed int        `json:"cleanup_failed"`
+	Pending       bool       `json:"pending"`
+	Running       bool       `json:"running"`
+}
+
+// securitySetView is the stored security set: when it was made (left out when none is stored, or
+// it cannot be read), its parts and their bytes and rows, why a make waits ("" when it can run or
+// none is needed), whether a make is due, and the rows left out as not read since the last
+// upgrade (records of the CVE list, items of the NVD).
+type securitySetView struct {
+	MadeAt         *time.Time `json:"made_at,omitempty"`
+	Parts          int        `json:"parts"`
+	Bytes          int64      `json:"bytes"`
+	Rows           int64      `json:"rows"`
+	Waits          string     `json:"waits"`
+	Due            bool       `json:"due"`
+	LeftOutRecords int64      `json:"left_out_records"`
+	LeftOutNVD     int64      `json:"left_out_nvd"`
+}
+
+// timeOrNil is t in UTC, nil when it is zero.
+func timeOrNil(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	t = t.UTC()
+	return &t
+}
+
 // publishTargets answers GET /api/publish-targets?page=: the newest version (null before the
 // first; icons its icon names by kind and its files, null when they were not counted;
 // icon_objects how many icon objects a target must hold for it), whether the machine has its secret key (machine_key: without it no target can be
 // saved), the targets whose first check after the start the first make waits for
 // (waiting_for: switching one off or removing it releases the make), and one page of the
-// targets by name. nuclei_revision is the decisions' revision of the Nuclei templates.
+// targets by name. nuclei_revision is the decisions' revision of the Nuclei templates;
+// security_set is the stored security set (securitySetView).
 func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 	page := pageParam(r)
 	rows, creds, more, err := s.cat.Targets(r.Context(), page)
@@ -83,6 +128,11 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		revision, pending, err = s.cat.NucleiDelivery(r.Context(), rows)
 	}
+	var set catalog.SecuritySetView
+	var secPending map[int32]bool
+	if err == nil {
+		set, secPending, err = s.cat.SecurityDelivery(r.Context(), rows)
+	}
 	if err != nil {
 		slog.Error("publish targets page failed", "err", err)
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the publish targets")
@@ -103,19 +153,26 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 			at := t.NucleiPushedAt.UTC()
 			items[i].Nuclei.PushedAt = &at
 		}
+		madeAt, parts, bytes := catalog.SecurityHeld(t.SecurityPointer)
+		items[i].Security = targetSecurityView{On: t.Security, PushedAt: timeOrNil(t.SecurityPushedAt), VerifiedAt: timeOrNil(t.SecurityVerifiedAt),
+			MadeAt: timeOrNil(madeAt), Parts: parts, Bytes: bytes, Error: t.SecurityError, CleanupFailed: t.SecurityCleanupFailed,
+			Pending: secPending[t.ID], Running: t.SecurityRunning}
 	}
 	a := listFrame(items, page, more, total)
 	a["machine_key"] = s.cat.HasKey()
 	a["newest"] = newest
 	a["waiting_for"] = s.cat.WaitingFor()
 	a["nuclei_revision"] = revision
+	a["security_set"] = securitySetView{MadeAt: timeOrNil(set.MadeAt), Parts: set.Parts, Bytes: set.Bytes, Rows: set.Rows, Waits: set.Waits,
+		Due: set.Due, LeftOutRecords: set.LeftOutRecords, LeftOutNVD: set.LeftOutNVD}
 	httpx.WriteJSON(w, http.StatusOK, a)
 }
 
 // targetInput reads the body of a save: {name, endpoint, region, bucket, prefix, enabled,
-// nuclei, access_key, secret_key}; enabled is required, a key left empty on an edit keeps the
-// stored one. nuclei (the target takes the Nuclei templates) left out is nil: off for a new
-// target, the stored value on an edit (a page made before the field never switches it off).
+// nuclei, security, access_key, secret_key}; enabled is required, a key left empty on an edit
+// keeps the stored one. nuclei (the target takes the Nuclei templates) left out is nil: off for a
+// new target, the stored value on an edit (a page made before the field never switches it off).
+// security (the target takes the security set) is the same, and is carried as it is (nil kept).
 func targetInput(w http.ResponseWriter, r *http.Request) (catalog.TargetInput, *bool, bool) {
 	var b struct {
 		Name      string `json:"name"`
@@ -125,16 +182,17 @@ func targetInput(w http.ResponseWriter, r *http.Request) (catalog.TargetInput, *
 		Prefix    string `json:"prefix"`
 		Enabled   *bool  `json:"enabled"`
 		Nuclei    *bool  `json:"nuclei"`
+		Security  *bool  `json:"security"`
 		AccessKey string `json:"access_key"`
 		SecretKey string `json:"secret_key"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&b); err != nil || b.Enabled == nil {
 		httpx.WriteErr(w, http.StatusBadRequest, "bad_request",
-			"the body must be {name, endpoint, region, bucket, prefix, enabled, nuclei, access_key, secret_key}")
+			"the body must be {name, endpoint, region, bucket, prefix, enabled, nuclei, security, access_key, secret_key}")
 		return catalog.TargetInput{}, nil, false
 	}
 	in := catalog.TargetInput{Name: b.Name, Endpoint: b.Endpoint, Region: b.Region, Bucket: b.Bucket, Prefix: b.Prefix,
-		Enabled: *b.Enabled, AccessKey: b.AccessKey, SecretKey: b.SecretKey}
+		Enabled: *b.Enabled, Security: b.Security, AccessKey: b.AccessKey, SecretKey: b.SecretKey}
 	if b.Nuclei != nil {
 		in.Nuclei = *b.Nuclei
 	}
@@ -172,7 +230,7 @@ func refusedTarget(w http.ResponseWriter, err error) bool {
 }
 
 // addPublishTarget answers POST /api/publish-targets: 201 {"ok": true, "id": N}. A target that
-// is on gets its first push in the background.
+// is on gets its first push in the background (and its first security push when it takes it).
 func (s *Server) addPublishTarget(w http.ResponseWriter, r *http.Request) {
 	in, _, ok := targetInput(w, r)
 	if !ok {
@@ -185,8 +243,9 @@ func (s *Server) addPublishTarget(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"ok": true, "id": id})
 }
 
-// savePublishTarget answers PUT /api/publish-targets/{id}. A body without nuclei keeps the
-// stored value.
+// savePublishTarget answers PUT /api/publish-targets/{id}. A body without nuclei, or without
+// security, keeps the stored value; a target whose security went from off to on gets a security
+// push in the background.
 func (s *Server) savePublishTarget(w http.ResponseWriter, r *http.Request) {
 	id, stored, ok := s.targetOf(w, r)
 	if !ok {
@@ -299,6 +358,34 @@ func (s *Server) publishNucleiAnyway(w http.ResponseWriter, r *http.Request) {
 	default:
 		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	}
+}
+
+// securityRefusal is the 409 of "Publish security data now" for a target that is off or does not
+// take the security data.
+const securityRefusal = "This target does not take the security data: switch it on, with its Security data, to publish it there."
+
+// pushSecurityTarget answers POST /api/publish-targets/{id}/security/push ("Publish security data
+// now"): 202, the stored set is pushed in the background and the target's parts are checked (a
+// missing one is put back). A target that is off, or does not take the security data, is a 409.
+func (s *Server) pushSecurityTarget(w http.ResponseWriter, r *http.Request) {
+	id, t, ok := s.targetOf(w, r)
+	if !ok {
+		return
+	}
+	if !t.Enabled || !t.Security {
+		httpx.WriteErr(w, http.StatusConflict, "conflict", securityRefusal)
+		return
+	}
+	s.cat.StartSecurityPush(id)
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
+}
+
+// pushSecurityAll answers POST /api/publish-targets/security/push: 202, in the background, what a
+// tick does for the security data: a make when one is needed, then a push of every target that is
+// on and takes it.
+func (s *Server) pushSecurityAll(w http.ResponseWriter, r *http.Request) {
+	s.cat.StartSecuritySet()
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }
 
 // pushAllPublishTargets answers POST /api/publish-targets/push: 202, a push of every target

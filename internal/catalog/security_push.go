@@ -339,16 +339,20 @@ func (s *Service) StartSecurityPushAll() {
 	if ctx == nil || ctx.Err() != nil {
 		return
 	}
-	s.wg.Go(func() {
-		targets, err := s.st.EnabledSecurityTargets(ctx)
-		if err != nil {
-			s.logf("pushing the security set: reading the targets failed, the next tick tries again: %v", err)
-			return
-		}
-		var wg sync.WaitGroup
-		for _, ref := range targets {
-			wg.Go(func() { s.logSecurity(s.PushSecurity(ctx, ref.ID, false)) })
-		}
-		wg.Wait()
-	})
+	s.wg.Go(func() { s.pushSecurityAll(ctx) })
+}
+
+// pushSecurityAll pushes the security set to every target that is on and takes it, each on its
+// own, and returns when all have ended.
+func (s *Service) pushSecurityAll(ctx context.Context) {
+	targets, err := s.st.EnabledSecurityTargets(ctx)
+	if err != nil {
+		s.logf("pushing the security set: reading the targets failed, the next tick tries again: %v", err)
+		return
+	}
+	var wg sync.WaitGroup
+	for _, ref := range targets {
+		wg.Go(func() { s.logSecurity(s.PushSecurity(ctx, ref.ID, false)) })
+	}
+	wg.Wait()
 }

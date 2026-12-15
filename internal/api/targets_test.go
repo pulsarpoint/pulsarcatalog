@@ -187,6 +187,8 @@ func TestPublishTargetRoutesNeedASession(t *testing.T) {
 		{"DELETE", fmt.Sprintf("/api/publish-targets/%d", id), ""},
 		{"POST", fmt.Sprintf("/api/publish-targets/%d/push", id), ""},
 		{"POST", "/api/publish-targets/push", ""},
+		{"POST", fmt.Sprintf("/api/publish-targets/%d/security/push", id), ""},
+		{"POST", "/api/publish-targets/security/push", ""},
 	}
 	for _, rt := range routes {
 		errCode(t, e.do(rt.method, rt.path, rt.body, "", nil), 401, "unauthorized")

@@ -61,6 +61,11 @@ type Service struct {
 	// nil: no make waits (CheckFirst).
 	gateMu  sync.Mutex
 	waiting map[int32]string
+
+	// securityWaitSaid is the reason the security set waits that was last logged ("": none), so
+	// that a set that waits is logged once per reason (StartSecuritySet).
+	securityWaitMu   sync.Mutex
+	securityWaitSaid string
 }
 
 // Option changes a Service.

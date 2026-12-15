@@ -146,6 +146,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/publish-targets/{id}/nuclei/push", s.authed(s.pushNucleiTarget))
 	mux.Handle("POST /api/publish-targets/nuclei/push", s.authed(s.pushNucleiAll))
 	mux.Handle("POST /api/publish-targets/{id}/nuclei/publish-anyway", s.authed(s.publishNucleiAnyway))
+	mux.Handle("POST /api/publish-targets/{id}/security/push", s.authed(s.pushSecurityTarget))
+	mux.Handle("POST /api/publish-targets/security/push", s.authed(s.pushSecurityAll))
 	mux.Handle("GET /api/nuclei/templates", s.authed(s.nucleiTemplates))
 	mux.Handle("GET /api/nuclei/templates/{slug}/{path...}", s.authed(s.nucleiTemplate))
 	mux.Handle("POST /api/nuclei/templates/decide", s.authed(s.decideNucleiTemplate))
