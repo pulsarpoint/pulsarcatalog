@@ -52,14 +52,15 @@ func TestParseAPublishedRecord(t *testing.T) {
 		t.Fatalf("cvss %+v %q", c.CVSS, c.CVSSSource)
 	}
 	wantAff := []security.NameAffected{
-		{Vendor: "OpenBSD", Product: "OpenSSH", DefaultStatus: "unaffected", Version: "8.5p1", LessThan: "9.8p1", VersionType: "custom", Status: "affected"},
-		{Vendor: "OpenBSD", Product: "OpenSSH", DefaultStatus: "unaffected", Version: "4.4p1", LessThanOrEqual: "4.4p1", VersionType: "custom", Status: "affected"},
-		{Vendor: "Red Hat", Product: "Red Hat Enterprise Linux 9", DefaultStatus: "affected"},
+		{Vendor: "OpenBSD", Product: "OpenSSH", DefaultStatus: "unaffected", Version: "8.5p1", LessThan: "9.8p1", VersionType: "custom", Status: "affected", Source: "cna", EntryOrd: 0},
+		{Vendor: "OpenBSD", Product: "OpenSSH", DefaultStatus: "unaffected", Version: "4.4p1", LessThanOrEqual: "4.4p1", VersionType: "custom", Status: "affected", Source: "cna", EntryOrd: 0},
+		{Vendor: "Red Hat", Product: "Red Hat Enterprise Linux 9", DefaultStatus: "affected", Source: "cna", EntryOrd: 1},
 	}
 	if !reflect.DeepEqual(c.Affected, wantAff) {
 		t.Fatalf("affected %+v", c.Affected)
 	}
-	wantCPE := []security.CPEMatch{{Source: "cna", Part: "a", Vendor: "openbsd", Product: "openssh"}}
+	entry0 := 0
+	wantCPE := []security.CPEMatch{{Source: "cna", Part: "a", Vendor: "openbsd", Product: "openssh", AffectedEntry: &entry0}}
 	if !reflect.DeepEqual(c.CPEs, wantCPE) || refused != 1 {
 		t.Fatalf("cpes %+v refused %d", c.CPEs, refused)
 	}
@@ -87,9 +88,10 @@ func TestParseTakesAnADPScoreWhenThePublisherGivesNone(t *testing.T) {
 	if c.Title != "" || c.CVSSSource != "adp" || c.CVSS.Version != "3.1" || c.CVSS.Score != 9.8 || c.CVSS.Severity != "critical" {
 		t.Fatalf("record %+v", c)
 	}
+	entry0 := 0
 	want := []security.CPEMatch{
 		{Source: "cna", Part: "a", Vendor: "acme", Product: "widget", EndExcluding: "2.0.1"},
-		{Source: "adp", Part: "a", Vendor: "acme", Product: "widget_pro"},
+		{Source: "adp", Part: "a", Vendor: "acme", Product: "widget_pro", AffectedEntry: &entry0},
 	}
 	if !reflect.DeepEqual(c.CPEs, want) {
 		t.Fatalf("cpes %+v", c.CPEs)
@@ -111,7 +113,9 @@ func TestParseHandlesZonelessDatesCVSSv2AndMultipleADPs(t *testing.T) {
 	if c.CVSS.Version != "2.0" || c.CVSS.Severity != "high" || c.CVSSSource != "cna" {
 		t.Fatalf("cvss %+v", c.CVSS)
 	}
-	if len(c.Affected) != 0 {
+	// The publisher's "N/A" names nothing: its entry, and each ADP entry, lists a CPE name and
+	// gives one row for its match only.
+	if len(c.Affected) != 3 || !c.Affected[0].ForMatchOnly || !c.Affected[1].ForMatchOnly || !c.Affected[2].ForMatchOnly {
 		t.Fatalf("affected %+v", c.Affected)
 	}
 	if len(c.CPEs) != 3 || c.CPEs[0].Source != "cna" || c.CPEs[1].Vendor != "p" || c.CPEs[2].Vendor != "r" {
@@ -683,5 +687,185 @@ func TestAYearBeforeOneIsNeverATime(t *testing.T) {
 	c, _, err = Parse([]byte(strings.Replace(fx, `"2024-04-12T08:22:41.682Z"`, `"0001-01-01T00:00:00Z"`, 1)))
 	if err != nil || c.Published.Year() != 1 {
 		t.Fatalf("%v %v", c.Published, err)
+	}
+}
+
+// conditions reads one record of testdata/cve-conditions and parses it.
+func conditions(t *testing.T, id string) security.CVE {
+	t.Helper()
+	b, err := os.ReadFile("../testdata/cve-conditions/" + id + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestPlatformsAndChangesAreKept(t *testing.T) {
+	c := conditions(t, "CVE-2099-1001")
+	if len(c.Affected) != 1 {
+		t.Fatalf("affected %+v", c.Affected)
+	}
+	a := c.Affected[0]
+	if !reflect.DeepEqual(a.Platforms, []string{"Windows", "Linux"}) {
+		t.Errorf("platforms %q", a.Platforms)
+	}
+	if want := []security.StatusChange{{At: "1.5", Status: "unaffected"}, {At: "1.8", Status: "affected"}}; !reflect.DeepEqual(a.Changes, want) {
+		t.Errorf("changes %+v", a.Changes)
+	}
+	if a.ForMatchOnly || a.Source != "cna" || a.EntryOrd != 0 || a.Container != "acme" {
+		t.Errorf("row %+v", a)
+	}
+}
+
+// A generic CPE name beside version rows says "every version" read alone: its match points at
+// its entry, whose rows restrict it.
+func TestAGenericCPENameIsTiedToItsEntry(t *testing.T) {
+	c := conditions(t, "CVE-2099-1002")
+	if len(c.Affected) != 1 {
+		t.Fatalf("affected %+v", c.Affected)
+	}
+	if a := c.Affected[0]; a.EntryOrd != 1 || a.LessThan != "1.19.2" || a.Product != "Widget" || a.ForMatchOnly {
+		t.Errorf("row %+v", a)
+	}
+	if len(c.CPEs) != 1 {
+		t.Fatalf("cpes %+v", c.CPEs)
+	}
+	m := c.CPEs[0]
+	if m.Vendor != "acme" || m.Product != "widget" || m.Version != "" || m.AffectedEntry == nil || *m.AffectedEntry != 1 || m.ConfigurationOrd != nil {
+		t.Errorf("match %+v", m)
+	}
+}
+
+// Entries are numbered on through the containers of a source: two ADP containers give entries 0
+// and 1, whatever container lies between them.
+func TestTwoADPContainersNumberTheirEntriesOn(t *testing.T) {
+	c := conditions(t, "CVE-2099-1003")
+	var adp []security.NameAffected
+	for _, a := range c.Affected {
+		if a.Source == "adp" {
+			adp = append(adp, a)
+		}
+	}
+	if len(adp) != 2 {
+		t.Fatalf("adp rows %+v", adp)
+	}
+	for i, container := range []string{"CISA-ADP", "redhat-SADP"} {
+		if a := adp[i]; a.EntryOrd != i || a.Container != container || !a.ForMatchOnly {
+			t.Errorf("adp row %d: %+v", i, a)
+		}
+	}
+	if len(c.CPEs) != 2 {
+		t.Fatalf("cpes %+v", c.CPEs)
+	}
+	for i, m := range c.CPEs {
+		if m.Source != "adp" || m.AffectedEntry == nil || *m.AffectedEntry != i {
+			t.Errorf("match %d: %+v", i, m)
+		}
+	}
+}
+
+func TestThePublishersConditionIsKept(t *testing.T) {
+	c := conditions(t, "CVE-2099-1004")
+	if len(c.Configurations) != 1 {
+		t.Fatalf("configurations %+v", c.Configurations)
+	}
+	if cfg := c.Configurations[0]; cfg.Source != "cna" || cfg.Ord != 1 || cfg.Container != "acme" || cfg.Expr.Operator != "AND" || len(cfg.Expr.Nodes) != 2 {
+		t.Errorf("configuration %+v", cfg)
+	}
+	if len(c.CPEs) != 2 {
+		t.Fatalf("cpes %+v", c.CPEs)
+	}
+	if m := c.CPEs[0]; m.Product != "widget" || m.ConfigurationOrd != nil || m.AffectedEntry != nil {
+		t.Errorf("the plain list's match %+v", m)
+	}
+	if m := c.CPEs[1]; m.Product != "gadget" || m.ConfigurationOrd == nil || *m.ConfigurationOrd != 1 || m.AffectedEntry != nil {
+		t.Errorf("the condition's match %+v", m)
+	}
+}
+
+func TestOddPlatformsAndChangesNeverCostTheRecord(t *testing.T) {
+	c := conditions(t, "CVE-2099-1005")
+	if len(c.Affected) != 2 {
+		t.Fatalf("affected %+v", c.Affected)
+	}
+	if a := c.Affected[0]; a.EntryOrd != 0 || a.Platforms != nil {
+		t.Errorf("entry 0: %+v", a)
+	}
+	a := c.Affected[1]
+	if a.EntryOrd != 1 || !reflect.DeepEqual(a.Platforms, []string{"Windows"}) {
+		t.Errorf("entry 1: %+v", a)
+	}
+	if want := []security.StatusChange{{At: "", Status: "unknown"}}; !reflect.DeepEqual(a.Changes, want) {
+		t.Errorf("changes %+v", a.Changes)
+	}
+}
+
+// Each odd shape alone: platforms that are no list of strings, changes that are no list of
+// objects with a string at and status.
+func TestEachOddShapeOfPlatformsAndChanges(t *testing.T) {
+	record := func(entry string) []byte {
+		return []byte(`{"cveMetadata":{"cveId":"CVE-2099-1100","state":"PUBLISHED"},"containers":{"cna":{"affected":[` + entry + `]}}}`)
+	}
+	for platforms, want := range map[string][]string{
+		`null`: nil, `{}`: nil, `7`: nil, `[]`: nil, `[null, true, {}]`: nil,
+		`["a", null, "b", ["c"]]`: {"a", "b"},
+	} {
+		c, _, err := Parse(record(`{"vendor":"v","product":"p","platforms":` + platforms + `}`))
+		if err != nil || len(c.Affected) != 1 || !reflect.DeepEqual(c.Affected[0].Platforms, want) {
+			t.Errorf("platforms %s: %+v %v", platforms, c.Affected, err)
+		}
+	}
+	unknown := []security.StatusChange{{At: "", Status: "unknown"}}
+	for changes, want := range map[string][]security.StatusChange{
+		`null`: nil, `[]`: nil,
+		`{}`: unknown, `"x"`: unknown, `[null]`: unknown, `["x"]`: unknown, `[{"at":"1"}]`: unknown,
+		`[{"at":1,"status":"affected"}]`: unknown, `[{"at":"1","status":"affected"},{"at":"2"}]`: unknown,
+		`[{"at":"1","status":"affected","extra":true}]`: {{At: "1", Status: "affected"}},
+	} {
+		c, _, err := Parse(record(`{"vendor":"v","product":"p","versions":[{"version":"1","status":"affected","changes":` + changes + `}]}`))
+		if err != nil || len(c.Affected) != 1 || !reflect.DeepEqual(c.Affected[0].Changes, want) {
+			t.Errorf("changes %s: %+v %v", changes, c.Affected, err)
+		}
+	}
+}
+
+func TestARejectedRecordCarriesNoConditions(t *testing.T) {
+	c := conditions(t, "CVE-2099-1006")
+	if c.State != "rejected" || len(c.Affected) != 0 || len(c.CPEs) != 0 || len(c.Configurations) != 0 {
+		t.Fatalf("record %+v", c)
+	}
+}
+
+// Of the six records, exactly one configuration is kept (1004's second) and none is
+// unreadable: a later task counts them.
+func TestTheConditionsFixturesKeepOneConfiguration(t *testing.T) {
+	kept := 0
+	for i := 1001; i <= 1006; i++ {
+		for _, cfg := range conditions(t, fmt.Sprintf("CVE-2099-%d", i)).Configurations {
+			kept++
+			if cfg.Expr.Unreadable != "" {
+				t.Errorf("CVE-2099-%d: unreadable %+v", i, cfg)
+			}
+		}
+	}
+	if kept != 1 {
+		t.Errorf("%d kept", kept)
+	}
+}
+
+// U+0000 in a new field refuses the record as in any other text it stores.
+func TestARecordWithUPlus0000InAPlatformIsRefused(t *testing.T) {
+	for _, raw := range []string{
+		`{"cveMetadata":{"cveId":"CVE-2024-5558","state":"PUBLISHED"},"containers":{"cna":{"affected":[{"vendor":"v","product":"p","platforms":["a\u0000"]}]}}}`,
+		`{"cveMetadata":{"cveId":"CVE-2024-5558","state":"PUBLISHED"},"containers":{"cna":{"affected":[{"vendor":"v","product":"p","versions":[{"version":"1","status":"affected","changes":[{"at":"\u0000","status":"unaffected"}]}]}]}}}`,
+		`{"cveMetadata":{"cveId":"CVE-2024-5558","state":"PUBLISHED"},"containers":{"cna":{"providerMetadata":{"shortName":"a\u0000"},"affected":[{"vendor":"v","product":"p"}]}}}`,
+	} {
+		if _, _, err := Parse([]byte(raw)); err == nil || !strings.Contains(err.Error(), "CVE-2024-5558") {
+			t.Errorf("%s: %v", raw, err)
+		}
 	}
 }

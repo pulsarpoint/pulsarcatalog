@@ -483,8 +483,29 @@ func TestWriteCVEs(t *testing.T) {
 	if n := count(`SELECT count(*) FROM sec_cves`); n != 3 {
 		t.Fatalf("sec_cves %d", n)
 	}
-	if n := count(`SELECT count(*) FROM sec_cna_affected`); n != 4 {
+	// The ADP entry of CVE-2025-1000 lists a CPE name: its row is stored, not named.
+	if n := count(`SELECT count(*) FROM sec_cna_affected`); n != 5 {
 		t.Fatalf("sec_cna_affected %d", n)
+	}
+	if n := count(`SELECT count(*) FROM sec_cna_affected WHERE named`); n != 4 {
+		t.Fatalf("named sec_cna_affected %d", n)
+	}
+	// What a person sees did not move: the names build gives the pairs and names it gave before
+	// rows stored only for their CPE names.
+	r := secRows{t, d}
+	buildNames(t, st)
+	if got, want := r.pairs(), []string{"acme|widget|CVE-2025-1000", "acme|widget pro|CVE-2025-1000",
+		"openbsd|openssh|CVE-2024-6387", "redhat|red hat enterprise linux 9|CVE-2024-6387"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("pairs %q", got)
+	}
+	if got, want := r.names(), map[string]secName{
+		"acme|widget":     {Vendor: "Acme", Product: "Widget", Search: "acme widget", CVEs: 1, HasCPE: true, HasPublisher: true},
+		"acme|widget pro": {Vendor: "Acme", Product: "widget_pro", Search: "acme widget pro", CVEs: 1, HasCPE: true},
+		"openbsd|openssh": {Vendor: "OpenBSD", Product: "OpenSSH", Search: "openbsd openssh", CVEs: 1, HasCPE: true, HasPublisher: true},
+		"redhat|red hat enterprise linux 9": {Vendor: "Red Hat", Product: "Red Hat Enterprise Linux 9",
+			Search: "red hat red hat enterprise linux 9", CVEs: 1, HasPublisher: true},
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("names %+v", got)
 	}
 	if n := count(`SELECT count(*) FROM sec_cpe_matches WHERE source = 'cna' AND cve_id = 'CVE-2024-6387'`); n != 1 {
 		t.Fatalf("cna matches of 6387: %d", n)

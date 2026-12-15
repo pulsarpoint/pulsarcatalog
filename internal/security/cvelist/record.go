@@ -39,43 +39,32 @@ type metric struct {
 	V20   *cvssData       `json:"cvssV2_0"`
 }
 
+// affected is one entry of a container's affected list. Platforms and a version's Changes are
+// read leniently (see platforms and changes): their shape must never cost the record.
 type affected struct {
 	Vendor        string `json:"vendor"`
 	Product       string `json:"product"`
 	DefaultStatus string `json:"defaultStatus"`
 	Versions      []struct {
-		Version         string `json:"version"`
-		LessThan        string `json:"lessThan"`
-		LessThanOrEqual string `json:"lessThanOrEqual"`
-		VersionType     string `json:"versionType"`
-		Status          string `json:"status"`
+		Version         string          `json:"version"`
+		LessThan        string          `json:"lessThan"`
+		LessThanOrEqual string          `json:"lessThanOrEqual"`
+		VersionType     string          `json:"versionType"`
+		Status          string          `json:"status"`
+		Changes         json.RawMessage `json:"changes"`
 	} `json:"versions"`
-	CPEs []string `json:"cpes"`
-}
-
-type applicability struct {
-	Negate bool `json:"negate"`
-	Nodes  []struct {
-		Negate   bool `json:"negate"`
-		CPEMatch []struct {
-			Vulnerable     bool   `json:"vulnerable"`
-			Criteria       string `json:"criteria"`
-			StartIncluding string `json:"versionStartIncluding"`
-			StartExcluding string `json:"versionStartExcluding"`
-			EndIncluding   string `json:"versionEndIncluding"`
-			EndExcluding   string `json:"versionEndExcluding"`
-		} `json:"cpeMatch"`
-	} `json:"nodes"`
+	CPEs      []string        `json:"cpes"`
+	Platforms json.RawMessage `json:"platforms"`
 }
 
 type container struct {
-	Provider        json.RawMessage `json:"providerMetadata"` // read leniently, for SSVC only
-	Title           string          `json:"title"`
-	Descriptions    []description   `json:"descriptions"`
-	RejectedReasons []description   `json:"rejectedReasons"`
-	Affected        []affected      `json:"affected"`
-	CPEApplicab     []applicability `json:"cpeApplicability"`
-	Metrics         []metric        `json:"metrics"`
+	Provider        json.RawMessage      `json:"providerMetadata"` // read leniently (see shortName)
+	Title           string               `json:"title"`
+	Descriptions    []description        `json:"descriptions"`
+	RejectedReasons []description        `json:"rejectedReasons"`
+	Affected        []affected           `json:"affected"`
+	CPEApplicab     []security.RawConfig `json:"cpeApplicability"`
+	Metrics         []metric             `json:"metrics"`
 	ProblemTypes    []struct {
 		Descriptions []struct {
 			CWEID string `json:"cweId"`
@@ -173,10 +162,7 @@ var ssvcValues = map[string][]string{
 // its content of an odd shape costs the SSVC assessment at most, never the record.
 func ssvc(adp []container) (s security.SSVC, refused bool) {
 	for i := range adp {
-		var provider struct {
-			ShortName string `json:"shortName"`
-		}
-		if json.Unmarshal(adp[i].Provider, &provider) != nil || provider.ShortName != "CISA-ADP" {
+		if shortName(&adp[i]) != "CISA-ADP" {
 			continue
 		}
 		for _, m := range adp[i].Metrics {
@@ -236,45 +222,133 @@ func ssvc(adp []container) (s security.SSVC, refused bool) {
 	return security.SSVC{}, false
 }
 
+// shortName is the container's providerMetadata.shortName, read leniently: "" when it is not
+// there or not a string, or providerMetadata is not an object.
+func shortName(c *container) string {
+	var provider struct {
+		ShortName string `json:"shortName"`
+	}
+	if json.Unmarshal(c.Provider, &provider) != nil {
+		return ""
+	}
+	return provider.ShortName
+}
+
 func skipName(s string) bool {
 	s = strings.TrimSpace(s)
 	return s == "" || strings.EqualFold(s, "n/a")
 }
 
-// cpes reads the CPE statements of one container (its affected cpes, then its cpeApplicability).
-func cpes(source string, c *container, out *[]security.CPEMatch, refused *int) {
-	add := func(criteria, si, se, ei, ee string) {
-		m, err := security.ReadCPEMatch(source, criteria, si, se, ei, ee)
-		if err != nil {
-			*refused++
-			return
-		}
-		*out = append(*out, m)
+// platforms reads an entry's platforms leniently: anything but a list is none, and an element
+// that is not a string is left out. nil when none is left.
+func platforms(raw json.RawMessage) []string {
+	var list []any
+	if json.Unmarshal(raw, &list) != nil {
+		return nil
 	}
-	for _, a := range c.Affected {
-		for _, s := range a.CPEs {
-			add(s, "", "", "", "")
+	var out []string
+	for _, v := range list {
+		if s, ok := v.(string); ok {
+			out = append(out, s)
 		}
 	}
-	for _, blk := range c.CPEApplicab {
-		if blk.Negate {
-			continue
-		}
-		for _, n := range blk.Nodes {
-			if n.Negate {
-				continue
-			}
-			for _, m := range n.CPEMatch {
-				if m.Vulnerable {
-					add(m.Criteria, m.StartIncluding, m.StartExcluding, m.EndIncluding, m.EndExcluding)
-				}
-			}
-		}
-	}
+	return out
 }
 
-// Parse reads one CVE record (format 5.x). cpeRefused counts CPE strings ReadCPEMatch refused. A
-// record with U+0000 in a text it stores is refused: the database would refuse its whole batch.
+// unknownChange stands for a version's changes that cannot be read.
+var unknownChange = security.StatusChange{At: "", Status: "unknown"}
+
+// changes reads a version's changes leniently: absent, null or an empty list is none (nil);
+// anything but a list of objects each with a string at and a string status is the one change
+// unknownChange.
+func changes(raw json.RawMessage) []security.StatusChange {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var list []map[string]any
+	if json.Unmarshal(raw, &list) != nil {
+		return []security.StatusChange{unknownChange}
+	}
+	var out []security.StatusChange
+	for _, m := range list {
+		at, okAt := m["at"].(string)
+		status, okStatus := m["status"].(string)
+		if !okAt || !okStatus {
+			return []security.StatusChange{unknownChange}
+		}
+		out = append(out, security.StatusChange{At: at, Status: status})
+	}
+	return out
+}
+
+// counters are the positions that run on through the containers of one source.
+type counters struct{ entry, configuration int }
+
+// readContainer appends what one container of the given source says to c: the rows and CPE
+// names of its affected entries, then its cpeApplicability. It returns the CPE strings
+// ReadCPEMatch refused.
+func readContainer(c *security.CVE, source string, ct *container, n *counters) (refused int) {
+	name := shortName(ct)
+	for i := range ct.Affected {
+		refused += readAffected(c, source, name, n.entry, &ct.Affected[i])
+		n.entry++
+	}
+	for _, raw := range ct.CPEApplicab {
+		ord := n.configuration // this configuration's own copy, so each match points at its own
+		n.configuration++
+		matches, expr, keep, bad := security.ReadConfiguration(source, raw)
+		refused += bad
+		if keep {
+			c.Configurations = append(c.Configurations, security.Configuration{Source: source, Ord: ord, Container: name, Expr: expr})
+			for j := range matches {
+				matches[j].ConfigurationOrd = &ord
+			}
+		}
+		c.CPEs = append(c.CPEs, matches...)
+	}
+	return refused
+}
+
+// readAffected appends one affected entry, at position ord of its source, to c. Its CPE names are
+// matches pointing at it. It gives rows when it is the publisher's with a usable product name, or
+// when it lists a CPE name (the rows are then only for the matches: ForMatchOnly): one per
+// version, or one with no version when it has none. It returns the CPE strings ReadCPEMatch
+// refused.
+func readAffected(c *security.CVE, source, container string, ord int, a *affected) (refused int) {
+	for _, s := range a.CPEs {
+		m, err := security.ReadCPEMatch(source, s, "", "", "", "")
+		if err != nil {
+			refused++
+			continue
+		}
+		m.AffectedEntry = &ord
+		c.CPEs = append(c.CPEs, m)
+	}
+	named := source == "cna" && !skipName(a.Product)
+	if !named && len(a.CPEs) == 0 {
+		return refused
+	}
+	row := security.NameAffected{Vendor: a.Vendor, Product: a.Product, DefaultStatus: a.DefaultStatus,
+		Source: source, EntryOrd: ord, Container: container, Platforms: platforms(a.Platforms), ForMatchOnly: !named}
+	if len(a.Versions) == 0 {
+		c.Affected = append(c.Affected, row)
+		return refused
+	}
+	for _, v := range a.Versions {
+		r := row
+		r.Version, r.LessThan, r.LessThanOrEqual, r.VersionType, r.Status = v.Version, v.LessThan, v.LessThanOrEqual, v.VersionType, v.Status
+		r.Changes = changes(v.Changes)
+		c.Affected = append(c.Affected, r)
+	}
+	return refused
+}
+
+// Parse reads one CVE record (format 5.x): the publisher's container (source "cna"), then each
+// ADP container (source "adp"), in the record's order. Within a source, entries of affected and
+// configurations of cpeApplicability are numbered on through its containers. A configuration that
+// says more than its vulnerable names do is kept in Configurations, its matches pointing at it.
+// cpeRefused counts CPE strings ReadCPEMatch refused, vulnerable or not. A record with U+0000 in
+// a text it stores is refused: the database would refuse its whole batch.
 func Parse(raw []byte) (c security.CVE, cpeRefused int, err error) {
 	c, cpeRefused, _, err = parseChecked(raw)
 	return c, cpeRefused, err
@@ -341,22 +415,10 @@ func parse(raw []byte) (c security.CVE, cpeRefused int, ssvcRefused bool, err er
 		return c, 0, false, nil
 	}
 	c.SSVC, ssvcRefused = ssvc(r.Containers.ADP)
-	for _, a := range cna.Affected {
-		if skipName(a.Product) {
-			continue
-		}
-		if len(a.Versions) == 0 {
-			c.Affected = append(c.Affected, security.NameAffected{Vendor: a.Vendor, Product: a.Product, DefaultStatus: a.DefaultStatus})
-			continue
-		}
-		for _, v := range a.Versions {
-			c.Affected = append(c.Affected, security.NameAffected{Vendor: a.Vendor, Product: a.Product, DefaultStatus: a.DefaultStatus,
-				Version: v.Version, LessThan: v.LessThan, LessThanOrEqual: v.LessThanOrEqual, VersionType: v.VersionType, Status: v.Status})
-		}
-	}
-	cpes("cna", cna, &c.CPEs, &cpeRefused)
+	cpeRefused = readContainer(&c, "cna", cna, &counters{})
+	var adp counters
 	for i := range r.Containers.ADP {
-		cpes("adp", &r.Containers.ADP[i], &c.CPEs, &cpeRefused)
+		cpeRefused += readContainer(&c, "adp", &r.Containers.ADP[i], &adp)
 	}
 	return c, cpeRefused, ssvcRefused, nil
 }
