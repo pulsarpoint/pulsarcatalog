@@ -7,8 +7,8 @@ VALUES (@name, @endpoint, @endpoint_key, @region, @bucket, @prefix, @access_key,
 RETURNING id;
 
 -- An edit: a key left out (NULL) keeps the stored one. A target moved to another place
--- (endpoint, bucket or prefix) holds no version and no templates there yet: its state, the
--- catalogue's and the templates', starts again.
+-- (endpoint, bucket or prefix) holds no version, no templates and no security set there yet: its
+-- state, the catalogue's, the templates' and the security set's, starts again.
 -- name: UpdatePublishTarget :execrows
 UPDATE publish_targets SET name = @name, endpoint = @endpoint, endpoint_key = @endpoint_key, region = @region, bucket = @bucket, prefix = @prefix,
     access_key = COALESCE(sqlc.narg(access_key)::bytea, access_key), secret_key = COALESCE(sqlc.narg(secret_key)::bytea, secret_key),
@@ -21,7 +21,12 @@ UPDATE publish_targets SET name = @name, endpoint = @endpoint, endpoint_key = @e
     nuclei_pushed_at = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN nuclei_pushed_at END,
     nuclei_error = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN nuclei_error ELSE '' END,
     nuclei_ahead = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN nuclei_ahead ELSE 0 END,
-    nuclei_cleanup_failed = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN nuclei_cleanup_failed ELSE 0 END
+    nuclei_cleanup_failed = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN nuclei_cleanup_failed ELSE 0 END,
+    security_pointer = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN security_pointer ELSE '' END,
+    security_pushed_at = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN security_pushed_at END,
+    security_error = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN security_error ELSE '' END,
+    security_cleanup_failed = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN security_cleanup_failed ELSE 0 END,
+    security_verified_at = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN security_verified_at END
 WHERE id = @id;
 
 -- name: DeletePublishTarget :execrows
@@ -96,3 +101,21 @@ UPDATE publish_targets SET nuclei_ahead = 0, nuclei_floor = NULL WHERE id = $1;
 -- on, takes the templates or not (it may be switched on later, over the pointer it holds).
 -- name: SetNucleiFloors :exec
 UPDATE publish_targets SET nuclei_floor = (SELECT revision FROM nuclei_state);
+
+-- Every target that is on and takes the security set, by name.
+-- name: EnabledSecurityTargets :many
+SELECT id, name FROM publish_targets WHERE enabled AND security ORDER BY name COLLATE "C", id;
+
+-- The target holds the security pointer (its text): security_pushed_at moves only when the text
+-- is new to it, security_verified_at only when the push listed the parts (verified); the error
+-- is cleared. Only while the target is where the push read it.
+-- name: SecurityTargetPushed :execrows
+UPDATE publish_targets SET security_pushed_at = CASE WHEN security_pointer = @pointer THEN COALESCE(security_pushed_at, @at) ELSE @at END,
+    security_verified_at = CASE WHEN @verified::boolean THEN @at ELSE security_verified_at END,
+    security_pointer = @pointer, security_cleanup_failed = @cleanup_failed, security_error = ''
+WHERE id = @id AND endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix;
+
+-- A security push's failure, only while the target is where the push read it.
+-- name: SecurityTargetFailed :execrows
+UPDATE publish_targets SET security_error = @security_error
+WHERE id = @id AND endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix;

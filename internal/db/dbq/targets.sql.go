@@ -111,6 +111,39 @@ func (q *Queries) EnabledPublishTargets(ctx context.Context) ([]EnabledPublishTa
 	return items, nil
 }
 
+const enabledSecurityTargets = `-- name: EnabledSecurityTargets :many
+SELECT id, name FROM publish_targets WHERE enabled AND security ORDER BY name COLLATE "C", id
+`
+
+type EnabledSecurityTargetsRow struct {
+	ID   int32
+	Name string
+}
+
+// Every target that is on and takes the security set, by name.
+func (q *Queries) EnabledSecurityTargets(ctx context.Context) ([]EnabledSecurityTargetsRow, error) {
+	rows, err := q.db.QueryContext(ctx, enabledSecurityTargets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EnabledSecurityTargetsRow{}
+	for rows.Next() {
+		var i EnabledSecurityTargetsRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertPublishTarget = `-- name: InsertPublishTarget :one
 
 INSERT INTO publish_targets (name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, nuclei, updated_by, updated_at)
@@ -284,7 +317,7 @@ func (q *Queries) NucleiTargetPushed(ctx context.Context, arg NucleiTargetPushed
 }
 
 const publishTarget = `-- name: PublishTarget :one
-SELECT id, name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, pushed_version, pushed_at, last_error, updated_by, updated_at, nuclei, nuclei_revision, nuclei_pointer, nuclei_pushed_at, nuclei_error, nuclei_ahead, nuclei_cleanup_failed, nuclei_floor FROM publish_targets WHERE id = $1
+SELECT id, name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, pushed_version, pushed_at, last_error, updated_by, updated_at, nuclei, nuclei_revision, nuclei_pointer, nuclei_pushed_at, nuclei_error, nuclei_ahead, nuclei_cleanup_failed, nuclei_floor, security, security_pointer, security_pushed_at, security_error, security_cleanup_failed, security_verified_at FROM publish_targets WHERE id = $1
 `
 
 func (q *Queries) PublishTarget(ctx context.Context, id int32) (PublishTarget, error) {
@@ -314,6 +347,12 @@ func (q *Queries) PublishTarget(ctx context.Context, id int32) (PublishTarget, e
 		&i.NucleiAhead,
 		&i.NucleiCleanupFailed,
 		&i.NucleiFloor,
+		&i.Security,
+		&i.SecurityPointer,
+		&i.SecurityPushedAt,
+		&i.SecurityError,
+		&i.SecurityCleanupFailed,
+		&i.SecurityVerifiedAt,
 	)
 	return i, err
 }
@@ -379,7 +418,7 @@ func (q *Queries) PublishTargetPushed(ctx context.Context, arg PublishTargetPush
 }
 
 const publishTargetsPage = `-- name: PublishTargetsPage :many
-SELECT id, name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, pushed_version, pushed_at, last_error, updated_by, updated_at, nuclei, nuclei_revision, nuclei_pointer, nuclei_pushed_at, nuclei_error, nuclei_ahead, nuclei_cleanup_failed, nuclei_floor FROM publish_targets ORDER BY name COLLATE "C", id LIMIT $1 OFFSET $2
+SELECT id, name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, pushed_version, pushed_at, last_error, updated_by, updated_at, nuclei, nuclei_revision, nuclei_pointer, nuclei_pushed_at, nuclei_error, nuclei_ahead, nuclei_cleanup_failed, nuclei_floor, security, security_pointer, security_pushed_at, security_error, security_cleanup_failed, security_verified_at FROM publish_targets ORDER BY name COLLATE "C", id LIMIT $1 OFFSET $2
 `
 
 type PublishTargetsPageParams struct {
@@ -421,6 +460,12 @@ func (q *Queries) PublishTargetsPage(ctx context.Context, arg PublishTargetsPage
 			&i.NucleiAhead,
 			&i.NucleiCleanupFailed,
 			&i.NucleiFloor,
+			&i.Security,
+			&i.SecurityPointer,
+			&i.SecurityPushedAt,
+			&i.SecurityError,
+			&i.SecurityCleanupFailed,
+			&i.SecurityVerifiedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -433,6 +478,72 @@ func (q *Queries) PublishTargetsPage(ctx context.Context, arg PublishTargetsPage
 		return nil, err
 	}
 	return items, nil
+}
+
+const securityTargetFailed = `-- name: SecurityTargetFailed :execrows
+UPDATE publish_targets SET security_error = $1
+WHERE id = $2 AND endpoint_key = $3 AND bucket = $4 AND prefix = $5
+`
+
+type SecurityTargetFailedParams struct {
+	SecurityError string
+	ID            int32
+	EndpointKey   string
+	Bucket        string
+	Prefix        string
+}
+
+// A security push's failure, only while the target is where the push read it.
+func (q *Queries) SecurityTargetFailed(ctx context.Context, arg SecurityTargetFailedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, securityTargetFailed,
+		arg.SecurityError,
+		arg.ID,
+		arg.EndpointKey,
+		arg.Bucket,
+		arg.Prefix,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const securityTargetPushed = `-- name: SecurityTargetPushed :execrows
+UPDATE publish_targets SET security_pushed_at = CASE WHEN security_pointer = $1 THEN COALESCE(security_pushed_at, $2) ELSE $2 END,
+    security_verified_at = CASE WHEN $3::boolean THEN $2 ELSE security_verified_at END,
+    security_pointer = $1, security_cleanup_failed = $4, security_error = ''
+WHERE id = $5 AND endpoint_key = $6 AND bucket = $7 AND prefix = $8
+`
+
+type SecurityTargetPushedParams struct {
+	Pointer       string
+	At            sql.NullTime
+	Verified      bool
+	CleanupFailed int32
+	ID            int32
+	EndpointKey   string
+	Bucket        string
+	Prefix        string
+}
+
+// The target holds the security pointer (its text): security_pushed_at moves only when the text
+// is new to it, security_verified_at only when the push listed the parts (verified); the error
+// is cleared. Only while the target is where the push read it.
+func (q *Queries) SecurityTargetPushed(ctx context.Context, arg SecurityTargetPushedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, securityTargetPushed,
+		arg.Pointer,
+		arg.At,
+		arg.Verified,
+		arg.CleanupFailed,
+		arg.ID,
+		arg.EndpointKey,
+		arg.Bucket,
+		arg.Prefix,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setNucleiFloors = `-- name: SetNucleiFloors :exec
@@ -458,7 +569,12 @@ UPDATE publish_targets SET name = $1, endpoint = $2, endpoint_key = $3, region =
     nuclei_pushed_at = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN nuclei_pushed_at END,
     nuclei_error = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN nuclei_error ELSE '' END,
     nuclei_ahead = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN nuclei_ahead ELSE 0 END,
-    nuclei_cleanup_failed = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN nuclei_cleanup_failed ELSE 0 END
+    nuclei_cleanup_failed = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN nuclei_cleanup_failed ELSE 0 END,
+    security_pointer = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN security_pointer ELSE '' END,
+    security_pushed_at = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN security_pushed_at END,
+    security_error = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN security_error ELSE '' END,
+    security_cleanup_failed = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN security_cleanup_failed ELSE 0 END,
+    security_verified_at = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN security_verified_at END
 WHERE id = $13
 `
 
@@ -479,8 +595,8 @@ type UpdatePublishTargetParams struct {
 }
 
 // An edit: a key left out (NULL) keeps the stored one. A target moved to another place
-// (endpoint, bucket or prefix) holds no version and no templates there yet: its state, the
-// catalogue's and the templates', starts again.
+// (endpoint, bucket or prefix) holds no version, no templates and no security set there yet: its
+// state, the catalogue's, the templates' and the security set's, starts again.
 func (q *Queries) UpdatePublishTarget(ctx context.Context, arg UpdatePublishTargetParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, updatePublishTarget,
 		arg.Name,

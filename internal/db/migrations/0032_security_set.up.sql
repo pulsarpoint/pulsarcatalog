@@ -52,3 +52,19 @@ INSERT INTO sec_imports_open (feed, opened_at) VALUES ('cvelist', now()), ('nvd'
 -- counts of each make read only these.
 CREATE INDEX sec_cves_pending ON sec_cves (id) WHERE record_hash = '';
 CREATE INDEX sec_nvd_pending ON sec_nvd (cve_id) WHERE item_hash = '';
+
+-- ============================================================================================
+-- A target's security set
+-- ============================================================================================
+
+-- security: the target takes the set ("Security data", off by default). security_pointer is the
+-- latest.json text it was last left holding, security_pushed_at when that text was written to
+-- it; security_error the last push's failure; security_cleanup_failed the old parts the last
+-- cleanup could not delete. All but the switch are cleared when the target moves to another place.
+ALTER TABLE publish_targets
+    ADD COLUMN security BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN security_pointer TEXT NOT NULL DEFAULT '',
+    ADD COLUMN security_pushed_at TIMESTAMPTZ(3),
+    ADD COLUMN security_error TEXT NOT NULL DEFAULT '',
+    ADD COLUMN security_cleanup_failed INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN security_verified_at TIMESTAMPTZ(3);  -- when a listing last showed every part of security_pointer there

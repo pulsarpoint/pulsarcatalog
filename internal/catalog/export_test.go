@@ -71,3 +71,21 @@ func SetSecurityBeforeNeeded(f func()) (reset func()) {
 	securityBeforeNeeded = f
 	return func() { securityBeforeNeeded = nil }
 }
+
+// SetSecurityBeforePartRead installs the seam called just before a security push reads a part's
+// bytes from the store; the returned function removes it.
+func SetSecurityBeforePartRead(f func()) (reset func()) {
+	securityBeforePartRead = f
+	return func() { securityBeforePartRead = nil }
+}
+
+// SetSecurityBeforeRecheck installs the seam called after a security push of a new pointer has
+// uploaded the parts the target lacked, before it reads the stored set again; the returned
+// function removes it.
+func SetSecurityBeforeRecheck(f func()) (reset func()) {
+	securityBeforeRecheck = f
+	return func() { securityBeforeRecheck = nil }
+}
+
+// SecurityLine is the line a security push's result is logged with.
+func SecurityLine(r PushResult) string { return securityLine(r) }

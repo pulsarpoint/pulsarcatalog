@@ -344,29 +344,35 @@ type PublishState struct {
 }
 
 type PublishTarget struct {
-	ID                  int32
-	Name                string
-	Endpoint            string
-	EndpointKey         string
-	Region              string
-	Bucket              string
-	Prefix              string
-	AccessKey           []byte
-	SecretKey           []byte
-	Enabled             bool
-	PushedVersion       int64
-	PushedAt            sql.NullTime
-	LastError           string
-	UpdatedBy           string
-	UpdatedAt           time.Time
-	Nuclei              bool
-	NucleiRevision      int64
-	NucleiPointer       string
-	NucleiPushedAt      sql.NullTime
-	NucleiError         string
-	NucleiAhead         int64
-	NucleiCleanupFailed int32
-	NucleiFloor         sql.NullInt64
+	ID                    int32
+	Name                  string
+	Endpoint              string
+	EndpointKey           string
+	Region                string
+	Bucket                string
+	Prefix                string
+	AccessKey             []byte
+	SecretKey             []byte
+	Enabled               bool
+	PushedVersion         int64
+	PushedAt              sql.NullTime
+	LastError             string
+	UpdatedBy             string
+	UpdatedAt             time.Time
+	Nuclei                bool
+	NucleiRevision        int64
+	NucleiPointer         string
+	NucleiPushedAt        sql.NullTime
+	NucleiError           string
+	NucleiAhead           int64
+	NucleiCleanupFailed   int32
+	NucleiFloor           sql.NullInt64
+	Security              bool
+	SecurityPointer       string
+	SecurityPushedAt      sql.NullTime
+	SecurityError         string
+	SecurityCleanupFailed int32
+	SecurityVerifiedAt    sql.NullTime
 }
 
 type PublishTargetIcon struct {

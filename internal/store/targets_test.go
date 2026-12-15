@@ -255,3 +255,189 @@ func TestTheFloorOnlyRisesAndSetsPending(t *testing.T) {
 		t.Fatalf("pending %v (%v)", p, err)
 	}
 }
+
+// securityState is what the database records of a target's security set, and of its catalogue
+// and templates beside it.
+type securityState struct {
+	Pointer, Error         string
+	PushedAt, VerifiedAt   int64 // Unix milliseconds; 0: none
+	CleanupFailed          int
+	LastError, NucleiError string
+	PushedVersion          int64
+	NucleiPointer          string
+}
+
+func securityOf(t *testing.T, st *store.Store, id int32) securityState {
+	t.Helper()
+	g, err := st.PublishTarget(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return securityState{Pointer: g.SecurityPointer, Error: g.SecurityError, PushedAt: millis(g.SecurityPushedAt), VerifiedAt: millis(g.SecurityVerifiedAt),
+		CleanupFailed: g.SecurityCleanupFailed, LastError: g.LastError, NucleiError: g.NucleiError, PushedVersion: g.PushedVersion,
+		NucleiPointer: g.NucleiPointer}
+}
+
+func millis(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
+func TestASecurityPushIsRecordedOnItsOwn(t *testing.T) {
+	st, d := newStoreAndDB(t)
+	ctx := t.Context()
+	id, err := st.InsertPublishTarget(ctx, target("r2", "https://r2.example", "catalog", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	placed := target("r2", "https://r2.example", "catalog", "")
+	placed.ID = id
+	at := func(h int) time.Time { return targetAt.Add(time.Duration(h)*time.Hour + 123*time.Millisecond) }
+	ms := func(h int) int64 { return at(h).UnixMilli() }
+	ok := func(recorded bool, err error) {
+		t.Helper()
+		if err != nil || !recorded {
+			t.Fatalf("not recorded: %v %v", recorded, err)
+		}
+	}
+	// the catalogue's and the templates' state, which a security push never touches
+	ok(st.PublishTargetPushed(ctx, placed, 4, at(0)))
+	ok(st.PublishTargetFailed(ctx, placed, "the catalogue's error"))
+	ok(st.NucleiTargetPushed(ctx, placed, 3, "nuclei pointer", 0, at(0)))
+	ok(st.NucleiTargetFailed(ctx, placed, "the templates' error"))
+	others := securityState{LastError: "the catalogue's error", NucleiError: "the templates' error", PushedVersion: 4, NucleiPointer: "nuclei pointer"}
+	want := others
+	check := func(what string) {
+		t.Helper()
+		if got := securityOf(t, st, id); got != want {
+			t.Fatalf("%s:\n got %+v\nwant %+v", what, got, want)
+		}
+	}
+	check("before")
+
+	ok(st.SecurityTargetPushed(ctx, placed, "P1", 2, false, at(1)))
+	want.Pointer, want.PushedAt, want.CleanupFailed = "P1", ms(1), 2
+	check("pushed, not verified")
+	ok(st.SecurityTargetFailed(ctx, placed, "the security error"))
+	want.Error = "the security error"
+	check("failed")
+	// the same pointer again: security_pushed_at stays; verified moves security_verified_at
+	ok(st.SecurityTargetPushed(ctx, placed, "P1", 0, true, at(2)))
+	want.Error, want.CleanupFailed, want.VerifiedAt = "", 0, ms(2)
+	check("the same pointer, verified")
+	ok(st.SecurityTargetPushed(ctx, placed, "P1", 0, false, at(3)))
+	check("the same pointer, not verified")
+	ok(st.SecurityTargetPushed(ctx, placed, "P2", 1, true, at(4)))
+	want.Pointer, want.PushedAt, want.VerifiedAt, want.CleanupFailed = "P2", ms(4), ms(4), 1
+	check("a new pointer")
+	ok(st.SecurityTargetFailed(ctx, placed, "again"))
+	want.Error = "again"
+
+	// the catalogue's and the templates' records leave the security state as it is
+	ok(st.PublishTargetPushed(ctx, placed, 5, at(5)))
+	ok(st.PublishTargetFailed(ctx, placed, "the catalogue's second error"))
+	ok(st.NucleiTargetPushed(ctx, placed, 4, "nuclei pointer 2", 3, at(5)))
+	ok(st.NucleiTargetFailed(ctx, placed, "the templates' second error"))
+	ok(st.NotePublishTarget(ctx, id, "a note"))
+	want.PushedVersion, want.LastError, want.NucleiPointer, want.NucleiError = 5, "a note", "nuclei pointer 2", "the templates' second error"
+	check("after the others' records")
+
+	// an edit in place keeps it; a move to another bucket clears it with the others' state
+	edit := placed
+	edit.AccessKey, edit.SecretKey, edit.Region = nil, nil, "eu"
+	if err := st.UpdatePublishTarget(ctx, edit); err != nil {
+		t.Fatal(err)
+	}
+	check("an edit in place")
+	if _, err := d.ExecContext(ctx, `UPDATE publish_targets SET security = true WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	edit.Bucket = "catalog-2"
+	if err := st.UpdatePublishTarget(ctx, edit); err != nil {
+		t.Fatal(err)
+	}
+	want = securityState{}
+	check("moved")
+	if g, _ := st.PublishTarget(ctx, id); !g.Security {
+		t.Error("the move switched security data off")
+	}
+	// a push that read the old place records nothing on the moved target
+	if recorded, err := st.SecurityTargetPushed(ctx, placed, "P3", 0, true, at(6)); err != nil || recorded {
+		t.Fatalf("recorded on a moved target: %v %v", recorded, err)
+	}
+	if recorded, err := st.SecurityTargetFailed(ctx, placed, "old place"); err != nil || recorded {
+		t.Fatalf("failure recorded on a moved target: %v %v", recorded, err)
+	}
+	check("after the old place's records")
+}
+
+func TestTheTargetsThatTakeSecurityDataAndTheirLock(t *testing.T) {
+	st, d := newStoreAndDB(t)
+	ctx := t.Context()
+	ids := map[string]int32{}
+	for _, name := range []string{"on-with", "on-without", "off-with"} {
+		id, err := st.InsertPublishTarget(ctx, target(name, "https://s3.example", name, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[name] = id
+	}
+	if _, err := d.ExecContext(ctx, `UPDATE publish_targets SET security = name <> 'on-without', enabled = name <> 'off-with'`); err != nil {
+		t.Fatal(err)
+	}
+	refs, err := st.EnabledSecurityTargets(ctx)
+	if err != nil || len(refs) != 1 || refs[0].ID != ids["on-with"] || refs[0].Name != "on-with" {
+		t.Fatalf("%+v %v", refs, err)
+	}
+	if g, _ := st.PublishTarget(ctx, ids["on-with"]); !g.Security || !g.Enabled {
+		t.Fatalf("%+v", g)
+	}
+	running := func() map[string]bool {
+		rows, _, err := st.PublishTargets(ctx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]bool{}
+		for _, r := range rows {
+			if r.SecurityRunning {
+				m[r.Name] = true
+			}
+		}
+		return m
+	}
+	// the catalogue's and the templates' push locks are other locks
+	cl, taken, err := st.TryLockPushTarget(ctx, ids["on-with"])
+	if err != nil || !taken {
+		t.Fatal(taken, err)
+	}
+	defer cl.Release()
+	nl, taken, err := st.TryLockNucleiPush(ctx, ids["on-with"])
+	if err != nil || !taken {
+		t.Fatal(taken, err)
+	}
+	defer nl.Release()
+	if r := running(); len(r) != 0 {
+		t.Fatalf("before: %v", r)
+	}
+	l, taken, err := st.TryLockSecurityPush(ctx, ids["on-with"])
+	if err != nil || !taken {
+		t.Fatal(taken, err)
+	}
+	if _, again, err := st.TryLockSecurityPush(ctx, ids["on-with"]); err != nil || again {
+		t.Fatalf("taken twice: %v %v", again, err)
+	}
+	if r := running(); len(r) != 1 || !r["on-with"] {
+		t.Fatalf("while held: %v", r)
+	}
+	var classid, objid int64
+	if err := d.QueryRowContext(ctx, `SELECT classid::bigint, objid::bigint FROM pg_locks WHERE locktype = 'advisory' AND granted
+		AND classid::bigint = 7050247 AND objsubid = 1`).Scan(&classid, &objid); err != nil || objid != int64(ids["on-with"]) {
+		t.Fatalf("the lock's key: %d %d (%v)", classid, objid, err)
+	}
+	l.Release()
+	if r := running(); len(r) != 0 {
+		t.Fatalf("after: %v", r)
+	}
+}

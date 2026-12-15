@@ -21,9 +21,14 @@ const lockPushTargets = 7050221
 
 func lockPushTarget(id int32) int64 { return lockPushTargets<<32 | int64(uint32(id)) }
 
+// lockSecurityPushes is the high half of a target's security push lock, in the same form:
+// lockSecurityPushes<<32 | id. It is neither the catalogue's nor the templates' push lock.
+const lockSecurityPushes = 7050247
+
 // PublishTarget is a row of publish_targets. AccessKey and SecretKey are the sealed values
-// (internal/secret); on an edit, nil keeps the stored one. Running and NucleiRunning are set by
-// PublishTargets only: the target's push lock, or its template push lock, is held.
+// (internal/secret); on an edit, nil keeps the stored one. Running, NucleiRunning and
+// SecurityRunning are set by PublishTargets only: the target's push lock, its template push lock
+// or its security push lock is held.
 type PublishTarget struct {
 	ID                                     int32
 	Name, Endpoint, Region, Bucket, Prefix string
@@ -54,6 +59,19 @@ type PublishTarget struct {
 	NucleiRunning       bool
 	NucleiFloor         int64
 	HasNucleiFloor      bool
+
+	// The security set: Security says the target takes it. SecurityPointer is the pointer's text
+	// it was last left holding, SecurityPushedAt when that text was written to it,
+	// SecurityVerifiedAt when a listing last showed every part of it there (zero: never).
+	// SecurityCleanupFailed counts the old parts the last cleanup could not delete. All but the
+	// switch are cleared when the target moves to another place.
+	Security              bool
+	SecurityPointer       string
+	SecurityPushedAt      time.Time // zero: never
+	SecurityError         string
+	SecurityCleanupFailed int
+	SecurityVerifiedAt    time.Time // zero: never
+	SecurityRunning       bool
 }
 
 // The refusals of a save that are the person's to fix.
@@ -91,8 +109,9 @@ func (s *Store) InsertPublishTarget(ctx context.Context, t PublishTarget) (int32
 
 // UpdatePublishTarget saves an edit of target t.ID: a nil key keeps the stored one, and a
 // target moved to another place (endpoint, bucket or prefix) starts with no version pushed, no
-// icon object recorded and nothing of the templates recorded (no pointer, error, ahead mark or
-// count): the new place holds nothing. ErrNotFound when there is no such
+// icon object recorded and nothing of the templates or the security set recorded (no pointer,
+// time, error, ahead mark or count): the new place holds nothing. The Nuclei switch is saved
+// from t; the Security switch is not changed by an edit. ErrNotFound when there is no such
 // target; ErrTargetNameUsed or ErrTargetPlaceUsed as for an insert.
 //
 // The target's row is locked first: a push's record of an icon (TargetIconPushed, which reads
@@ -150,7 +169,9 @@ func targetFrom(r dbq.PublishTarget) PublishTarget {
 		LastError: r.LastError, UpdatedBy: r.UpdatedBy, UpdatedAt: r.UpdatedAt,
 		Nuclei: r.Nuclei, NucleiRevision: r.NucleiRevision, NucleiPointer: r.NucleiPointer, NucleiPushedAt: r.NucleiPushedAt.Time,
 		NucleiError: r.NucleiError, NucleiAhead: r.NucleiAhead, NucleiCleanupFailed: int(r.NucleiCleanupFailed),
-		NucleiFloor: r.NucleiFloor.Int64, HasNucleiFloor: r.NucleiFloor.Valid}
+		NucleiFloor: r.NucleiFloor.Int64, HasNucleiFloor: r.NucleiFloor.Valid,
+		Security: r.Security, SecurityPointer: r.SecurityPointer, SecurityPushedAt: r.SecurityPushedAt.Time, SecurityError: r.SecurityError,
+		SecurityCleanupFailed: int(r.SecurityCleanupFailed), SecurityVerifiedAt: r.SecurityVerifiedAt.Time}
 }
 
 // PublishTarget reads one target; ErrNotFound when there is none.
@@ -165,9 +186,9 @@ func (s *Store) PublishTarget(ctx context.Context, id int32) (PublishTarget, err
 	return targetFrom(r), nil
 }
 
-// PublishTargets reads one page of the targets by name, each with whether its push and its
-// template push run (their locks are held by some session of this database), and whether
-// another page follows.
+// PublishTargets reads one page of the targets by name, each with whether its push, its
+// template push and its security push run (their locks are held by some session of this
+// database), and whether another page follows.
 func (s *Store) PublishTargets(ctx context.Context, page int64) ([]PublishTarget, bool, error) {
 	page = Page(page)
 	rows, err := s.q.PublishTargetsPage(ctx, dbq.PublishTargetsPageParams{Limit: PageSize + 1, Offset: int32((page - 1) * PageSize)})
@@ -186,16 +207,20 @@ func (s *Store) PublishTargets(ctx context.Context, page int64) ([]PublishTarget
 	if err != nil {
 		return nil, false, err
 	}
+	sec, err := s.pushesRunning(ctx, lockSecurityPushes)
+	if err != nil {
+		return nil, false, err
+	}
 	out := make([]PublishTarget, len(rows))
 	for i, r := range rows {
 		out[i] = targetFrom(r)
-		out[i].Running, out[i].NucleiRunning = running[r.ID], nuclei[r.ID]
+		out[i].Running, out[i].NucleiRunning, out[i].SecurityRunning = running[r.ID], nuclei[r.ID], sec[r.ID]
 	}
 	return out, more, nil
 }
 
-// pushesRunning reads the ids whose lock of the class (lockPushTargets, lockNucleiPushes) is
-// held in this database.
+// pushesRunning reads the ids whose lock of the class (lockPushTargets, lockNucleiPushes,
+// lockSecurityPushes) is held in this database.
 func (s *Store) pushesRunning(ctx context.Context, class int64) (map[int32]bool, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT objid::bigint FROM pg_locks WHERE locktype = 'advisory' AND granted
 		AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
@@ -364,4 +389,46 @@ func (s *Store) PublishNucleiAnyway(ctx context.Context, id int32) (ahead, revis
 		return db.CleanError(q.ClearNucleiTargetAhead(ctx, id))
 	})
 	return ahead, revision, err
+}
+
+// TryLockSecurityPush takes the target's security push lock without waiting: taken is false when
+// a security push of that target runs (in this process or another). It is neither the target's
+// push lock nor its template push lock: the three pushes never wait for each other.
+func (s *Store) TryLockSecurityPush(ctx context.Context, id int32) (l *SessionLock, taken bool, err error) {
+	return s.lockSession(ctx, lockSecurityPushes<<32|int64(uint32(id)), true)
+}
+
+// EnabledSecurityTargets reads every target that is on and takes the security set, by name.
+func (s *Store) EnabledSecurityTargets(ctx context.Context) ([]TargetRef, error) {
+	rows, err := s.q.EnabledSecurityTargets(ctx)
+	if err != nil {
+		return nil, db.CleanError(err)
+	}
+	out := make([]TargetRef, len(rows))
+	for i, r := range rows {
+		out[i] = TargetRef{ID: r.ID, Name: r.Name}
+	}
+	return out, nil
+}
+
+// SecurityTargetPushed records that target t holds the security pointer (its text), with the
+// count of old parts its cleanup could not delete, and clears its security error;
+// security_pushed_at moves to at only when the text is new to it, security_verified_at only when
+// verified (this push listed the target's parts and every part of pointer was there after it).
+// recorded is false when the target is no longer where t says (an edit moved it) or is gone. The
+// catalogue's and the templates' state are not touched.
+func (s *Store) SecurityTargetPushed(ctx context.Context, t PublishTarget, pointer string, cleanupFailed int, verified bool, at time.Time) (bool, error) {
+	n, err := s.q.SecurityTargetPushed(ctx, dbq.SecurityTargetPushedParams{ID: t.ID, EndpointKey: config.EndpointKey(t.Endpoint), Bucket: t.Bucket,
+		Prefix: t.Prefix, Pointer: pointer, CleanupFailed: int32(cleanupFailed), Verified: verified,
+		At: sql.NullTime{Time: at.UTC().Truncate(time.Millisecond), Valid: true}})
+	return n > 0, db.CleanError(err)
+}
+
+// SecurityTargetFailed records a security push's failure on target t, even when ctx has ended,
+// unless the target is no longer where t says. The text names no endpoint, bucket or key. The
+// catalogue's and the templates' errors are not touched.
+func (s *Store) SecurityTargetFailed(ctx context.Context, t PublishTarget, lastError string) (bool, error) {
+	n, err := s.q.SecurityTargetFailed(context.WithoutCancel(ctx), dbq.SecurityTargetFailedParams{ID: t.ID, EndpointKey: config.EndpointKey(t.Endpoint),
+		Bucket: t.Bucket, Prefix: t.Prefix, SecurityError: lastError})
+	return n > 0, db.CleanError(err)
 }

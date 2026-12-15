@@ -30,6 +30,7 @@ const (
 	NoVersion  Outcome = "no_version" // no version is made yet
 	Gone       Outcome = "gone"       // the target was removed
 	Checked    Outcome = "checked"    // a first check: the target is not ahead; nothing written
+	NoSet      Outcome = "no_set"     // no security set is stored yet; nothing written
 
 	// moved: the target's place changed while it was pushed; the push starts again
 	moved Outcome = "moved"
@@ -43,8 +44,13 @@ type PushResult struct {
 	Version int64 // the version pushed, or found (Ahead: the version the target names)
 	Err     error // Failed only
 
-	quiet         bool // Unreadable, and already noted: not logged again
-	cleanupFailed int  // a template push: the old archives its cleanup could not delete
+	// Restored is, of a security push, the parts that were missing or of another size on a
+	// target that already held the pointer, and were put back.
+	Restored int
+
+	quiet         bool   // Unreadable, and already noted: not logged again
+	cleanupFailed int    // a template or security push: the old archives or parts its cleanup could not delete
+	setMadeAt     string // a security push: the made_at of the set pushed or found
 }
 
 // Line says the result in one line, naming the target by its name only.
