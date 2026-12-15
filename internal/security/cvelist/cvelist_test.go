@@ -121,6 +121,43 @@ func TestParseHandlesZonelessDatesCVSSv2AndMultipleADPs(t *testing.T) {
 	if len(c.CPEs) != 3 || c.CPEs[0].Source != "cna" || c.CPEs[1].Vendor != "p" || c.CPEs[2].Vendor != "r" {
 		t.Fatalf("cpes %+v", c.CPEs)
 	}
+	// Each source numbers its entries on its own: the publisher's 0, the two ADPs' 0 and 1.
+	for i, want := range []struct {
+		source string
+		entry  int
+	}{{"cna", 0}, {"adp", 0}, {"adp", 1}} {
+		if a := c.Affected[i]; a.Source != want.source || a.EntryOrd != want.entry {
+			t.Errorf("row %d: %+v", i, a)
+		}
+		if m := c.CPEs[i]; m.Source != want.source || m.AffectedEntry == nil || *m.AffectedEntry != want.entry {
+			t.Errorf("match %d: %+v", i, m)
+		}
+	}
+}
+
+// An operator that is not a string never costs the record: its configuration is kept as
+// unreadable, with its vulnerable match, and the rest of the record is read as usual.
+func TestAnOperatorThatIsNotAStringIsUnreadableNotFatal(t *testing.T) {
+	raw := `{"cveMetadata":{"cveId":"CVE-2099-1100","state":"PUBLISHED"},
+	"containers":{"cna":{"providerMetadata":{"shortName":"acme"},"descriptions":[{"lang":"en","value":"Odd."}],
+	  "affected":[{"vendor":"Acme","product":"Widget","versions":[{"version":"1.0","status":"affected"}]}],
+	  "cpeApplicability":[{"operator":7,"nodes":[{"operator":"OR","cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:widget:*:*:*:*:*:*:*:*"}]}]}]}}}`
+	c, refused, err := Parse([]byte(raw))
+	if err != nil || refused != 0 {
+		t.Fatalf("%v %d", err, refused)
+	}
+	if c.Summary != "Odd." || len(c.Affected) != 1 || c.Affected[0].Product != "Widget" || c.Affected[0].Version != "1.0" {
+		t.Errorf("record %+v", c)
+	}
+	if len(c.Configurations) != 1 {
+		t.Fatalf("configurations %+v", c.Configurations)
+	}
+	if cfg := c.Configurations[0]; cfg.Source != "cna" || cfg.Ord != 0 || cfg.Container != "acme" || cfg.Expr.Unreadable != `operator "7"` {
+		t.Errorf("configuration %+v", cfg)
+	}
+	if len(c.CPEs) != 1 || c.CPEs[0].Product != "widget" || c.CPEs[0].ConfigurationOrd == nil || *c.CPEs[0].ConfigurationOrd != 0 {
+		t.Errorf("cpes %+v", c.CPEs)
+	}
 }
 
 func TestParseRefusesWhatIsNotARecord(t *testing.T) {

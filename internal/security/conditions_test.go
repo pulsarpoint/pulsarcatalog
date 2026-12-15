@@ -3,6 +3,7 @@ package security
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -217,5 +218,47 @@ func TestRequires(t *testing.T) {
 		if groups, ok := c.e.Requires(c.m); ok {
 			t.Errorf("%s: ok with %+v", c.name, groups)
 		}
+	}
+}
+
+// An operator of any JSON type decodes: one that is not a string is its JSON text, which is no
+// AND or OR, so the expression is kept as unreadable with its vulnerable matches; null is none
+// given (OR).
+func TestAnOperatorOfAnyJSONTypeDecodes(t *testing.T) {
+	nodes := `[{"operator":"OR","cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:widget:*:*:*:*:*:*:*:*"}]},
+		{"operator":"OR","cpeMatch":[{"vulnerable":false,"criteria":"cpe:2.3:o:acme:os:-:*:*:*:*:*:*:*"}]}]`
+	for text, want := range map[string]string{
+		`{"operator": 7, "nodes": ` + nodes + `}`: `operator "7"`,
+		`{"operator": "AND", "nodes": [{"operator": {"x":1}, "cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:widget:*:*:*:*:*:*:*:*"}]}]}`: `operator "{\"x\":1}"`,
+		`{"operator": [true], "nodes": ` + nodes + `}`: `operator "[true]"`,
+	} {
+		var raw RawConfig
+		if err := json.Unmarshal([]byte(text), &raw); err != nil {
+			t.Errorf("%s: %v", text, err)
+			continue
+		}
+		ms, expr, keep, refused := ReadConfiguration("nvd", raw)
+		if !keep || expr.Unreadable != want || refused != 0 || len(ms) != 1 || ms[0].Product != "widget" {
+			t.Errorf("%s: keep=%v expr=%+v refused=%d matches=%+v", text, keep, expr, refused, ms)
+		}
+	}
+	var raw RawConfig
+	if err := json.Unmarshal([]byte(`{"operator": null, "nodes": [{"operator": null, "cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:widget:*:*:*:*:*:*:*:*"}]}]}`), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if ms, expr, keep, _ := ReadConfiguration("nvd", raw); keep || len(ms) != 1 || !reflect.DeepEqual(expr, ConfigExpr{}) {
+		t.Errorf("null: keep=%v expr=%+v matches=%d", keep, expr, len(ms))
+	}
+}
+
+// A very long operator that is not a string is cut to MaxRawOperator bytes.
+func TestALongOddOperatorIsCut(t *testing.T) {
+	var raw RawConfig
+	long := `[` + strings.Repeat(`1,`, 100) + `1]`
+	if err := json.Unmarshal([]byte(`{"operator": `+long+`}`), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if string(raw.Operator) != long[:MaxRawOperator] {
+		t.Errorf("operator %q", raw.Operator)
 	}
 }

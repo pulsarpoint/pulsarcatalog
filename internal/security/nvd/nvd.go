@@ -189,7 +189,7 @@ func score(v *vulnerability) security.CVSS {
 // memory. Each configuration is read whole by security.ReadConfiguration: the vulnerable names it
 // reads are the item's matches (those of a negated configuration or node too), and a configuration
 // that says more than its names do (a negation, an AND of several nodes, a name that is only a
-// requirement, an operator that is not AND or OR) is kept in the item's Configurations, each of
+// requirement, an operator that is not AND or OR, of any JSON type) is kept in the item's Configurations, each of
 // its matches pointing at it. refused counts the CPE strings ReadCPEMatch refused, vulnerable or
 // not. An item whose vulnStatus is "Rejected" is passed on with no matches and no configurations. An item with U+0000 in a text it stores is not passed on: the
 // database would refuse its whole batch, on every run. skipped counts those items, so one of them

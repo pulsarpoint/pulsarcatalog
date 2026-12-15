@@ -346,7 +346,8 @@ func readAffected(c *security.CVE, source, container string, ord int, a *affecte
 // Parse reads one CVE record (format 5.x): the publisher's container (source "cna"), then each
 // ADP container (source "adp"), in the record's order. Within a source, entries of affected and
 // configurations of cpeApplicability are numbered on through its containers. A configuration that
-// says more than its vulnerable names do is kept in Configurations, its matches pointing at it.
+// says more than its vulnerable names do is kept in Configurations, its matches pointing at it;
+// an operator of any JSON type never costs the record (see security.RawOperator).
 // cpeRefused counts CPE strings ReadCPEMatch refused, vulnerable or not. A record with U+0000 in
 // a text it stores is refused: the database would refuse its whole batch.
 func Parse(raw []byte) (c security.CVE, cpeRefused int, err error) {

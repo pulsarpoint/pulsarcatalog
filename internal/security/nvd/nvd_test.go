@@ -368,3 +368,27 @@ func TestARejectedItemHasNoConfigurations(t *testing.T) {
 		t.Fatalf("%+v (refused %d)", it, refused)
 	}
 }
+
+// An operator that is not a string never costs its item, nor its year: the item is passed on
+// with its configuration kept as unreadable, between the two ordinary items around it.
+func TestAnOperatorThatIsNotAStringIsUnreadableNotFatal(t *testing.T) {
+	text := `{"vulnerabilities":[` +
+		`{"cve":{"id":"CVE-2010-0001","lastModified":"2010-01-02T00:00:00.000","vulnStatus":"Analyzed"}},` +
+		`{"cve":{"id":"CVE-2010-0002","lastModified":"2010-01-02T00:00:00.000","vulnStatus":"Analyzed","configurations":[` +
+		`{"operator":{"x":1},"nodes":[{"operator":"OR","negate":false,"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:widget:1.0:*:*:*:*:*:*:*"}]}]}]}},` +
+		`{"cve":{"id":"CVE-2010-0003","lastModified":"2010-01-02T00:00:00.000","vulnStatus":"Analyzed"}}]}`
+	items, refused, err := readAll(t, text)
+	if err != nil || refused != 0 {
+		t.Fatalf("%v (refused %d)", err, refused)
+	}
+	if len(items) != 3 || items[0].ID != "CVE-2010-0001" || items[2].ID != "CVE-2010-0003" {
+		t.Fatalf("items %+v", items)
+	}
+	it := items[1]
+	if it.ID != "CVE-2010-0002" || len(it.Configurations) != 1 || it.Configurations[0].Expr.Unreadable != `operator "{\"x\":1}"` {
+		t.Fatalf("odd item %+v", it)
+	}
+	if len(it.Matches) != 1 || it.Matches[0].ConfigurationOrd == nil || *it.Matches[0].ConfigurationOrd != 0 {
+		t.Fatalf("matches %+v", it.Matches)
+	}
+}

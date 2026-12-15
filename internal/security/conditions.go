@@ -17,18 +17,43 @@ type RawMatch struct {
 	EndExcluding   string `json:"versionEndExcluding"`
 }
 
-// RawNode is one node of a RawConfig: a list of names joined by Operator.
-type RawNode struct {
-	Operator string     `json:"operator"`
-	Negate   bool       `json:"negate"`
-	Matches  []RawMatch `json:"cpeMatch"`
+// RawOperator is an operator as the source writes it. It decodes from any JSON value and never
+// fails, so its shape never costs a record or an item: a string is its value, null is "" (none
+// given, which reads as OR), and anything else (a number, bool, object or array) is its JSON
+// text as written, cut to MaxRawOperator bytes. Such a text is no AND or OR, so
+// ReadConfiguration keeps the expression as unreadable.
+type RawOperator string
+
+// MaxRawOperator is the most bytes kept of an operator that is not a JSON string.
+const MaxRawOperator = 64
+
+// UnmarshalJSON reads any JSON value; it never returns an error.
+func (o *RawOperator) UnmarshalJSON(b []byte) error {
+	var s string
+	switch {
+	case string(b) == "null":
+		*o = ""
+	case json.Unmarshal(b, &s) == nil:
+		*o = RawOperator(s)
+	default:
+		*o = RawOperator(b[:min(len(b), MaxRawOperator)])
+	}
+	return nil
 }
 
-// RawConfig is one configuration as the source writes it: nodes joined by Operator.
+// RawNode is one node of a RawConfig: a list of names joined by Operator.
+type RawNode struct {
+	Operator RawOperator `json:"operator"`
+	Negate   bool        `json:"negate"`
+	Matches  []RawMatch  `json:"cpeMatch"`
+}
+
+// RawConfig is one configuration as the source writes it: nodes joined by Operator. An operator
+// of any JSON type decodes (see RawOperator).
 type RawConfig struct {
-	Operator string    `json:"operator"`
-	Negate   bool      `json:"negate"`
-	Nodes    []RawNode `json:"nodes"`
+	Operator RawOperator `json:"operator"`
+	Negate   bool        `json:"negate"`
+	Nodes    []RawNode   `json:"nodes"`
 }
 
 // ConfigMatch is one name of a stored expression. Unreadable holds the criteria as written
@@ -82,8 +107,8 @@ var (
 )
 
 // operator reads an operator without case: "" is OR. ok is false for anything but AND and OR.
-func operator(s string) (op string, ok bool) {
-	switch up := strings.ToUpper(s); up {
+func operator(s RawOperator) (op string, ok bool) {
+	switch up := strings.ToUpper(string(s)); up {
 	case "":
 		return "OR", true
 	case "AND", "OR":
@@ -100,7 +125,7 @@ func ReadConfiguration(source string, raw RawConfig) (matches []CPEMatch, expr C
 	var bad string // the first operator that is not AND or OR, as written
 	cfgOp, ok := operator(raw.Operator)
 	if !ok {
-		bad = raw.Operator
+		bad = string(raw.Operator)
 	}
 	keep = raw.Negate || !ok || (cfgOp == "AND" && len(raw.Nodes) > 1)
 
@@ -109,7 +134,7 @@ func ReadConfiguration(source string, raw RawConfig) (matches []CPEMatch, expr C
 	for _, rn := range raw.Nodes {
 		nodeOp, ok := operator(rn.Operator)
 		if !ok && bad == "" {
-			bad = rn.Operator
+			bad = string(rn.Operator)
 		}
 		keep = keep || rn.Negate || !ok || (nodeOp == "AND" && len(rn.Matches) > 1)
 		node := ConfigNode{Operator: nodeOp, Negate: rn.Negate, Matches: []ConfigMatch{}}
