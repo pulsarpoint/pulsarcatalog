@@ -366,14 +366,20 @@ sha256 of its bytes. The set is made in this service's database (`sec_set`, `sec
 pushed to every target whose "Security data" box is ticked (see publish targets above). Nothing
 needs setting up beyond that box and the target key's rights.
 
-When a set is made: at a 5-minute tick, when a list's version or the names for search have
-changed since the stored set. A make reads every list in one view of the database, so a set is
-never a mix of two states. No set is made, and the stored one stays and is still pushed, while
+When a set is made: at a 5-minute tick, when no set is stored, when the stored one cannot be
+read, or when what the stored set was made from has changed: the version or the import time of
+any of the seven lists (so also a list imported again at the same version: the forced whole read
+after the upgrade or after a cut-off run moves its import time), the time of the names build, or
+the release's way of making a set. A make reads every list in one view of the database, so a set
+is never a mix of two states. No set is made, and the stored one stays and is still pushed, while
 the Publishing page says the set waits:
 
 - "the list … was never imported": one of the seven lists (the CVE list, NVD, CISA KEV, EPSS,
   Exploit-DB, Metasploit, PoC-in-GitHub) has no import yet. A new machine, or a restored
   database, has no set until all seven have run.
+- "the list … has had no complete import since the last upgrade": an upgrade forgot the list's
+  version (migrations 0030 and 0031 do so for the CVE list and the NVD). The list's next run
+  ends it, the daily one or "Import now".
 - "an import of the list … is running or did not finish": the CVE list or the NVD is being
   written, or its last run was cut off (a stop of the service, a failure after its first
   batch). Such a run leaves the list part new and part old, so it is marked (`sec_imports_open`)
@@ -381,8 +387,19 @@ the Publishing page says the set waits:
   needs doing: the list's next run ends it, the daily one, the one an hour after a cut-off run
   started, or "Import now" on the Imports page. That run reads the whole list even when the
   source has not changed.
+- "the names for search were never built": the service builds them by itself after an import of
+  the CVE list or the NVD (or "Build now" on the Imports page); the set is made at the tick after
+  the build.
 - "the names for search are older than the lists": the names are built after the import; the
   set is made at the tick after the build.
+- "the names for search were built by an older rule": a release changed how the names are
+  keyed; the names are built again at the next tick (or by "Build now"), and the set is made at
+  the tick after.
+
+When a make fails (for example when the database's disk has no room for its sort files), the
+page says "the last make failed: …", the stored set is still pushed and checked as in any other
+round, and the make is tried again at every tick; the message goes at the first make that does
+not fail.
 
 The upgrade that brings the set (migration 0032) adds the three tables, six columns on a publish
 target and two small indexes, and marks both big lists as not whole: it cannot know whether the
@@ -425,9 +442,21 @@ log position with the server's other writers included):
 Once a day for each target, and whenever "Publish security data now" is pressed, the parts on
 the target are listed and any that is missing, or not of the pointer's size, is put back from
 the database (tried: a part removed by hand was back after the button, and the pointer was not
-written again). The other ticks read only the target's pointer. A push that failed is checked
-in full again at the next tick. "Publish security data now" pushes the stored set and makes
-none; the tick makes first and pushes after.
+written again). A tick that brings a new set also lists the target and checks every part the new
+pointer names before it writes the pointer. The other ticks read only the target's pointer. A
+push that failed is checked in full again at the next tick. "Publish security data now" pushes
+the stored set and makes none; the tick makes first and pushes after.
+
+A target whose `v1/security/latest.json` cannot be read as a pointer (written by hand, or by
+another program) is never written over: its push fails at every tick, the page shows the error,
+and it does not heal by itself. Delete that object in the bucket, then press "Publish security
+data now": the stored set is pushed as to a new target, and the old parts it does not name go
+at the next change of the set. Two installations publishing to one bucket and prefix overwrite
+each other's pointer at every tick; publish one installation to each place.
+
+The line "N … were not read since the last upgrade" can stay for good: a record or an NVD item
+that its source no longer carries is never read again. The set is right without it, and nothing
+needs doing.
 
 The three tables are `sec_` tables: backups leave their rows out. A restored database has no
 set and none of the lists; its targets keep what they hold, nothing is pushed to them, and the

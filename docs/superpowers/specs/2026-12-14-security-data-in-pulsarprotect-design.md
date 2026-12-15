@@ -372,7 +372,8 @@ PulsarCatalog (fixed compression level, no name or time in the gzip header); a r
 expect a part's hash to stay the same across releases for the same rows, and finds parts
 through the pointer, never by a hash it remembers. A reader splits a part into lines at `\n`
 only: no line holds a raw `\n`, but a line may hold U+2028 or U+2029 unescaped inside
-`details`, which is written as the source gave it. Times are RFC 3339 UTC with milliseconds
+`details`, which is the JSON value as the database holds it (JSONB: an object's keys
+reordered, a duplicate key dropped, white space gone), not the source's bytes. Times are RFC 3339 UTC with milliseconds
 (`2026-12-14T09:00:00.000Z`); dates are `YYYY-MM-DD`; a missing time, date or number is left
 out. A text is always written, empty or not; a list (`cwes`, `platforms`, `changes`,
 `sources`) is always written, `[]` when empty. A number that is a decimal (`cvss_score`,
@@ -521,9 +522,15 @@ first published; after that a change of shape is a new `format`.
 - A part is not deleted while the current pointer or the one it replaced names it.
 - A pointer is whole (see "Pointer"): a part leaves what a reader holds only when a whole
   pointer no longer names it *(owner's review, 2026-12-15)*.
-- Every row names a CVE of a `cves-<year>` part (`names` and `vendors` name none), and no row
-  comes from a record or an NVD item not read since the last upgrade; such a CVE says so in
-  `record_pending` and `nvd_pending` *(my call)*.
+- Every row names a CVE of a `cves-<year>` part (`names` and `vendors` name none). No row of
+  `matches`, `configurations`, `affected` or `refused` comes from a record or an NVD item not
+  read since the last upgrade; such a CVE says so in `record_pending` and `nvd_pending`
+  *(my call)*. The names parts (`cve-names-<year>`, `names`, `vendors`) are as the names build
+  made them and may name a CVE whose record or NVD item is pending.
+- A match whose `configuration_ord` or `affected_entry` finds no row in the set (no
+  `configurations` row of its CVE, source and `configuration_ord`; no `affected` row of its
+  CVE, source and `entry_ord`) is "cannot say", never "no condition". PulsarCatalog does not
+  make such a set; the rule is for a reader that meets one *(my call)*.
 
 ## In PulsarCatalog
 

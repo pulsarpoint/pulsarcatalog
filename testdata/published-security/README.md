@@ -63,6 +63,9 @@ What a reader must know to read this folder (the full contract is the spec named
   that `entry_ord` hold its versions, and a generic name must never be read as "every version"),
   and neither when the source listed it plainly: it then applies within its own bounds with no
   further condition.
+- A match whose `configuration_ord` or `affected_entry` finds no row in the set is "cannot say",
+  never "no condition". PulsarCatalog does not make such a set (this folder has none); the rule
+  is for a reader that meets one.
 - A match is written in two shapes. In a `matches-<year>` row every text is always there:
   `update`, the four bounds and `rest` are `""` when empty (`"update":"","start_including":"",…,
   "rest":""`). Inside a `configurations-<year>` expression, a readable match always has
@@ -86,6 +89,8 @@ What a reader must know to read this folder (the full contract is the spec named
   rows are left out) and `nvd_pending` (the same for its NVD item and the `nvd` rows): show the
   CVE as "Applicability data pending reimport", never as "no CPE data", and never match it as
   unrestricted.
+- `affected.platforms` that could not be decoded are published as `[]`; `platforms` is shown and
+  never evaluated.
 - `affected.named` is false for a row whose product has no usable name, and for every ADP row,
   even one with a usable name: the search by name reads only rows with `named` true; a CVE's page
   lists them all; matching reads all.
