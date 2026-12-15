@@ -990,3 +990,19 @@ func TestARefusedNameOfAnEntryIsHandedOn(t *testing.T) {
 		t.Errorf("cpes %+v", c.CPEs)
 	}
 }
+
+// A container's short name holding U+0000 never costs a record whose only content is a refused
+// name (here in a plain list, which stores no configuration and so no container): the refused
+// name's container has U+FFFD in its place, as the criteria has.
+func TestARefusedNamesContainerKeepsNoUPlus0000(t *testing.T) {
+	raw := `{"cveMetadata":{"cveId":"CVE-2099-1102","state":"PUBLISHED"},
+	"containers":{"cna":{"providerMetadata":{"shortName":"ac\u0000me"},
+	  "cpeApplicability":[{"nodes":[{"operator":"OR","cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:x:bad"}]}]}]}}}`
+	c, refused, err := Parse([]byte(raw))
+	if err != nil || refused != 1 {
+		t.Fatalf("%v (refused %d)", err, refused)
+	}
+	if len(c.Refused) != 1 || c.Refused[0].Container != "ac�me" || strings.ContainsRune(c.Refused[0].Container, 0) {
+		t.Errorf("refused %+v", c.Refused)
+	}
+}

@@ -107,8 +107,8 @@ type CVEDetail struct {
 	Exploits       []ExploitRow     `json:"exploits"`        // the rows of every exploit list but PoC-in-GitHub (CVEGitHubPoCs pages those)
 	ListsRead      []ListRead       `json:"lists_read"`      // the lists that feed the level, when each last ended well
 	// RecordPending says the CVE's record was not read since the last upgrade (its record_hash is
-	// empty): its affected rows, platforms and changes are missing until it is imported again,
-	// whether or not it has any rows now.
+	// empty): what is stored of it (its affected rows, platforms, changes and refused names) may be
+	// incomplete until it is imported again, whether or not it has any rows now.
 	RecordPending bool `json:"record_pending"`
 }
 
@@ -139,8 +139,8 @@ type CPEMatchRow struct {
 	// and no bound of its own, so the page must not read it as "all versions".
 	AffectedEntry *int `json:"affected_entry"`
 	// Pending says the row was not read since the last upgrade (its record's or NVD item's hash
-	// is empty, or the item has no row): it has the old shape, without its conditions or its
-	// entry, and nothing about its applicability may be read from it.
+	// is empty, or the item has no row): it may lack its conditions and its entry, and nothing
+	// about its applicability may be read from it.
 	Pending bool `json:"pending"`
 }
 
@@ -200,7 +200,7 @@ type AffectedRow struct {
 	Platforms []string                `json:"platforms"` // never nil
 	Changes   []security.StatusChange `json:"changes"`   // never nil
 	// Pending says the record was not read since the last upgrade (its hash is empty): its
-	// platforms and changes are missing, not none.
+	// platforms and changes may be missing, not none.
 	Pending bool `json:"pending"`
 }
 

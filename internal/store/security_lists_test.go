@@ -1419,7 +1419,8 @@ func pendingFixture(t *testing.T, st *Store, id string) {
 }
 
 // A match row of a record or an NVD item not read since the upgrade (its hash empty, or no row
-// of it at all) is pending: it has the old shape, and the page must not read it as unrestricted.
+// of it at all) is pending: it may lack its conditions and its entry, and the page must not read
+// it as unrestricted.
 func TestAMatchNotReadSinceTheUpgradeIsPending(t *testing.T) {
 	st := catalogue(t)
 	ctx := t.Context()

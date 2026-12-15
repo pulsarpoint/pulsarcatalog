@@ -54,7 +54,7 @@ type CVEAffectedRow struct {
 // it), and the column named whether the publisher's row has a usable product name. The row's
 // keys are for the lists that read the names, so the caller sets them only when both are true.
 // pending says the record was not read since the last upgrade (its record_hash is empty): the
-// rows are all the record's, so they have the old shape, without platforms and changes.
+// rows are all the record's, and may lack their platforms and changes.
 func (q *Queries) CVEAffected(ctx context.Context, arg CVEAffectedParams) ([]CVEAffectedRow, error) {
 	rows, err := q.db.QueryContext(ctx, cVEAffected, arg.CveID, arg.PageOffset, arg.PageLimit)
 	if err != nil {
@@ -490,9 +490,9 @@ type CVEMatchesRow struct {
 // A CVE's CPE match rows by source and order, each with the catalogue product that owns its
 // application CPE, if one does. configuration_ord and affected_entry are NULL when the row has
 // none (see CVEConfigurations and the CVE's "affected" rows). pending says the row was not read
-// since the last upgrade, so it has the old shape: a row of the record ('cna', 'adp') whose
-// record_hash is empty, a row of the NVD whose item_hash is empty; no sec_cves or sec_nvd row
-// at all is pending too.
+// since the last upgrade, so it may lack its conditions and its entry: a row of the record ('cna',
+// 'adp') whose record_hash is empty, a row of the NVD whose item_hash is empty; no sec_cves or
+// sec_nvd row at all is pending too.
 func (q *Queries) CVEMatches(ctx context.Context, arg CVEMatchesParams) ([]CVEMatchesRow, error) {
 	rows, err := q.db.QueryContext(ctx, cVEMatches, arg.CveID, arg.PageOffset, arg.PageLimit)
 	if err != nil {

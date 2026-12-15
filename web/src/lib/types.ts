@@ -467,7 +467,7 @@ export type CpeMatch = {
 	condition: Condition | null;
 	/** The publisher's affected entry this generic name came from; null for a name of its own. */
 	affected_entry: number | null;
-	/** Not read since the last upgrade: the row has the old shape, so nothing about its applicability can be read from it. */
+	/** Not read since the last upgrade: the row may lack its conditions and its entry, so nothing about its applicability can be read from it. */
 	pending: boolean;
 };
 /** A CPE name of a CVE that could not be read: the criteria as the source wrote it (cut to 512 bytes); vulnerable is false for a name that was only a requirement. */
@@ -508,7 +508,7 @@ export type AffectedName = {
 	container: string;
 	platforms: string[];
 	changes: { at: string; status: string }[];
-	/** The record was not read since the last upgrade: its platforms and changes are missing, not none. */
+	/** The record was not read since the last upgrade: its platforms and changes may be missing, not none. */
 	pending: boolean;
 };
 /** One entry of an exploit list about a CVE; details is the entry as the list gave it, so any field may be missing or of another type. */
@@ -549,7 +549,7 @@ export type CveDetail = CveRow & {
 	/** Every source's rows but PoC-in-GitHub, which is the sub-list github. */
 	exploits: ExploitRow[];
 	lists_read: ListRead[];
-	/** The record was not read since the last upgrade: its affected rows, platforms and changes are missing, whether or not it has rows. */
+	/** The record was not read since the last upgrade: what is shown of it may be incomplete, whether or not it has rows. */
 	record_pending: boolean;
 	/** The CPE names that could not be read: the first ones (at most 20) and how many there are. */
 	refused: { items: CpeRefused[]; total: number };

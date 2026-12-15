@@ -284,9 +284,11 @@ func changes(raw json.RawMessage) []security.StatusChange {
 // counters are the positions that run on through the containers of one source.
 type counters struct{ entry, configuration, refused int }
 
-// refuse appends a refused name of the source to c, numbered on through its containers.
+// refuse appends a refused name of the source to c, numbered on through its containers. Its
+// container has each U+0000 replaced by U+FFFD, as its criteria: a name that does not read must
+// not cost a record that has nothing else holding the container's name.
 func refuse(c *security.CVE, n *counters, container string, r security.RefusedName) {
-	r.Ord, r.Container = n.refused, container
+	r.Ord, r.Container = n.refused, strings.ReplaceAll(container, "\x00", "\uFFFD")
 	n.refused++
 	c.Refused = append(c.Refused, r)
 }

@@ -841,9 +841,9 @@ SELECT f.name, f.checked_at FROM sec_feeds f WHERE f.name IN (SELECT jsonb_array
 -- A CVE's CPE match rows by source and order, each with the catalogue product that owns its
 -- application CPE, if one does. configuration_ord and affected_entry are NULL when the row has
 -- none (see CVEConfigurations and the CVE's "affected" rows). pending says the row was not read
--- since the last upgrade, so it has the old shape: a row of the record ('cna', 'adp') whose
--- record_hash is empty, a row of the NVD whose item_hash is empty; no sec_cves or sec_nvd row
--- at all is pending too.
+-- since the last upgrade, so it may lack its conditions and its entry: a row of the record ('cna',
+-- 'adp') whose record_hash is empty, a row of the NVD whose item_hash is empty; no sec_cves or
+-- sec_nvd row at all is pending too.
 -- name: CVEMatches :many
 SELECT m.source, m.part, m.vendor, m.product, m.version, m."update", m.start_including, m.start_excluding,
     m.end_including, m.end_excluding, m.rest, COALESCE(p.key, '')::text AS owner_key, COALESCE(p.name, '')::text AS owner_name,
@@ -887,7 +887,7 @@ SELECT count(*) FROM sec_cpe_refused r WHERE r.cve_id = @cve_id::text;
 -- it), and the column named whether the publisher's row has a usable product name. The row's
 -- keys are for the lists that read the names, so the caller sets them only when both are true.
 -- pending says the record was not read since the last upgrade (its record_hash is empty): the
--- rows are all the record's, so they have the old shape, without platforms and changes.
+-- rows are all the record's, and may lack their platforms and changes.
 -- name: CVEAffected :many
 SELECT a.vendor, a.product, a.default_status, a.version, a.less_than, a.less_than_or_equal, a.version_type, a.status,
     sec_affected_counts(a.status, a.default_status)::bool AS counts, a.named, a.source, a.entry_ord, a.container,

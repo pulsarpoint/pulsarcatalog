@@ -449,7 +449,11 @@ first published; after that a change of shape is a new `format`.
   CVE page lists these names under "Affected, by CPE", so "the source named something this
   database could not read" is never shown as "the source named nothing". Migration `0031` adds
   it and makes every record be read once more, at no cost when it is applied together with
-  `0030`.
+  `0030`. The one exception is an NVD item left out whole because it holds a U+0000: its
+  refused names are counted by the run and, like the item's other rows, not stored. The text is
+  stored with each U+0000 replaced by U+FFFD and as `(no criteria)` when the source gave none. A
+  row's `configuration_ord` may name a configuration that is not stored (a plain list of
+  vulnerable names has no row).
 - **Everything is read again once, and every skip is switched off for that run.** There are
   four independent "unchanged" checks, and clearing only some would parse the files again
   while leaving the stored records as they are, without their conditions:
@@ -472,7 +476,7 @@ first published; after that a change of shape is a new `format`.
   the first full read, named in a comment; an expression over a cap is counted and stored as
   unreadable, never cut.
 
-**What a reader of these tables may rely on after the upgrade.** A record whose `record_hash` is empty, and an NVD item whose `item_hash` is empty, has not been read since migration `0030`: its rows carry no conditions, no entry links and no platforms, and must not be matched as if it had none. The admin's CVE page says so: such a match row shows "Applicability data pending reimport" instead of its versions, and the publisher's card says the record has not been read since the upgrade. A feed whose version is empty has had no complete run since. An id that a source no longer carries is never read again and stays in that state; the published set (plan A2) leaves such rows out or marks them.
+**What a reader of these tables may rely on after the upgrade.** A record whose `record_hash` is empty, and an NVD item whose `item_hash` is empty, has not been read since the last migration that clears the marks (`0030`, `0031`): its rows may carry no conditions, no entry links, no platforms and no refused names, and must not be matched as if it had none. The admin's CVE page says so: such a match row shows "Applicability data pending reimport" instead of its versions, and the publisher's card says the record has not been read since the upgrade. A feed whose version is empty has had no complete run since. An id that a source no longer carries is never read again and stays in that state; the published set (plan A2) leaves such rows out or marks them.
 
 ### Making and pushing the set
 

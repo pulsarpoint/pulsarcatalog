@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	SECURITY_SCHEDULE, affectedFrom, affectedPendingNote, affectedRange, conditionText, matchVersions, nameQualifiers, platformsText, refusedText, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, focusReopens, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, sortHead, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, affectedFrom, affectedPendingNote, affectedRange, conditionText, matchVersions, nameQualifiers, platformsText, refusedParts, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, focusReopens, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, sortHead, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
 import type { AffectedName, BackupRun, Condition, ConditionName, CpeMatch, CpeRefused, EolRelease, FilterNames, ImportList, SecurityFeed, SecurityFeedName, SecurityNames } from './types';
 
@@ -555,13 +555,31 @@ describe('the qualifiers of a required name', () => {
 	it('are nothing for any, none or empty', () => {
 		expect(nameQualifiers(cn({}))).toBe('');
 		expect(nameQualifiers(cn({ update: '*', rest: '*:*:*:*:*:*' }))).toBe('');
-		expect(nameQualifiers(cn({ update: '-', rest: '-:*:*:*:*:*' }))).toBe('');
+	});
+	it('say none (NA) in the place of the update and of each other attribute', () => {
+		expect(nameQualifiers(cn({ update: '-', rest: '-:*:*:*:*:*' }))).toBe('no update (no edition)');
+		expect(nameQualifiers(cn({ rest: '-:*:*:*:x64:*' }))).toBe('(no edition, x64)');
+		expect(nameQualifiers(cn({ rest: '-:-:-:-:-:-' }))).toBe(
+			'(no edition, no language, no software edition, no target software, no target hardware, no other attribute)'
+		);
+		expect(conditionText(cond([{ names: [cn({ vendor: 'samsung', product: 'android', version: '16.0', update: '-' })] }]))).toBe(
+			'Only when running on or with: samsung android 16.0 no update'
+		);
+		expect(conditionText(cond([{ names: [cn({ product: 'windows_7', version: '-', update: '-' })] }]))).toBe(
+			'Only when running on or with: microsoft windows_7 no update'
+		);
+		expect(conditionText(cond([{ names: [cn({ end_excluding: '10.0', update: '-' })] }]))).toBe(
+			'Only when running on or with: microsoft windows up to (not including) 10.0, no update'
+		);
+		expect(conditionText(cond([{ names: [cn({ end_excluding: '10.0', update: '-', rest: '-:*:*:*:x64:*' })] }]))).toBe(
+			'Only when running on or with: microsoft windows up to (not including) 10.0, no update (no edition, x64)'
+		);
 	});
 	it('split on unescaped colons only, and unescape', () => {
 		expect(nameQualifiers(cn({ rest: '*:*:*:foo\\:bar:*:*' }))).toBe('(foo:bar)');
 		expect(nameQualifiers(cn({ update: 'beta\\-2' }))).toBe('beta-2');
 		expect(conditionText(cond([{ names: [cn({ rest: '*:*:*:foo\\:bar:*:*' })] }]))).toBe('Only when running on or with: microsoft windows (foo:bar)');
-		expect(conditionText(cond([{ names: [cn({ rest: '-:*:*:*:*:*' })] }]))).toBe('Only when running on or with: microsoft windows');
+		expect(conditionText(cond([{ names: [cn({ rest: '-:*:*:*:*:*' })] }]))).toBe('Only when running on or with: microsoft windows (no edition)');
 	});
 });
 
@@ -585,9 +603,17 @@ describe('the versions of a CPE match', () => {
 		expect(matchVersions(m({ version: '6.1', update: 'sp1' }))).toBe('6.1 sp1');
 		expect(matchVersions(m({ affected_entry: 1, update: 'sp1' }))).toBe("See publisher's version restrictions, update sp1");
 		expect(matchVersions(m({ version: '*', update: 'beta\\-2' }))).toBe('All versions, update beta-2');
-		expect(matchVersions(m({ version: '-', update: '-' }))).toBe('No version');
+		expect(matchVersions(m({ version: '-', update: '-' }))).toBe('No version, no update');
 		expect(matchVersions(m({ version: '', update: '*' }))).toBe('All versions');
 		expect(matchVersions(m({ pending: true, update: 'sp1' }))).toBe('Applicability data pending reimport');
+	});
+	it('says no update, also after an exact version', () => {
+		expect(matchVersions(m({ version: '1.0', update: '-' }))).toBe('1.0, no update');
+		expect(matchVersions(m({ version: '-', update: '-' }))).toBe('No version, no update');
+		expect(matchVersions(m({ version: '', update: '-' }))).toBe('All versions, no update');
+		expect(matchVersions(m({ end_excluding: '10.0', update: '-' }))).toBe('up to (not including) 10.0, no update');
+		expect(matchVersions(m({ affected_entry: 1, update: '-' }))).toBe("See publisher's version restrictions, no update");
+		expect(matchVersions(m({ pending: true, update: '-' }))).toBe('Applicability data pending reimport');
 	});
 	it('says the data is pending, never all versions, for a row not read since the upgrade', () => {
 		expect(matchVersions(m({ pending: true, affected_entry: null }))).toBe('Applicability data pending reimport');
@@ -603,7 +629,7 @@ describe('the note of the affected card', () => {
 	});
 	it('says the record was not read since the upgrade, with or without rows', () => {
 		expect(affectedPendingNote(true)).toBe(
-			'This record has not been read since the last upgrade: its platforms and status changes are missing until it is imported again.'
+			'This record has not been read since the last upgrade: what is shown here may be incomplete until it is imported again.'
 		);
 	});
 });
@@ -741,24 +767,33 @@ describe('the end-of-life link', () => {
 
 describe('the CPE names that could not be read', () => {
 	const r = (criteria: string, vulnerable = true): CpeRefused => ({ source: 'nvd', container: '', vulnerable, criteria });
-	it('say nothing when there are none', () => {
-		expect(refusedText([], 0)).toBe('');
+	const one = '1 CPE name of this CVE could not be read and is not listed:';
+	const many = (n: number) => `${n} CPE names of this CVE could not be read and are not listed:`;
+	const name = (text: string, requirement = false) => ({ text, requirement });
+	it('are nothing when there are none', () => {
+		expect(refusedParts([], 0)).toBeNull();
 	});
 	it('name one', () => {
-		expect(refusedText([r('cpe:2.3:x:bad')], 1)).toBe('1 CPE name of this CVE could not be read and is not listed: cpe:2.3:x:bad');
+		expect(refusedParts([r('cpe:2.3:x:bad')], 1)).toEqual({ lead: one, names: [name('cpe:2.3:x:bad')], more: 0 });
 	});
 	it('name several', () => {
-		expect(refusedText([r('a'), r('b'), r('c')], 3)).toBe('3 CPE names of this CVE could not be read and are not listed: a, b, c');
+		expect(refusedParts([r('a'), r('b'), r('c')], 3)).toEqual({ lead: many(3), names: [name('a'), name('b'), name('c')], more: 0 });
 	});
 	it('name five, then count the rest', () => {
 		const seven = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((c) => r(c));
-		expect(refusedText(seven, 7)).toBe('7 CPE names of this CVE could not be read and are not listed: a, b, c, d, e and 2 more');
-		expect(refusedText(seven.slice(0, 5), 25)).toBe('25 CPE names of this CVE could not be read and are not listed: a, b, c, d, e and 20 more');
+		expect(refusedParts(seven, 7)).toEqual({ lead: many(7), names: ['a', 'b', 'c', 'd', 'e'].map((c) => name(c)), more: 2 });
+		expect(refusedParts(seven.slice(0, 5), 25)?.more).toBe(20);
 	});
 	it('say which was only a requirement', () => {
-		expect(refusedText([r('a'), r('b', false)], 2)).toBe('2 CPE names of this CVE could not be read and are not listed: a, b (a requirement)');
+		expect(refusedParts([r('a'), r('b', false)], 2)?.names).toEqual([name('a'), name('b', true)]);
 	});
-	it('return a name as written', () => {
-		expect(refusedText([r('<script>alert(1)</script>')], 1)).toBe('1 CPE name of this CVE could not be read and is not listed: <script>alert(1)</script>');
+	it('give a name as written', () => {
+		expect(refusedParts([r('<script>alert(1)</script>')], 1)?.names).toEqual([name('<script>alert(1)</script>')]);
+		expect(refusedParts([r('a, b and 40 more')], 1)).toEqual({ lead: one, names: [name('a, b and 40 more')], more: 0 });
+	});
+	it('replace control and bidirectional characters', () => {
+		const odd = 'a\nb\u202Ec\u0000d\u007Fe\u0085f\u200Eg\u2066h\u2069i\tj';
+		expect(refusedParts([r(odd)], 1)?.names[0].text).toBe('a\uFFFDb\uFFFDc\uFFFDd\uFFFDe\uFFFDf\uFFFDg\uFFFDh\uFFFDi\uFFFDj');
+		expect(refusedParts([r('caf\u00e9 \u20ac')], 1)?.names[0].text).toBe('caf\u00e9 \u20ac');
 	});
 });
