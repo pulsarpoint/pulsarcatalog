@@ -140,6 +140,8 @@ func (s *Service) MakeSecuritySet(ctx context.Context) (made bool, waits string,
 	if err := s.st.SaveSecuritySet(ctx, string(raw), p, read, now); err != nil {
 		return fail(err)
 	}
+	_, n, bytes, _ := pointerSizes(p)
+	s.logf("security set: made at %s: %d %s, %d bytes", p.MadeAt, n, partWord(n), bytes)
 	return true, "", nil
 }
 

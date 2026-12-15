@@ -676,14 +676,15 @@ func TestATargetThatDoesNotTakeSecurityDataIsOff(t *testing.T) {
 			t.Errorf("%s: %+v", name, s)
 		}
 	}
-	// in the background, an Off is not logged
+	// in the background, an Off is not logged (the make's own line is before)
+	before := e.logged()
 	bg, stop := context.WithCancel(t.Context())
 	svc.Background(bg)
 	t.Cleanup(func() { stop(); svc.Wait() })
 	svc.StartSecurityPush(plain)
 	svc.StartSecurityPush(off)
 	svc.Wait()
-	if l := e.logged(); l != "" {
+	if l := strings.TrimPrefix(e.logged(), before); l != "" {
 		t.Errorf("logged %q", l)
 	}
 }

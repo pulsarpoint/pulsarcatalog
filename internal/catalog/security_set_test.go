@@ -495,6 +495,13 @@ func TestAMakeStoresTheSet(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM sec_set_parts`); n != len(set.Pointer.Parts) {
 		t.Errorf("%d parts are stored, the pointer names %d", n, len(set.Pointer.Parts))
 	}
+	var size int64
+	for _, ref := range set.Pointer.Parts {
+		size += ref.Bytes
+	}
+	if want := fmt.Sprintf("security set: made at 2026-12-15T00:30:00.000Z: %d parts, %d bytes\n", len(set.Pointer.Parts), size); e.logged() != want {
+		t.Errorf("the log:\n got %q\nwant %q", e.logged(), want)
+	}
 }
 
 func TestASecondMakeDoesNothing(t *testing.T) {

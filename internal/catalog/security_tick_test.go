@@ -192,7 +192,7 @@ func TestASetThatWaitsIsSaidOnce(t *testing.T) {
 	}
 	tickSecurity(svc)
 	tickSecurity(svc)
-	if n := strings.Count(e.logged(), second); n != 2 || e.lines() != 3 {
+	if n := strings.Count(e.logged(), second); n != 2 || e.lines() != 4 { // the make's own line is the third
 		t.Fatalf("%d lines say %q: %q", n, second, e.logged())
 	}
 }
