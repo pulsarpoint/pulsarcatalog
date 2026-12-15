@@ -326,6 +326,16 @@ refuses the same, so it never writes such a pointer. A reader drops a part it ha
 when a pointer that passes all this no longer names it: a pointer that is not whole is never
 read as "this data was removed".
 
+"Exactly what the writer gives" means, for a reader that does not share PulsarCatalog's code:
+UTF-8 without a byte order mark; one line, with no newline at its end; no white space outside
+strings; the keys in the order shown above; each string escaped as JSON requires and no
+further (`"` and `\` as `\"` and `\\`; `\b`, `\f`, `\n`, `\r`, `\t` in their short forms; any
+other character below U+0020 as `\u00XX` in lowercase hex; U+2028 and U+2029 as ` ` and
+` `; `<`, `>`, `&` and every other character as it is); numbers as plain integers. A
+reader in another language may instead check the fields one by one by the rules of the
+paragraph above; the byte rule is what PulsarCatalog itself enforces, before it writes a
+pointer and when it reads one.
+
 ### Parts
 
 Each part is gzip-compressed JSON Lines: one JSON object per line, UTF-8, `\n` after every
@@ -333,8 +343,12 @@ line (the last too), keys in the fixed order of the table below, no white space 
 tokens, `<`, `>` and `&` not escaped, rows in the order of the part's key. That order compares
 each text key byte by byte (`COLLATE "C"`), so `CVE-2024-10000` comes before `CVE-2024-9999`,
 and `adp` before `cna` before `nvd`; numbers (`ord`, `configuration_ord`) are compared as
-numbers *(my call)*. The same rows always give the same bytes (fixed compression level, no
-name or time in the gzip header). Times are RFC 3339 UTC with milliseconds
+numbers *(my call)*. The same rows always give the same bytes within one build of
+PulsarCatalog (fixed compression level, no name or time in the gzip header); a reader must not
+expect a part's hash to stay the same across releases for the same rows, and finds parts
+through the pointer, never by a hash it remembers. A reader splits a part into lines at `\n`
+only: no line holds a raw `\n`, but a line may hold U+2028 or U+2029 unescaped inside
+`details`, which is written as the source gave it. Times are RFC 3339 UTC with milliseconds
 (`2026-12-14T09:00:00.000Z`); dates are `YYYY-MM-DD`; a missing time, date or number is left
 out. A text is always written, empty or not; a list (`cwes`, `platforms`, `changes`,
 `sources`) is always written, `[]` when empty. A number that is a decimal (`cvss_score`,
@@ -352,12 +366,12 @@ of a kind exists for every year that has rows; a part with no rows is not made.
 | `affected-<year>` | `sec_cna_affected` | `cve_id, source, ord` | `cve_id, source, ord, entry_ord, container, named, vendor, product, platforms, default_status, version, less_than, less_than_or_equal, version_type, status, changes` |
 | `refused` | `sec_cpe_refused` | `cve_id, source, ord` | `cve_id, source, ord, container, vulnerable, configuration_ord, affected_entry, criteria` |
 | `cve-names-<year>` | `sec_cve_names` | `cve_id, vendor_key, product_key` | `cve_id, vendor_key, product_key` |
-| `kev` | `sec_kev` | `cve_id` | all columns |
+| `kev` | `sec_kev` | `cve_id` | `cve_id, vendor_project, product, name, date_added, due_date, ransomware, short_description, required_action, notes` |
 | `epss` | `sec_epss` | `cve_id` | `cve_id, score, percentile` |
-| `exploits` | `sec_exploits` | `cve_id, source, source_id` | all columns |
+| `exploits` | `sec_exploits` | `cve_id, source, source_id` | `cve_id, source, source_id, level, title, url, published, details` |
 | `exploit-levels` | `sec_exploit_levels` | `cve_id` | `cve_id, level, sources, entries` |
-| `names` | `sec_names` | `vendor_key, product_key` | all columns |
-| `vendors` | `sec_vendors` | `vendor_key` | all columns |
+| `names` | `sec_names` | `vendor_key, product_key` | `vendor_key, product_key, vendor, product, search, cves, has_cpe, has_publisher` |
+| `vendors` | `sec_vendors` | `vendor_key` | `vendor_key, vendor, cves` |
 
 Both published and rejected CVE records are in `cves-<year>` (the page marks a rejected one);
 only published ones are matched. Bookkeeping columns (`record_hash`, `item_hash`) are not
@@ -401,8 +415,9 @@ In `matches-<year>` the version is published in a form a reader need not unescap
 - `version_form: "any"`, `version: ""` — the match names no version.
 - `version_form: "na"`, `version: ""` — the CPE says "not applicable".
 - `version_form: "value"`, `version` the decoded literal (`1.0+build`, not `1.0\+build`).
-- `version_form: "pattern"`, `version` the formatted string as stored — the version holds a
-  CPE wildcard.
+- `version_form: "pattern"`, `version` the formatted string as stored — a version that is not
+  a plain value: one that holds a CPE wildcard, or one the `cpe` package cannot read back as a
+  version. The text is as stored either way, and a reader never compares it as a version.
 
 `update` and `rest` are published as stored (they are shown, not compared). The four bounds
 are published as stored (raw strings).
@@ -443,8 +458,8 @@ Read alone, the generic name would say "every version". A reader must never do t
      "version_form": "any", "version": ""}]}]}
 ```
 
-Each match inside it has the fields of a `matches` row (without `cve_id`, `source`, `ord`)
-plus `vulnerable`; its empty texts are left out, as `sec_cpe_configurations` stores them, but
+Each match inside it has the fields of a `matches` row (without `cve_id`, `source`, `ord`,
+`configuration_ord` and `affected_entry`) plus `vulnerable`; its empty texts are left out, as `sec_cpe_configurations` stores them, but
 `vulnerable`, and for a readable match `part`, `vendor`, `product`, `version_form` and
 `version`, are always written. Every configuration is stored and published except the one
 trivial kind: a pure `OR` of vulnerable matches, with every operator `OR` (or absent) and no
@@ -461,7 +476,11 @@ text (written before that rule; `ConfigMatch.Readable()` is false for it) is pub
 `{"vulnerable": …, "unreadable": "(no criteria)"}`. A configuration that could not be kept
 whole is `{"unreadable": "<why>", "negate": false}` with no `operator` and no `nodes`. A
 reader answers "cannot say" for all three, and takes a match without `part` as unreadable
-whatever else it holds.
+whatever else it holds. An expression with no nodes and a node with no matches exist in the
+data (a source's `{"negate": true, "nodes": []}` is kept, and is published as
+`{"operator": "OR", "negate": true}`, with no `nodes` key; a node with no matches has
+`"matches": []`): a reader answers "cannot say" for an expression that has no `nodes` and for
+one with a node whose `matches` is empty, as for an unreadable one.
 
 If the copied list, names and detail queries turn out to read a column or table not listed
 here, it is added to the part it belongs to (or as a new whole part) before the format is

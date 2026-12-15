@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Format is the pointer's format; a change of any part's shape is a new one.
@@ -102,7 +103,7 @@ func isSHA256(s string) bool {
 	return true
 }
 
-// Validate says whether p is whole: the format; each of the seven lists with a version and an
+// Validate says whether p is whole: the format; each of the seven lists with a version (UTF-8) and an
 // imported_at in TimeFormat; made_at and names_built_at in TimeFormat; at least one part and one
 // cves-<year> part; each part a known name, once, with a SHA-256 of 64 lowercase hex digits and
 // bytes and rows of at least 1. A pointer that is not whole is never read as "this data was
@@ -114,6 +115,9 @@ func (p Pointer) Validate() error {
 	for _, f := range p.Feeds.named() {
 		if f.feed.Version == "" {
 			return fmt.Errorf("security pointer: feeds.%s has no version", f.name)
+		}
+		if !utf8.ValidString(f.feed.Version) { // it would be written as another text
+			return fmt.Errorf("security pointer: feeds.%s.version %q is not UTF-8", f.name, f.feed.Version)
 		}
 		if !isTime(f.feed.ImportedAt) {
 			return fmt.Errorf("security pointer: feeds.%s.imported_at %q is not a time in %s", f.name, f.feed.ImportedAt, TimeFormat)
@@ -196,7 +200,11 @@ func ParsePointer(raw []byte) (Pointer, error) {
 		return Pointer{}, err
 	}
 	if !bytes.Equal(again, raw) {
-		return Pointer{}, errors.New("security pointer: not written as the format writes it")
+		at := 0
+		for at < len(again) && at < len(raw) && again[at] == raw[at] {
+			at++
+		}
+		return Pointer{}, fmt.Errorf("security pointer: not written as the format writes it: it first differs at byte %d", at)
 	}
 	return p, nil
 }
@@ -301,9 +309,14 @@ func (e *writeErr) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// NewPartWriter starts the part name.
+// NewPartWriter starts the part name. A name that is not KnownPart gives a writer that refuses
+// every row.
 func NewPartWriter(name string) *PartWriter {
 	w := &PartWriter{name: name, sum: sha256.New()}
+	if !KnownPart(name) {
+		w.err = fmt.Errorf("security part %q: not a part of the format", name)
+		return w
+	}
 	w.gz, w.err = gzip.NewWriterLevel(io.MultiWriter(&w.buf, w.sum), level)
 	if w.err == nil {
 		w.out.w = w.gz
@@ -355,15 +368,20 @@ func (w *PartWriter) Finish() (ref PartRef, data []byte, err error) {
 	return PartRef{Name: w.name, SHA256: hex.EncodeToString(w.sum.Sum(nil)), Bytes: int64(len(data)), Rows: w.rows}, data, nil
 }
 
-// ReadPart reads a part's bytes and gives each line, without its newline, to each. It refuses
-// bytes that are not gzip, a line that is not one JSON object, a last line with no newline and a
-// part with no rows.
+// ReadPart reads a part's bytes and gives each line, without its newline, to each. It reads as
+// strictly as the writer writes: it refuses bytes that are not one gzip member with nothing
+// after it, a line that is not one JSON object written exactly as json.Compact writes it (no
+// white space, no carriage return), an empty line, a last line with no newline, and a part with
+// no rows.
 func ReadPart(data []byte, each func(line []byte) error) (rows int64, err error) {
-	zr, err := gzip.NewReader(bytes.NewReader(data))
+	src := bytes.NewReader(data)
+	zr, err := gzip.NewReader(src)
 	if err != nil {
 		return 0, fmt.Errorf("security part: %w", err)
 	}
+	zr.Multistream(false)
 	br := bufio.NewReader(zr)
+	var compact bytes.Buffer
 	for {
 		line, err := br.ReadBytes('\n')
 		if err == io.EOF {
@@ -379,10 +397,20 @@ func ReadPart(data []byte, each func(line []byte) error) (rows int64, err error)
 		if len(line) == 0 || line[0] != '{' || !json.Valid(line) {
 			return rows, fmt.Errorf("security part: line %d is not one JSON object", rows+1)
 		}
+		compact.Reset()
+		if err := json.Compact(&compact, line); err != nil || !bytes.Equal(compact.Bytes(), line) {
+			return rows, fmt.Errorf("security part: line %d holds white space", rows+1)
+		}
 		rows++
 		if err := each(line); err != nil {
 			return rows, err
 		}
+	}
+	if err := zr.Close(); err != nil {
+		return rows, fmt.Errorf("security part: %w", err)
+	}
+	if src.Len() > 0 {
+		return rows, fmt.Errorf("security part: %d bytes after the gzip member", src.Len())
 	}
 	if rows == 0 {
 		return 0, errors.New("security part: no rows")

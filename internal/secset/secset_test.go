@@ -59,6 +59,7 @@ func TestVersionForm(t *testing.T) {
 		{"1.?", "pattern", "1.?"},
 		{`1\.0`, "value", "1.0"},
 		{"a b", "pattern", "a b"},
+		{"*", "any", ""},
 	}
 	for _, c := range cases {
 		form, version := VersionForm(c.stored)
@@ -136,10 +137,25 @@ func TestAnExpressionIsPublishedWhole(t *testing.T) {
 	if got := line(t, PublishExpr(over)); got != `{"unreadable":"over the cap of matches","negate":false}` {
 		t.Errorf("an unreadable expression: %s", got)
 	}
+	// Its reason alone, whatever else the stored expression holds.
+	over = security.ConfigExpr{Unreadable: "over the cap of matches", Operator: "AND", Negate: true,
+		Nodes: []security.ConfigNode{{Operator: "OR", Matches: []security.ConfigMatch{{Vulnerable: true, Part: "a"}}}}}
+	if got := line(t, PublishExpr(over)); got != `{"unreadable":"over the cap of matches","negate":false}` {
+		t.Errorf("an unreadable expression with more in it: %s", got)
+	}
+	// A node with no matches is written with an empty list; an expression with no nodes has no
+	// nodes key (a reader answers "cannot say" for both).
+	empty := security.ConfigExpr{Operator: "AND", Nodes: []security.ConfigNode{{Operator: "OR"}}}
+	if got := line(t, PublishExpr(empty)); got != `{"operator":"AND","negate":false,"nodes":[{"operator":"OR","negate":false,"matches":[]}]}` {
+		t.Errorf("a node with no matches: %s", got)
+	}
+	if got := line(t, PublishExpr(security.ConfigExpr{Operator: "OR", Negate: true, Nodes: []security.ConfigNode{}})); got != `{"operator":"OR","negate":true}` {
+		t.Errorf("an expression with no nodes: %s", got)
+	}
 }
 
 func TestEveryRowIsOneLine(t *testing.T) {
-	summary := "a\nb\r \"<script>&\U0001F600"
+	summary := "a\nb\r \"<script>&\U0001F600\u2028\u2029"
 	title := strings.Repeat("x", 100_000)
 	w := NewPartWriter("cves-2024")
 	if err := w.Add(CVE{ID: "CVE-2024-0001", State: "published", Title: title, Summary: summary}); err != nil {
@@ -159,6 +175,9 @@ func TestEveryRowIsOneLine(t *testing.T) {
 	}
 	if bytes.Count(plain, []byte("\n")) != 1 || !bytes.HasSuffix(plain, []byte("\n")) {
 		t.Fatalf("not one line ending in a newline: %d newlines", bytes.Count(plain, []byte("\n")))
+	}
+	if bytes.ContainsRune(plain, '\u2028') || bytes.ContainsRune(plain, '\u2029') || !bytes.Contains(plain, []byte(`\u2028\u2029`)) {
+		t.Error("U+2028 or U+2029 not escaped")
 	}
 	if !bytes.Contains(plain, []byte("<script>&")) {
 		t.Error("<, > or & escaped")
@@ -545,6 +564,58 @@ func TestAPointerThatIsNotWholeIsRefused(t *testing.T) {
 		}
 	}
 
+	// The comparison with what Marshal writes says where the text first differs.
+	at := strings.Index(valid, `"format":`) + len(`"format":`)
+	if _, err := ParsePointer([]byte(strings.Replace(valid, `"format":`, `"format": `, 1))); err == nil ||
+		!strings.Contains(err.Error(), fmt.Sprintf("at byte %d", at)) {
+		t.Errorf("a space after a colon: %v, want the error at byte %d", err, at)
+	}
+
+	// Each of the seven lists is checked: an empty version, and an imported_at that is not a time.
+	lists := map[string]func(*Pointer) *Feed{
+		"cvelist":    func(p *Pointer) *Feed { return &p.Feeds.CVEList },
+		"nvd":        func(p *Pointer) *Feed { return &p.Feeds.NVD },
+		"kev":        func(p *Pointer) *Feed { return &p.Feeds.KEV },
+		"epss":       func(p *Pointer) *Feed { return &p.Feeds.EPSS },
+		"exploitdb":  func(p *Pointer) *Feed { return &p.Feeds.ExploitDB },
+		"metasploit": func(p *Pointer) *Feed { return &p.Feeds.Metasploit },
+		"pocgithub":  func(p *Pointer) *Feed { return &p.Feeds.PoCGitHub },
+	}
+	if len(lists) != 7 {
+		t.Fatalf("%d lists", len(lists))
+	}
+	for name, feed := range lists {
+		for what, change := range map[string]func(*Feed){
+			"an empty version":            func(f *Feed) { f.Version = "" },
+			"a version that is not UTF-8": func(f *Feed) { f.Version = "a\xffb" },
+			"an imported_at not a time":   func(f *Feed) { f.ImportedAt = "2026-12-15" },
+		} {
+			q := validPointer()
+			change(feed(&q))
+			want := "feeds." + name
+			if _, err := q.Marshal(); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s with %s: Marshal: %v", name, what, err)
+			}
+			if what == "a version that is not UTF-8" {
+				// The decoder reads the byte as U+FFFD, so the text is refused as not the one
+				// Marshal writes; written raw, as in the encoder's \ufffd, both are refused.
+				raw := strings.Replace(valid, `"`+name+`":{"version":"`, `"`+name+`":{"version":"a`+"\xff", 1)
+				if raw == valid {
+					t.Fatalf("%s: the edit changed nothing", name)
+				}
+				for _, text := range []string{raw, line(t, q)} {
+					if _, err := ParsePointer([]byte(text)); err == nil {
+						t.Errorf("%s with %s: ParsePointer accepted %q", name, what, text)
+					}
+				}
+				continue
+			}
+			if _, err := ParsePointer([]byte(line(t, q))); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s with %s: ParsePointer: %v", name, what, err)
+			}
+		}
+	}
+
 	for _, name := range []string{"cves-2024", "cves-1999", "matches-2026", "configurations-2024", "affected-2024", "cve-names-2024",
 		"kev", "epss", "exploits", "exploit-levels", "names", "refused", "vendors"} {
 		if !KnownPart(name) {
@@ -572,5 +643,76 @@ func TestSameInputs(t *testing.T) {
 	q.NamesBuiltAt = "2026-12-16T08:00:00.000Z"
 	if p.SameInputs(q) {
 		t.Error("another names build is the same inputs")
+	}
+}
+
+func TestAWriterOfNoKnownPartIsRefused(t *testing.T) {
+	for _, name := range []string{"", "secrets", "cves-24"} {
+		w := NewPartWriter(name)
+		if err := w.Add(Match{CVEID: "nonsense"}); err == nil {
+			t.Errorf("a writer of %q took a row", name)
+		}
+		if _, _, err := w.Finish(); err == nil {
+			t.Errorf("a writer of %q made a part", name)
+		}
+	}
+}
+
+// gz compresses text as one gzip member, as the writer does.
+func gz(t *testing.T, text string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	zw := gzip.NewWriter(&b)
+	if _, err := zw.Write([]byte(text)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func TestAPartIsReadAsStrictlyAsItIsWritten(t *testing.T) {
+	none := func([]byte) error { return nil }
+	if n, err := ReadPart(gz(t, "{}\n{\"a\":1}\n"), none); err != nil || n != 2 {
+		t.Fatalf("a good part: %d, %v", n, err)
+	}
+	for name, data := range map[string][]byte{
+		"white space before the newline": gz(t, "{} \n"),
+		"white space inside":             gz(t, "{\"a\": 1}\n"),
+		"a carriage return":              gz(t, "{}\r\n"),
+		"an empty line":                  gz(t, "{}\n\n{}\n"),
+		"a last line with no newline":    gz(t, "{}\n{}"),
+		"not an object":                  gz(t, "[]\n"),
+		"not JSON":                       gz(t, "{\n"),
+		"no rows":                        gz(t, ""),
+		"two gzip members":               append(gz(t, "{}\n"), gz(t, "{}\n")...),
+		"bytes after the member":         append(gz(t, "{}\n"), 0),
+		"not gzip":                       []byte("{}\n"),
+	} {
+		if _, err := ReadPart(data, none); err == nil {
+			t.Errorf("%s: read", name)
+		}
+	}
+
+	// Whatever the writer writes is read: the texts a row can hold, details as given.
+	w := NewPartWriter("exploits")
+	rows := []Exploit{
+		{CVEID: "CVE-2024-0001", Title: "a\nb\r\t\"<&>\u2028\u2029\U0001F600\x00\xff", Details: json.RawMessage("{\"x\": \"\u2028\",\n \"y\": [1, 2]}")},
+		{CVEID: "CVE-2024-0002", Details: json.RawMessage(`{}`)},
+		{CVEID: "CVE-2024-0003", Details: json.RawMessage("{\"z\": \"\xff\\n\"}")},
+		{CVEID: "CVE-2024-0004"},
+	}
+	for _, r := range rows {
+		if err := w.Add(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, data, err := w.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := ReadPart(data, none); err != nil || n != int64(len(rows)) {
+		t.Errorf("the writer's own part: %d, %v", n, err)
 	}
 }
