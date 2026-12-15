@@ -194,8 +194,10 @@ var (
 )
 
 // secBatch and secBatchRows are how many records a write of the NVD or the CVE list carries at
-// most, and how many child rows (CPE matches, "affected" statements); a run cut off keeps the
-// writes it finished. Measured on 2026-12-10 with these values, on a laptop's Docker Postgres 18:
+// most, and how many child rows (CPE matches, "affected" statements, and the names of the stored
+// configurations: every node's matches); a run cut off keeps the writes it finished. The
+// configurations' names were not counted yet when these were measured on 2026-12-10 with these
+// values, on a laptop's Docker Postgres 18:
 //   - NVD, first import: 98 s for 25 years, 444,338 items and 2,697,428 CPE rows in 504 writes,
 //     the longest 499 ms; one year read again with no item changed (the daily case): 16 s; a
 //     run with no yearly file changed: 4 s (25 .meta reads).
@@ -570,7 +572,7 @@ func (s *Schedules) importNVD(ctx context.Context) (string, error) {
 		last = src.NVDLastYear()
 	}
 	files := sha256.New() // the version: every (year, sha256) pair
-	years, read, changed, refused, skipped := 0, 0, 0, 0, 0
+	years, read, changed, refused, skipped, configs, unreadable := 0, 0, 0, 0, 0, 0, 0
 	for year := nvd.FirstYear; year <= last; year++ {
 		sum, err := nvd.Meta(ctx, src.Client, src.NVDBase, year)
 		if errors.Is(err, nvd.ErrNotFound) && year == last {
@@ -589,13 +591,15 @@ func (s *Schedules) importNVD(ctx context.Context) (string, error) {
 			continue
 		}
 		s.step(ctx, name, fmt.Sprintf("year %d of %d", year, last))
-		n, r, sk, err := s.readNVDYear(ctx, year, sum)
+		n, r, sk, cf, un, err := s.readNVDYear(ctx, year, sum)
 		changed += n
 		if err != nil {
 			return "", err
 		}
 		refused += r
 		skipped += sk
+		configs += cf
+		unreadable += un
 		if err := st.SaveNVDFile(ctx, year, sum, s.c.Clock()); err != nil {
 			return "", err
 		}
@@ -603,7 +607,8 @@ func (s *Schedules) importNVD(ctx context.Context) (string, error) {
 	}
 	version := hex.EncodeToString(files.Sum(nil))
 	figures := map[string]int64{"years_read": int64(read), "items_changed": int64(changed),
-		"cpe_refused": int64(refused), "items_skipped": int64(skipped)}
+		"cpe_refused": int64(refused), "items_skipped": int64(skipped),
+		"configurations": int64(configs), "configurations_unreadable": int64(unreadable)}
 	if read == 0 {
 		stored, ok, err := st.SecFeed(ctx, string(security.NVD))
 		if err != nil {
@@ -645,13 +650,15 @@ func (s *Schedules) importNVD(ctx context.Context) (string, error) {
 }
 
 // readNVDYear downloads one yearly file and writes its items; changed counts the items written,
-// skipped the items the reader left out (nvd.Read). A file whose hash is not sum (its .meta's)
-// fails after its items were written; its hash is then not saved, so the next run reads it again.
-func (s *Schedules) readNVDYear(ctx context.Context, year int, sum string) (changed, refused, skipped int, err error) {
+// skipped the items the reader left out (nvd.Read), configs the configurations of the items
+// handed to the store and unreadable those of them stored as unreadable. A file whose hash is not
+// sum (its .meta's) fails after its items were written; its hash is then not saved, so the next
+// run reads it again.
+func (s *Schedules) readNVDYear(ctx context.Context, year int, sum string) (changed, refused, skipped, configs, unreadable int, err error) {
 	src := s.c.Security
 	rc, err := nvd.Open(ctx, src.Client, src.NVDBase, year, sum)
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, 0, 0, 0, err
 	}
 	defer rc.Close()
 	var batch []security.NVDItem
@@ -664,7 +671,10 @@ func (s *Schedules) readNVDYear(ctx context.Context, year int, sum string) (chan
 	}
 	refused, skipped, err = nvd.Read(rc, func(it security.NVDItem) error {
 		batch = append(batch, it)
-		rows += len(it.Matches)
+		names, un := configFigures(it.Configurations)
+		rows += len(it.Matches) + names
+		configs += len(it.Configurations)
+		unreadable += un
 		if len(batch) >= secBatch || rows >= secBatchRows {
 			return flush()
 		}
@@ -673,7 +683,21 @@ func (s *Schedules) readNVDYear(ctx context.Context, year int, sum string) (chan
 	if err == nil && len(batch) > 0 {
 		err = flush()
 	}
-	return changed, refused, skipped, err
+	return changed, refused, skipped, configs, unreadable, err
+}
+
+// configFigures is how many names the configurations' nodes hold (child rows of a batch) and how
+// many of the configurations are stored as unreadable.
+func configFigures(cfgs []security.Configuration) (names, unreadable int) {
+	for _, c := range cfgs {
+		if c.Expr.Unreadable != "" {
+			unreadable++
+		}
+		for _, n := range c.Expr.Nodes {
+			names += len(n.Matches)
+		}
+	}
+	return names, unreadable
 }
 
 // importCVEList downloads the newest release's archive when its name is not the last imported
@@ -705,7 +729,7 @@ func (s *Schedules) importCVEList(ctx context.Context) (string, error) {
 	}
 	s.step(ctx, name, "reading archive")
 	var batch []security.CVE
-	rows, changed := 0, 0
+	rows, changed, configs, unreadable := 0, 0, 0, 0
 	flush := func() error {
 		if err := st.WriteCVEs(ctx, batch); err != nil {
 			return err
@@ -720,7 +744,10 @@ func (s *Schedules) importCVEList(ctx context.Context) (string, error) {
 			return err
 		}
 		batch = append(batch, c)
-		rows += len(c.Affected) + len(c.CPEs)
+		names, un := configFigures(c.Configurations)
+		rows += len(c.Affected) + len(c.CPEs) + names
+		configs += len(c.Configurations)
+		unreadable += un
 		if len(batch) >= secBatch || rows >= secBatchRows {
 			return flush()
 		}
@@ -747,7 +774,8 @@ func (s *Schedules) importCVEList(ctx context.Context) (string, error) {
 	}
 	counts, err := json.Marshal(map[string]int64{"records": int64(stats.Records), "changed": int64(changed),
 		"unchanged": int64(stats.Unchanged), "refused": int64(stats.Refused), "cpe_refused": int64(stats.CPERefused),
-		"published": published, "ssvc": int64(stats.SSVC), "ssvc_refused": int64(stats.SSVCRefused)})
+		"published": published, "ssvc": int64(stats.SSVC), "ssvc_refused": int64(stats.SSVCRefused),
+		"configurations": int64(configs), "configurations_unreadable": int64(unreadable)})
 	if err != nil {
 		return "", err
 	}

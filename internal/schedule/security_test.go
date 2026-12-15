@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pulsarpoint/pulsarcatalog/internal/db"
+	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
 	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security/cvelist"
@@ -257,7 +259,12 @@ type secRig struct {
 
 func newSecRig(t *testing.T) *secRig {
 	t.Helper()
-	r := newRig(t)
+	return secRigOn(t, newRig(t))
+}
+
+// secRigOn is a secRig on the rig r (newRigOn: a database the test prepared).
+func secRigOn(t *testing.T, r *rig) *secRig {
+	t.Helper()
 	f := newFeedServer(t)
 	cfg := r.config(r.st)
 	cfg.TempDir = t.TempDir()
@@ -1075,6 +1082,10 @@ func TestSmallBatchesImportTheSame(t *testing.T) {
 			if n := sr.count(`SELECT count(DISTINCT cve_id) FROM sec_cpe_matches`); n != 2 {
 				t.Errorf("%d CVEs with match rows", n)
 			}
+			// and what a person sees did not move: the NVD's count of CVEs with a CPE name
+			if n := counted(t, nvdRun, "with_cpe"); n != 1 {
+				t.Errorf("counts.with_cpe = %d, want 1 (%s)", n, nvdRun.Counts)
+			}
 		})
 	}
 }
@@ -1317,5 +1328,174 @@ func TestTheCVEListRebuildsTheLevels(t *testing.T) {
 	}
 	if counted(t, r, "ssvc") != 1 || counted(t, r, "ssvc_refused") != 1 {
 		t.Errorf("counts %s", r.Counts)
+	}
+}
+
+// conditionsRecords are the CVE records of testdata/cve-conditions.
+var conditionsRecords = []string{"CVE-2099-1001", "CVE-2099-1002", "CVE-2099-1003", "CVE-2099-1004", "CVE-2099-1005", "CVE-2099-1006"}
+
+// serveConditions makes the feed server serve only the conditions fixtures: the NVD's first year
+// is nvd-conditions.json (the other year still has no item) and the CVE list's archive holds the
+// six records of testdata/cve-conditions.
+func (sr *secRig) serveConditions() {
+	sr.t.Helper()
+	inner := map[string][]byte{}
+	for _, id := range conditionsRecords {
+		inner["cves/2099/1xxx/"+id+".json"] = fixture(sr.t, "cve-conditions/"+id+".json")
+	}
+	archive := zipOf(sr.t, map[string][]byte{"cves.zip": zipOf(sr.t, inner)})
+	file := fixture(sr.t, "nvd-conditions.json")
+	sr.f.set(func() {
+		sr.f.nvd[nvd.FirstYear] = file
+		sr.f.archive = archive
+	})
+}
+
+// Each feed's counts say how many configurations the run wrote and how many of them were stored
+// as unreadable; the NVD's stay those of the last run that read something when no year is read.
+func TestTheImportsCountTheirConfigurations(t *testing.T) {
+	sr := newSecRig(t)
+	sr.serveConditions()
+	nvdRun, cveRun := sr.importNow(security.NVD), sr.importNow(security.CVEList)
+	if nvdRun.Run.Error != "" || cveRun.Run.Error != "" {
+		t.Fatalf("nvd %+v; cvelist %+v", nvdRun.Run, cveRun.Run)
+	}
+	// nvd-conditions.json: 0001 keeps 1, 0002 2, 0003 none, 0004 2 (one of them unreadable),
+	// 0005 (rejected) none; the CVE list's records: 1004's one, readable
+	for _, c := range []struct {
+		run                 schedule.SecurityRun
+		configs, unreadable int64
+	}{{nvdRun, 5, 1}, {cveRun, 1, 0}} {
+		if got := counted(t, c.run, "configurations"); got != c.configs {
+			t.Errorf("%s: counts.configurations = %d, want %d (%s)", c.run.Feed, got, c.configs, c.run.Counts)
+		}
+		if got := counted(t, c.run, "configurations_unreadable"); got != c.unreadable {
+			t.Errorf("%s: counts.configurations_unreadable = %d, want %d (%s)", c.run.Feed, got, c.unreadable, c.run.Counts)
+		}
+	}
+	// a new version with no year read (the newest year's file gone) carries the figures over
+	sr.f.set(func() { delete(sr.f.nvd, lastYear) })
+	sr.clk.add(24 * time.Hour)
+	r := sr.importNow(security.NVD)
+	if r.Run.Error != "" || r.Version == nvdRun.Version || counted(t, r, "years_read") != 2 {
+		t.Fatalf("%+v", r)
+	}
+	if counted(t, r, "configurations") != 5 || counted(t, r, "configurations_unreadable") != 1 {
+		t.Errorf("no year read: counts %s", r.Counts)
+	}
+}
+
+// A record stored before the upgrade (migration 30), whose source did not change, gets its
+// conditions at the next run: the migration clears all four marks that would each skip it (a
+// CVE record's hash, an NVD item's hash, an NVD year file's hash, a feed's version).
+func TestRecordsImportedBeforeTheUpgradeGetTheirConditions(t *testing.T) {
+	ctx := t.Context()
+	dsn := dbtest.NewEmpty(t)
+	if err := db.MigrateTo(ctx, dsn, 29); err != nil {
+		t.Fatal(err)
+	}
+	sr := secRigOn(t, newRigOn(t, dsn))
+	sr.serveConditions()
+	text := func(query string) string {
+		t.Helper()
+		var s string
+		if err := sr.d.QueryRowContext(ctx, query).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	// the state the old code left, by SQL at migration 29, with the hashes today's readers give
+	// for the files the server serves (the hashes did not change with the upgrade)
+	earlier := sr.clk.now().Add(-24 * time.Hour)
+	var items []security.NVDItem
+	if _, _, err := nvd.Read(bytes.NewReader(fixture(t, "nvd-conditions.json")), func(it security.NVDItem) error {
+		items = append(items, it)
+		return nil
+	}); err != nil || len(items) != 5 {
+		t.Fatalf("%d items, %v", len(items), err)
+	}
+	for _, it := range items {
+		sr.exec(`INSERT INTO sec_nvd (cve_id, item_hash) VALUES ($1, $2)`, it.ID, it.Hash)
+	}
+	src := sr.cfg.Security
+	for _, year := range []int{nvd.FirstYear, lastYear} {
+		sum, err := nvd.Meta(ctx, src.Client, src.NVDBase, year)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sr.exec(`INSERT INTO sec_nvd_files (year, sha256, imported_at) VALUES ($1, $2, $3)`, year, sum, earlier)
+	}
+	for _, id := range conditionsRecords {
+		c, _, err := cvelist.Parse(fixture(t, "cve-conditions/"+id+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sr.exec(`INSERT INTO sec_cves (id, state, record_hash) VALUES ($1, $2, $3)`, c.ID, c.State, c.Hash)
+	}
+	sr.exec(`INSERT INTO sec_feeds (name, version, imported_at) VALUES ('cvelist', $1, $2), ('nvd', 'the version before the upgrade', $2)`,
+		archiveName, earlier)
+
+	// each of the four marks is set: on its own, each would make an import skip these records
+	const (
+		cveHashes  = `SELECT count(*) FROM sec_cves WHERE record_hash <> ''`
+		nvdHashes  = `SELECT count(*) FROM sec_nvd WHERE item_hash <> ''`
+		years      = `SELECT count(*) FROM sec_nvd_files`
+		versions   = `SELECT count(*) FROM sec_feeds WHERE name IN ('cvelist', 'nvd') AND version <> ''`
+		hashesText = `SELECT (SELECT string_agg(id || ' ' || record_hash, ',' ORDER BY id) FROM sec_cves) || ';' ||
+			(SELECT string_agg(cve_id || ' ' || item_hash, ',' ORDER BY cve_id) FROM sec_nvd)`
+	)
+	if a, b, c, d := sr.count(cveHashes), sr.count(nvdHashes), sr.count(years), sr.count(versions); a != 6 || b != 5 || c != 2 || d != 2 {
+		t.Fatalf("before the upgrade: %d record hashes, %d item hashes, %d years, %d versions", a, b, c, d)
+	}
+	oldHashes := text(hashesText)
+
+	if err := db.Migrate(ctx, dsn); err != nil {
+		t.Fatal(err)
+	}
+	// Errorf, not Fatalf: a mark left set must also show what the imports then skip
+	for q, what := range map[string]string{cveHashes: "record hashes", nvdHashes: "item hashes", years: "NVD years", versions: "versions"} {
+		if n := sr.count(q); n != 0 {
+			t.Errorf("after the upgrade: %d %s left", n, what)
+		}
+	}
+
+	nvdRun, cveRun := sr.importNow(security.NVD), sr.importNow(security.CVEList)
+	if nvdRun.Run.Error != "" || cveRun.Run.Error != "" {
+		t.Fatalf("nvd %+v; cvelist %+v", nvdRun.Run, cveRun.Run)
+	}
+	if n := counted(t, nvdRun, "items_changed"); n != int64(len(items)) {
+		t.Errorf("nvd: items_changed = %d, want %d (%s; %s)", n, len(items), nvdRun.Counts, nvdRun.Run.Result)
+	}
+	if n, u := counted(t, cveRun, "changed"), counted(t, cveRun, "unchanged"); n != int64(len(conditionsRecords)) || u != 0 {
+		t.Errorf("cvelist: changed = %d, unchanged = %d, want %d and 0 (%s; %s)", n, u, len(conditionsRecords), cveRun.Counts, cveRun.Run.Result)
+	}
+	for _, q := range []string{
+		`SELECT count(*) FROM sec_cpe_configurations WHERE cve_id = 'CVE-2099-0001' AND source = 'nvd'`,
+		`SELECT count(*) FROM sec_cpe_configurations WHERE cve_id = 'CVE-2099-1004' AND source = 'cna'`,
+		`SELECT count(*) FROM sec_cna_affected WHERE cve_id = 'CVE-2099-1001' AND platforms = '["Windows","Linux"]'`,
+	} {
+		if n := sr.count(q); n != 1 {
+			t.Errorf("%d rows: %s", n, q)
+		}
+	}
+	if h := text(hashesText); h != oldHashes {
+		t.Errorf("the stored hashes are not the files' again:\n%s\nwant\n%s", h, oldHashes)
+	}
+
+	// a second run of each right after answers "no change" and writes nothing
+	configs := sr.count(`SELECT count(*) FROM sec_cpe_configurations`)
+	sr.clk.add(time.Hour)
+	if r := sr.importNow(security.NVD); r.Run.Error != "" || r.Run.Result != "no change"+wait("0") {
+		t.Errorf("nvd again: %+v", r.Run)
+	}
+	if r := sr.importNow(security.CVEList); r.Run.Error != "" || r.Run.Result != "no change ("+archiveName+")"+wait("0") {
+		t.Errorf("cvelist again: %+v", r.Run)
+	}
+	if n := sr.count(`SELECT count(*) FROM sec_cpe_configurations`); n != configs {
+		t.Errorf("sec_cpe_configurations has %d rows after the second runs, %d before", n, configs)
+	}
+	if h := text(hashesText); h != oldHashes {
+		t.Errorf("the second runs changed the stored hashes:\n%s\nwant\n%s", h, oldHashes)
 	}
 }

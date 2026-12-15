@@ -54,7 +54,12 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	dsn := dbtest.New(t)
+	return newRigOn(t, dbtest.New(t))
+}
+
+// newRigOn is a rig on the database at dsn, which the test prepared (a migration's test).
+func newRigOn(t *testing.T, dsn string) *rig {
+	t.Helper()
 	r := &rig{t: t, dsn: dsn, clk: &clock{t: time.Date(2026, 12, 7, 3, 0, 0, 0, time.UTC)}, log: &logs{}}
 	r.d, r.st = openStore(t, dsn)
 	return r
