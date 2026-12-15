@@ -304,7 +304,8 @@ describe('the security set line', () => {
 	});
 	it('says the stored set, its size and its rows', () => {
 		expect(securitySetLine(secSet(), at)).toBe('Security data: set of 2026-12-06 09:00 · 150 parts, 50.0 MB, 1,234,567 rows');
-		expect(securitySetLine(secSet({ parts: 1, bytes: 900, rows: 1 }), at)).toBe('Security data: set of 2026-12-06 09:00 · 1 parts, 900 B, 1 rows');
+		expect(securitySetLine(secSet({ parts: 1, bytes: 900, rows: 1 }), at)).toBe('Security data: set of 2026-12-06 09:00 · 1 part, 900 B, 1 row');
+		expect(securitySetLine(secSet({ parts: 2, bytes: 900, rows: 2 }), at)).toBe('Security data: set of 2026-12-06 09:00 · 2 parts, 900 B, 2 rows');
 	});
 	it('says a newer set is made at the next tick, or why it waits', () => {
 		expect(securitySetLine(secSet({ due: true }), at)).toBe(

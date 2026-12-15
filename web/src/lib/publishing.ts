@@ -207,7 +207,7 @@ export function securitySetLine(v: SecuritySet, at: (s: string) => string): stri
 	if (!v.made_at) {
 		return v.waits ? 'Security data: no set yet — ' + v.waits + '.' : 'Security data: no set yet; one is made at the next tick.';
 	}
-	let line = `Security data: set of ${at(v.made_at)} · ${v.parts} parts, ${formatBytes(v.bytes)}, ${num(v.rows)} rows`;
+	let line = `Security data: set of ${at(v.made_at)} · ${counted(v.parts, 'part', 'parts')}, ${formatBytes(v.bytes)}, ${counted(v.rows, 'row', 'rows')}`;
 	if (v.due) line += '; a newer one is made at the next tick';
 	else if (v.waits) line += `; a newer one waits: ${v.waits}`;
 	return line;

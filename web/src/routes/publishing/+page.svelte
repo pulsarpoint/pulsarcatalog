@@ -159,7 +159,7 @@
 				set). Push now also lists the target's icon files and uploads any that is missing.
 			</p>
 			<p class="mt-1 text-sm text-muted-foreground">{NUCLEI_LAYOUT_NOTE}</p>
-			<p class="mt-1 text-sm break-words text-muted-foreground">{securitySetLine(v.security_set, when)}</p>
+			<p class="mt-1 text-sm break-words [overflow-wrap:anywhere] text-muted-foreground">{securitySetLine(v.security_set, when)}</p>
 			{#if securityLeftOut(v.security_set)}<p class="mt-1 text-sm text-muted-foreground">{securityLeftOut(v.security_set)}</p>{/if}
 		</div>
 		<div class="flex gap-2">
@@ -233,12 +233,12 @@
 										{nucleiTargetLine(t, v.nuclei_revision, when)}
 									</p>
 									{#if securityTargetLine(t, when)}
-										<p class={t.enabled && t.security.on && t.security.error ? 'text-destructive' : 'text-muted-foreground'}>
+										<p class="[overflow-wrap:anywhere] {t.enabled && t.security.on && t.security.error ? 'text-destructive' : 'text-muted-foreground'}">
 											{securityTargetLine(t, when)}
 										</p>
 									{/if}
 									{#if securityErrorLine(t)}
-										<p class="break-words {t.enabled ? 'text-destructive' : 'text-muted-foreground'}">{securityErrorLine(t)}</p>
+										<p class="break-words [overflow-wrap:anywhere] {t.enabled ? 'text-destructive' : 'text-muted-foreground'}">{securityErrorLine(t)}</p>
 									{/if}
 								</Table.Cell>
 								<Table.Cell class="text-right align-top">
