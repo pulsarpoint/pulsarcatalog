@@ -532,10 +532,10 @@ describe('the condition of a CPE match', () => {
 	});
 	it('writes the update of a name with a bound apart from the bound', () => {
 		expect(conditionText(cond([{ names: [cn({ end_excluding: '10.0', update: 'sp1', rest: '*:*:*:*:x64:*' })] }]))).toBe(
-			'Only when running on or with: microsoft windows up to (not including) 10.0, update sp1 (x64)'
+			'Only when running on or with: microsoft windows up to (not including) 10.0, update: sp1 (x64)'
 		);
 		expect(conditionText(cond([{ names: [cn({ start_including: '6.0', update: 'sp1' })] }]))).toBe(
-			'Only when running on or with: microsoft windows from 6.0, update sp1'
+			'Only when running on or with: microsoft windows from 6.0, update: sp1'
 		);
 	});
 	it('words the versions of a name that has a bound', () => {
@@ -557,22 +557,22 @@ describe('the qualifiers of a required name', () => {
 		expect(nameQualifiers(cn({ update: '*', rest: '*:*:*:*:*:*' }))).toBe('');
 	});
 	it('say none (NA) in the place of the update and of each other attribute', () => {
-		expect(nameQualifiers(cn({ update: '-', rest: '-:*:*:*:*:*' }))).toBe('no update (no edition)');
+		expect(nameQualifiers(cn({ update: '-', rest: '-:*:*:*:*:*' }))).toBe('update: none (no edition)');
 		expect(nameQualifiers(cn({ rest: '-:*:*:*:x64:*' }))).toBe('(no edition, x64)');
 		expect(nameQualifiers(cn({ rest: '-:-:-:-:-:-' }))).toBe(
 			'(no edition, no language, no software edition, no target software, no target hardware, no other attribute)'
 		);
 		expect(conditionText(cond([{ names: [cn({ vendor: 'samsung', product: 'android', version: '16.0', update: '-' })] }]))).toBe(
-			'Only when running on or with: samsung android 16.0 no update'
+			'Only when running on or with: samsung android 16.0, update: none'
 		);
 		expect(conditionText(cond([{ names: [cn({ product: 'windows_7', version: '-', update: '-' })] }]))).toBe(
-			'Only when running on or with: microsoft windows_7 no update'
+			'Only when running on or with: microsoft windows_7, update: none'
 		);
 		expect(conditionText(cond([{ names: [cn({ end_excluding: '10.0', update: '-' })] }]))).toBe(
-			'Only when running on or with: microsoft windows up to (not including) 10.0, no update'
+			'Only when running on or with: microsoft windows up to (not including) 10.0, update: none'
 		);
 		expect(conditionText(cond([{ names: [cn({ end_excluding: '10.0', update: '-', rest: '-:*:*:*:x64:*' })] }]))).toBe(
-			'Only when running on or with: microsoft windows up to (not including) 10.0, no update (no edition, x64)'
+			'Only when running on or with: microsoft windows up to (not including) 10.0, update: none (no edition, x64)'
 		);
 	});
 	it('split on unescaped colons only, and unescape', () => {
@@ -597,22 +597,22 @@ describe('the versions of a CPE match', () => {
 		expect(matchVersions(m({ affected_entry: 1, version: '-' }))).toBe('No version');
 	});
 	it('keeps the row’s own update when the words alone would drop it', () => {
-		expect(matchVersions(m({ version: '-', update: 'sp1' }))).toBe('No version, update sp1');
-		expect(matchVersions(m({ version: '', update: 'sp1', affected_entry: null }))).toBe('All versions, update sp1');
-		expect(matchVersions(m({ end_excluding: '10.0', update: 'sp1' }))).toBe('up to (not including) 10.0, update sp1');
+		expect(matchVersions(m({ version: '-', update: 'sp1' }))).toBe('No version, update: sp1');
+		expect(matchVersions(m({ version: '', update: 'sp1', affected_entry: null }))).toBe('All versions, update: sp1');
+		expect(matchVersions(m({ end_excluding: '10.0', update: 'sp1' }))).toBe('up to (not including) 10.0, update: sp1');
 		expect(matchVersions(m({ version: '6.1', update: 'sp1' }))).toBe('6.1 sp1');
-		expect(matchVersions(m({ affected_entry: 1, update: 'sp1' }))).toBe("See publisher's version restrictions, update sp1");
-		expect(matchVersions(m({ version: '*', update: 'beta\\-2' }))).toBe('All versions, update beta-2');
-		expect(matchVersions(m({ version: '-', update: '-' }))).toBe('No version, no update');
+		expect(matchVersions(m({ affected_entry: 1, update: 'sp1' }))).toBe("See publisher's version restrictions, update: sp1");
+		expect(matchVersions(m({ version: '*', update: 'beta\\-2' }))).toBe('All versions, update: beta-2');
+		expect(matchVersions(m({ version: '-', update: '-' }))).toBe('No version, update: none');
 		expect(matchVersions(m({ version: '', update: '*' }))).toBe('All versions');
 		expect(matchVersions(m({ pending: true, update: 'sp1' }))).toBe('Applicability data pending reimport');
 	});
-	it('says no update, also after an exact version', () => {
-		expect(matchVersions(m({ version: '1.0', update: '-' }))).toBe('1.0, no update');
-		expect(matchVersions(m({ version: '-', update: '-' }))).toBe('No version, no update');
-		expect(matchVersions(m({ version: '', update: '-' }))).toBe('All versions, no update');
-		expect(matchVersions(m({ end_excluding: '10.0', update: '-' }))).toBe('up to (not including) 10.0, no update');
-		expect(matchVersions(m({ affected_entry: 1, update: '-' }))).toBe("See publisher's version restrictions, no update");
+	it('says the update is none, also after an exact version', () => {
+		expect(matchVersions(m({ version: '1.0', update: '-' }))).toBe('1.0, update: none');
+		expect(matchVersions(m({ version: '-', update: '-' }))).toBe('No version, update: none');
+		expect(matchVersions(m({ version: '', update: '-' }))).toBe('All versions, update: none');
+		expect(matchVersions(m({ end_excluding: '10.0', update: '-' }))).toBe('up to (not including) 10.0, update: none');
+		expect(matchVersions(m({ affected_entry: 1, update: '-' }))).toBe("See publisher's version restrictions, update: none");
 		expect(matchVersions(m({ pending: true, update: '-' }))).toBe('Applicability data pending reimport');
 	});
 	it('says the data is pending, never all versions, for a row not read since the upgrade', () => {
@@ -795,5 +795,13 @@ describe('the CPE names that could not be read', () => {
 		const odd = 'a\nb\u202Ec\u0000d\u007Fe\u0085f\u200Eg\u2066h\u2069i\tj';
 		expect(refusedParts([r(odd)], 1)?.names[0].text).toBe('a\uFFFDb\uFFFDc\uFFFDd\uFFFDe\uFFFDf\uFFFDg\uFFFDh\uFFFDi\uFFFDj');
 		expect(refusedParts([r('caf\u00e9 \u20ac')], 1)?.names[0].text).toBe('caf\u00e9 \u20ac');
+	});
+	it('replace every format and line or paragraph separator character', () => {
+		for (const ch of ['\u061C', '\u2028', '\u2029', '\u200B', '\u200D', '\u2060', '\uFEFF', '\u00AD', '\u{E0041}']) {
+			expect(refusedParts([r(`a${ch}b`)], 1)?.names[0].text, `U+${ch.codePointAt(0)?.toString(16)}`).toBe('a\uFFFDb');
+		}
+		expect(refusedParts([r('a\nb\u202Ec')], 1)?.names[0].text).toBe('a\uFFFDb\uFFFDc');
+		const plain = 'cpe:2.3:a:\u00e9\u4e2d:x:*:(1\\:2):\u00fc';
+		expect(refusedParts([r(plain)], 1)?.names[0].text).toBe(plain);
 	});
 });

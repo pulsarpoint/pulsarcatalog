@@ -185,9 +185,10 @@
 				</Table.Body>
 			</Table.Root>
 			{#if refused}
-				<!-- each name in its own code element, as text: a name cannot pass for the page's own words -->
+				<!-- each name in its own code element, as text, so a name cannot pass for the page's own words;
+				     isolated left to right from its neighbours, and broken inside only when it does not fit a line -->
 				<p class="max-w-4xl whitespace-normal break-words px-6 pt-3 text-sm text-muted-foreground">
-					{refused.lead}{#each refused.names as n, i}{i > 0 ? ', ' : ' '}<code class="break-all">{n.text}</code>{n.requirement ? ' (a requirement)' : ''}{/each}{refused.more > 0 ? ` and ${refused.more} more` : ''}
+					{refused.lead}{#each refused.names as n, i}{i > 0 ? ', ' : ' '}<bdi dir="ltr"><code class="[overflow-wrap:anywhere]">{n.text}</code></bdi>{n.requirement ? ' (a requirement)' : ''}{/each}{refused.more > 0 ? ` and ${refused.more} more` : ''}
 				</p>
 			{/if}
 		</CardContent>

@@ -372,12 +372,13 @@ function splitCpe(s: string): string[] {
 /**
  * What tells a required name apart beyond its vendor, product and versions: its update, then in
  * parentheses the attributes of rest (edition, language, sw_edition, target_sw, target_hw, other,
- * in formatted form joined by unescaped colons) that are not ANY, all unescaped; NA ("-") is said
- * as "no update", "no edition" and so on in its place; "" when none.
+ * in formatted form joined by unescaped colons) that are not ANY, all unescaped; an update that is
+ * NA ("-") is "update: none" (named as the CPE attribute, so that it never reads as "no fix"), an
+ * other attribute that is NA is "no edition" and so on in its place; "" when none.
  */
 export function nameQualifiers(n: Pick<ConditionName, 'update' | 'rest'>): string {
 	const rest = n.rest === '' ? [] : splitCpe(n.rest).slice(0, 6).map((v, i) => qualifier(v, restSlots[i])).filter(Boolean);
-	return [qualifier(n.update, 'update'), rest.length ? `(${rest.join(', ')})` : ''].filter(Boolean).join(' ');
+	return [n.update === '-' ? 'update: none' : qualifier(n.update, 'update'), rest.length ? `(${rest.join(', ')})` : ''].filter(Boolean).join(' ');
 }
 
 /** The names of the six attributes of a CPE name after its update, as nameQualifiers says them when they are NA. */
@@ -400,11 +401,12 @@ export function conditionText(c: Condition | null): string {
 	if (c.unclear || c.groups.length === 0) return unclear; // never "", which would say "no condition"
 	if (c.groups.some((g) => g.names.some((n) => !n.part || !n.vendor || !n.product))) return unclear;
 	// the versions without the update, which nameQualifiers says (versionRange appends it to an exact version)
-	// after a bound the update is written ", update sp1", which cannot be read as part of the bound
 	const name = (n: ConditionName) => {
 		const q = nameQualifiers(n);
-		// after a bound the update is set off, so that it does not read as part of the bound
-		const after = !q ? '' : !hasBound(n) ? ' ' + q : n.update === '-' ? ', ' + q : saysSomething(n.update) ? ', update ' + q : ' ' + q;
+		// an update NA is always set off (", update: none", which leads q); a concrete one after a
+		// bound only (", update: sp1"), so that it does not read as part of the bound; without a
+		// bound it stays as written ("sp1")
+		const after = !q ? '' : n.update === '-' ? ', ' + q : hasBound(n) && saysSomething(n.update) ? ', update: ' + q : ' ' + q;
 		return `${n.vendor} ${n.product}` + (hasVersion(n, ['', '*', '-']) ? ' ' + versionRange({ ...n, update: '' }) : '') + after;
 	};
 	const group = (g: ConditionGroup) => g.names.map(name).join(', ') + (g.more > 0 ? ` and ${g.more} more` : '');
@@ -414,15 +416,16 @@ export function conditionText(c: Condition | null): string {
 /**
  * The versions a CPE match row shows; a generic name from a publisher's entry points to the
  * publisher's restrictions. A row not read since the last upgrade says so before anything else:
- * without its conditions and its entry it would read as all versions. An update that is NA ("-")
- * is always said, also after an exact version.
+ * without its conditions and its entry it would read as all versions. The update is named as the
+ * CPE attribute ("update: sp1"); one that is NA ("-") is always said ("update: none"), also after
+ * an exact version.
  */
 export function matchVersions(m: CpeMatch): string {
 	if (m.pending) return 'Applicability data pending reimport';
 	// the row's own update, unless the text is an exact version, which already carries it; NA is
 	// always said, as an exact version does not carry it
 	const exact = !hasBound(m) && hasVersion(m, ['', '*', '-']);
-	const update = m.update === '-' ? ', no update' : saysSomething(m.update) && !exact ? `, update ${unescapeCpe(m.update)}` : '';
+	const update = m.update === '-' ? ', update: none' : saysSomething(m.update) && !exact ? `, update: ${unescapeCpe(m.update)}` : '';
 	if (m.affected_entry !== null && !hasVersion(m, ['', '*'])) return "See publisher's version restrictions" + update;
 	return versionRange(m) + update;
 }
@@ -441,7 +444,8 @@ export type RefusedParts = { lead: string; names: { text: string; requirement: b
  * The names of the CVE that could not be read, in parts the page prints: the lead (how many, of
  * total), the first five as written (each printed as its own code element, so a name can never
  * pass for the page's own words), whether each was only a requirement, and how many more; null
- * when none. Each control and bidirectional control character of a name is replaced by U+FFFD.
+ * when none. Each control, format, line separator and paragraph separator character of a name
+ * is replaced by U+FFFD.
  */
 export function refusedParts(items: CpeRefused[], total: number): RefusedParts | null {
 	if (total <= 0) return null;
@@ -450,15 +454,12 @@ export function refusedParts(items: CpeRefused[], total: number): RefusedParts |
 	return { lead, names, more: Math.max(0, total - names.length) };
 }
 
-/** s with each control (U+0000-U+001F, U+007F-U+009F) and bidirectional control character replaced by U+FFFD. */
+/** Every control, format (bidirectional controls, zero-width characters, tags, soft hyphen) and line or paragraph separator character. */
+const unseen = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+/** s with each control, format, line separator and paragraph separator character replaced by U+FFFD. */
 function visible(s: string): string {
-	let out = '';
-	for (const ch of s) {
-		const c = ch.codePointAt(0) ?? 0;
-		const hidden = c <= 0x1f || (c >= 0x7f && c <= 0x9f) || c === 0x200e || c === 0x200f || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069);
-		out += hidden ? '\uFFFD' : ch;
-	}
-	return out;
+	return s.replace(unseen, '\uFFFD');
 }
 
 /** An affected statement's platforms: up to five, then how many more. */
