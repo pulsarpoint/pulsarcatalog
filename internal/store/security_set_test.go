@@ -270,6 +270,17 @@ func TestNoSetWhileAListIsMissing(t *testing.T) {
 			}
 		}, 0, "an import of the list cvelist is running or did not finish"},
 		{"no names build", func(t *testing.T, st *Store) { fillSet(t, st, "names") }, 0, "the names for search were never built"},
+		{"the CVE list's version emptied while its import is open", func(t *testing.T, st *Store) {
+			fillSet(t, st)
+			st.execT(t, `UPDATE sec_feeds SET version = '' WHERE name = 'cvelist'`)
+			if err := st.OpenSecImport(t.Context(), "cvelist", setAt); err != nil {
+				t.Fatal(err)
+			}
+		}, 0, "the list cvelist has had no complete import since the last upgrade"},
+		{"names older than the CVE list", func(t *testing.T, st *Store) {
+			fillSet(t, st)
+			st.execT(t, `UPDATE sec_feeds SET version = 'x' WHERE name = 'cvelist'`)
+		}, 0, "the names for search are older than the lists"},
 		{"names older than the NVD", func(t *testing.T, st *Store) {
 			fillSet(t, st)
 			st.execT(t, `UPDATE sec_feeds SET version = 'nvd-v2' WHERE name = 'nvd'`)
@@ -414,6 +425,12 @@ func TestTheMarkOfAnImportIsKeptAndRemovedInOneStatement(t *testing.T) {
 // lock the test holds; resume lets it go on. The pause is taken once.
 func pauseBefore(t *testing.T, st *Store, table, event string, key int64) (waiting func() bool, resume func()) {
 	t.Helper()
+	return pauseAt(t, st, "BEFORE", table, event, key)
+}
+
+// pauseAt is pauseBefore with the trigger's timing (BEFORE or AFTER the statement).
+func pauseAt(t *testing.T, st *Store, when, table, event string, key int64) (waiting func() bool, resume func()) {
+	t.Helper()
 	ctx := t.Context()
 	conn, err := st.db.Conn(ctx)
 	if err != nil {
@@ -425,7 +442,7 @@ func pauseBefore(t *testing.T, st *Store, table, event string, key int64) (waiti
 	name := "test_pause_" + strings.ReplaceAll(table, "_", "")
 	st.execT(t, fmt.Sprintf(`CREATE OR REPLACE FUNCTION %[1]s() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN PERFORM pg_advisory_xact_lock(%[2]d); RETURN NULL; END $$;
-		CREATE TRIGGER %[1]s BEFORE %[3]s ON %[4]s FOR EACH STATEMENT EXECUTE FUNCTION %[1]s()`, name, key, event, table))
+		CREATE TRIGGER %[1]s %[5]s %[3]s ON %[4]s FOR EACH STATEMENT EXECUTE FUNCTION %[1]s()`, name, key, event, table, when))
 	waiting = func() bool {
 		var w bool
 		if err := st.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
@@ -612,6 +629,29 @@ func TestTheSetHoldsEveryPart(t *testing.T) {
 				t.Errorf("%s row %d: set %+v, page %+v", id, i, g, w)
 			}
 		}
+	}
+	// configuration_ord (and affected_entry) as stored, NULL left out
+	for _, r := range append(parts["matches-2099"], parts["matches-2098"]...) {
+		m := r.(secset.Match)
+		var cfg, entry sql.NullInt32
+		if err := st.db.QueryRowContext(ctx, `SELECT configuration_ord, affected_entry FROM sec_cpe_matches WHERE cve_id = $1 AND source = $2 AND ord = $3`,
+			m.CVEID, m.Source, m.Ord).Scan(&cfg, &entry); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(m.ConfigurationOrd, nullInt(cfg)) || !reflect.DeepEqual(m.AffectedEntry, nullInt(entry)) {
+			t.Errorf("%s %s %d: configuration_ord %v, affected_entry %v; stored %v, %v", m.CVEID, m.Source, m.Ord,
+				m.ConfigurationOrd, m.AffectedEntry, cfg, entry)
+		}
+	}
+	// the NVD's match of CVE-2099-1004 stands in its kept configuration 0
+	inKept := false
+	for _, r := range parts["matches-2099"] {
+		if m := r.(secset.Match); m.CVEID == "CVE-2099-1004" && m.Source == "nvd" {
+			inKept = m.ConfigurationOrd != nil && *m.ConfigurationOrd == 0
+		}
+	}
+	if !inKept {
+		t.Error("the NVD's match of CVE-2099-1004 does not name its configuration 0")
 	}
 	for name, rows := range parts {
 		for _, r := range rows {
@@ -1158,5 +1198,226 @@ func TestACallbacksErrorEndsTheRead(t *testing.T) {
 	_, err := st.ReadSecuritySet(t.Context(), namekey.Version, func(secset.Row) error { n++; return errStop })
 	if !errors.Is(err, errStop) || n != 1 {
 		t.Errorf("err %v after %d rows", err, n)
+	}
+}
+
+// A stored configuration that does not decode is published as unreadable, never an error of
+// the set; every other row is as it was.
+func TestAConfigurationThatDoesNotDecodeIsUnreadable(t *testing.T) {
+	st := newStore(t)
+	fillSet(t, st)
+	_, before := readSet(t, st)
+	st.execT(t, `UPDATE sec_cpe_configurations SET configuration = '[]' WHERE cve_id = 'CVE-2099-1004' AND source = 'nvd' AND configuration_ord = 0`)
+	_, after := readSet(t, st)
+	changed := 0
+	for name, rows := range before {
+		if len(after[name]) != len(rows) {
+			t.Fatalf("%s: %d rows, %d before", name, len(after[name]), len(rows))
+		}
+		for i, r := range rows {
+			if reflect.DeepEqual(r, after[name][i]) {
+				continue
+			}
+			changed++
+			c, ok := after[name][i].(secset.Configuration)
+			if !ok || c.CVEID != "CVE-2099-1004" || c.Source != "nvd" || c.ConfigurationOrd != 0 {
+				t.Errorf("%s row %d changed: %+v", name, i, after[name][i])
+				continue
+			}
+			line, err := json.Marshal(c.Configuration)
+			if err != nil || string(line) != `{"unreadable":"not readable as stored","negate":false}` {
+				t.Errorf("the configuration is %s (%v)", line, err)
+			}
+		}
+	}
+	if changed != 1 || len(after) != len(before) {
+		t.Errorf("%d rows changed, want 1; %d parts, %d before", changed, len(after), len(before))
+	}
+}
+
+// The set is read in a REPEATABLE READ, READ ONLY transaction.
+func TestTheSetIsReadReadOnly(t *testing.T) {
+	st := newStore(t)
+	fillSet(t, st)
+	var readOnly, isolation string
+	readSetBegun = func(tx *sql.Tx) {
+		_ = tx.QueryRowContext(t.Context(), `SELECT current_setting('transaction_read_only'), current_setting('transaction_isolation')`).Scan(&readOnly, &isolation)
+	}
+	t.Cleanup(func() { readSetBegun = nil })
+	readSet(t, st)
+	if readOnly != "on" || isolation != "repeatable read" {
+		t.Errorf("read only %q, isolation %q", readOnly, isolation)
+	}
+}
+
+func TestABatchOfAnImportIsWrittenOnlyWhileItsMarkIsThere(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	if err := st.SaveSecFeed(ctx, SecFeed{Name: "nvd", Version: "v", ImportedAt: setAt}); err != nil {
+		t.Fatal(err)
+	}
+	item := nvdItem("CVE-2099-1004", "widget")
+	if n, err := st.WriteNVDOfImport(ctx, []security.NVDItem{item}); !errors.Is(err, ErrImportNotOpen) || n != 0 {
+		t.Fatalf("with no mark: %d written, %v", n, err)
+	}
+	count := func(table string) int {
+		t.Helper()
+		var n int
+		if err := st.db.QueryRowContext(ctx, `SELECT count(*) FROM `+table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for _, table := range []string{"sec_nvd", "sec_cpe_matches", "sec_cpe_configurations", "sec_cpe_refused"} {
+		if n := count(table); n != 0 {
+			t.Errorf("with no mark %s has %d rows", table, n)
+		}
+	}
+	if ErrImportNotOpen.Error() != "the import of the list is not open: another run ended it" {
+		t.Errorf("the error says %q", ErrImportNotOpen)
+	}
+	if err := st.OpenSecImport(ctx, "nvd", setAt); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := st.WriteNVDOfImport(ctx, []security.NVDItem{item}); err != nil || n != 1 {
+		t.Fatalf("with the mark: %d written, %v", n, err)
+	}
+	for _, table := range []string{"sec_nvd", "sec_cpe_matches", "sec_cpe_configurations", "sec_cpe_refused"} {
+		if n := count(table); n != 1 {
+			t.Errorf("with the mark %s has %d rows, want 1", table, n)
+		}
+	}
+	// the same as WriteNVD: an unchanged item is not written again
+	if n, err := st.WriteNVDOfImport(ctx, []security.NVDItem{item}); err != nil || n != 0 {
+		t.Errorf("the item again: %d written, %v", n, err)
+	}
+}
+
+func TestTheCVEListsMarkWithNoRowRefusesTheBatch(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	if err := st.SaveSecFeed(ctx, SecFeed{Name: "cvelist", Version: "v", ImportedAt: setAt}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteCVEsOfImport(ctx, []security.CVE{cve2098()}); !errors.Is(err, ErrImportNotOpen) {
+		t.Fatalf("with no mark: %v", err)
+	}
+	var n int
+	if err := st.db.QueryRowContext(ctx, `SELECT count(*) FROM sec_cves`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("with no mark sec_cves has %d rows (%v)", n, err)
+	}
+}
+
+// A SaveSecFeed of the list waits for a batch being written under its mark, and removes the mark
+// after it: the batch is never committed without it.
+func TestARecordedVersionWaitsForTheBatchUnderItsMark(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	rec := cve2098()
+	rec.Refused = []security.RefusedName{refusedName("cna", 0, "Globex", "bad", true)}
+	// the batch's last statement is the insert of its refused names
+	waiting, resume := pauseBefore(t, st, "sec_cpe_refused", "INSERT", 7059920)
+	wrote := make(chan error, 1)
+	go func() { wrote <- st.WriteCVEsOfImport(ctx, []security.CVE{rec}) }()
+	for !waiting() {
+		select {
+		case err := <-wrote:
+			t.Fatalf("the batch ended before its pause: %v", err)
+		default:
+		}
+	}
+	saved := make(chan error, 1)
+	go func() {
+		saved <- st.SaveSecFeed(ctx, SecFeed{Name: "cvelist", Version: "v", ImportedAt: setAt})
+	}()
+	for blocked := false; !blocked; {
+		select {
+		case err := <-saved:
+			t.Fatalf("SaveSecFeed returned while the batch was open: %v", err)
+		default:
+		}
+		if err := st.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND wait_event IN ('transactionid', 'tuple') AND query LIKE '%DELETE FROM sec_imports_open%')`).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resume()
+	if err := <-wrote; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-saved; err != nil {
+		t.Fatal(err)
+	}
+	if got := openFeeds(t, st); !reflect.DeepEqual(got, []string{"nvd"}) {
+		t.Errorf("open %v, want nvd alone", got)
+	}
+	var n int
+	if err := st.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sec_cves WHERE id = 'CVE-2098-0001') + (SELECT count(*) FROM sec_cpe_refused)`).Scan(&n); err != nil || n != 2 {
+		t.Errorf("the batch's rows: %d (%v), want 2", n, err)
+	}
+}
+
+// Two saves of the set at once never leave a stored pointer naming a part that is gone.
+func TestTwoSavesOfTheSetLeaveNoPartMissing(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	a, aData := testPart(t, "cves-2099", secset.CVE{ID: "CVE-2099-0001", State: "published"})
+	b, bData := testPart(t, "cves-2099", secset.CVE{ID: "CVE-2099-0002", State: "published"})
+	shared, sharedData := testPart(t, "kev", secset.KEV{CVEID: "CVE-2099-0001"})
+	for _, p := range []struct {
+		ref  secset.PartRef
+		data []byte
+	}{{a, aData}, {b, bData}, {shared, sharedData}} {
+		if err := st.KeepSecurityPart(ctx, p.ref, p.data, setAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save := func(p secset.Pointer) error {
+		raw, err := p.Marshal()
+		if err != nil {
+			return err
+		}
+		return st.SaveSecuritySet(ctx, string(raw), p, SecSetInputs{}, setAt)
+	}
+	// the first save is held right after it wrote sec_set
+	waiting, resume := pauseAt(t, st, "AFTER", "sec_set", "INSERT", 7059921)
+	first := make(chan error, 1)
+	go func() { first <- save(testPointer(a, shared)) }()
+	for !waiting() {
+		select {
+		case err := <-first:
+			t.Fatalf("the first save ended before its pause: %v", err)
+		default:
+		}
+	}
+	second := make(chan error, 1)
+	go func() { second <- save(testPointer(b, shared)) }()
+	for blocked := false; !blocked; {
+		select {
+		case err := <-second:
+			blocked = true
+			second <- err
+		default:
+		}
+		if !blocked {
+			if err := st.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+				AND wait_event_type = 'Lock' AND wait_event IN ('transactionid', 'tuple') AND query LIKE '%INSERT INTO sec_set %')`).Scan(&blocked); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	resume()
+	e1, e2 := <-first, <-second
+	if e1 != nil {
+		t.Errorf("the first save: %v", e1)
+	}
+	set, ok, err := st.SecuritySet(ctx)
+	if err != nil || !ok {
+		t.Fatalf("no set (%v)", err)
+	}
+	for _, p := range set.Pointer.Parts {
+		if _, kept, err := st.SecurityPartData(ctx, p.SHA256); err != nil || !kept {
+			t.Errorf("the stored pointer names %s, which is not kept (%v); second save: %v", p.Name, err, e2)
+		}
 	}
 }

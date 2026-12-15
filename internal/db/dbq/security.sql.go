@@ -1196,6 +1196,18 @@ func (q *Queries) EntryEOLProducts(ctx context.Context, productKey string) ([]En
 	return items, nil
 }
 
+const holdSecImportOpen = `-- name: HoldSecImportOpen :one
+SELECT 1 FROM sec_imports_open WHERE feed = $1 FOR KEY SHARE
+`
+
+// Holds the list's mark until the transaction ends: a SaveSecFeed of the list waits for it.
+func (q *Queries) HoldSecImportOpen(ctx context.Context, feed string) (int32, error) {
+	row := q.db.QueryRowContext(ctx, holdSecImportOpen, feed)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const insertCVEAffected = `-- name: InsertCVEAffected :exec
 INSERT INTO sec_cna_affected (cve_id, source, ord, entry_ord, container, vendor, product, default_status, version,
     less_than, less_than_or_equal, version_type, status, platforms, changes, named)

@@ -15,6 +15,10 @@ ON CONFLICT (name) DO UPDATE SET version = EXCLUDED.version, imported_at = EXCLU
 -- name: OpenSecImport :exec
 INSERT INTO sec_imports_open (feed, opened_at) VALUES (@feed, @opened_at) ON CONFLICT (feed) DO NOTHING;
 
+-- name: HoldSecImportOpen :one
+-- Holds the list's mark until the transaction ends: a SaveSecFeed of the list waits for it.
+SELECT 1 FROM sec_imports_open WHERE feed = @feed FOR KEY SHARE;
+
 -- name: SecImportOpen :one
 SELECT EXISTS (SELECT 1 FROM sec_imports_open WHERE feed = @feed);
 

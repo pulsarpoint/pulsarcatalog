@@ -2003,3 +2003,119 @@ func TestTheMarkComesBeforeTheFirstWrite(t *testing.T) {
 		}
 	}
 }
+
+// gate makes the nth statement that inserts into table wait, inside its transaction, on the
+// advisory lock key, which the test holds until it calls open; name tells the gate's objects apart.
+func (sr *secRig) gate(name, table string, nth int, key int64) (waiting func() bool, open func()) {
+	sr.t.Helper()
+	ctx := sr.t.Context()
+	conn, err := sr.d.Conn(ctx)
+	if err != nil {
+		sr.t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, key); err != nil {
+		sr.t.Fatal(err)
+	}
+	sr.exec(fmt.Sprintf(`CREATE SEQUENCE test_gate_%[1]s;
+		CREATE FUNCTION test_gate_%[1]s() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF nextval('test_gate_%[1]s') = %[2]d THEN PERFORM pg_advisory_xact_lock(%[3]d); END IF; RETURN NULL; END $$;
+		CREATE TRIGGER test_gate_%[1]s BEFORE INSERT ON %[4]s FOR EACH STATEMENT EXECUTE FUNCTION test_gate_%[1]s()`, name, nth, key, table))
+	waiting = func() bool {
+		var w bool
+		if err := sr.d.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND objid::bigint = $1)`, key).Scan(&w); err != nil {
+			sr.t.Fatal(err)
+		}
+		return w
+	}
+	opened := false
+	open = func() {
+		if opened {
+			return
+		}
+		opened = true
+		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, key); err != nil {
+			sr.t.Fatal(err)
+		}
+		conn.Close()
+	}
+	sr.t.Cleanup(open)
+	return waiting, open
+}
+
+// The reviewer's sequence: run A of the CVE list writes under its mark; another run (here the
+// test, as run B would) records the list's version, which ends the mark after A's batch in
+// progress; A's next batch opens the mark again before it writes; A is then cut off. The mark is
+// there and no set is made.
+func TestABatchAfterItsMarkWasEndedOpensItAgain(t *testing.T) {
+	t.Cleanup(schedule.SetSecBatch(1, 10000))
+	sr := newSecRig(t)
+	sr.ready()
+	archive := cveArchive(t, func(_ string, b []byte) []byte { return append([]byte(" "), b...) }) // three batches
+	sr.f.set(func() { sr.f.archiveName, sr.f.archive = releaseB, archive })
+	second, openSecond := sr.gate("second", "sec_cves", 2, 7059931)
+	reopen, openReopen := sr.gate("reopen", "sec_imports_open", 3, 7059932)
+	third, openThird := sr.gate("third", "sec_cves", 3, 7059933)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	run, err := sr.s.StartSecurity(ctx, security.CVEList, "goran")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { run(); close(done) }()
+	gates := []func() bool{second, reopen, third}
+	// waitFor waits until the run is at the gate waiting; at another gate, or ended, it fails
+	waitFor := func(what string, waiting func() bool) {
+		t.Helper()
+		for !waiting() {
+			select {
+			case <-done:
+				t.Fatalf("the run ended before %s: %+v", what, sr.runs()[security.CVEList].Run)
+			default:
+			}
+			for i, g := range gates {
+				if g() && !waiting() {
+					cancel()
+					openSecond()
+					openReopen()
+					openThird()
+					<-done
+					t.Fatalf("the run is held at gate %d before %s", i, what)
+				}
+			}
+		}
+	}
+
+	waitFor("its second batch", second)
+	ended := make(chan error, 1)
+	go func() {
+		ended <- sr.st.SaveSecFeed(t.Context(), store.SecFeed{Name: string(security.CVEList), Version: archiveName, ImportedAt: sr.clk.now()})
+	}()
+	openSecond()
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	waitFor("it opens its mark again", reopen)
+	if o := sr.open(); o != "" {
+		t.Errorf("after the other run recorded the version: open %q", o)
+	}
+	openReopen()
+	waitFor("its third batch", third)
+	if o := sr.open(); o != "cvelist" {
+		t.Errorf("while the third batch is written: open %q, want cvelist", o)
+	}
+	cancel()
+	openThird()
+	<-done
+	if r := sr.runs()[security.CVEList]; r.Run.Error == "" {
+		t.Errorf("the cut-off run %+v", r.Run)
+	}
+	if o := sr.open(); o != "cvelist" {
+		t.Errorf("after the cut-off run: open %q, want cvelist", o)
+	}
+	if nr := sr.notReady(); nr != fmt.Sprintf(notWhole, "cvelist") {
+		t.Errorf("not ready: %q", nr)
+	}
+}

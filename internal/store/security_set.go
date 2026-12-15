@@ -20,6 +20,28 @@ import (
 // lockSecurityMake is the session lock of making the security set.
 const lockSecurityMake = 7050246
 
+// readSetBegun is a test seam, nil in production: called with ReadSecuritySet's transaction as
+// soon as it has begun.
+var readSetBegun func(tx *sql.Tx)
+
+// ErrImportNotOpen refuses a batch of an import whose list's mark is gone.
+var ErrImportNotOpen = errors.New("the import of the list is not open: another run ended it")
+
+// holdImport holds feed's mark FOR KEY SHARE in the transaction of q until it ends: a
+// SaveSecFeed of the list (which deletes the mark) waits for it. "" holds nothing. With no mark:
+// ErrImportNotOpen.
+func holdImport(ctx context.Context, q *dbq.Queries, feed string) error {
+	if feed == "" {
+		return nil
+	}
+	if _, err := q.HoldSecImportOpen(ctx, feed); errors.Is(err, sql.ErrNoRows) {
+		return ErrImportNotOpen
+	} else if err != nil {
+		return db.CleanError(err)
+	}
+	return nil
+}
+
 // SecSetInputs is what a set is made from, read in the same view as its rows. NotReady, when not
 // empty, says in plain English what is waited for; nothing else is then meaningful.
 type SecSetInputs struct {
@@ -156,6 +178,9 @@ func (s *Store) ReadSecuritySet(ctx context.Context, rule int, each func(secset.
 		return SecSetInputs{}, db.CleanError(err)
 	}
 	defer tx.Rollback()
+	if readSetBegun != nil {
+		readSetBegun(tx)
+	}
 	in, err := secSetInputs(ctx, s.q.WithTx(tx), rule)
 	if err != nil || in.NotReady != "" {
 		return in, err
@@ -456,7 +481,8 @@ func (s *Store) KeepSecurityPart(ctx context.Context, ref secset.PartRef, data [
 
 // SaveSecuritySet stores raw as the set (made at at, by secset.Maker, with in's counts of rows
 // left out) and deletes every kept part p does not name, in one transaction. raw must be what
-// p.Marshal writes. It fails, storing nothing, when a part p names is not kept.
+// p.Marshal writes. It fails, storing nothing, when a part p names is not kept (also when a save
+// at the same time, committed first, deleted it).
 func (s *Store) SaveSecuritySet(ctx context.Context, raw string, p secset.Pointer, in SecSetInputs, at time.Time) error {
 	want, err := p.Marshal()
 	if err != nil {
@@ -479,16 +505,18 @@ func (s *Store) SaveSecuritySet(ctx context.Context, raw string, p secset.Pointe
 	}
 	defer tx.Rollback()
 	q := s.q.WithTx(tx)
+	// sec_set first: its one row serializes two saves, so that the second counts the parts only
+	// after the first deleted the ones it does not name
+	if err := q.SaveSecSet(ctx, dbq.SaveSecSetParams{Pointer: raw, MadeAt: at.UTC().Truncate(time.Millisecond), Maker: secset.Maker,
+		LeftOutRecords: in.LeftOutRecords, LeftOutNvd: in.LeftOutNVD}); err != nil {
+		return db.CleanError(err)
+	}
 	kept, err := q.CountSecSetParts(ctx, named)
 	if err != nil {
 		return db.CleanError(err)
 	}
 	if kept != int64(len(shas)) { // Validate refused a part named twice: the names are distinct
 		return fmt.Errorf("security set: %d of the %d parts the pointer names are not kept", int64(len(shas))-kept, len(shas))
-	}
-	if err := q.SaveSecSet(ctx, dbq.SaveSecSetParams{Pointer: raw, MadeAt: at.UTC().Truncate(time.Millisecond), Maker: secset.Maker,
-		LeftOutRecords: in.LeftOutRecords, LeftOutNvd: in.LeftOutNVD}); err != nil {
-		return db.CleanError(err)
 	}
 	if err := q.DeleteSecSetPartsNotIn(ctx, named); err != nil {
 		return db.CleanError(err)

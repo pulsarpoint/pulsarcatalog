@@ -301,6 +301,19 @@ func configurationRows(cve string, cfgs []security.Configuration) []configuratio
 // batchRows rows. changed is how many it wrote. An id twice in one call is written once, as its
 // last copy.
 func (s *Store) WriteNVD(ctx context.Context, items []security.NVDItem) (changed int, err error) {
+	return s.writeNVD(ctx, items, "")
+}
+
+// WriteNVDOfImport is WriteNVD for a batch of the NVD's import: in the same transaction it first
+// holds the list's mark (sec_imports_open) FOR KEY SHARE, so that a run recording the list's
+// version waits until the batch is committed; with no mark it writes nothing and returns
+// ErrImportNotOpen.
+func (s *Store) WriteNVDOfImport(ctx context.Context, items []security.NVDItem) (changed int, err error) {
+	return s.writeNVD(ctx, items, "nvd")
+}
+
+// writeNVD is WriteNVD, holding the mark of feed first when feed is not "".
+func (s *Store) writeNVD(ctx context.Context, items []security.NVDItem, feed string) (changed int, err error) {
 	type nvdRow struct {
 		CVE      string  `json:"cve_id"`
 		Status   string  `json:"status"`
@@ -337,6 +350,9 @@ func (s *Store) WriteNVD(ctx context.Context, items []security.NVDItem) (changed
 	}
 	defer tx.Rollback()
 	q := s.q.WithTx(tx)
+	if err := holdImport(ctx, q, feed); err != nil {
+		return 0, err
+	}
 	for start := 0; start < len(items); start += batchRows {
 		chunk := items[start:min(start+batchRows, len(items))]
 		ids := make([]string, len(chunk))
@@ -470,6 +486,19 @@ func (s *Store) CVEHashes(ctx context.Context) (map[string]string, error) {
 // transaction, in statements of batchRows rows. An id twice in one call is written once, the
 // last record winning.
 func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {
+	return s.writeCVEs(ctx, recs, "")
+}
+
+// WriteCVEsOfImport is WriteCVEs for a batch of the CVE list's import: in the same transaction it
+// first holds the list's mark (sec_imports_open) FOR KEY SHARE, so that a run recording the
+// list's version waits until the batch is committed; with no mark it writes nothing and returns
+// ErrImportNotOpen.
+func (s *Store) WriteCVEsOfImport(ctx context.Context, recs []security.CVE) error {
+	return s.writeCVEs(ctx, recs, "cvelist")
+}
+
+// writeCVEs is WriteCVEs, holding the mark of feed first when feed is not "".
+func (s *Store) writeCVEs(ctx context.Context, recs []security.CVE, feed string) error {
 	type cveRow struct {
 		ID        string   `json:"id"`
 		State     string   `json:"state"`
@@ -535,6 +564,9 @@ func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {
 	}
 	defer tx.Rollback()
 	q := s.q.WithTx(tx)
+	if err := holdImport(ctx, q, feed); err != nil {
+		return err
+	}
 	for start := 0; start < len(recs); start += batchRows {
 		var crows []cveRow
 		var arows []affectedRow

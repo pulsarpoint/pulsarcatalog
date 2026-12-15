@@ -46,3 +46,9 @@ CREATE TABLE sec_imports_open (
 -- Nothing says whether an earlier run of this database stopped half-way: both are open until
 -- each list's next whole run (which skips the records already stored whole by their hash).
 INSERT INTO sec_imports_open (feed, opened_at) VALUES ('cvelist', now()), ('nvd', now());
+
+-- The records and NVD items not read since the last upgrade (hash ''), whose rows the set
+-- leaves out and counts (left_out_records, left_out_nvd): few after the first whole runs, so the
+-- counts of each make read only these.
+CREATE INDEX sec_cves_pending ON sec_cves (id) WHERE record_hash = '';
+CREATE INDEX sec_nvd_pending ON sec_nvd (cve_id) WHERE item_hash = '';
