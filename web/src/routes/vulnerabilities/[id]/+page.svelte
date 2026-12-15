@@ -17,8 +17,8 @@
 	const when = (t: string | null) => (t ? new Date(t).toLocaleString() : '—');
 	const day = (t: string | null) => (t ? t.slice(0, 10) : '—');
 
-	// once above the affected table, when a row of its page was not read since the last upgrade
-	const affectedNote = $derived(affectedPendingNote(c.affected.items));
+	// once above the affected table, when the record was not read since the last upgrade (with or without rows)
+	const affectedNote = $derived(affectedPendingNote(c.record_pending));
 
 	const scores = $derived([
 		{ who: c.record ? scoreSourceLabel(c.record.source) : 'Publisher', v: c.record },

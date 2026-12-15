@@ -192,6 +192,9 @@ func TestACriteriaThatIsEmptyNullOrMissingIsUnreadable(t *testing.T) {
 		if groups, ok := back.Requires(ms[0]); ok {
 			t.Errorf("%s: after JSON, ok with %+v (%s)", name, groups, b)
 		}
+		if got := back.Nodes[1].Matches[0].Unreadable; got != NoCriteria {
+			t.Errorf("%s: after JSON, the marker is %q", name, got)
+		}
 	}
 }
 

@@ -339,6 +339,11 @@ export function affectedRange(a: AffectedName): string {
 	return r;
 }
 
+/** Whether a name has a bound. */
+function hasBound(n: Pick<CpeMatch, 'start_including' | 'start_excluding' | 'end_including' | 'end_excluding'>): boolean {
+	return !!(n.start_including || n.start_excluding || n.end_including || n.end_excluding);
+}
+
 /** Whether a name has a bound, or a version that is none of the versions given. */
 function hasVersion(n: Pick<CpeMatch, 'version' | 'start_including' | 'start_excluding' | 'end_including' | 'end_excluding'>, none: string[]): boolean {
 	return !none.includes(n.version) || !!(n.start_including || n.start_excluding || n.end_including || n.end_excluding);
@@ -385,9 +390,11 @@ export function conditionText(c: Condition | null): string {
 	if (c.unclear || c.groups.length === 0) return unclear; // never "", which would say "no condition"
 	if (c.groups.some((g) => g.names.some((n) => !n.part || !n.vendor || !n.product))) return unclear;
 	// the versions without the update, which nameQualifiers says (versionRange appends it to an exact version)
+	// after a bound the update is written ", update sp1", which cannot be read as part of the bound
 	const name = (n: ConditionName) => {
 		const q = nameQualifiers(n);
-		return `${n.vendor} ${n.product}` + (hasVersion(n, ['', '*', '-']) ? ' ' + versionRange({ ...n, update: '' }) : '') + (q ? ' ' + q : '');
+		const after = !q ? '' : hasBound(n) && saysSomething(n.update) ? ', update ' + q : ' ' + q;
+		return `${n.vendor} ${n.product}` + (hasVersion(n, ['', '*', '-']) ? ' ' + versionRange({ ...n, update: '' }) : '') + after;
 	};
 	const group = (g: ConditionGroup) => g.names.map(name).join(', ') + (g.more > 0 ? ` and ${g.more} more` : '');
 	return 'Only when running on or with: ' + c.groups.map(group).join('; and with: ');
@@ -400,13 +407,16 @@ export function conditionText(c: Condition | null): string {
  */
 export function matchVersions(m: CpeMatch): string {
 	if (m.pending) return 'Applicability data pending reimport';
-	if (m.affected_entry !== null && !hasVersion(m, ['', '*'])) return "See publisher's version restrictions";
-	return versionRange(m);
+	// the row's own update, unless the text is an exact version, which already carries it
+	const exact = !hasBound(m) && hasVersion(m, ['', '*', '-']);
+	const update = saysSomething(m.update) && !exact ? `, update ${unescapeCpe(m.update)}` : '';
+	if (m.affected_entry !== null && !hasVersion(m, ['', '*'])) return "See publisher's version restrictions" + update;
+	return versionRange(m) + update;
 }
 
-/** The line above the affected card's table when a row of the page was not read since the last upgrade; "" when none. */
-export function affectedPendingNote(items: AffectedName[]): string {
-	return items.some((a) => a.pending)
+/** The line above the affected card's table when the CVE's record was not read since the last upgrade, whatever rows it has; "" when it was. */
+export function affectedPendingNote(recordPending: boolean): string {
+	return recordPending
 		? 'This record has not been read since the last upgrade: its platforms and status changes are missing until it is imported again.'
 		: '';
 }

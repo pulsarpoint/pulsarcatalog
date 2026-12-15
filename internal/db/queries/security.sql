@@ -759,6 +759,7 @@ SELECT COALESCE((SELECT (f.counts->>'published')::bigint FROM sec_feeds f WHERE 
 -- are. The record's own score is NULL when it has none, so is NVD's. The exploit level and its
 -- sources come from the one row of sec_exploit_levels (level 0 and no sources: none), so a
 -- rebuild between two reads can never show a level with another rebuild's sources.
+-- record_pending says the record was not read since the last upgrade (its record_hash is empty).
 -- name: CVEByID :one
 SELECT c.id, c.published_at, c.title, c.summary,
     COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity)::text AS severity,
@@ -779,7 +780,8 @@ SELECT c.id, c.published_at, c.title, c.summary,
     e.percentile AS epss_percentile,
     c.ssvc_exploitation, c.ssvc_automatable, c.ssvc_technical_impact, c.ssvc_at,
     COALESCE(xl.level, 0)::smallint AS exploit_level,
-    COALESCE(to_jsonb(xl.sources), '[]'::jsonb)::jsonb AS exploit_sources
+    COALESCE(to_jsonb(xl.sources), '[]'::jsonb)::jsonb AS exploit_sources,
+    (c.record_hash = '')::bool AS record_pending
 FROM sec_cves c
 LEFT JOIN sec_nvd n ON n.cve_id = c.id
 LEFT JOIN sec_kev kv ON kv.cve_id = c.id

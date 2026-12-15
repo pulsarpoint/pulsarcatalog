@@ -530,6 +530,14 @@ describe('the condition of a CPE match', () => {
 			'Only when running on or with: microsoft windows up to (not including) 10.0 (enterprise, x86)'
 		);
 	});
+	it('writes the update of a name with a bound apart from the bound', () => {
+		expect(conditionText(cond([{ names: [cn({ end_excluding: '10.0', update: 'sp1', rest: '*:*:*:*:x64:*' })] }]))).toBe(
+			'Only when running on or with: microsoft windows up to (not including) 10.0, update sp1 (x64)'
+		);
+		expect(conditionText(cond([{ names: [cn({ start_including: '6.0', update: 'sp1' })] }]))).toBe(
+			'Only when running on or with: microsoft windows from 6.0, update sp1'
+		);
+	});
 	it('words the versions of a name that has a bound', () => {
 		const n = cn({ product: 'linux_kernel', end_excluding: '5.10' });
 		expect(conditionText(cond([{ names: [n] }])).endsWith(' ' + versionRange(n))).toBe(true);
@@ -570,6 +578,17 @@ describe('the versions of a CPE match', () => {
 	it('says no version for a name from an entry whose version is NA', () => {
 		expect(matchVersions(m({ affected_entry: 1, version: '-' }))).toBe('No version');
 	});
+	it('keeps the row’s own update when the words alone would drop it', () => {
+		expect(matchVersions(m({ version: '-', update: 'sp1' }))).toBe('No version, update sp1');
+		expect(matchVersions(m({ version: '', update: 'sp1', affected_entry: null }))).toBe('All versions, update sp1');
+		expect(matchVersions(m({ end_excluding: '10.0', update: 'sp1' }))).toBe('up to (not including) 10.0, update sp1');
+		expect(matchVersions(m({ version: '6.1', update: 'sp1' }))).toBe('6.1 sp1');
+		expect(matchVersions(m({ affected_entry: 1, update: 'sp1' }))).toBe("See publisher's version restrictions, update sp1");
+		expect(matchVersions(m({ version: '*', update: 'beta\\-2' }))).toBe('All versions, update beta-2');
+		expect(matchVersions(m({ version: '-', update: '-' }))).toBe('No version');
+		expect(matchVersions(m({ version: '', update: '*' }))).toBe('All versions');
+		expect(matchVersions(m({ pending: true, update: 'sp1' }))).toBe('Applicability data pending reimport');
+	});
 	it('says the data is pending, never all versions, for a row not read since the upgrade', () => {
 		expect(matchVersions(m({ pending: true, affected_entry: null }))).toBe('Applicability data pending reimport');
 		expect(matchVersions(m({ pending: true, affected_entry: null }))).not.toBe('All versions');
@@ -579,14 +598,13 @@ describe('the versions of a CPE match', () => {
 });
 
 describe('the note of the affected card', () => {
-	it('is empty when no row is pending', () => {
-		expect(affectedPendingNote([])).toBe('');
-		expect(affectedPendingNote([a({}), a({ source: 'adp' })])).toBe('');
+	it('is empty when the record was read since the upgrade', () => {
+		expect(affectedPendingNote(false)).toBe('');
 	});
-	it('says once that the record was not read since the upgrade', () => {
-		const note = 'This record has not been read since the last upgrade: its platforms and status changes are missing until it is imported again.';
-		expect(affectedPendingNote([a({ pending: true })])).toBe(note);
-		expect(affectedPendingNote([a({}), a({ pending: true }), a({ pending: true })])).toBe(note);
+	it('says the record was not read since the upgrade, with or without rows', () => {
+		expect(affectedPendingNote(true)).toBe(
+			'This record has not been read since the last upgrade: its platforms and status changes are missing until it is imported again.'
+		);
 	});
 });
 

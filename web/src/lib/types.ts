@@ -547,6 +547,8 @@ export type CveDetail = CveRow & {
 	/** Every source's rows but PoC-in-GitHub, which is the sub-list github. */
 	exploits: ExploitRow[];
 	lists_read: ListRead[];
+	/** The record was not read since the last upgrade: its affected rows, platforms and changes are missing, whether or not it has rows. */
+	record_pending: boolean;
 };
 
 /** One release cycle of an endoflife.date product; dates are "YYYY-MM-DD" or null. */

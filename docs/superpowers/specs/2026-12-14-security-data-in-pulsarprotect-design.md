@@ -386,8 +386,8 @@ anywhere. That kind is fully described by its match rows and has no configuratio
 configuration **or inside a single node**, a negation at either level.
 
 A match the `cpe` package refused is
-`{"vulnerable": …, "unreadable": "<the criteria as written, or (no criteria)>"}` with no name
-fields; a reader takes a match without `part` as unreadable and answers "cannot say".
+`{"vulnerable": …, "unreadable": "<the criteria as written, each U+0000 replaced by U+FFFD, or (no criteria)>"}`
+with no name fields; a reader takes a match without `part` as unreadable and answers "cannot say".
 
 If the copied list, names and detail queries turn out to read a column or table not listed
 here, it is added to the part it belongs to (or as a new whole part) before the format is
@@ -463,7 +463,7 @@ first published; after that a change of shape is a new `format`.
   the first full read, named in a comment; an expression over a cap is counted and stored as
   unreadable, never cut.
 
-**What a reader of these tables may rely on after the upgrade.** A record whose `record_hash` is empty, and an NVD item whose `item_hash` is empty, has not been read since migration `0030`: its rows carry no conditions, no entry links and no platforms, and must not be matched as if it had none. The admin's CVE page says so for such a row ("Applicability data pending reimport") instead of showing its versions. A feed whose version is empty has had no complete run since. An id that a source no longer carries is never read again and stays in that state; the published set (plan A2) leaves such rows out or marks them.
+**What a reader of these tables may rely on after the upgrade.** A record whose `record_hash` is empty, and an NVD item whose `item_hash` is empty, has not been read since migration `0030`: its rows carry no conditions, no entry links and no platforms, and must not be matched as if it had none. The admin's CVE page says so: such a match row shows "Applicability data pending reimport" instead of its versions, and the publisher's card says the record has not been read since the upgrade. A feed whose version is empty has had no complete run since. An id that a source no longer carries is never read again and stays in that state; the published set (plan A2) leaves such rows out or marks them.
 
 ### Making and pushing the set
 

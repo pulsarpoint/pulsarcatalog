@@ -115,7 +115,8 @@ SELECT c.id, c.published_at, c.title, c.summary,
     e.percentile AS epss_percentile,
     c.ssvc_exploitation, c.ssvc_automatable, c.ssvc_technical_impact, c.ssvc_at,
     COALESCE(xl.level, 0)::smallint AS exploit_level,
-    COALESCE(to_jsonb(xl.sources), '[]'::jsonb)::jsonb AS exploit_sources
+    COALESCE(to_jsonb(xl.sources), '[]'::jsonb)::jsonb AS exploit_sources,
+    (c.record_hash = '')::bool AS record_pending
 FROM sec_cves c
 LEFT JOIN sec_nvd n ON n.cve_id = c.id
 LEFT JOIN sec_kev kv ON kv.cve_id = c.id
@@ -165,12 +166,14 @@ type CVEByIDRow struct {
 	SsvcAt              sql.NullTime
 	ExploitLevel        int16
 	ExploitSources      json.RawMessage
+	RecordPending       bool
 }
 
 // One CVE, published or rejected, with NVD's item, its KEV entry and its EPSS score when there
 // are. The record's own score is NULL when it has none, so is NVD's. The exploit level and its
 // sources come from the one row of sec_exploit_levels (level 0 and no sources: none), so a
 // rebuild between two reads can never show a level with another rebuild's sources.
+// record_pending says the record was not read since the last upgrade (its record_hash is empty).
 func (q *Queries) CVEByID(ctx context.Context, id string) (CVEByIDRow, error) {
 	row := q.db.QueryRowContext(ctx, cVEByID, id)
 	var i CVEByIDRow
@@ -215,6 +218,7 @@ func (q *Queries) CVEByID(ctx context.Context, id string) (CVEByIDRow, error) {
 		&i.SsvcAt,
 		&i.ExploitLevel,
 		&i.ExploitSources,
+		&i.RecordPending,
 	)
 	return i, err
 }

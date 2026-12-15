@@ -106,6 +106,10 @@ type CVEDetail struct {
 	ExploitSources []string         `json:"exploit_sources"` // who gives the level (sec_exploit_levels' sources: kev, ssvc, the exploit lists)
 	Exploits       []ExploitRow     `json:"exploits"`        // the rows of every exploit list but PoC-in-GitHub (CVEGitHubPoCs pages those)
 	ListsRead      []ListRead       `json:"lists_read"`      // the lists that feed the level, when each last ended well
+	// RecordPending says the CVE's record was not read since the last upgrade (its record_hash is
+	// empty): its affected rows, platforms and changes are missing until it is imported again,
+	// whether or not it has any rows now.
+	RecordPending bool `json:"record_pending"`
 }
 
 // CPEMatchRow is one CPE match row of a CVE; Owner is the catalogue product that owns its
@@ -127,7 +131,8 @@ type CPEMatchRow struct {
 	VendorKey      string      `json:"vendor_key"`
 	ProductKey     string      `json:"product_key"`
 	// Condition is what the row's configuration demands beside it; nil: the row applies as it
-	// stands.
+	// stands. A row with Pending says nothing about its condition (nil there means unknown, not
+	// none): a reader of the JSON checks pending first.
 	Condition *Condition `json:"condition"`
 	// AffectedEntry is the entry (AffectedRow.EntryOrd, same source) of the CVE record whose
 	// CPE names gave this row; nil: the name came from no such entry. Such a name has no version
@@ -685,7 +690,7 @@ func (s *Store) CVE(ctx context.Context, id string) (CVEDetail, error) {
 	rows[0].ExploitLevel = int(r.ExploitLevel) // with ExploitSources, from the one row of CVEByID
 	d := CVEDetail{CVERow: rows[0], State: r.State, Assigner: r.Assigner, UpdatedAt: timeOf(r.UpdatedAt), CWEs: []string{},
 		NVDStatus: r.NvdStatus, NVDModifiedAt: timeOf(r.NvdModifiedAt),
-		SSVC: ssvcView(r.SsvcExploitation, r.SsvcAutomatable, r.SsvcTechnicalImpact, r.SsvcAt)}
+		SSVC: ssvcView(r.SsvcExploitation, r.SsvcAutomatable, r.SsvcTechnicalImpact, r.SsvcAt), RecordPending: r.RecordPending}
 	if err := json.Unmarshal(r.Cwes, &d.CWEs); err != nil {
 		return CVEDetail{}, err
 	}

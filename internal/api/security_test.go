@@ -459,6 +459,28 @@ func TestVulnerabilityAPISaysWhatIsPending(t *testing.T) {
 	check("neither read", true, true)
 }
 
+// The CVE's page says whether its record was read since the last upgrade, also for a CVE with no
+// affected rows.
+func TestVulnerabilityAPISaysTheRecordIsPending(t *testing.T) {
+	e := newEnv(t)
+	c := e.withVulnerabilities()
+	for _, id := range []string{"CVE-2024-6387", "CVE-2025-1000"} { // the second has no affected rows
+		var d map[string]any
+		get(t, e, c, "/api/vulnerabilities/"+id, &d)
+		if p, ok := d["record_pending"]; !ok || p != false {
+			t.Errorf("%s read: record_pending %v (%v)", id, p, ok)
+		}
+		if _, err := e.d.ExecContext(t.Context(), `UPDATE sec_cves SET record_hash = '' WHERE id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+		d = nil
+		get(t, e, c, "/api/vulnerabilities/"+id, &d)
+		if p, ok := d["record_pending"]; !ok || p != true {
+			t.Errorf("%s not read: record_pending %v (%v)", id, p, ok)
+		}
+	}
+}
+
 // exploitPage is the exploit evidence of GET /api/vulnerabilities/{id}.
 type exploitPage struct {
 	ExploitLevel   int             `json:"exploit_level"`

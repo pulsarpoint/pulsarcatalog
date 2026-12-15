@@ -1389,6 +1389,14 @@ func TestARequiredNameWithNoCriteriaIsUnclear(t *testing.T) {
 	if want := (&Condition{Groups: []ConditionGroup{}, Unclear: true}); !reflect.DeepEqual(rows[0].Condition, want) {
 		t.Errorf("condition %+v", rows[0].Condition)
 	}
+	// the marker is stored, not only kept in memory
+	var stored string
+	if err := st.db.QueryRowContext(t.Context(), `SELECT configuration::text FROM sec_cpe_configurations WHERE cve_id = $1`, id).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stored, `"unreadable": "(no criteria)"`) {
+		t.Errorf("stored %s", stored)
+	}
 }
 
 // pendingFixture writes a CVE with a publisher's and an ADP's match row and two affected rows
@@ -1489,6 +1497,43 @@ func TestAnAffectedRowNotReadSinceTheUpgradeIsPending(t *testing.T) {
 	pending("record not read", true)
 	exec(`UPDATE sec_cves SET record_hash = 'r' WHERE id = $1`)
 	pending("record read again", false)
+}
+
+// The record itself says whether it was read since the upgrade, whether it has affected rows or
+// not: the publisher's card says so even when it lists no row.
+func TestARecordNotReadSinceTheUpgradeIsPending(t *testing.T) {
+	st := catalogue(t)
+	ctx := t.Context()
+	const withRows, withoutRows = "CVE-2026-0203", "CVE-2026-0204"
+	pendingFixture(t, st, withRows)
+	if err := st.WriteCVEs(ctx, []security.CVE{{ID: withoutRows, State: "published", Hash: "r-" + withoutRows}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{withRows, withoutRows} {
+		check := func(step string, want bool) {
+			t.Helper()
+			d, err := st.CVE(ctx, id)
+			if err != nil {
+				t.Fatalf("%s %s: %v", id, step, err)
+			}
+			if d.RecordPending != want {
+				t.Errorf("%s %s: record pending %v, want %v", id, step, d.RecordPending, want)
+			}
+			b, _ := json.Marshal(d)
+			if !strings.Contains(string(b), fmt.Sprintf(`"record_pending":%v`, want)) {
+				t.Errorf("%s %s: json %s", id, step, b)
+			}
+		}
+		check("read", false)
+		if _, err := st.db.ExecContext(ctx, `UPDATE sec_cves SET record_hash = '' WHERE id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+		check("not read", true)
+		if _, err := st.db.ExecContext(ctx, `UPDATE sec_cves SET record_hash = 'r' WHERE id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+		check("read again", false)
+	}
 }
 
 func TestACVEWithoutConditions(t *testing.T) {
