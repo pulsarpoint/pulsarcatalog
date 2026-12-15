@@ -38,3 +38,11 @@ SELECT pointer, made_at, maker, left_out_records, left_out_nvd FROM sec_set;
 
 -- name: SecSetPartData :one
 SELECT data FROM sec_set_parts WHERE sha256 = @sha256;
+
+-- Every part the stored pointer does not name goes (every part when no set is stored); a stored
+-- pointer that is not JSON keeps them all. The make runs it, under its lock, before it reads.
+-- name: DropUnnamedSecSetParts :execrows
+DELETE FROM sec_set_parts
+WHERE NOT EXISTS (SELECT 1 FROM sec_set WHERE NOT pg_input_is_valid(pointer, 'jsonb'))
+  AND sha256 NOT IN (SELECT jsonb_path_query(pointer::jsonb, 'lax $.parts[*].sha256') #>> '{}'
+                     FROM sec_set WHERE pg_input_is_valid(pointer, 'jsonb'));

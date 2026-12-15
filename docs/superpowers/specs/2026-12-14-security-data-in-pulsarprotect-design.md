@@ -422,14 +422,14 @@ In `matches-<year>` the version is published in a form a reader need not unescap
 `update` and `rest` are published as stored (they are shown, not compared). The four bounds
 are published as stored (raw strings).
 
-`configuration_ord` in a match row names the configuration of the same CVE and source that
-the row came from, so a reader that found a candidate by product reaches the right
-expression. A match that came from a plain list of CPE names (an `affected[].cpes`) has no
-configuration and leaves the field out.
-
-`affected_entry` is set on exactly those matches: it names the `affected` entry, of the same
-CVE and `source`, that listed the CPE name. `entry_ord` in an `affected` row is the same
-number, so the entry's version rows can be found from the match.
+A match row has `configuration_ord` when it stands in a kept expression, `affected_entry` when
+it came from an affected entry's CPE list, and neither when the source listed it plainly (a
+configuration that is a plain `OR` of vulnerable names, which is not kept): such a match applies
+within its own bounds with no further condition *(my call)*. `configuration_ord` names the
+configuration of the same CVE and source that the row came from, so a reader that found a
+candidate by product reaches the right expression. `affected_entry` names the `affected` entry,
+of the same CVE and `source`, that listed the CPE name; `entry_ord` in an `affected` row is the
+same number, so the entry's version rows can be found from the match.
 
 **A CVE can have several ADP containers, and all of them are `source = 'adp'`.** Two ADPs can
 each have an entry, or a configuration, at position zero. So `entry_ord` and

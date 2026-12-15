@@ -1421,3 +1421,57 @@ func TestTwoSavesOfTheSetLeaveNoPartMissing(t *testing.T) {
 		}
 	}
 }
+
+// The parts no stored pointer names go; the stored set's stay; a stored pointer that is not JSON
+// keeps every part.
+func TestUnnamedSecurityPartsAreDropped(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	named, namedData := testPart(t, "cves-2099", secset.CVE{ID: "CVE-2099-0001", State: "published"})
+	other, otherData := testPart(t, "cves-2099", secset.CVE{ID: "CVE-2099-0002", State: "published"})
+	keep := func(ref secset.PartRef, data []byte) {
+		t.Helper()
+		if err := st.KeepSecurityPart(ctx, ref, data, setAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func() int {
+		t.Helper()
+		var n int
+		if err := st.db.QueryRowContext(ctx, `SELECT count(*) FROM sec_set_parts`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	drop := func(want int64) {
+		t.Helper()
+		if n, err := st.DropUnnamedSecurityParts(ctx); err != nil || n != want {
+			t.Errorf("dropped %d (%v), want %d", n, err, want)
+		}
+	}
+	keep(named, namedData)
+	keep(other, otherData)
+	drop(2) // no set stored: every part goes
+	keep(named, namedData)
+	keep(other, otherData)
+	p := testPointer(named)
+	raw, err := p.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveSecuritySet(ctx, string(raw), p, SecSetInputs{}, setAt); err != nil {
+		t.Fatal(err)
+	}
+	keep(other, otherData)
+	drop(1)
+	if _, ok, err := st.SecurityPartData(ctx, named.SHA256); err != nil || !ok {
+		t.Errorf("the stored set's part went (%v)", err)
+	}
+	drop(0)
+	keep(other, otherData)
+	st.execT(t, `UPDATE sec_set SET pointer = 'not json'`)
+	drop(0)
+	if n := count(); n != 2 {
+		t.Errorf("with a pointer that is not JSON %d parts are kept, want 2", n)
+	}
+}

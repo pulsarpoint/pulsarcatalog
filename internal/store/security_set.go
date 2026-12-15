@@ -524,6 +524,14 @@ func (s *Store) SaveSecuritySet(ctx context.Context, raw string, p secset.Pointe
 	return db.CleanError(tx.Commit())
 }
 
+// DropUnnamedSecurityParts deletes every kept part the stored pointer does not name (every part
+// when no set is stored): the parts a make that failed kept. A stored pointer that is not JSON
+// keeps them all. It returns how many went. The make calls it under its lock, before it reads.
+func (s *Store) DropUnnamedSecurityParts(ctx context.Context) (int64, error) {
+	n, err := s.q.DropUnnamedSecSetParts(ctx)
+	return n, db.CleanError(err)
+}
+
 // SecuritySet reads the stored set; ok is false when none is stored.
 func (s *Store) SecuritySet(ctx context.Context) (set SecSet, ok bool, err error) {
 	r, err := s.q.SecSet(ctx)

@@ -33,6 +33,23 @@ func (q *Queries) DeleteSecSetPartsNotIn(ctx context.Context, shas json.RawMessa
 	return err
 }
 
+const dropUnnamedSecSetParts = `-- name: DropUnnamedSecSetParts :execrows
+DELETE FROM sec_set_parts
+WHERE NOT EXISTS (SELECT 1 FROM sec_set WHERE NOT pg_input_is_valid(pointer, 'jsonb'))
+  AND sha256 NOT IN (SELECT jsonb_path_query(pointer::jsonb, 'lax $.parts[*].sha256') #>> '{}'
+                     FROM sec_set WHERE pg_input_is_valid(pointer, 'jsonb'))
+`
+
+// Every part the stored pointer does not name goes (every part when no set is stored); a stored
+// pointer that is not JSON keeps them all. The make runs it, under its lock, before it reads.
+func (q *Queries) DropUnnamedSecSetParts(ctx context.Context) (int64, error) {
+	result, err := q.db.ExecContext(ctx, dropUnnamedSecSetParts)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const keepSecSetPart = `-- name: KeepSecSetPart :exec
 INSERT INTO sec_set_parts (sha256, name, bytes, rows, data, made_at)
 VALUES ($1, $2, $3, $4, $5, $6)

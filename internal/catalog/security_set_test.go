@@ -2,6 +2,7 @@ package catalog_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -45,9 +46,10 @@ const (
 )
 
 // fixtureRecords are the records of the CVE list the fixture holds beside the files of
-// internal/security/testdata: two real CVEs the KEV and the exploit lists name (their texts
-// shortened), and one of the year 2099 whose names are written in every odd way the contract
-// carries.
+// internal/security/testdata: two real CVE ids the KEV and the exploit lists name (their texts
+// shortened), and three of the year 2099: one whose names are written in every odd way the
+// contract carries, one whose expressions take every shape, and one of five digits with no
+// dates and texts that need JSON's escapes.
 var fixtureRecords = []string{
 	`{"dataType":"CVE_RECORD","dataVersion":"5.1",
  "cveMetadata":{"cveId":"CVE-2021-44228","assignerShortName":"apache","state":"PUBLISHED","datePublished":"2021-12-10T00:00:00.000Z","dateUpdated":"2021-12-14T00:00:00.000Z"},
@@ -76,10 +78,34 @@ var fixtureRecords = []string{
     {"vulnerable":true}]},
    {"operator":"OR","negate":false,"cpeMatch":[
     {"vulnerable":false,"criteria":"cpe:2.3:o:*:bootloader:2.0:*:*:*:*:*:*:*"}]}]}]}}}`,
+	`{"dataType":"CVE_RECORD","dataVersion":"5.1",
+ "cveMetadata":{"cveId":"CVE-2099-1008","assignerShortName":"acme","state":"PUBLISHED","datePublished":"2099-01-01T00:00:00.000Z","dateUpdated":"2099-01-02T00:00:00.000Z"},
+ "containers":{"cna":{"providerMetadata":{"shortName":"acme"},"title":"Expressions of every shape",
+  "descriptions":[{"lang":"en","value":"A flaw whose applicability is written in every shape an expression takes."}],
+  "affected":[{"vendor":"n/a","product":"n/a","cpes":["cpe:2.3:a:acme:anonymous_tool:*:*:*:*:*:*:*:*"],"versions":[{"version":"1.0","status":"affected"}]}],
+  "cpeApplicability":[
+   {"operator":"XOR","nodes":[{"operator":"OR","negate":false,"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:xor_tool:1.0:*:*:*:*:*:*:*"}]}]},
+   {"operator":"OR","negate":true,"nodes":[]},
+   {"nodes":[{"operator":"OR","negate":false,"cpeMatch":[]},
+    {"operator":"AND","negate":false,"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:pair_client:2.0:*:*:*:*:*:*:*"},
+     {"vulnerable":true,"criteria":"cpe:2.3:a:acme:pair_server:2.0:*:*:*:*:*:*:*"}]}]},
+   {"operator":"AND","negate":true,"nodes":[
+    {"operator":"OR","negate":false,"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:suite:3.0:*:*:*:*:*:*:*"}]},
+    {"operator":"OR","negate":false,"cpeMatch":[{"vulnerable":false,"criteria":"cpe:2.3:o:acme:os:-:*:*:*:*:*:*:*"}]}]},
+   {"nodes":[{"operator":"OR","negate":false,"cpeMatch":[
+    {"vulnerable":true,"criteria":"cpe:2.3:a:acme:widget\\+plus:2.0:*:*:*:*:*:*:*"},
+    {"vulnerable":true,"criteria":"cpe:2.3:a:*:nameless:*:*:*:*:*:*:*:*"}]}]}]}}}`,
+	`{"dataType":"CVE_RECORD","dataVersion":"5.1",
+ "cveMetadata":{"cveId":"CVE-2099-10000","assignerShortName":"acme","state":"PUBLISHED"},
+ "containers":{"cna":{"providerMetadata":{"shortName":"acme"},"title":"A \"quoted\" title with a back\\slash",
+  "descriptions":[{"lang":"en","value":"A summary on two lines,\nwith Caf\u00e9, \u00fcn\u00efc\u00f6d\u00e9 and <script>& as written."}],
+  "problemTypes":[{"descriptions":[{"type":"CWE","cweId":"CWE-79","lang":"en","description":"Cross-site Scripting"},
+   {"type":"CWE","cweId":"CWE-116","lang":"en","description":"Improper Encoding or Escaping of Output"}]}]}}}`,
 }
 
 // fixtureNVD is the NVD's items of two CVEs of 2099: one with a plain kept configuration, one
-// (pendingNVD) whose kept configuration also holds a refused requirement.
+// (pendingNVD) whose kept configuration also holds a refused requirement; and of pendingRecord,
+// a plain OR (not kept: its match has neither link) that stays while the record is pending.
 const fixtureNVD = `{"resultsPerPage":2,"startIndex":0,"totalResults":2,"format":"NVD_CVE","version":"2.0","timestamp":"2026-12-15T00:00:00.000","vulnerabilities":[
  {"cve":{"id":"CVE-2099-1002","published":"2099-01-01T00:00:00.000","lastModified":"2099-01-03T04:05:06.789","vulnStatus":"Analyzed",
   "metrics":{"cvssMetricV31":[{"source":"nvd@nist.gov","type":"Primary","cvssData":{"version":"3.1","vectorString":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N","baseScore":7.5,"baseSeverity":"HIGH"}}]},
@@ -91,7 +117,11 @@ const fixtureNVD = `{"resultsPerPage":2,"startIndex":0,"totalResults":2,"format"
   "metrics":{"cvssMetricV31":[{"source":"nvd@nist.gov","type":"Primary","cvssData":{"version":"3.1","vectorString":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H","baseScore":9.8,"baseSeverity":"CRITICAL"}}]},
   "configurations":[{"operator":"AND","nodes":[
    {"operator":"OR","negate":false,"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:gadget:*:*:*:*:*:*:*:*","versionEndExcluding":"4.2","matchCriteriaId":"G1"}]},
-   {"operator":"OR","negate":false,"cpeMatch":[{"vulnerable":false,"criteria":"cpe:2.3:o:microsoft:windows:-:*:*:*:*:*:*:*","matchCriteriaId":"G2"}]}]}]}}]}`
+   {"operator":"OR","negate":false,"cpeMatch":[{"vulnerable":false,"criteria":"cpe:2.3:o:microsoft:windows:-:*:*:*:*:*:*:*","matchCriteriaId":"G2"}]}]}]}},
+ {"cve":{"id":"CVE-2025-1000","published":"2025-03-01T00:00:00.000","lastModified":"2025-03-05T00:00:00.000","vulnStatus":"Analyzed",
+  "metrics":{"cvssMetricV31":[{"source":"nvd@nist.gov","type":"Primary","cvssData":{"version":"3.1","vectorString":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H","baseScore":10.0,"baseSeverity":"CRITICAL"}}]},
+  "configurations":[{"nodes":[{"operator":"OR","negate":false,"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:widget:*:*:*:*:*:node.js:*:*",
+   "versionStartExcluding":"1.0","versionEndIncluding":"1.9","matchCriteriaId":"H1"}]}]}]}}]}`
 
 // fixtureEPSS is the EPSS list of the fixture (CVE-2024-0001 is not in the CVE list: left out).
 var fixtureEPSS = []security.EPSSScore{
@@ -105,7 +135,9 @@ var fixtureEPSS = []security.EPSSScore{
 // fixturePoC is the PoC-in-GitHub list of the fixture, as its reader gives a repository.
 var fixturePoC = []security.Exploit{{CVE: "CVE-2024-6387", SourceID: "example/cve-2024-6387-poc", Title: "example/cve-2024-6387-poc",
 	URL: "https://github.com/example/cve-2024-6387-poc", Published: "2024-07-01", Level: security.LevelUnverified,
-	Details: json.RawMessage(`{"id":1,"full_name":"example/cve-2024-6387-poc","html_url":"https://github.com/example/cve-2024-6387-poc","created_at":"2024-07-01T18:00:00Z","description":"A <proof> & a check"}`)}}
+	Details: json.RawMessage(`{"id":1,"full_name":"example/cve-2024-6387-poc","html_url":"https://github.com/example/cve-2024-6387-poc","created_at":"2024-07-01T18:00:00Z","description":"A <proof> & a check"}`)},
+	{CVE: "CVE-2099-10000", SourceID: "example/line-separators", Title: "example/line-separators", URL: "https://github.com/example/line-separators",
+		Level: security.LevelUnverified, Details: json.RawMessage(`{"id":2,"full_name":"example/line-separators","html_url":"https://github.com/example/line-separators","description":"a line\u2028separator, a paragraph\u2029separator, a \"quote\", a back\\slash, a new\nline, Caf\u00e9, <script>&"}`)}}
 
 // securityTestdata is the path of a file of internal/security/testdata.
 func securityTestdata(elem ...string) string {
@@ -731,6 +763,285 @@ func TestOnlyOneMakeRuns(t *testing.T) {
 	}
 }
 
+// The pointer, the stored counts and the parts are those of the make's own read, not of the
+// inputs read before it: a list that moves between the two is in the set.
+func TestAMakeTakesTheInputsOfItsRead(t *testing.T) {
+	e := newEnv(t)
+	fillSecurity(t, e, securityAt)
+	at := securityMadeAt
+	svc := e.securitySvc(&at)
+	makeSecurity(t, svc, true)
+	e.exec(`UPDATE sec_set SET maker = 0`) // so that a make is needed
+	scores := slices.Clone(fixtureEPSS)
+	scores[3].Score = "0.51000"
+	moved := false
+	defer catalog.SetSecurityBeforeRead(func() {
+		if moved {
+			return
+		}
+		moved = true
+		if err := e.st.ReplaceEPSS(t.Context(), "2026-12-16", scores, securityAt.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		e.exec(`UPDATE sec_cves SET record_hash = '' WHERE id = 'CVE-2099-1001'`)
+	})()
+	makeSecurity(t, svc, true)
+	set := e.storedSecurity()
+	if set.Pointer.Feeds.EPSS.Version != "2026-12-16" || set.Pointer.Feeds.EPSS.ImportedAt != "2026-12-15T01:00:00.000Z" {
+		t.Errorf("feeds.epss %+v, want the version imported during the make", set.Pointer.Feeds.EPSS)
+	}
+	if set.LeftOutRecords != 2 || set.LeftOutNVD != 1 {
+		t.Errorf("left out: %d records, %d NVD items; want the read's 2 and 1", set.LeftOutRecords, set.LeftOutNVD)
+	}
+	_, parts := e.storedParts(set)
+	found := false
+	for _, r := range parts["epss"] {
+		if s := r.(secset.EPSS); s.CVEID == "CVE-2024-6387" {
+			found = s.Score == "0.51000"
+		}
+	}
+	if !found {
+		t.Errorf("the epss part does not hold the score imported during the make: %+v", parts["epss"])
+	}
+	makeSecurity(t, svc, false)
+}
+
+// A list that moves between the inputs and the read so that the set cannot be made: the make
+// waits, and stores nothing.
+func TestAMakeWaitsWhenAListMovesDuringIt(t *testing.T) {
+	e := newEnv(t)
+	fillSecurity(t, e, securityAt)
+	defer catalog.SetSecurityBeforeRead(func() {
+		if err := e.st.SaveSecFeed(t.Context(), store.SecFeed{Name: "cvelist", Version: "2026-12-16_all_CVEs_at_midnight.zip.zip",
+			ImportedAt: securityAt.Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	})()
+	at := securityMadeAt
+	made, waits, err := e.securitySvc(&at).MakeSecuritySet(t.Context())
+	if made || err != nil || waits != "the names for search are older than the lists" {
+		t.Errorf("MakeSecuritySet = %v, %q, %v", made, waits, err)
+	}
+	if set, parts := e.securityRows(); set != "" || len(parts) != 0 {
+		t.Errorf("stored: set %q, %d parts", set, len(parts))
+	}
+}
+
+// killSecurityMakeLock ends the session holding the make lock (key 7050246: classid 0, objid
+// the key) and waits until it has ended.
+func (e *env) killSecurityMakeLock() {
+	e.t.Helper()
+	if n := e.count(`SELECT count(*) FROM (SELECT pg_terminate_backend(pid, 10000) FROM pg_locks WHERE locktype = 'advisory' AND granted
+		AND classid::bigint = 0 AND objid::bigint = 7050246 AND objsubid = 1
+		AND database = (SELECT oid FROM pg_database WHERE datname = current_database())) x`); n != 1 {
+		e.t.Errorf("%d make lock sessions ended", n)
+	}
+}
+
+func TestALostLockStoresNothing(t *testing.T) {
+	e := newEnv(t)
+	fillSecurity(t, e, securityAt)
+	at := securityMadeAt
+	svc := e.securitySvc(&at)
+	makeSecurity(t, svc, true)
+	old := e.storedSecurity()
+	before, beforeParts := e.securityRows()
+	if err := e.st.ReplaceEPSS(t.Context(), "2026-12-16", fixtureEPSS[:2], securityAt.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	killed := false
+	defer catalog.SetSecurityAfterPart(func(int) error {
+		if !killed {
+			killed = true
+			e.killSecurityMakeLock()
+		}
+		return nil
+	})()
+	at = at.Add(time.Hour)
+	made, waits, err := svc.MakeSecuritySet(t.Context())
+	if err == nil || made || waits != "" || !killed {
+		t.Fatalf("MakeSecuritySet = %v, %q, %v (lock killed: %v)", made, waits, err, killed)
+	}
+	after, afterParts := e.securityRows()
+	if after != before {
+		t.Errorf("the stored set changed: %s", after)
+	}
+	for _, ref := range old.Pointer.Parts {
+		if afterParts[ref.SHA256] != beforeParts[ref.SHA256] {
+			t.Errorf("the part %s changed", ref.Name)
+		}
+	}
+}
+
+// Each part is kept as soon as its rows are written, while the read goes on: one part's rows
+// and bytes are held at a time.
+func TestAMakeKeepsOnePartAtATime(t *testing.T) {
+	e := newEnv(t)
+	fillSecurity(t, e, securityAt)
+	type call struct {
+		n, kept  int
+		readOpen bool
+	}
+	var calls []call
+	defer catalog.SetSecurityAfterPart(func(n int) error {
+		calls = append(calls, call{n, e.count(`SELECT count(*) FROM sec_set_parts`),
+			e.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend'
+				AND pid <> pg_backend_pid() AND xact_start IS NOT NULL`) == 1})
+		return nil
+	})()
+	at := securityMadeAt
+	makeSecurity(t, e.securitySvc(&at), true)
+	parts := len(e.storedSecurity().Pointer.Parts)
+	if len(calls) != parts {
+		t.Fatalf("%d calls for %d parts", len(calls), parts)
+	}
+	for i, c := range calls {
+		if c.n != i+1 || c.kept != c.n {
+			t.Errorf("call %d: %d parts made, %d kept", i+1, c.n, c.kept)
+		}
+		// the last part is finished when the read has ended
+		if last := i == len(calls)-1; c.readOpen == last {
+			t.Errorf("call %d of %d: the read is open: %v", i+1, len(calls), c.readOpen)
+		}
+	}
+}
+
+// Rows of a part that come after the part was finished fail the make: a part is made once.
+func TestRowsThatDoNotComeTogetherFailTheMake(t *testing.T) {
+	e := newEnv(t)
+	fillSecurity(t, e, securityAt)
+	at := securityMadeAt
+	svc := e.securitySvc(&at)
+	makeSecurity(t, svc, true)
+	e.exec(`UPDATE sec_set SET maker = 0`) // so that a make is needed
+	before, _ := e.securityRows()
+	defer catalog.SetSecurityRead(func(ctx context.Context, st *store.Store, rule int, each func(secset.Row) error) (store.SecSetInputs, error) {
+		var first secset.Row
+		again := false
+		return st.ReadSecuritySet(ctx, rule, func(r secset.Row) error {
+			if first == nil {
+				first = r
+			}
+			if err := each(r); err != nil {
+				return err
+			}
+			if r.PartName() == "kev" && !again {
+				again = true
+				return each(first)
+			}
+			return nil
+		})
+	})()
+	made, waits, err := svc.MakeSecuritySet(t.Context())
+	if err == nil || made || waits != "" || !strings.Contains(err.Error(), "the rows of the part cves-2013 did not come together") {
+		t.Fatalf("MakeSecuritySet = %v, %q, %v", made, waits, err)
+	}
+	if after, _ := e.securityRows(); after != before {
+		t.Errorf("the stored set changed: %s", after)
+	}
+}
+
+// A make whose context ended while it read the stored set returns that, and does not take the
+// failure for a set that must be made again.
+func TestAMakeWhoseContextEndsReturnsIt(t *testing.T) {
+	e := newEnv(t)
+	fillSecurity(t, e, securityAt)
+	at := securityMadeAt
+	svc := e.securitySvc(&at)
+	makeSecurity(t, svc, true)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	defer catalog.SetSecurityBeforeNeeded(cancel)()
+	made, waits, err := svc.MakeSecuritySet(ctx)
+	if !errors.Is(err, context.Canceled) || made || waits != "" {
+		t.Errorf("MakeSecuritySet = %v, %q, %v", made, waits, err)
+	}
+	if strings.Contains(e.logged(), "made again") {
+		t.Errorf("the log says %q", e.logged())
+	}
+}
+
+// The parts a failed make kept, which no pointer names, are dropped by the next make that is
+// needed, before it reads: never more than the stored set's parts and one make's are kept. A make
+// that is not needed drops nothing.
+func TestAFailedMakesPartsAreDroppedByTheNext(t *testing.T) {
+	e := newEnv(t)
+	fillSecurity(t, e, securityAt)
+	at := securityMadeAt
+	svc := e.securitySvc(&at)
+	makeSecurity(t, svc, true)
+	stored := e.storedSecurity()
+	set := len(stored.Pointer.Parts)
+	_, storedParts := e.securityRows()
+	// the first three parts are cves-2013, cves-2021 and cves-2024: a new title in each makes
+	// them new parts
+	fail := func(round int) []string {
+		t.Helper()
+		e.exec(`UPDATE sec_cves SET title = $1 WHERE id IN ('CVE-2013-4011', 'CVE-2021-44228', 'CVE-2024-3400')`, fmt.Sprintf("round %d", round))
+		if err := e.st.ReplaceEPSS(t.Context(), fmt.Sprintf("2026-12-%d", 16+round), fixtureEPSS, securityAt.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		var kept []string
+		reset := catalog.SetSecurityAfterPart(func(n int) error {
+			if c := e.count(`SELECT count(*) FROM sec_set_parts`); c != set+n {
+				t.Errorf("round %d, part %d: %d parts kept, want the set's %d and %d", round, n, c, set, n)
+			}
+			if n == 3 {
+				return errAfterThird
+			}
+			return nil
+		})
+		defer reset()
+		if made, _, err := svc.MakeSecuritySet(t.Context()); !errors.Is(err, errAfterThird) || made {
+			t.Fatalf("round %d: %v, %v", round, made, err)
+		}
+		_, parts := e.securityRows()
+		for sha := range parts {
+			if _, ok := storedParts[sha]; !ok {
+				kept = append(kept, sha)
+			}
+		}
+		for sha, row := range storedParts {
+			if parts[sha] != row {
+				t.Errorf("round %d: a part of the stored set changed or went", round)
+			}
+		}
+		if len(kept) != 3 {
+			t.Errorf("round %d: %d parts left by the failed make, want 3", round, len(kept))
+		}
+		return kept
+	}
+	first := fail(1)
+	second := fail(2)
+	for _, sha := range first {
+		if slices.Contains(second, sha) {
+			t.Errorf("the first round's part %s is still kept", sha)
+		}
+	}
+	if set, _ := e.securityRows(); !strings.HasPrefix(set, stored.Raw+"|") {
+		t.Errorf("the stored set changed: %s", set)
+	}
+
+	// a make that is not needed drops nothing
+	makeSecurity(t, svc, true)
+	w := secset.NewPartWriter("kev")
+	if err := w.Add(secset.KEV{CVEID: "CVE-2099-0001"}); err != nil {
+		t.Fatal(err)
+	}
+	ref, data, err := w.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.KeepSecurityPart(t.Context(), ref, data, securityAt); err != nil {
+		t.Fatal(err)
+	}
+	want := len(e.storedSecurity().Pointer.Parts) + 1
+	makeSecurity(t, svc, false)
+	if n := e.count(`SELECT count(*) FROM sec_set_parts`); n != want {
+		t.Errorf("after a make that was not needed %d parts are kept, want %d", n, want)
+	}
+}
+
 // securityFixture is the folder of the security set's fixture.
 func securityFixture(elem ...string) string {
 	return testdata.Path(append([]string{"published-security"}, elem...)...)
@@ -770,6 +1081,9 @@ func TestTheSecurityFixtureIsWhatTheMakeGives(t *testing.T) {
 	}
 	slices.Sort(names)
 	if os.Getenv("PC_UPDATE_SECURITY_FIXTURE") == "1" {
+		if t.Failed() {
+			t.Fatal("the folder is not written: the set lacks a case of the contract")
+		}
 		if err := os.MkdirAll(securityFixture("parts"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -860,6 +1174,7 @@ func checkContract(t *testing.T, e *env, set store.SecSet, parts map[string][]se
 	var refused []secset.Refused
 	var kevs []secset.KEV
 	var names []secset.CVEName
+	var exploitRows []secset.Exploit
 	exploits := map[string]string{} // source → CVE
 	for _, name := range slices.Sorted(maps.Keys(parts)) {
 		for _, r := range parts[name] {
@@ -879,6 +1194,7 @@ func checkContract(t *testing.T, e *env, set store.SecSet, parts map[string][]se
 			case secset.CVEName:
 				names = append(names, v)
 			case secset.Exploit:
+				exploitRows = append(exploitRows, v)
 				if exploits[v.Source] == "" {
 					exploits[v.Source] = v.CVEID
 				}
@@ -1042,6 +1358,67 @@ func checkContract(t *testing.T, e *env, set store.SecSet, parts map[string][]se
 	want("an exploit of metasploit", exploits["metasploit"], "CVE-2013-4011")
 	want("an exploit of pocgithub", exploits["pocgithub"], "CVE-2024-6387")
 	want("details with <, > and & as they are", exploits["<, > and & as they are"], "CVE-2024-6387")
+
+	// the shapes of the expressions
+	sameConfig := func(cve, source string, ord *int) func(c secset.Configuration) bool {
+		return func(c secset.Configuration) bool {
+			return ord != nil && c.CVEID == cve && c.Source == source && c.ConfigurationOrd == *ord
+		}
+	}
+	want("an unreadable expression whose matches point at it", configWhere(func(c secset.Configuration) bool {
+		x := c.Configuration
+		return x.Unreadable != "" && x.Operator == "" && !x.Negate && x.Nodes == nil &&
+			slices.ContainsFunc(matches, func(m secset.Match) bool { return sameConfig(m.CVEID, m.Source, m.ConfigurationOrd)(c) })
+	}), "CVE-2099-1008")
+	want("an expression with no nodes", configWhere(func(c secset.Configuration) bool {
+		return c.Configuration.Unreadable == "" && c.Configuration.Nodes == nil
+	}), "CVE-2099-1008")
+	want("a node with no matches", configWhere(func(c secset.Configuration) bool {
+		return slices.ContainsFunc(c.Configuration.Nodes, func(n secset.Node) bool { return n.Matches != nil && len(n.Matches) == 0 })
+	}), "CVE-2099-1008")
+	want("an AND inside one node", configWhere(func(c secset.Configuration) bool {
+		return slices.ContainsFunc(c.Configuration.Nodes, func(n secset.Node) bool { return n.Operator == "AND" })
+	}), "CVE-2099-1008")
+	want("negate on an expression with nodes", configWhere(func(c secset.Configuration) bool {
+		return c.Configuration.Negate && len(c.Configuration.Nodes) > 0
+	}), "CVE-2099-1008")
+	want("a refused name whose configuration_ord names no stored configuration", refusedWhere(func(r secset.Refused) bool {
+		return r.ConfigurationOrd != nil && !slices.ContainsFunc(configs, sameConfig(r.CVEID, r.Source, r.ConfigurationOrd))
+	}), "CVE-2099-1008")
+	want("a match of the NVD with neither configuration_ord nor affected_entry", matchWhere(func(m secset.Match) bool {
+		return m.Source == "nvd" && m.ConfigurationOrd == nil && m.AffectedEntry == nil
+	}), "CVE-2025-1000")
+	want("a match with rest", matchWhere(func(m secset.Match) bool { return m.Rest != "" }), "CVE-2025-1000")
+	want("a match with start_excluding", matchWhere(func(m secset.Match) bool { return m.StartExcluding != "" }), "CVE-2025-1000")
+	want("a match with end_including", matchWhere(func(m secset.Match) bool { return m.EndIncluding != "" }), "CVE-2025-1000")
+	want("a match whose product a CPE name escapes", matchWhere(func(m secset.Match) bool { return m.Product == "widget+plus" }), "CVE-2099-1008")
+	want("an affected row of the publisher with named false", affectedWhere(func(a secset.Affected) bool { return !a.Named && a.Source == "cna" }), "CVE-2099-1008")
+	if rowsOf(pendingRecord, item) == 0 {
+		t.Errorf("%s (record pending) lost the rows of its NVD item", pendingRecord)
+	}
+
+	// the CVE rows' odd texts and numbers
+	want("a CVE with no published_at and no updated_at", cveWhere(func(c secset.CVE) bool { return c.PublishedAt == "" && c.UpdatedAt == "" }), "CVE-2099-10000")
+	want("a CVE whose texts need JSON's escapes", cveWhere(func(c secset.CVE) bool {
+		return strings.Contains(c.Title, `"`) && strings.Contains(c.Title, `\`) && strings.Contains(c.Summary, "\n") &&
+			strings.Contains(c.Summary, "é") && strings.Contains(c.Summary, "<script>&")
+	}), "CVE-2099-10000")
+	want("a CVE with more than one CWE", cveWhere(func(c secset.CVE) bool { return len(c.CWEs) > 1 }), "CVE-2099-10000")
+	want("a decimal 10.0", cveWhere(func(c secset.CVE) bool { return c.NVDCVSSScore == "10.0" }), "CVE-2025-1000")
+	var ids []string
+	for _, r := range parts["cves-2099"] {
+		ids = append(ids, r.(secset.CVE).ID)
+	}
+	if i, j := slices.Index(ids, "CVE-2099-10000"), slices.Index(ids, "CVE-2099-1001"); i < 0 || j < 0 || i > j {
+		t.Errorf("cves-2099 is not in byte order: %v", ids)
+	}
+	exploitWhere := func(ok func(x secset.Exploit) bool) string {
+		return first(func(i int) bool { return ok(exploitRows[i]) }, len(exploitRows), func(i int) string { return exploitRows[i].CVEID })
+	}
+	want("an exploit without published", exploitWhere(func(x secset.Exploit) bool { return x.Published == "" }), "CVE-2099-10000")
+	want("details holding U+2028 and U+2029 as they are", exploitWhere(func(x secset.Exploit) bool {
+		return bytes.Contains(x.Details, []byte("\u2028")) && bytes.Contains(x.Details, []byte("\u2029"))
+	}), "CVE-2099-10000")
 
 	// every row names a CVE of a cves part, and the lists' rows of other CVEs are left out
 	for name, rows := range parts {

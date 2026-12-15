@@ -13,6 +13,15 @@ import (
 // set's rows.
 var securityBeforeRead func()
 
+// securityBeforeNeeded is a test seam, nil in production: called just before a make reads the
+// stored set to decide whether it is needed.
+var securityBeforeNeeded func()
+
+// securityRead is the read of the set's rows: the store's, which a test replaces.
+var securityRead = func(ctx context.Context, st *store.Store, rule int, each func(secset.Row) error) (store.SecSetInputs, error) {
+	return st.ReadSecuritySet(ctx, rule, each)
+}
+
 // securityAfterPart is a test seam, nil in production: called after each part of a make is
 // kept, with the number kept so far; its error fails the make.
 var securityAfterPart func(kept int) error
@@ -27,8 +36,9 @@ var securityAfterPart func(kept int) error
 // rows are read in one view (store.ReadSecuritySet) and written part by part: one part's rows
 // and bytes are held at a time, each kept (store.KeepSecurityPart) before the next begins. The
 // pointer is stored only after the read ended and the lock was found still held; a failure
-// anywhere before leaves the stored set and its parts as they were (a part kept by a make that
-// failed and named by no pointer goes with the next save).
+// anywhere before leaves the stored set and its parts as they were. The parts a make that failed
+// kept, which no pointer names, are dropped by the next make that is needed, before it reads, so
+// at most the stored set's parts and one make's are kept.
 func (s *Service) MakeSecuritySet(ctx context.Context) (made bool, waits string, err error) {
 	l, taken, err := s.st.TryLockSecurityMake(ctx)
 	if err != nil || !taken {
@@ -45,6 +55,9 @@ func (s *Service) MakeSecuritySet(ctx context.Context) (made bool, waits string,
 	if needed, err := s.securityMakeNeeded(ctx, in); err != nil || !needed {
 		return false, "", err
 	}
+	if _, err := s.st.DropUnnamedSecurityParts(ctx); err != nil {
+		return false, "", fmt.Errorf("security set: dropping the parts of a make that failed: %w", err)
+	}
 
 	if securityBeforeRead != nil {
 		securityBeforeRead()
@@ -60,7 +73,7 @@ func (s *Service) MakeSecuritySet(ctx context.Context) (made bool, waits string,
 			return err
 		}
 		if err := s.st.KeepSecurityPart(ctx, ref, data, s.clock()); err != nil {
-			return err
+			return fmt.Errorf("security set, part %s: %w", ref.Name, err)
 		}
 		parts = append(parts, ref)
 		if securityAfterPart != nil {
@@ -68,7 +81,7 @@ func (s *Service) MakeSecuritySet(ctx context.Context) (made bool, waits string,
 		}
 		return nil
 	}
-	read, err := s.st.ReadSecuritySet(ctx, namekey.Version, func(r secset.Row) error {
+	read, err := securityRead(ctx, s.st, namekey.Version, func(r secset.Row) error {
 		name := r.PartName()
 		if name == "" {
 			return fmt.Errorf("security set: a row of %s has no part: its CVE id has no year", rowCVE(r))
@@ -115,9 +128,15 @@ func (s *Service) MakeSecuritySet(ctx context.Context) (made bool, waits string,
 }
 
 // securityMakeNeeded says whether the stored set must be made again for the inputs in. A stored
-// set that cannot be read is logged and made again.
+// set that cannot be read is logged and made again, unless ctx has ended (then that is the error).
 func (s *Service) securityMakeNeeded(ctx context.Context, in store.SecSetInputs) (bool, error) {
+	if securityBeforeNeeded != nil {
+		securityBeforeNeeded()
+	}
 	set, ok, err := s.st.SecuritySet(ctx)
+	if err != nil && ctx.Err() != nil {
+		return false, ctx.Err()
+	}
 	if err != nil {
 		s.logf("security set: %v; it is made again", err)
 		return true, nil

@@ -1,5 +1,12 @@
 package catalog
 
+import (
+	"context"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/secset"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
+)
+
 // SetBeforeRelease installs the seam called between a make's last check of pending and its
 // unlock; the returned function removes it.
 func SetBeforeRelease(f func()) (reset func()) {
@@ -48,4 +55,19 @@ func SetSecurityBeforeRead(f func()) (reset func()) {
 func SetSecurityAfterPart(f func(kept int) error) (reset func()) {
 	securityAfterPart = f
 	return func() { securityAfterPart = nil }
+}
+
+// SetSecurityRead installs the read a make of the security set uses in place of the store's
+// ReadSecuritySet; the returned function puts the store's back.
+func SetSecurityRead(f func(ctx context.Context, st *store.Store, rule int, each func(secset.Row) error) (store.SecSetInputs, error)) (reset func()) {
+	old := securityRead
+	securityRead = f
+	return func() { securityRead = old }
+}
+
+// SetSecurityBeforeNeeded installs the seam called just before a make of the security set reads
+// the stored set to decide whether it is needed; the returned function removes it.
+func SetSecurityBeforeNeeded(f func()) (reset func()) {
+	securityBeforeNeeded = f
+	return func() { securityBeforeNeeded = nil }
 }
