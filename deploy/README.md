@@ -245,7 +245,7 @@ migration's rewrite), `sec_cpe_matches` 623 to 913 MB, `sec_cna_affected` 235 to
 `sec_cpe_configurations` 248 MB. As after 0028, these sizes include the space the rewrites left
 behind: vacuum frees it for later writes but does not give it back to the disk. A database
 imported fresh with this version holds 1.6 GB in the same five tables (`sec_cna_affected` 326 MB,
-`sec_cpe_matches` 652 MB), 0.4 GB more than before. So the estimate below of about 2.1 GB for a
+`sec_cpe_matches` 652 MB), about 370 MB more than before. So the estimate below of about 2.1 GB for a
 machine with every list becomes about 2.5 GB, and about 3.2 GB right after this upgrade.
 
 After both runs have ended, check that no row was left behind:
@@ -297,8 +297,8 @@ A stop of the service during a list's import (a deploy, a restart, a restore's r
 run off: the list keeps what it had written and runs again an hour after the cut-off run started,
 or at once with "Import now" on the Imports page.
 
-Every database a restore keeps (`pc_before_<stamp>`, see below) is now about 2.1 GB larger (the
-estimate above, names for search and exploit lists included): it holds the lists' rows, which the
+Every database a restore keeps (`pc_before_<stamp>`, see below) is now about 2.5 GB larger (the
+estimate above, names for search, exploit lists and conditions included): it holds the lists' rows, which the
 restored database does not. The names for search alone took 339 to 568 MB (measured 2026-12-11).
 
 Backups leave these rows out (`pg_dump --exclude-table-data=sec_*`: the `sec_` prefix is reserved
