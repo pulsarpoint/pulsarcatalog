@@ -265,6 +265,50 @@ func TestRowsThatAreNotNamedAreNotInTheNames(t *testing.T) {
 	}
 }
 
+// A row that is not named names nothing even when its spellings are in use elsewhere: CVE-2026-0001
+// names zzcorp / zzwidget, CVE-2026-0002 has only a row that is not named with the same spellings.
+// CVE-2026-0003 and -0004 have only rows that are not named with another spelling of the same keys
+// (ZZCorp / ZZWidget), in use through a named row of a rejected CVE (the spellings are read from
+// every CVE, the names from the published ones). Read as if named, the build would give the pairs
+// of -0002 to -0004, count 4 CVEs, and show ZZCorp / ZZWidget (2 CVEs each spelling, equal counts
+// by byte order); as it is, one pair, one CVE, and the named row's spellings.
+func TestRowsThatAreNotNamedAreNotInTheNamesOfASpellingInUse(t *testing.T) {
+	st, d := newStoreDB(t)
+	r := secRows{t, d}
+	ctx := t.Context()
+	notNamed := func(vendor, product string) []security.NameAffected {
+		return []security.NameAffected{{Vendor: vendor, Product: product, Status: "affected", ForMatchOnly: true}}
+	}
+	recs := []security.CVE{
+		{ID: "CVE-2026-0001", State: "published", Hash: "h1", Affected: []security.NameAffected{
+			{Vendor: "zzcorp", Product: "zzwidget", Status: "affected"},
+		}},
+		{ID: "CVE-2026-0002", State: "published", Hash: "h2", Affected: notNamed("zzcorp", "zzwidget")},
+		{ID: "CVE-2026-0003", State: "published", Hash: "h3", Affected: notNamed("ZZCorp", "ZZWidget")},
+		{ID: "CVE-2026-0004", State: "published", Hash: "h4", Affected: notNamed("ZZCorp", "ZZWidget")},
+	}
+	if err := st.WriteCVEs(ctx, recs); err != nil {
+		t.Fatal(err)
+	}
+	r.cve("CVE-2026-0005", "rejected")
+	r.publisher("CVE-2026-0005", "ZZCorp", "ZZWidget", "affected", "", "")
+
+	buildNames(t, st)
+
+	if got, want := r.pairs(), []string{"zzcorp|zzwidget|CVE-2026-0001"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("pairs %q, want %q", got, want)
+	}
+	if got, want := r.vendors(), []string{"zzcorp|zzcorp|1"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("vendors %q, want %q", got, want)
+	}
+	want := map[string]secName{
+		"zzcorp|zzwidget": {Vendor: "zzcorp", Product: "zzwidget", Search: "zzcorp zzwidget", CVEs: 1, HasPublisher: true},
+	}
+	if got := r.names(); !reflect.DeepEqual(got, want) {
+		t.Errorf("names %+v, want %+v", got, want)
+	}
+}
+
 // On a CVE's page a publisher's row that does not count names nothing: its keys are empty, so the
 // page shows it without links (the list behind a link would not hold the CVE). The rows that
 // count carry their keys.
