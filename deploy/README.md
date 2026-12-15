@@ -116,8 +116,9 @@ and by its Push now button.
   `v1/icons/` in the store by hand either.
 - A target whose "Nuclei templates" box is ticked also holds `v1/nuclei/latest.json` and
   `v1/nuclei/archives/<sha256>.tar.gz`, pushed on their own (their own lock, their own line on
-  the page): a failure of one push holds back neither the other nor another target. This is the
-  only delete PulsarCatalog does on a target: after it writes a new `v1/nuclei/latest.json`, it
+  the page): a failure of one push holds back neither the other nor another target. Apart from the
+  security set's old parts (the next item), this is the only delete PulsarCatalog does on a
+  target: after it writes a new `v1/nuclei/latest.json`, it
   deletes the archives that neither the new pointer nor the one it replaced names. Its key then
   needs read, write and list under its prefix as above, and delete under `v1/nuclei/archives/`
   only. Without the delete right nothing fails: the old archives stay, and the page counts those
@@ -129,6 +130,21 @@ and by its Push now button.
   `v1/nuclei/latest.json` and `v1/nuclei/archives/*`, and no list. What a reader is told: load
   the sources in the pointer's order. Check each archive's sha256 against the pointer. When an
   archive the pointer names is gone, read the pointer again and start over.
+- A target whose "Security data" box is ticked also holds `v1/security/latest.json` and
+  `v1/security/parts/<sha256>.jsonl.gz` (the CVE list, NVD, CISA KEV, EPSS and the exploit lists
+  as one set: 146 parts and 152 MB on 2026-12-15, which the page shows as 145.0 MB, counting
+  in units of 1024), pushed on their own (their own lock, their
+  own line on the page). The parts go up first and the pointer last; after a new pointer is
+  written, the parts that neither it nor the pointer it replaced names are deleted. The target's
+  key then needs read, write and list under its prefix as above, and delete under
+  `v1/security/parts/` only. The list right is needed: a push that cannot list the parts fails
+  and writes nothing. Without the delete right nothing fails: the old parts stay, and the page
+  counts those it could not delete. Switching the box off stops the pushes and deletes nothing.
+  A reader needs GET of `v1/security/latest.json` and `v1/security/parts/*`, and no list. What a
+  reader is told: a part's name is the sha256 of its bytes, so check it (PulsarCatalog itself
+  takes a part on a target as there when a listing shows its key with the pointer's size, and
+  does not read it back); when a part the pointer names is gone, read the pointer again and
+  start over. See "The published security set" below.
 - Each version's icon files go up before the version: `v1/icons/<sha256>.svg|.png`, one object
   per content, never changed, uploaded to a target once (the page shows icons pushed of icons
   total). Push now also lists the target's `v1/icons/` and uploads any that is missing. The
@@ -341,6 +357,83 @@ database may create them; the role `pc` of `compose.yml` is the image's superuse
 (`POSTGRES_USER`), as read from `compose.yml`, not checked on the production machine. On the measuring copy the role `pc` was a superuser, but both extensions had
 been created there by hand before the migration ran, so the copy did not show the migration
 creating them.
+
+## The published security set
+
+The security lists above are also published as one set, for PulsarProtect to load: a pointer
+(`v1/security/latest.json`) and the parts it names, each a gzip file of JSON lines named by the
+sha256 of its bytes. The set is made in this service's database (`sec_set`, `sec_set_parts`) and
+pushed to every target whose "Security data" box is ticked (see publish targets above). Nothing
+needs setting up beyond that box and the target key's rights.
+
+When a set is made: at a 5-minute tick, when a list's version or the names for search have
+changed since the stored set. A make reads every list in one view of the database, so a set is
+never a mix of two states. No set is made, and the stored one stays and is still pushed, while
+the Publishing page says the set waits:
+
+- "the list … was never imported": one of the seven lists (the CVE list, NVD, CISA KEV, EPSS,
+  Exploit-DB, Metasploit, PoC-in-GitHub) has no import yet. A new machine, or a restored
+  database, has no set until all seven have run.
+- "an import of the list … is running or did not finish": the CVE list or the NVD is being
+  written, or its last run was cut off (a stop of the service, a failure after its first
+  batch). Such a run leaves the list part new and part old, so it is marked (`sec_imports_open`)
+  before its first write and the mark goes only when the run has recorded its version. Nothing
+  needs doing: the list's next run ends it, the daily one, the one an hour after a cut-off run
+  started, or "Import now" on the Imports page. That run reads the whole list even when the
+  source has not changed.
+- "the names for search are older than the lists": the names are built after the import; the
+  set is made at the tick after the build.
+
+The upgrade that brings the set (migration 0032) adds the three tables, six columns on a publish
+target and two small indexes, and marks both big lists as not whole: it cannot know whether the
+last run before the upgrade ended. So after the upgrade no set is made until the CVE list and
+the NVD have each run once more, and that run reads the whole list. Records already stored
+whole are compared and skipped: measured on 2026-12-15, the CVE list took 49 s (446,647 records,
+0 changed, 39 MB of write-ahead log) and the NVD 1 min 12 s (25 years, 0 changed). Applied
+together with migrations 0030 and 0031, which make both lists be rewritten, the cost is theirs
+(see "Security lists" above) and this adds nothing.
+
+Measured on 2026-12-15 on an empty database with the lists of that day (a laptop's Docker
+Postgres 18 with fsync off, so production may take longer; the write-ahead log is read from the
+log position with the server's other writers included):
+
+- The first make took 167 s and wrote 225 MB of write-ahead log: 146 parts, 152,035,237 bytes,
+  8,009,977 rows. By kind: the CVEs 29 parts and 67 MB, the CPE matches 28 parts and 30 MB, the
+  affected rows 26 parts and 21 MB, the names of each CVE 28 parts and 10 MB, the exploits 8.7 MB,
+  the kept conditions 28 parts and 6.9 MB, the names for search 4.6 MB, EPSS 3.6 MB, the rest
+  under 1 MB each. The largest part is the CVEs of 2026 (111,924 records, 25 MB).
+- A later make took 56 to 74 s, whatever changed, because it reads every list again. With
+  nothing changed in the rows it gave the same 146 parts byte for byte and wrote 246 kB; with
+  one EPSS score changed it gave one new part and wrote 7.6 MB.
+- A make spills its sorts to temporary files on the database's disk: about 330 MB at once for
+  the CPE matches and 214 MB for the affected rows (7.6 s and 5.9 s of the make).
+- The service's memory during a make stayed under 175 MB (one part is held whole at a time);
+  during an import of a big list it reached 432 MB.
+- `sec_set_parts` took 151 MB after the first make and 158 MB after three more. It holds the
+  stored set's parts; a replaced part is deleted when the next set is stored (vacuum then frees
+  its space for later parts), and the parts of a make that failed stay until the next make ends.
+- A cut-off import, tried: the service was stopped while the NVD's run had written 60,486 of
+  444,338 items. After the start the page said the set waits for the NVD, the stored set was
+  byte for byte the one before, and nothing new was pushed; the NVD's next run took 3 min 54 s
+  and the tick after the names build made the next set.
+- A push to an S3 stand-in on the same machine (no network between them, so this is not the
+  time of a real target): the first push uploaded the 146 parts and the pointer in 9 s; a push
+  of the same set wrote nothing; a set with one new part uploaded that part and the pointer, and
+  the part it replaced was deleted one set later (a target keeps the parts of the pointer
+  before, for a reader that is still loading it). Not measured: a first push to R2.
+
+Once a day for each target, and whenever "Publish security data now" is pressed, the parts on
+the target are listed and any that is missing, or not of the pointer's size, is put back from
+the database (tried: a part removed by hand was back after the button, and the pointer was not
+written again). The other ticks read only the target's pointer. A push that failed is checked
+in full again at the next tick. "Publish security data now" pushes the stored set and makes
+none; the tick makes first and pushes after.
+
+The three tables are `sec_` tables: backups leave their rows out. A restored database has no
+set and none of the lists; its targets keep what they hold, nothing is pushed to them, and the
+first set is made when all seven lists have been imported again. Rows that are the same give
+parts of the same names, so a target that already holds them is then written only the pointer.
+Every database a restore keeps (`pc_before_<stamp>`) is larger by the set, about 150 MB.
 
 ## Nuclei templates
 

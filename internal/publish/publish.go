@@ -402,8 +402,8 @@ func ListNucleiArchives(ctx context.Context, b *blob.Bucket) ([]string, error) {
 }
 
 // DeleteNucleiArchive deletes one archive. A key that is not NucleiArchiveKey of a SHA-256 is
-// refused, nothing deleted: this is the only delete PulsarCatalog does on a target. An archive
-// that is not there is not an error.
+// refused, nothing deleted: this and DeleteSecurityPart are the only deletes PulsarCatalog does
+// on a target. An archive that is not there is not an error.
 func DeleteNucleiArchive(ctx context.Context, b *blob.Bucket, key string) error {
 	if !nucleiArchiveKey.MatchString(key) {
 		return errors.New("publish: only an archive under " + NucleiArchivesPrefix + " is deleted")

@@ -247,6 +247,30 @@ it touches any application on the company's infrastructure.
   pushed commit, without a `replace`. PulsarCatalog's `main` is, today, 81 commits ahead of
   its remote.
 
+### Measured for the published set (2026-12-15, plan A2)
+
+On an empty database with the lists of 2026-12-15 (a laptop's Docker Postgres 18, fsync off):
+
+- The set: 146 parts, 152,035,237 bytes compressed, 8,009,977 rows. `cves` 29 parts, 446,647
+  rows, 67.1 MB; `matches` 28 parts, 3,279,063 rows, 29.6 MB; `affected` 26 parts, 1,502,362
+  rows, 20.8 MB; `cve-names` 28 parts, 1,482,778 rows, 9.7 MB; `exploits` 67,382 rows, 8.7 MB;
+  `configurations` 28 parts, 454,749 rows, 6.9 MB; `names` 206,500 rows, 4.6 MB; `epss` 427,120
+  rows, 3.6 MB; `vendors` 55,830 rows, 0.6 MB; `exploit-levels` 85,303 rows, 0.3 MB; `kev`
+  1,828 rows, 0.2 MB; `refused` 415 rows (on 54 CVEs), 3.7 kB. The largest part is `cves-2026`:
+  111,924 rows, 25.4 MB. The pointer is 19.6 kB.
+- Rows left out because their CVE has no record in the CVE list: 186 EPSS scores, 507 exploit
+  rows, 489 exploit levels. No NVD item was without a record.
+- The first make: 167 s, 225 MB of write-ahead log. A later make: 56 to 74 s; the same rows
+  gave the same 146 parts byte for byte; one changed EPSS score gave one new part.
+- Every part's rows equal a count by SQL written for the check, and every row names a CVE that
+  a `cves` part of its year holds. Ten CVEs of different shapes read the same in the set and in
+  the admin's API, with two differences that are meant: the set publishes a version decoded
+  (`5.2(1)sv5(1.1)`, form `value`) where the admin shows it as stored (`5.2\(1\)sv5\(1.1\)`),
+  and the admin lists the PoC-in-GitHub rows apart from the other exploits.
+- No match without a `part` (the unreadable shape) exists in the lists of that day; the fixture
+  carries the shape.
+- The costs for an operator are in `deploy/README.md`, "The published security set".
+
 ## Approaches
 
 **Where the link between software and CVEs lives** (the owner chose 3):
