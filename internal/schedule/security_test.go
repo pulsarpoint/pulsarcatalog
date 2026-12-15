@@ -2034,7 +2034,8 @@ func (sr *secRig) gate(name, table string, nth int, key int64) (waiting func() b
 			return
 		}
 		opened = true
-		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, key); err != nil {
+		// WithoutCancel: also from the test's clean-up, after its context ended
+		if _, err := conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, key); err != nil {
 			sr.t.Fatal(err)
 		}
 		conn.Close()
@@ -2043,44 +2044,65 @@ func (sr *secRig) gate(name, table string, nth int, key int64) (waiting func() b
 	return waiting, open
 }
 
-// The reviewer's sequence: run A of the CVE list writes under its mark; another run (here the
-// test, as run B would) records the list's version, which ends the mark after A's batch in
-// progress; A's next batch opens the mark again before it writes; A is then cut off. The mark is
-// there and no set is made.
+// The reviewer's sequence: run A of a big list writes under its mark; another run (here the
+// test, as run B would) records the list's version, which waits for A's batch in progress and
+// then ends the mark; A's next batch opens the mark again before it writes; A is then cut off.
+// The mark is there and no set is made.
 func TestABatchAfterItsMarkWasEndedOpensItAgain(t *testing.T) {
 	t.Cleanup(schedule.SetSecBatch(1, 10000))
 	sr := newSecRig(t)
 	sr.ready()
 	archive := cveArchive(t, func(_ string, b []byte) []byte { return append([]byte(" "), b...) }) // three batches
 	sr.f.set(func() { sr.f.archiveName, sr.f.archive = releaseB, archive })
-	second, openSecond := sr.gate("second", "sec_cves", 2, 7059931)
-	reopen, openReopen := sr.gate("reopen", "sec_imports_open", 3, 7059932)
-	third, openThird := sr.gate("third", "sec_cves", 3, 7059933)
+	sr.markEndedMidRun(security.CVEList, "sec_cves", 2, archiveName)
+}
+
+// The NVD's twin: a year of two items, so two batches; the first is held.
+func TestAnNVDBatchAfterItsMarkWasEndedOpensItAgain(t *testing.T) {
+	t.Cleanup(schedule.SetSecBatch(1, 10000))
+	sr := newSecRig(t)
+	sr.f.set(func() { sr.f.nvd[lastYear] = []byte(nvdOld) })
+	sr.ready()
+	version := sr.runs()[security.NVD].Version
+	sr.f.set(func() { sr.f.nvd[lastYear] = []byte(nvdTwoItems) })
+	sr.markEndedMidRun(security.NVD, "sec_nvd", 1, version)
+}
+
+// markEndedMidRun runs the sequence on feed, whose batches insert into table once each: the run
+// is held at its batch held; the test records version for the list, which must wait on a lock
+// until that batch commits; the next batch must open the mark again (the run's open number
+// held+1) before it is written; the run is then cut off while that batch is held.
+func (sr *secRig) markEndedMidRun(feed security.Feed, table string, held int, version string) {
+	t := sr.t
+	t.Helper()
+	first, openFirst := sr.gate("held", table, held, 7059931)
+	reopen, openReopen := sr.gate("reopen", "sec_imports_open", held+1, 7059932)
+	next, openNext := sr.gate("next", table, held+1, 7059933)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	run, err := sr.s.StartSecurity(ctx, security.CVEList, "goran")
+	run, err := sr.s.StartSecurity(ctx, feed, "goran")
 	if err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
 	go func() { run(); close(done) }()
-	gates := []func() bool{second, reopen, third}
+	gates := []func() bool{first, reopen, next}
 	// waitFor waits until the run is at the gate waiting; at another gate, or ended, it fails
 	waitFor := func(what string, waiting func() bool) {
 		t.Helper()
 		for !waiting() {
 			select {
 			case <-done:
-				t.Fatalf("the run ended before %s: %+v", what, sr.runs()[security.CVEList].Run)
+				t.Fatalf("the run ended before %s: %+v", what, sr.runs()[feed].Run)
 			default:
 			}
 			for i, g := range gates {
 				if g() && !waiting() {
 					cancel()
-					openSecond()
+					openFirst()
 					openReopen()
-					openThird()
+					openNext()
 					<-done
 					t.Fatalf("the run is held at gate %d before %s", i, what)
 				}
@@ -2088,12 +2110,27 @@ func TestABatchAfterItsMarkWasEndedOpensItAgain(t *testing.T) {
 		}
 	}
 
-	waitFor("its second batch", second)
+	waitFor("its held batch", first)
 	ended := make(chan error, 1)
 	go func() {
-		ended <- sr.st.SaveSecFeed(t.Context(), store.SecFeed{Name: string(security.CVEList), Version: archiveName, ImportedAt: sr.clk.now()})
+		ended <- sr.st.SaveSecFeed(t.Context(), store.SecFeed{Name: string(feed), Version: version, ImportedAt: sr.clk.now()})
 	}()
-	openSecond()
+	// the version waits for the batch, which holds the mark
+	for waits := false; !waits; {
+		select {
+		case err := <-ended:
+			openFirst()
+			cancel()
+			<-done
+			t.Fatalf("the version was recorded while the batch under the mark was held (%v)", err)
+		default:
+		}
+		if err := sr.d.QueryRowContext(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND wait_event IN ('transactionid', 'tuple') AND query LIKE '%DELETE FROM sec_imports_open%')`).Scan(&waits); err != nil {
+			t.Fatal(err)
+		}
+	}
+	openFirst()
 	if err := <-ended; err != nil {
 		t.Fatal(err)
 	}
@@ -2102,20 +2139,160 @@ func TestABatchAfterItsMarkWasEndedOpensItAgain(t *testing.T) {
 		t.Errorf("after the other run recorded the version: open %q", o)
 	}
 	openReopen()
-	waitFor("its third batch", third)
-	if o := sr.open(); o != "cvelist" {
-		t.Errorf("while the third batch is written: open %q, want cvelist", o)
+	waitFor("its next batch", next)
+	if o := sr.open(); o != string(feed) {
+		t.Errorf("while the next batch is written: open %q, want %s", o, feed)
 	}
 	cancel()
-	openThird()
+	openNext()
 	<-done
-	if r := sr.runs()[security.CVEList]; r.Run.Error == "" {
+	if r := sr.runs()[feed]; r.Run.Error == "" {
 		t.Errorf("the cut-off run %+v", r.Run)
 	}
-	if o := sr.open(); o != "cvelist" {
-		t.Errorf("after the cut-off run: open %q, want cvelist", o)
+	if o := sr.open(); o != string(feed) {
+		t.Errorf("after the cut-off run: open %q, want %s", o, feed)
 	}
-	if nr := sr.notReady(); nr != fmt.Sprintf(notWhole, "cvelist") {
+	if nr := sr.notReady(); nr != fmt.Sprintf(notWhole, feed) {
 		t.Errorf("not ready: %q", nr)
 	}
+}
+
+// loseLock ends the session that holds the schedule lock of feed's runs, as a lost connection
+// would: the run's lock is gone with it.
+func (sr *secRig) loseLock(feed security.Feed) {
+	sr.t.Helper()
+	key := map[security.Feed]int64{security.CVEList: 7050231, security.NVD: 7050232}[feed] // store.scheduleLocks
+	if n := sr.count(fmt.Sprintf(`SELECT count(*) FROM (SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted
+		AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND classid = 0 AND objid::bigint = %d AND objsubid = 1) x`, key)); n != 1 {
+		sr.t.Fatalf("%d lock sessions ended", n)
+	}
+}
+
+// lockLostRun runs feed with its writes to table held at the nth; while held the run's lock is
+// lost; the run then goes on. It returns the run's record.
+func (sr *secRig) lockLostRun(feed security.Feed, table string, nth int) schedule.SecurityRun {
+	t := sr.t
+	t.Helper()
+	waiting, open := sr.gate("lost", table, nth, 7059934)
+	run, err := sr.s.StartSecurity(t.Context(), feed, "goran")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { run(); close(done) }()
+	for !waiting() {
+		select {
+		case <-done:
+			t.Fatalf("the run ended before its write %d to %s: %+v", nth, table, sr.runs()[feed].Run)
+		default:
+		}
+	}
+	sr.loseLock(feed)
+	open()
+	<-done
+	return sr.runs()[feed]
+}
+
+const (
+	nvdTwoItems = `{"vulnerabilities":[{"cve":{"id":"CVE-2025-1000","lastModified":"2026-03-01T00:00:00.000","vulnStatus":"Analyzed"}},` +
+		`{"cve":{"id":"CVE-2025-1001","lastModified":"2026-03-01T00:00:00.000","vulnStatus":"Analyzed"}}]}`
+	lockLost = "the import no longer holds its lock: another run may have started"
+)
+
+// A run that lost its lock between two batches writes no further batch and records no version;
+// its mark stays.
+func TestARunThatLostItsLockWritesNoFurtherBatch(t *testing.T) {
+	t.Run("cvelist", func(t *testing.T) {
+		t.Cleanup(schedule.SetSecBatch(1, 10000))
+		sr := newSecRig(t)
+		sr.ready()
+		before, err := sr.st.CVEHashes(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		archive := cveArchive(t, func(_ string, b []byte) []byte { return append([]byte(" "), b...) }) // three batches
+		sr.f.set(func() { sr.f.archiveName, sr.f.archive = releaseB, archive })
+		r := sr.lockLostRun(security.CVEList, "sec_cves", 1)
+		if !strings.Contains(r.Run.Error, lockLost) || r.Version != archiveName {
+			t.Errorf("the run %+v, version %s", r.Run, r.Version)
+		}
+		after, err := sr.st.CVEHashes(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := 0
+		for id, h := range after {
+			if before[id] != h {
+				changed++
+			}
+		}
+		if changed != 1 {
+			t.Errorf("%d records written, want the first batch's 1", changed)
+		}
+		if o := sr.open(); o != "cvelist" {
+			t.Errorf("open %q, want cvelist", o)
+		}
+	})
+	t.Run("nvd", func(t *testing.T) {
+		t.Cleanup(schedule.SetSecBatch(1, 10000))
+		sr := newSecRig(t)
+		sr.f.set(func() { sr.f.nvd[lastYear] = []byte(nvdOld) })
+		sr.ready()
+		old := sr.runs()[security.NVD].Version
+		oldFile, err := sr.st.NVDFileHash(t.Context(), lastYear)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sr.f.set(func() { sr.f.nvd[lastYear] = []byte(nvdTwoItems) })
+		r := sr.lockLostRun(security.NVD, "sec_nvd", 1)
+		if !strings.Contains(r.Run.Error, lockLost) || r.Version != old {
+			t.Errorf("the run %+v, version %s (old %s)", r.Run, r.Version, old)
+		}
+		if n := sr.count(`SELECT count(*) FROM sec_nvd WHERE cve_id = 'CVE-2025-1001'`); n != 0 {
+			t.Error("the second batch was written")
+		}
+		if n := sr.count(`SELECT count(*) FROM sec_nvd WHERE cve_id = 'CVE-2025-1000' AND modified_at::text LIKE '2026-03-01%'`); n != 1 {
+			t.Error("the first batch is not there")
+		}
+		if h, err := sr.st.NVDFileHash(t.Context(), lastYear); err != nil || h != oldFile {
+			t.Errorf("the year's file hash %q (%v), want the old one", h, err)
+		}
+		if o := sr.open(); o != "nvd" {
+			t.Errorf("open %q, want nvd", o)
+		}
+	})
+}
+
+// A run that lost its lock after its last batch, while it wrote the step before the version
+// (the CVE list's exploit levels, the NVD's year file), records no version; its mark stays.
+func TestARunThatLostItsLockRecordsNoVersion(t *testing.T) {
+	t.Run("cvelist", func(t *testing.T) {
+		sr := newSecRig(t)
+		sr.ready()
+		sr.serveReleaseB()
+		r := sr.lockLostRun(security.CVEList, "sec_exploit_levels", 1)
+		if !strings.Contains(r.Run.Error, lockLost) || r.Version != archiveName {
+			t.Errorf("the run %+v, version %s", r.Run, r.Version)
+		}
+		if o := sr.open(); o != "cvelist" {
+			t.Errorf("open %q, want cvelist", o)
+		}
+	})
+	t.Run("nvd", func(t *testing.T) {
+		sr := newSecRig(t)
+		sr.f.set(func() { sr.f.nvd[lastYear] = []byte(nvdOld) })
+		sr.ready()
+		old := sr.runs()[security.NVD].Version
+		sr.f.set(func() { sr.f.nvd[lastYear] = []byte(nvdTwoItems) })
+		r := sr.lockLostRun(security.NVD, "sec_nvd_files", 1)
+		if !strings.Contains(r.Run.Error, lockLost) || r.Version != old {
+			t.Errorf("the run %+v, version %s (old %s)", r.Run, r.Version, old)
+		}
+		if n := sr.count(`SELECT count(*) FROM sec_nvd WHERE cve_id = 'CVE-2025-1001'`); n != 1 {
+			t.Error("the batches before the loss are not there")
+		}
+		if o := sr.open(); o != "nvd" {
+			t.Errorf("open %q, want nvd", o)
+		}
+	})
 }

@@ -292,8 +292,36 @@ func (s *Schedules) runSecurity(ctx context.Context, feed security.Feed) {
 		s.c.Logf("schedule %s: recording its start: %v", name, err)
 		return
 	}
-	result, err := s.importSecurity(ctx, feed)
+	result, err := s.importSecurity(withRunLock(ctx, l), feed)
 	s.finished(ctx, name, result, err)
+}
+
+// errImportLockLost ends a run of the CVE list or the NVD that no longer holds its schedule lock.
+var errImportLockLost = errors.New("the import no longer holds its lock: another run may have started")
+
+// runLockKey is the context key of a list's run's schedule lock.
+type runLockKey struct{}
+
+// withRunLock gives the run's lock to the importers in ctx.
+func withRunLock(ctx context.Context, l *store.SessionLock) context.Context {
+	return context.WithValue(ctx, runLockKey{}, l)
+}
+
+// stillHeld is checked by the CVE list's and the NVD's imports before each write: once the run's
+// schedule lock is lost (its session ended), another run may be importing the list, and this one
+// writes nothing more (errImportLockLost). Without a lock in ctx there is nothing to check.
+func stillHeld(ctx context.Context) error {
+	l, _ := ctx.Value(runLockKey{}).(*store.SessionLock)
+	if l == nil {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if l.Held(ctx) != nil {
+		return errImportLockLost
+	}
+	return nil
 }
 
 // securityDue says whether a list runs now, in this order: after a run that failed or was cut
@@ -336,7 +364,7 @@ func (s *Schedules) StartSecurity(ctx context.Context, feed security.Feed, by st
 	return func() {
 		func() {
 			defer l.Release()
-			result, err := s.importSecurity(ctx, feed)
+			result, err := s.importSecurity(withRunLock(ctx, l), feed)
 			s.finished(ctx, name, result, err)
 		}()
 		if feed == security.CVEList || feed == security.NVD {
@@ -578,7 +606,9 @@ func noChange(version string, err error) (string, error) {
 // and saves the file's hash after its items are written: a run cut off keeps the years it
 // finished. The newest year's file may not be there yet (January 1). Before each batch the run
 // marks the list's import as not whole (OpenSecImport); the statement that records the version
-// (SaveSecFeed) removes the mark. While the mark is there (a run that failed or was cut
+// (SaveSecFeed) removes the mark. Before each batch, each year's hash and the version the run
+// checks that it still holds its lock (stillHeld); after a loss it writes nothing more and the
+// mark stays. While the mark is there (a run that failed or was cut
 // off after it wrote), the run reads every year whatever its saved hash and never ends as "no
 // change", so what the run before left is written over by a whole read.
 func (s *Schedules) importNVD(ctx context.Context) (string, error) {
@@ -620,6 +650,9 @@ func (s *Schedules) importNVD(ctx context.Context) (string, error) {
 		skipped += sk
 		configs += cf
 		unreadable += un
+		if err := stillHeld(ctx); err != nil {
+			return "", err
+		}
 		if err := st.SaveNVDFile(ctx, year, sum, s.c.Clock()); err != nil {
 			return "", err
 		}
@@ -658,6 +691,9 @@ func (s *Schedules) importNVD(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := stillHeld(ctx); err != nil {
+		return "", err
+	}
 	if err := st.SaveSecFeed(ctx, store.SecFeed{Name: string(security.NVD), Version: version, ImportedAt: s.c.Clock(), Counts: counts}); err != nil {
 		return "", err
 	}
@@ -686,6 +722,9 @@ func (s *Schedules) readNVDYear(ctx context.Context, year int, sum string) (chan
 	var batch []security.NVDItem
 	rows := 0
 	flush := func() error {
+		if err := stillHeld(ctx); err != nil {
+			return err
+		}
 		if err := s.c.Store.OpenSecImport(ctx, string(security.NVD), s.c.Clock()); err != nil {
 			return err
 		}
@@ -730,7 +769,9 @@ func configFigures(cfgs []security.Configuration) (names, unreadable int) {
 // records' SSVC feeds them), and removes the archive after the import and when it is
 // unreadable; after any other failure the archive (whole and readable) is kept for the next
 // run, which then downloads nothing. Before each batch the run marks the list's import as not
-// whole (OpenSecImport); the statement that records the version (SaveSecFeed) removes the mark. While the mark is there (a run that failed or was cut off after it wrote), the release
+// whole (OpenSecImport); the statement that records the version (SaveSecFeed) removes the mark.
+// Before each batch, the rebuild and the version the run checks that it still holds its lock
+// (stillHeld); after a loss it writes nothing more and the mark stays. While the mark is there (a run that failed or was cut off after it wrote), the release
 // last imported is read again, so what the run before left is written over by a whole read.
 func (s *Schedules) importCVEList(ctx context.Context) (string, error) {
 	src, st, name := s.c.Security, s.c.Store, securityName(security.CVEList)
@@ -763,7 +804,11 @@ func (s *Schedules) importCVEList(ctx context.Context) (string, error) {
 	rows, changed, configs, unreadable := 0, 0, 0, 0
 	flush := func() error {
 		// every batch marks the import as not whole first (a mark another run's SaveSecFeed
-		// removed meanwhile is made again) and is written only while the mark is there
+		// removed meanwhile is made again) and is written only while the mark is there, and
+		// only while the run holds its lock
+		if err := stillHeld(ctx); err != nil {
+			return err
+		}
 		if err := st.OpenSecImport(ctx, string(security.CVEList), s.c.Clock()); err != nil {
 			return err
 		}
@@ -801,6 +846,9 @@ func (s *Schedules) importCVEList(ctx context.Context) (string, error) {
 	}
 	// the records' SSVC feeds the levels; before the version is saved, so a failed rebuild
 	// fails the run and the next one reads the archive again
+	if err := stillHeld(ctx); err != nil {
+		return "", err
+	}
 	if err := st.RebuildExploitLevels(ctx); err != nil {
 		return "", err
 	}
@@ -813,6 +861,9 @@ func (s *Schedules) importCVEList(ctx context.Context) (string, error) {
 		"published": published, "ssvc": int64(stats.SSVC), "ssvc_refused": int64(stats.SSVCRefused),
 		"configurations": int64(configs), "configurations_unreadable": int64(unreadable)})
 	if err != nil {
+		return "", err
+	}
+	if err := stillHeld(ctx); err != nil {
 		return "", err
 	}
 	if err := st.SaveSecFeed(ctx, store.SecFeed{Name: string(security.CVEList), Version: rel.Name, ImportedAt: s.c.Clock(), Counts: counts}); err != nil {
