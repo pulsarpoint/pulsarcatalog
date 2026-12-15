@@ -1362,6 +1362,35 @@ func TestANegatedExpressionIsUnclear(t *testing.T) {
 	}
 }
 
+// A configuration whose other node holds a criteria that is empty is read as the importer reads
+// it and written by WriteNVD: the row's condition is unclear, never an empty name.
+func TestARequiredNameWithNoCriteriaIsUnclear(t *testing.T) {
+	st := catalogue(t)
+	const id = "CVE-2026-0103"
+	widget := security.RawMatch{Vulnerable: true, Criteria: "cpe:2.3:a:acme:widget:*:*:*:*:*:*:*:*", EndExcluding: "2.0"}
+	raw := security.RawConfig{Operator: "AND", Nodes: []security.RawNode{
+		{Operator: "OR", Matches: []security.RawMatch{widget}},
+		{Operator: "OR", Matches: []security.RawMatch{{Criteria: ""}}},
+	}}
+	ms, expr, keep, refused := security.ReadConfiguration("nvd", raw)
+	if !keep || refused != 1 || len(ms) != 1 {
+		t.Fatalf("keep=%v refused=%d matches=%d", keep, refused, len(ms))
+	}
+	zero := 0
+	ms[0].ConfigurationOrd = &zero
+	if _, err := st.WriteNVD(t.Context(), []security.NVDItem{{ID: id, Status: "Analyzed", Hash: "h-" + id, Matches: ms,
+		Configurations: []security.Configuration{{Source: "nvd", Ord: 0, Expr: expr}}}}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, _, err := st.CVEMatches(t.Context(), id, 1)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("%+v (%v)", rows, err)
+	}
+	if want := (&Condition{Groups: []ConditionGroup{}, Unclear: true}); !reflect.DeepEqual(rows[0].Condition, want) {
+		t.Errorf("condition %+v", rows[0].Condition)
+	}
+}
+
 func TestACVEWithoutConditions(t *testing.T) {
 	st := catalogue(t)
 	securityFixture(t, st)

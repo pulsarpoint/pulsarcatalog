@@ -155,6 +155,65 @@ func TestARefusedNameKeepsNoUPlus0000(t *testing.T) {
 	}
 }
 
+// A criteria that is empty, null or missing is refused like any other, and its marker is never
+// empty: an empty Unreadable would read as a readable name with no name fields. Requires then
+// cannot say what the vulnerable match requires, before and after a round trip through JSON.
+func TestACriteriaThatIsEmptyNullOrMissingIsUnreadable(t *testing.T) {
+	for name, second := range map[string]string{
+		"empty":   `{"vulnerable": false, "criteria": ""}`,
+		"null":    `{"vulnerable": false, "criteria": null}`,
+		"missing": `{"vulnerable": false}`,
+	} {
+		text := `{"operator": "AND", "nodes": [
+			{"operator": "OR", "cpeMatch": [{"vulnerable": true, "criteria": "cpe:2.3:a:acme:widget:*:*:*:*:*:*:*:*", "versionEndExcluding": "2.0"}]},
+			{"operator": "OR", "cpeMatch": [` + second + `]}]}`
+		var raw RawConfig
+		if err := json.Unmarshal([]byte(text), &raw); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		ms, expr, keep, refused := ReadConfiguration("nvd", raw)
+		if refused != 1 || !keep || len(ms) != 1 {
+			t.Fatalf("%s: refused=%d keep=%v matches=%d", name, refused, keep, len(ms))
+		}
+		if got := expr.Nodes[1].Matches[0]; got != (ConfigMatch{Unreadable: NoCriteria}) {
+			t.Errorf("%s: kept %+v", name, got)
+		}
+		if groups, ok := expr.Requires(ms[0]); ok {
+			t.Errorf("%s: ok with %+v", name, groups)
+		}
+		b, err := json.Marshal(expr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var back ConfigExpr
+		if err := json.Unmarshal(b, &back); err != nil {
+			t.Fatal(err)
+		}
+		if groups, ok := back.Requires(ms[0]); ok {
+			t.Errorf("%s: after JSON, ok with %+v (%s)", name, groups, b)
+		}
+	}
+}
+
+// An expression stored before the marker was never empty holds a refused criteria as a match with
+// no name at all: it is unreadable too, so no stored row has to be written again.
+func TestAStoredMatchWithoutANameIsUnreadable(t *testing.T) {
+	text := `{"operator":"AND","negate":false,"nodes":[` +
+		`{"operator":"OR","negate":false,"matches":[{"vulnerable":true,"part":"a","vendor":"acme","product":"widget","end_excluding":"2.0"}]},` +
+		`{"operator":"OR","negate":false,"matches":[{"vulnerable":false}]}]}`
+	var expr ConfigExpr
+	if err := json.Unmarshal([]byte(text), &expr); err != nil {
+		t.Fatal(err)
+	}
+	m := CPEMatch{Source: "nvd", Part: "a", Vendor: "acme", Product: "widget", EndExcluding: "2.0"}
+	if groups, ok := expr.Requires(m); ok {
+		t.Errorf("ok with %+v", groups)
+	}
+	if (ConfigMatch{Vulnerable: false}).Readable() || (ConfigMatch{Unreadable: "x", Part: "a"}).Readable() || !(ConfigMatch{Part: "a"}).Readable() {
+		t.Error("Readable")
+	}
+}
+
 func TestAnUnknownOperatorMakesTheExpressionUnreadable(t *testing.T) {
 	raw := runningOn()
 	raw.Operator = "XOR"

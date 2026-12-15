@@ -344,11 +344,16 @@ function hasVersion(n: Pick<CpeMatch, 'version' | 'start_including' | 'start_exc
 	return !none.includes(n.version) || !!(n.start_including || n.start_excluding || n.end_including || n.end_excluding);
 }
 
-/** What a CPE match requires beside itself, in words; "" when nothing. A name shows its versions only when it has some. */
+/**
+ * What a CPE match requires beside itself, in words; "" when nothing. A name shows its versions
+ * only when it has some. A group holding a name without a part, vendor or product (a name that
+ * could not be read) makes the whole condition unclear: an empty name is never printed.
+ */
 export function conditionText(c: Condition | null): string {
 	if (!c) return '';
 	const unclear = 'Only under a further condition this page cannot spell out.';
 	if (c.unclear || c.groups.length === 0) return unclear; // never "", which would say "no condition"
+	if (c.groups.some((g) => g.names.some((n) => !n.part || !n.vendor || !n.product))) return unclear;
 	const group = (g: ConditionGroup) =>
 		g.names.map((n) => `${n.vendor} ${n.product}` + (hasVersion(n, ['', '*', '-']) ? ' ' + versionRange(n) : '')).join(', ') +
 		(g.more > 0 ? ` and ${g.more} more` : '');

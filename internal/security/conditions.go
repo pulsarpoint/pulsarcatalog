@@ -57,7 +57,11 @@ type RawConfig struct {
 }
 
 // ConfigMatch is one name of a stored expression. Unreadable holds the criteria as written, each
-// U+0000 replaced by U+FFFD, when ReadCPEMatch refused it; the name fields are then empty.
+// U+0000 replaced by U+FFFD, when ReadCPEMatch refused it, and NoCriteria when that text is empty
+// (a criteria "", null or missing); the name fields are then empty. A match is readable only when
+// Unreadable is empty and it has a Part (Readable): an expression stored before the marker was
+// never empty holds a refused criteria as a match with no name at all, and that one is unreadable
+// too.
 type ConfigMatch struct {
 	Vulnerable     bool   `json:"vulnerable"`
 	Unreadable     string `json:"unreadable,omitempty"`
@@ -72,6 +76,13 @@ type ConfigMatch struct {
 	EndExcluding   string `json:"end_excluding,omitempty"`
 	Rest           string `json:"rest,omitempty"`
 }
+
+// NoCriteria is the Unreadable of a refused criteria that is empty, null or missing, so the marker
+// of a refused name is never empty.
+const NoCriteria = "(no criteria)"
+
+// Readable says whether c is a name the cpe package read: no Unreadable marker and a Part.
+func (c ConfigMatch) Readable() bool { return c.Unreadable == "" && c.Part != "" }
 
 // ConfigNode is one node of a stored expression.
 type ConfigNode struct {
@@ -156,6 +167,9 @@ func ReadConfiguration(source string, raw RawConfig) (matches []CPEMatch, expr C
 				// U+0000 becomes U+FFFD: the database refuses U+0000, and a name that does not read
 				// must not cost the whole item or record.
 				unreadable := strings.ReplaceAll(rm.Criteria, "\x00", "\uFFFD")
+				if unreadable == "" { // an empty marker would read as a readable name
+					unreadable = NoCriteria
+				}
 				node.Matches = append(node.Matches, ConfigMatch{Vulnerable: rm.Vulnerable, Unreadable: unreadable})
 				continue
 			}
@@ -191,7 +205,7 @@ func ReadConfiguration(source string, raw RawConfig) (matches []CPEMatch, expr C
 // holds says whether c is the vulnerable name m: equal in part, vendor, product, version,
 // update, the four bounds and rest.
 func (c ConfigMatch) holds(m CPEMatch) bool {
-	return c.Vulnerable && c.Unreadable == "" &&
+	return c.Vulnerable && c.Readable() &&
 		c.Part == m.Part && c.Vendor == m.Vendor && c.Product == m.Product &&
 		c.Version == m.Version && c.Update == m.Update &&
 		c.StartIncluding == m.StartIncluding && c.StartExcluding == m.StartExcluding &&
@@ -201,7 +215,8 @@ func (c ConfigMatch) holds(m CPEMatch) bool {
 
 // Requires says what e demands beside the vulnerable match m: one group per other node, m
 // applying only together with a name of every group. ok is false when e cannot be put that
-// way.
+// way, and when a group holds a name that is not Readable (refused, or with no part): such a
+// group is never shown as a name. A node that holds m may hold unreadable names beside it.
 func (e ConfigExpr) Requires(m CPEMatch) (groups [][]ConfigMatch, ok bool) {
 	if e.Unreadable != "" || e.Negate || (e.Operator != "AND" && e.Operator != "OR") {
 		return nil, false
@@ -232,7 +247,7 @@ func (e ConfigExpr) Requires(m CPEMatch) (groups [][]ConfigMatch, ok bool) {
 			return nil, false
 		}
 		for _, c := range n.Matches {
-			if c.Unreadable != "" {
+			if !c.Readable() {
 				return nil, false
 			}
 		}

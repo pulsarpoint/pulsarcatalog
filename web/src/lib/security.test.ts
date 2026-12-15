@@ -514,6 +514,13 @@ describe('the condition of a CPE match', () => {
 			'Only when running on or with: microsoft windows, microsoft windows_10 1809'
 		);
 	});
+	it('is unclear, never an empty name, when a name has no part, vendor or product', () => {
+		const unclear = 'Only under a further condition this page cannot spell out.';
+		expect(conditionText(cond([{ names: [cn({ part: '', vendor: '', product: '' })] }]))).toBe(unclear);
+		expect(conditionText(cond([{ names: [cn({}), cn({ part: '' })] }]))).toBe(unclear);
+		expect(conditionText(cond([{ names: [cn({})] }, { names: [cn({ vendor: '' })] }]))).toBe(unclear);
+		expect(conditionText(cond([{ names: [cn({ product: '' })] }]))).toBe(unclear);
+	});
 	it('words the versions of a name that has a bound', () => {
 		const n = cn({ product: 'linux_kernel', end_excluding: '5.10' });
 		expect(conditionText(cond([{ names: [n] }])).endsWith(' ' + versionRange(n))).toBe(true);

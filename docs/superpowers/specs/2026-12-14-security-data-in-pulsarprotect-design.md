@@ -385,6 +385,10 @@ anywhere. That kind is fully described by its match rows and has no configuratio
 *(my call)*. Anything else is kept whole: a match that is not vulnerable, an `AND` at the
 configuration **or inside a single node**, a negation at either level.
 
+A match the `cpe` package refused is
+`{"vulnerable": …, "unreadable": "<the criteria as written, or (no criteria)>"}` with no name
+fields; a reader takes a match without `part` as unreadable and answers "cannot say".
+
 If the copied list, names and detail queries turn out to read a column or table not listed
 here, it is added to the part it belongs to (or as a new whole part) before the format is
 first published; after that a change of shape is a new `format`.
@@ -433,7 +437,10 @@ first published; after that a change of shape is a new `format`.
 - **Every CPE name inside an expression is read by the `cpe` package**, as the vulnerable ones
   are today. An expression holding a name the package refuses is stored with that match
   marked unreadable rather than dropped, so a reader can answer "cannot say" instead of
-  taking the condition for absent.
+  taking the condition for absent. The marker is never empty: it is the criteria as written,
+  or `(no criteria)` when the source gave none (`""`, `null` or no `criteria` at all). A
+  reader takes any match without a `part` as unreadable too, so an expression stored before
+  the marker was never empty reads the same way.
 - **Everything is read again once, and every skip is switched off for that run.** There are
   four independent "unchanged" checks, and clearing only some would parse the files again
   while leaving the stored records as they are, without their conditions:
