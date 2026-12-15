@@ -2,9 +2,10 @@
 -- plan docs/superpowers/plans/2026-12-15-cpe-conditions-in-the-importers.md): the importers keep
 -- the whole applicability expression where it says more than its vulnerable names (a product
 -- vulnerable only on a platform), and every "affected" entry of a CVE record that lists CPE
--- names. All of it is sec_ data: public, importable again, left out of backups. Nothing reads it
--- yet but the importers' own tests; sec_cpe_matches keeps its meaning (one row per vulnerable
--- match the cpe package reads).
+-- names. All of it is sec_ data: public, importable again, left out of backups. The CVE page
+-- reads it (sec_cpe_configurations for what a match requires, the new columns of
+-- sec_cna_affected for its "Affected, by the publisher" card); sec_cpe_matches keeps its meaning
+-- (one row per vulnerable match the cpe package reads).
 
 -- Where a match row came from. configuration_ord is the position of the stored configuration
 -- (sec_cpe_configurations) the match belongs to, NULL when its configuration says no more than

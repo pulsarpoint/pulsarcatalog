@@ -275,8 +275,10 @@ func configurationRows(cve string, cfgs []security.Configuration) []configuratio
 
 // WriteNVD writes the items whose Hash differs from the stored item_hash (or that are new): the
 // sec_nvd row, and the item's rows of sec_cpe_matches and sec_cpe_configurations with source
-// 'nvd' replaced (rows of other sources stay). One transaction, in statements of batchRows rows.
-// changed is how many it wrote. An id twice in one call is written once, as its last copy.
+// 'nvd' replaced (rows of other sources stay). Every match and configuration row it writes has
+// source 'nvd', whatever Source the item's values carry. One transaction, in statements of
+// batchRows rows. changed is how many it wrote. An id twice in one call is written once, as its
+// last copy.
 func (s *Store) WriteNVD(ctx context.Context, items []security.NVDItem) (changed int, err error) {
 	type nvdRow struct {
 		CVE      string  `json:"cve_id"`
@@ -353,7 +355,10 @@ func (s *Store) WriteNVD(ctx context.Context, items []security.NVDItem) (changed
 				mrows = append(mrows, matchRow{it.ID, i, m.Part, m.Vendor, m.Product, m.Version, m.Update,
 					m.StartIncluding, m.StartExcluding, m.EndIncluding, m.EndExcluding, m.Rest, m.ConfigurationOrd, m.AffectedEntry})
 			}
-			frows = append(frows, configurationRows(it.ID, it.Configurations)...)
+			for _, r := range configurationRows(it.ID, it.Configurations) {
+				r.Source = "nvd" // as InsertNVDMatches writes every match: the delete is for 'nvd' only
+				frows = append(frows, r)
+			}
 		}
 		if len(nrows) == 0 {
 			continue
@@ -427,7 +432,8 @@ func (s *Store) CVEHashes(ctx context.Context) (map[string]string, error) {
 
 // WriteCVEs upserts the records and replaces, for each, its sec_cna_affected rows and its
 // sec_cpe_matches and sec_cpe_configurations rows with source 'cna' or 'adp' (rows of source
-// 'nvd' stay). A rejected record keeps its sec_cves row and has no rows in the three others. One
+// 'nvd' stay). The rows written are the ones the record carries: the CVE list's reader gives a
+// rejected record none, so it keeps its sec_cves row and has no rows in the three others. One
 // transaction, in statements of batchRows rows. An id twice in one call is written once, the
 // last record winning.
 func (s *Store) WriteCVEs(ctx context.Context, recs []security.CVE) error {

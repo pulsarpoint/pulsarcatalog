@@ -56,8 +56,8 @@ type RawConfig struct {
 	Nodes    []RawNode   `json:"nodes"`
 }
 
-// ConfigMatch is one name of a stored expression. Unreadable holds the criteria as written
-// when ReadCPEMatch refused it; the name fields are then empty.
+// ConfigMatch is one name of a stored expression. Unreadable holds the criteria as written, each
+// U+0000 replaced by U+FFFD, when ReadCPEMatch refused it; the name fields are then empty.
 type ConfigMatch struct {
 	Vulnerable     bool   `json:"vulnerable"`
 	Unreadable     string `json:"unreadable,omitempty"`
@@ -109,7 +109,8 @@ var (
 	MaxConfigNodes = 4 * 262
 	// CVE-2023-5113 (NVD): 1,133 names in one configuration.
 	MaxConfigMatches = 4 * 1133
-	// CVE-2023-5113 as it is stored: 126,643 bytes.
+	// The cap compares the expression as the importer marshals it: CVE-2023-5113's is 126,643
+	// bytes (Postgres' own text form of the same JSONB is longer).
 	MaxConfigBytes = 4 * 126_643
 )
 
@@ -152,7 +153,10 @@ func ReadConfiguration(source string, raw RawConfig) (matches []CPEMatch, expr C
 			m, err := ReadCPEMatch(source, rm.Criteria, rm.StartIncluding, rm.StartExcluding, rm.EndIncluding, rm.EndExcluding)
 			if err != nil {
 				refused++
-				node.Matches = append(node.Matches, ConfigMatch{Vulnerable: rm.Vulnerable, Unreadable: rm.Criteria})
+				// U+0000 becomes U+FFFD: the database refuses U+0000, and a name that does not read
+				// must not cost the whole item or record.
+				unreadable := strings.ReplaceAll(rm.Criteria, "\x00", "\uFFFD")
+				node.Matches = append(node.Matches, ConfigMatch{Vulnerable: rm.Vulnerable, Unreadable: unreadable})
 				continue
 			}
 			if rm.Vulnerable {

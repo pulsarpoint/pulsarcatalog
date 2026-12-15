@@ -894,6 +894,61 @@ func TestTheConditionsFixturesKeepOneConfiguration(t *testing.T) {
 	}
 }
 
+// A name ReadCPEMatch refuses inside a kept configuration is stored as written with U+FFFD for
+// U+0000, so it never costs the record (before conditions were kept, it was simply dropped).
+func TestARefusedNameWithUPlus0000InAConditionIsRead(t *testing.T) {
+	raw := `{"cveMetadata":{"cveId":"CVE-2024-5559","state":"PUBLISHED"},"containers":{"cna":{"cpeApplicability":[
+		{"operator":"AND","nodes":[
+		 {"operator":"OR","cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:widget:*:*:*:*:*:*:*:*"}]},
+		 {"operator":"OR","cpeMatch":[{"vulnerable":false,"criteria":"cpe:2.3:o:acme\u0000:os"}]}]}]}}}`
+	c, refused, err := Parse([]byte(raw))
+	if err != nil || refused != 1 || len(c.Configurations) != 1 || len(c.CPEs) != 1 {
+		t.Fatalf("%+v refused %d (%v)", c, refused, err)
+	}
+	if got := c.Configurations[0].Expr.Nodes[1].Matches[0].Unreadable; got != "cpe:2.3:o:acme\uFFFD:os" {
+		t.Errorf("unreadable %q", got)
+	}
+}
+
+// Two ADP containers, each with one kept configuration at its own position 0: the configurations
+// are numbered on through the containers of the source (0 and 1), each match points at its own,
+// and the publisher's are numbered apart (its kept one is 0).
+func TestTwoADPContainersNumberTheirConfigurationsOn(t *testing.T) {
+	cfg := func(product, os string) string {
+		return `{"operator":"AND","nodes":[
+		 {"operator":"OR","cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:acme:` + product + `:*:*:*:*:*:*:*:*"}]},
+		 {"operator":"OR","cpeMatch":[{"vulnerable":false,"criteria":"cpe:2.3:o:acme:` + os + `:-:*:*:*:*:*:*:*"}]}]}`
+	}
+	raw := `{"cveMetadata":{"cveId":"CVE-2099-1101","state":"PUBLISHED"},"containers":{
+		"cna":{"providerMetadata":{"shortName":"acme"},"cpeApplicability":[` + cfg("widget", "os_cna") + `]},
+		"adp":[
+		 {"providerMetadata":{"shortName":"first-ADP"},"cpeApplicability":[` + cfg("gadget", "os_one") + `]},
+		 {"providerMetadata":{"shortName":"second-ADP"},"cpeApplicability":[` + cfg("gizmo", "os_two") + `]}]}}`
+	c, _, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type want struct {
+		source, container, product, os string
+		ord                            int
+	}
+	wants := []want{{"cna", "acme", "widget", "os_cna", 0}, {"adp", "first-ADP", "gadget", "os_one", 0}, {"adp", "second-ADP", "gizmo", "os_two", 1}}
+	if len(c.Configurations) != len(wants) || len(c.CPEs) != len(wants) {
+		t.Fatalf("configurations %+v cpes %+v", c.Configurations, c.CPEs)
+	}
+	for i, w := range wants {
+		cfg := c.Configurations[i]
+		if cfg.Source != w.source || cfg.Container != w.container || cfg.Ord != w.ord || len(cfg.Expr.Nodes) != 2 ||
+			cfg.Expr.Nodes[1].Matches[0].Product != w.os {
+			t.Errorf("configuration %d: %+v", i, cfg)
+		}
+		m := c.CPEs[i]
+		if m.Source != w.source || m.Product != w.product || m.ConfigurationOrd == nil || *m.ConfigurationOrd != w.ord {
+			t.Errorf("match %d: %+v", i, m)
+		}
+	}
+}
+
 // U+0000 in a new field refuses the record as in any other text it stores.
 func TestARecordWithUPlus0000InAPlatformIsRefused(t *testing.T) {
 	for _, raw := range []string{

@@ -1430,3 +1430,175 @@ func TestTheAffectedCardListsEveryRowThePublishersFirst(t *testing.T) {
 		}
 	}
 }
+
+// One CVE with an NVD configuration 0 and a publisher's configuration 0, the same vulnerable name
+// in both, each requiring something else: each row shows its own source's expression. The pairing
+// is by source and number, never by the number alone.
+func TestAMatchIsPairedWithItsOwnSourcesConfiguration(t *testing.T) {
+	st := catalogue(t)
+	ctx := t.Context()
+	const id = "CVE-2026-0101"
+	zero := 0
+	widget := security.CPEMatch{Part: "a", Vendor: "acme", Product: "widget", EndExcluding: "2.0", ConfigurationOrd: &zero}
+	nvdMatch, cnaMatch := widget, widget
+	nvdMatch.Source, cnaMatch.Source = "nvd", "cna"
+	windows := security.ConfigMatch{Part: "o", Vendor: "microsoft", Product: "windows"}
+	linux := security.ConfigMatch{Part: "o", Vendor: "linux", Product: "linux_kernel"}
+	if _, err := st.WriteNVD(ctx, []security.NVDItem{{ID: id, Status: "Analyzed", Hash: "h-" + id,
+		Matches:        []security.CPEMatch{nvdMatch},
+		Configurations: []security.Configuration{{Source: "nvd", Ord: 0, Expr: widgetExpr(windows)}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteCVEs(ctx, []security.CVE{{ID: id, State: "published", Hash: "r-" + id,
+		CPEs:           []security.CPEMatch{cnaMatch},
+		Configurations: []security.Configuration{{Source: "cna", Ord: 0, Container: "acme", Expr: widgetExpr(linux)}}}}); err != nil {
+		t.Fatal(err)
+	}
+	ms, _, _, err := st.CVEMatches(ctx, id, 1)
+	if err != nil || len(ms) != 2 {
+		t.Fatalf("%+v (%v)", ms, err)
+	}
+	want := map[string]string{"nvd": "windows", "cna": "linux_kernel"}
+	for _, m := range ms {
+		c := m.Condition
+		if c == nil || c.Unclear || len(c.Groups) != 1 || len(c.Groups[0].Names) != 1 || c.Groups[0].Names[0].Product != want[m.Source] {
+			t.Errorf("%s row: condition %+v, want one group of %s", m.Source, c, want[m.Source])
+		}
+		delete(want, m.Source)
+	}
+	if len(want) != 0 {
+		t.Errorf("no row of %v", want)
+	}
+}
+
+// Two rows of one source on one page that belong to different configurations (0 and 1 of the
+// fixture's CVE-2099-0002) each show their own configuration's group.
+func TestRowsOfTwoConfigurationsEachShowTheirOwn(t *testing.T) {
+	st := catalogue(t)
+	writeNVDFixture(t, st)
+	ms, _, _, err := st.CVEMatches(t.Context(), "CVE-2099-0002", 1)
+	if err != nil || len(ms) != 2 {
+		t.Fatalf("%+v (%v)", ms, err)
+	}
+	want := map[string]string{"2.4.60": "windows", "2.4.55": "linux_kernel"}
+	for _, m := range ms {
+		c := m.Condition
+		if m.Source != "nvd" || c == nil || c.Unclear || len(c.Groups) != 1 || len(c.Groups[0].Names) != 1 ||
+			c.Groups[0].Names[0].Product != want[m.EndExcluding] {
+			t.Errorf("row before %s: condition %+v, want one group of %q", m.EndExcluding, c, want[m.EndExcluding])
+		}
+		delete(want, m.EndExcluding)
+	}
+	if len(want) != 0 {
+		t.Errorf("no row before %v", want)
+	}
+}
+
+// The publisher's AND configuration of CVE-2099-1004, read by the CVE list's reader: the gadget
+// row applies only on Windows; the widget row (a plain list, not stored) applies as it stands.
+func TestThePublishersConditionShowsOnItsRow(t *testing.T) {
+	st := catalogue(t)
+	writeCVEFixture(t, st, "CVE-2099-1004")
+	ms, _, _, err := st.CVEMatches(t.Context(), "CVE-2099-1004", 1)
+	if err != nil || len(ms) != 2 {
+		t.Fatalf("%+v (%v)", ms, err)
+	}
+	for _, m := range ms {
+		switch m.Product {
+		case "widget":
+			if m.Source != "cna" || m.Condition != nil {
+				t.Errorf("widget row %+v condition %+v", m, m.Condition)
+			}
+		case "gadget":
+			want := &Condition{Groups: []ConditionGroup{{Names: []ConditionName{{Part: "o", Vendor: "microsoft", Product: "windows", Version: "-"}}}}}
+			if m.Source != "cna" || m.EndExcluding != "4.2" || !reflect.DeepEqual(m.Condition, want) {
+				t.Errorf("gadget row %+v condition %+v", m, m.Condition)
+			}
+		default:
+			t.Errorf("row %+v", m)
+		}
+	}
+}
+
+// Platforms and changes read back as written.
+func TestPlatformsAndChangesReadBack(t *testing.T) {
+	st := catalogue(t)
+	writeCVEFixture(t, st, "CVE-2099-1001")
+	as, _, _, err := st.CVEAffected(t.Context(), "CVE-2099-1001", 1)
+	if err != nil || len(as) != 1 {
+		t.Fatalf("%+v (%v)", as, err)
+	}
+	if !reflect.DeepEqual(as[0].Platforms, []string{"Windows", "Linux"}) {
+		t.Errorf("platforms %q", as[0].Platforms)
+	}
+	if want := []security.StatusChange{{At: "1.5", Status: "unaffected"}, {At: "1.8", Status: "affected"}}; !reflect.DeepEqual(as[0].Changes, want) {
+		t.Errorf("changes %+v", as[0].Changes)
+	}
+}
+
+// Stored changes that do not decode never read as "no changes", which would show the version's
+// status as settled: they are the one unknown change the CVE list's reader writes for changes it
+// cannot read. Platforms that do not decode are none.
+func TestChangesThatDoNotDecodeAreUnknown(t *testing.T) {
+	st := catalogue(t)
+	writeCVEFixture(t, st, "CVE-2099-1001")
+	if _, err := st.db.ExecContext(t.Context(), `UPDATE sec_cna_affected SET changes = '{"x":1}', platforms = '{"x":1}' WHERE cve_id = 'CVE-2099-1001'`); err != nil {
+		t.Fatal(err)
+	}
+	as, _, _, err := st.CVEAffected(t.Context(), "CVE-2099-1001", 1)
+	if err != nil || len(as) != 1 {
+		t.Fatalf("%+v (%v)", as, err)
+	}
+	if want := []security.StatusChange{{At: "", Status: "unknown"}}; !reflect.DeepEqual(as[0].Changes, want) {
+		t.Errorf("changes %+v", as[0].Changes)
+	}
+	if !reflect.DeepEqual(as[0].Platforms, []string{}) {
+		t.Errorf("platforms %q", as[0].Platforms)
+	}
+}
+
+// WriteNVD replaces only the NVD's configurations, so every configuration it writes is the
+// NVD's, whatever Source the item's configurations carry.
+func TestWriteNVDStoresEveryConfigurationAsTheNVDs(t *testing.T) {
+	st := catalogue(t)
+	ctx := t.Context()
+	const id = "CVE-2026-0102"
+	zero, one := 0, 1
+	match := func(ord *int) security.CPEMatch {
+		return security.CPEMatch{Source: "nvd", Part: "a", Vendor: "acme", Product: "widget", EndExcluding: "2.0", ConfigurationOrd: ord}
+	}
+	expr := widgetExpr(security.ConfigMatch{Part: "o", Vendor: "microsoft", Product: "windows"})
+	if _, err := st.WriteNVD(ctx, []security.NVDItem{{ID: id, Status: "Analyzed", Hash: "h-" + id,
+		Matches:        []security.CPEMatch{match(&zero), match(&one)},
+		Configurations: []security.Configuration{{Source: "", Ord: 0, Expr: expr}, {Source: "cna", Ord: 1, Expr: expr}}}}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.db.QueryContext(ctx, `SELECT source FROM sec_cpe_configurations WHERE cve_id = $1 ORDER BY configuration_ord`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var sources []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		sources = append(sources, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(sources, []string{"nvd", "nvd"}) {
+		t.Errorf("sources %q", sources)
+	}
+	ms, _, _, err := st.CVEMatches(ctx, id, 1)
+	if err != nil || len(ms) != 2 {
+		t.Fatalf("%+v (%v)", ms, err)
+	}
+	for i, m := range ms {
+		if m.Condition == nil || m.Condition.Unclear || len(m.Condition.Groups) != 1 {
+			t.Errorf("row %d: condition %+v", i, m.Condition)
+		}
+	}
+}

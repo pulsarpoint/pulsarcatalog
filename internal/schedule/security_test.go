@@ -1351,8 +1351,10 @@ func (sr *secRig) serveConditions() {
 	})
 }
 
-// Each feed's counts say how many configurations the run wrote and how many of them were stored
-// as unreadable; the NVD's stay those of the last run that read something when no year is read.
+// Each feed's counts say how many configurations the run read and how many of them were stored
+// as unreadable: for the NVD, every item of each year read, items the store then skips as
+// unchanged included; for the CVE list, the records the run writes. The NVD's stay those of the
+// last run that read something when no year is read.
 func TestTheImportsCountTheirConfigurations(t *testing.T) {
 	sr := newSecRig(t)
 	sr.serveConditions()
@@ -1433,6 +1435,11 @@ func TestRecordsImportedBeforeTheUpgradeGetTheirConditions(t *testing.T) {
 		}
 		sr.exec(`INSERT INTO sec_cves (id, state, record_hash) VALUES ($1, $2, $3)`, c.ID, c.State, c.Hash)
 	}
+	// rows of the old shape (only the columns of migration 29), each with a product today's
+	// readers never write: the re-read replaces a record's or an item's rows, so none is left
+	sr.exec(`INSERT INTO sec_cna_affected (cve_id, ord, vendor, product, status) VALUES ('CVE-2099-1001', 0, 'Acme', 'old-shape-row', 'affected')`)
+	sr.exec(`INSERT INTO sec_cpe_matches (cve_id, source, ord, part, vendor, product) VALUES
+		('CVE-2099-1001', 'cna', 0, 'a', 'acme', 'old-shape-row'), ('CVE-2099-0001', 'nvd', 0, 'a', 'acme', 'old-shape-row')`)
 	sr.exec(`INSERT INTO sec_feeds (name, version, imported_at) VALUES ('cvelist', $1, $2), ('nvd', 'the version before the upgrade', $2)`,
 		archiveName, earlier)
 
@@ -1477,6 +1484,14 @@ func TestRecordsImportedBeforeTheUpgradeGetTheirConditions(t *testing.T) {
 	} {
 		if n := sr.count(q); n != 1 {
 			t.Errorf("%d rows: %s", n, q)
+		}
+	}
+	for _, q := range []string{
+		`SELECT count(*) FROM sec_cna_affected WHERE product = 'old-shape-row'`,
+		`SELECT count(*) FROM sec_cpe_matches WHERE product = 'old-shape-row'`,
+	} {
+		if n := sr.count(q); n != 0 {
+			t.Errorf("%d rows of the old shape left: %s", n, q)
 		}
 	}
 	if h := text(hashesText); h != oldHashes {

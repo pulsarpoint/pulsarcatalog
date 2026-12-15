@@ -306,11 +306,12 @@ func attrText(a cpe.Attr) string {
 	return a.FormattedString()
 }
 
-// NameAffected is one "affected" statement of a CNA record by name.
+// NameAffected is one "affected" statement of a CVE record by name, from the publisher's
+// container or an ADP container (Source).
 type NameAffected struct {
 	Vendor, Product, DefaultStatus, Version, LessThan, LessThanOrEqual, VersionType, Status string
 	Source                                                                                  string         // "cna" or "adp"; the store writes "cna" for ""
-	EntryOrd                                                                                int            // position of the entry in its record's affected list
+	EntryOrd                                                                                int            // position of the entry among the record's entries of Source, counted on through its containers
 	Container                                                                               string         // short name of the organisation whose container gave the entry
 	Platforms                                                                               []string       // the entry's platforms
 	Changes                                                                                 []StatusChange // the entry's version status changes

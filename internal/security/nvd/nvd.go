@@ -186,16 +186,18 @@ func score(v *vulnerability) security.CVSS {
 }
 
 // Read streams the "vulnerabilities" array and calls fn for each item; it never holds the file in
-// memory. Each configuration is read whole by security.ReadConfiguration: the vulnerable names it
-// reads are the item's matches (those of a negated configuration or node too), and a configuration
-// that says more than its names do (a negation, an AND of several nodes, a name that is only a
-// requirement, an operator that is not AND or OR, of any JSON type) is kept in the item's Configurations, each of
-// its matches pointing at it. refused counts the CPE strings ReadCPEMatch refused, vulnerable or
-// not. An item whose vulnStatus is "Rejected" is passed on with no matches and no configurations. An item with U+0000 in a text it stores is not passed on: the
-// database would refuse its whole batch, on every run. skipped counts those items, so one of them
-// never stops its year, and the year is not read again for it (the item comes back when NVD
-// changes the file). A row stored for that CVE by an earlier run stays as it was. A file that
-// ends before the array does is an error. r is read to its end, and an error there is Read's.
+// memory. Each configuration is read whole by security.ReadConfiguration. The vulnerable names it
+// reads are the item's matches (those of a negated configuration or node too). A configuration
+// that says more than its names do is kept in the item's Configurations, each of its matches
+// pointing at it: a negation, an AND of several nodes, a name that is only a requirement, or an
+// operator that is not AND or OR (an operator of any JSON type is read; see
+// security.RawOperator). refused counts the CPE strings ReadCPEMatch refused, vulnerable or not.
+// An item whose vulnStatus is "Rejected" is passed on with no matches and no configurations. An
+// item with U+0000 in a text it stores is not passed on: the database would refuse its whole
+// batch, on every run. skipped counts those items, so one of them never stops its year, and the
+// year is not read again for it (the item comes back when NVD changes the file). A row stored for
+// that CVE by an earlier run stays as it was. A file that ends before the array does is an error.
+// r is read to its end, and an error there is Read's.
 func Read(r io.Reader, fn func(security.NVDItem) error) (refused, skipped int, err error) {
 	dec := json.NewDecoder(r)
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {

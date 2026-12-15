@@ -773,9 +773,14 @@ func (s *Store) CVEMatches(ctx context.Context, id string, pageNo int64) (rows [
 		if err != nil {
 			return nil, false, 0, db.CleanError(err)
 		}
-		byKey := make(map[pair]json.RawMessage, len(cfgs))
+		// Each configuration is decoded once, however many rows of the page point at it; one that
+		// does not decode stays nil, as a missing one.
+		byKey := make(map[pair]*security.ConfigExpr, len(cfgs))
 		for _, c := range cfgs {
-			byKey[pair{c.Source, c.ConfigurationOrd}] = c.Configuration
+			var expr security.ConfigExpr
+			if json.Unmarshal(c.Configuration, &expr) == nil {
+				byKey[pair{c.Source, c.ConfigurationOrd}] = &expr
+			}
 		}
 		for i, m := range got {
 			if m.ConfigurationOrd.Valid {
@@ -787,13 +792,12 @@ func (s *Store) CVEMatches(ctx context.Context, id string, pageNo int64) (rows [
 	return rows, more, total, db.CleanError(err)
 }
 
-// conditionOf reads what a stored configuration (raw; empty when the row is missing) demands
-// beside the match row m. nil: the row applies as it stands. Anything the page cannot spell out
-// is Unclear, with no groups (never null).
-func conditionOf(raw json.RawMessage, m CPEMatchRow) *Condition {
+// conditionOf reads what a stored configuration (expr, decoded; nil when the row is missing or
+// does not decode) demands beside the match row m. nil: the row applies as it stands. Anything
+// the page cannot spell out is Unclear, with no groups (never null).
+func conditionOf(expr *security.ConfigExpr, m CPEMatchRow) *Condition {
 	unclear := &Condition{Groups: []ConditionGroup{}, Unclear: true}
-	var expr security.ConfigExpr
-	if len(raw) == 0 || json.Unmarshal(raw, &expr) != nil {
+	if expr == nil {
 		return unclear
 	}
 	groups, ok := expr.Requires(security.CPEMatch{Source: m.Source, Part: m.Part, Vendor: m.Vendor, Product: m.Product,
@@ -836,7 +840,11 @@ func (s *Store) CVEAffected(ctx context.Context, id string, pageNo int64) (rows 
 		if err := json.Unmarshal(a.Platforms, &rows[i].Platforms); err != nil || rows[i].Platforms == nil {
 			rows[i].Platforms = []string{}
 		}
-		if err := json.Unmarshal(a.Changes, &rows[i].Changes); err != nil || rows[i].Changes == nil {
+		// Changes that do not decode are never "none", which would show the status as settled: they
+		// are the one unknown change the CVE list's reader writes for changes it cannot read.
+		if err := json.Unmarshal(a.Changes, &rows[i].Changes); err != nil {
+			rows[i].Changes = []security.StatusChange{{At: "", Status: "unknown"}}
+		} else if rows[i].Changes == nil {
 			rows[i].Changes = []security.StatusChange{}
 		}
 		if a.Named && a.Counts { // a row the names do not count would link to a list without this CVE

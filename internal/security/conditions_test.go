@@ -138,6 +138,23 @@ func TestANameThatIsRefusedIsMarkedNotDropped(t *testing.T) {
 	}
 }
 
+// A refused name holding U+0000 is kept with U+FFFD in its place: the database refuses U+0000, and
+// the name must not cost the whole item or record.
+func TestARefusedNameKeepsNoUPlus0000(t *testing.T) {
+	raw := runningOn()
+	raw.Nodes[1] = RawNode{Operator: "OR", Matches: []RawMatch{nm("cpe:2.3:x:b\x00ad\x00")}}
+	_, expr, keep, refused := ReadConfiguration("nvd", raw)
+	if refused != 1 || !keep {
+		t.Fatalf("refused=%d keep=%v", refused, keep)
+	}
+	if got := expr.Nodes[1].Matches[0]; got != (ConfigMatch{Unreadable: "cpe:2.3:x:b\uFFFDad\uFFFD"}) {
+		t.Errorf("got %q", got.Unreadable)
+	}
+	if HasNUL(expr) {
+		t.Error("the expression holds U+0000")
+	}
+}
+
 func TestAnUnknownOperatorMakesTheExpressionUnreadable(t *testing.T) {
 	raw := runningOn()
 	raw.Operator = "XOR"
@@ -255,6 +272,37 @@ func TestRequires(t *testing.T) {
 		if groups, ok := c.e.Requires(c.m); ok {
 			t.Errorf("%s: ok with %+v", c.name, groups)
 		}
+	}
+}
+
+// A match in two nodes of an AND meets both itself: what it requires is the other nodes only, and
+// when there are none it applies as it stands (no node is left that it does not meet).
+func TestAMatchInTwoNodesOfAnAndRequiresOnlyTheOthers(t *testing.T) {
+	widget := vm("cpe:2.3:a:acme:widget:*:*:*:*:*:*:*:*")
+	widget.EndExcluding = "2.0"
+	windows := nm("cpe:2.3:o:microsoft:windows:-:*:*:*:*:*:*:*")
+	three := RawConfig{Operator: "AND", Nodes: []RawNode{
+		{Operator: "OR", Matches: []RawMatch{widget}},
+		{Operator: "OR", Matches: []RawMatch{nm("cpe:2.3:o:linux:linux_kernel:-:*:*:*:*:*:*:*"), widget}},
+		{Operator: "OR", Matches: []RawMatch{windows}},
+	}}
+	ms, expr, keep, _ := ReadConfiguration("nvd", three)
+	if !keep || len(ms) != 2 || ms[0] != ms[1] {
+		t.Fatalf("keep=%v matches=%+v", keep, ms)
+	}
+	groups, ok := expr.Requires(ms[0])
+	if !ok || len(groups) != 1 || len(groups[0]) != 1 || groups[0][0].Product != "windows" {
+		t.Errorf("three nodes: %+v ok=%v", groups, ok)
+	}
+
+	// Only the two nodes that both hold it: nothing is left that it does not meet.
+	two := RawConfig{Operator: "AND", Nodes: three.Nodes[:2]}
+	ms, expr, keep, _ = ReadConfiguration("nvd", two)
+	if !keep {
+		t.Fatal("AND of two nodes not kept")
+	}
+	if groups, ok = expr.Requires(ms[0]); !ok || len(groups) != 0 {
+		t.Errorf("two nodes: %+v ok=%v", groups, ok)
 	}
 }
 
