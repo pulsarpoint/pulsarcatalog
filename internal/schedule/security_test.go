@@ -1068,8 +1068,12 @@ func TestSmallBatchesImportTheSame(t *testing.T) {
 			if nvdRun.Run.Result != "2 of 2 years read, 3 CVEs changed"+wait("0") || cveRun.Run.Result != "3 records, 3 changed, 0 not read ("+archiveName+")"+wait("0") {
 				t.Errorf("nvd %+v; cvelist %+v", nvdRun.Run, cveRun.Run)
 			}
-			if a, b, m := sr.count(`SELECT count(*) FROM sec_nvd`), sr.count(`SELECT count(*) FROM sec_cves`), sr.count(`SELECT count(*) FROM sec_cpe_matches`); a != 3 || b != 3 || m != 5 {
+			if a, b, m := sr.count(`SELECT count(*) FROM sec_nvd`), sr.count(`SELECT count(*) FROM sec_cves`), sr.count(`SELECT count(*) FROM sec_cpe_matches`); a != 3 || b != 3 || m != 6 {
 				t.Errorf("sec_nvd %d, sec_cves %d, sec_cpe_matches %d", a, b, m)
+			}
+			// the sixth row is a negated node's vulnerable name, of a CVE that had rows already
+			if n := sr.count(`SELECT count(DISTINCT cve_id) FROM sec_cpe_matches`); n != 2 {
+				t.Errorf("%d CVEs with match rows", n)
 			}
 		})
 	}

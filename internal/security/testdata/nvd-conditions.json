@@ -1,0 +1,34 @@
+{"resultsPerPage":5,"startIndex":0,"totalResults":5,"format":"NVD_CVE","version":"2.0","timestamp":"2026-12-15T08:00:00.000","vulnerabilities":[
+ {"cve":{"id":"CVE-2099-0001","published":"2099-01-01T00:00:00.000","lastModified":"2099-01-02T00:00:00.000","vulnStatus":"Analyzed",
+  "configurations":[{"operator":"AND","nodes":[
+   {"operator":"OR","negate":false,"cpeMatch":[
+    {"vulnerable":true,"criteria":"cpe:2.3:a:apache:http_server:*:*:*:*:*:*:*:*","versionEndExcluding":"2.4.60","matchCriteriaId":"A1"}]},
+   {"operator":"OR","negate":false,"cpeMatch":[
+    {"vulnerable":false,"criteria":"cpe:2.3:o:microsoft:windows_10:-:*:*:*:*:*:*:*","matchCriteriaId":"A2"},
+    {"vulnerable":false,"criteria":"cpe:2.3:o:microsoft:windows_11:-:*:*:*:*:*:*:*","matchCriteriaId":"A3"}]}]}]}},
+ {"cve":{"id":"CVE-2099-0002","published":"2099-01-01T00:00:00.000","lastModified":"2099-01-02T00:00:00.000","vulnStatus":"Analyzed",
+  "configurations":[
+   {"operator":"AND","nodes":[
+    {"operator":"OR","negate":false,"cpeMatch":[
+     {"vulnerable":true,"criteria":"cpe:2.3:a:apache:http_server:*:*:*:*:*:*:*:*","versionEndExcluding":"2.4.60","matchCriteriaId":"B1"}]},
+    {"operator":"OR","negate":false,"cpeMatch":[
+     {"vulnerable":false,"criteria":"cpe:2.3:o:microsoft:windows:-:*:*:*:*:*:*:*","matchCriteriaId":"B2"}]}]},
+   {"operator":"AND","nodes":[
+    {"operator":"OR","negate":false,"cpeMatch":[
+     {"vulnerable":true,"criteria":"cpe:2.3:a:apache:http_server:*:*:*:*:*:*:*:*","versionEndExcluding":"2.4.55","matchCriteriaId":"B3"}]},
+    {"operator":"OR","negate":false,"cpeMatch":[
+     {"vulnerable":false,"criteria":"cpe:2.3:o:linux:linux_kernel:-:*:*:*:*:*:*:*","matchCriteriaId":"B4"}]}]}]}},
+ {"cve":{"id":"CVE-2099-0003","published":"2099-01-01T00:00:00.000","lastModified":"2099-01-02T00:00:00.000","vulnStatus":"Analyzed",
+  "configurations":[{"nodes":[{"operator":"OR","negate":false,"cpeMatch":[
+    {"vulnerable":true,"criteria":"cpe:2.3:a:acme:widget:1.0:*:*:*:*:*:*:*","matchCriteriaId":"C1"},
+    {"vulnerable":true,"criteria":"cpe:2.3:a:acme:widget:1.1:*:*:*:*:*:*:*","matchCriteriaId":"C2"}]}]}]}},
+ {"cve":{"id":"CVE-2099-0004","published":"2099-01-01T00:00:00.000","lastModified":"2099-01-02T00:00:00.000","vulnStatus":"Analyzed",
+  "configurations":[
+   {"nodes":[{"operator":"OR","negate":true,"cpeMatch":[
+    {"vulnerable":true,"criteria":"cpe:2.3:a:acme:gadget:2.0:*:*:*:*:*:*:*","matchCriteriaId":"D1"}]}]},
+   {"operator":"XOR","nodes":[{"operator":"OR","negate":false,"cpeMatch":[
+    {"vulnerable":true,"criteria":"cpe:2.3:a:acme:gizmo:3.0:*:*:*:*:*:*:*","matchCriteriaId":"D2"}]}]}]}},
+ {"cve":{"id":"CVE-2099-0005","published":"2099-01-01T00:00:00.000","lastModified":"2099-01-02T00:00:00.000","vulnStatus":"Rejected",
+  "configurations":[{"nodes":[{"operator":"OR","negate":false,"cpeMatch":[
+    {"vulnerable":true,"criteria":"cpe:2.3:a:acme:rejected:1.0:*:*:*:*:*:*:*","matchCriteriaId":"E1"}]}]}]}}
+]}

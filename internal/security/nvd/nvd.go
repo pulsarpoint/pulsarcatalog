@@ -129,20 +129,6 @@ func Open(ctx context.Context, client *http.Client, base string, year int, sum s
 	return &unpacked{Reader: &sumReader{r: capped, h: sha256.New(), want: sum, year: year}, closers: []io.Closer{zr, resp.Body}}, nil
 }
 
-type cpeMatch struct {
-	Vulnerable     bool   `json:"vulnerable"`
-	Criteria       string `json:"criteria"`
-	StartIncluding string `json:"versionStartIncluding"`
-	StartExcluding string `json:"versionStartExcluding"`
-	EndIncluding   string `json:"versionEndIncluding"`
-	EndExcluding   string `json:"versionEndExcluding"`
-}
-
-type node struct {
-	Negate   bool       `json:"negate"`
-	CPEMatch []cpeMatch `json:"cpeMatch"`
-}
-
 type metric struct {
 	Type     string `json:"type"`
 	Severity string `json:"baseSeverity"`
@@ -165,10 +151,7 @@ type vulnerability struct {
 			V30 []metric `json:"cvssMetricV30"`
 			V2  []metric `json:"cvssMetricV2"`
 		} `json:"metrics"`
-		Configurations []struct {
-			Negate bool   `json:"negate"`
-			Nodes  []node `json:"nodes"`
-		} `json:"configurations"`
+		Configurations []security.RawConfig `json:"configurations"`
 	} `json:"cve"`
 }
 
@@ -203,8 +186,12 @@ func score(v *vulnerability) security.CVSS {
 }
 
 // Read streams the "vulnerabilities" array and calls fn for each item; it never holds the file in
-// memory. refused counts CPE strings ReadCPEMatch refused. An item whose vulnStatus is "Rejected"
-// is passed on with no matches. An item with U+0000 in a text it stores is not passed on: the
+// memory. Each configuration is read whole by security.ReadConfiguration: the vulnerable names it
+// reads are the item's matches (those of a negated configuration or node too), and a configuration
+// that says more than its names do (a negation, an AND of several nodes, a name that is only a
+// requirement, an operator that is not AND or OR) is kept in the item's Configurations, each of
+// its matches pointing at it. refused counts the CPE strings ReadCPEMatch refused, vulnerable or
+// not. An item whose vulnStatus is "Rejected" is passed on with no matches and no configurations. An item with U+0000 in a text it stores is not passed on: the
 // database would refuse its whole batch, on every run. skipped counts those items, so one of them
 // never stops its year, and the year is not read again for it (the item comes back when NVD
 // changes the file). A row stored for that CVE by an earlier run stays as it was. A file that
@@ -294,26 +281,17 @@ func parseItem(raw json.RawMessage) (security.NVDItem, int, error) {
 		return item, 0, nil
 	}
 	refused := 0
-	for _, c := range v.CVE.Configurations {
-		if c.Negate {
-			continue
-		}
-		for _, n := range c.Nodes {
-			if n.Negate {
-				continue
-			}
-			for _, m := range n.CPEMatch {
-				if !m.Vulnerable {
-					continue
-				}
-				cm, err := security.ReadCPEMatch("nvd", m.Criteria, m.StartIncluding, m.StartExcluding, m.EndIncluding, m.EndExcluding)
-				if err != nil {
-					refused++
-					continue
-				}
-				item.Matches = append(item.Matches, cm)
+	for i, c := range v.CVE.Configurations {
+		matches, expr, keep, n := security.ReadConfiguration("nvd", c)
+		refused += n
+		if keep {
+			ord := i // this configuration's own copy, so each match points at its own
+			item.Configurations = append(item.Configurations, security.Configuration{Source: "nvd", Ord: ord, Expr: expr})
+			for j := range matches {
+				matches[j].ConfigurationOrd = &ord
 			}
 		}
+		item.Matches = append(item.Matches, matches...)
 	}
 	return item, refused, nil
 }

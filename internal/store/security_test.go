@@ -342,8 +342,16 @@ func TestWriteNVD(t *testing.T) {
 	if n := count(`SELECT count(*) FROM sec_cpe_matches WHERE source = 'nvd' AND ord IN (0, 1) AND cve_id = 'CVE-2024-6387'`); n != 2 {
 		t.Fatalf("nvd match rows %d", n)
 	}
-	if n := count(`SELECT count(*) FROM sec_cpe_matches WHERE source = 'nvd'`); n != 2 {
+	// the third row is the vulnerable name of the fixture's negated node; the CVEs with rows are
+	// the same one as before
+	if n := count(`SELECT count(*) FROM sec_cpe_matches WHERE source = 'nvd'`); n != 3 {
 		t.Fatalf("all nvd match rows %d", n)
+	}
+	if n := count(`SELECT count(DISTINCT cve_id) FROM sec_cpe_matches`); n != 1 {
+		t.Fatalf("CVEs with match rows %d", n)
+	}
+	if n, err := st.CountNVDCVEsWithCPE(ctx); err != nil || n != 1 {
+		t.Fatalf("with cpe %d %v", n, err)
 	}
 	var upd, start, end string
 	var score string
@@ -385,8 +393,11 @@ func TestWriteNVDInBatches(t *testing.T) {
 		t.Fatalf("changed %d, %v", changed, err)
 	}
 	var n int
-	if err := d.QueryRowContext(ctx, `SELECT count(*) FROM sec_cpe_matches WHERE source = 'nvd'`).Scan(&n); err != nil || n != 2 {
+	if err := d.QueryRowContext(ctx, `SELECT count(*) FROM sec_cpe_matches WHERE source = 'nvd'`).Scan(&n); err != nil || n != 3 {
 		t.Fatalf("rows %d %v", n, err)
+	}
+	if err := d.QueryRowContext(ctx, `SELECT count(DISTINCT cve_id) FROM sec_cpe_matches`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("CVEs with rows %d %v", n, err)
 	}
 }
 
@@ -397,7 +408,7 @@ func TestWriteNVDTakesTheLastCopyOfAnID(t *testing.T) {
 			st, d := newStoreDB(t)
 			ctx := t.Context()
 			t.Cleanup(store.SetBatchRows(rows))
-			first := nvdFixture(t)[0] // two match rows
+			first := nvdFixture(t)[0] // three match rows
 			last := first
 			last.Hash, last.Matches, last.CVSS.Score = "last", first.Matches[:1], 5.5
 			if changed, err := st.WriteNVD(ctx, []security.NVDItem{first, last}); err != nil || changed != 1 {
@@ -551,7 +562,7 @@ func TestCountNVDCVEsWithCPE(t *testing.T) {
 	if n, err := st.CountNVDCVEsWithCPE(ctx); err != nil || n != 0 {
 		t.Fatalf("empty: %d %v", n, err)
 	}
-	if _, err := st.WriteNVD(ctx, nvdFixture(t)); err != nil { // two nvd rows, both of CVE-2024-6387
+	if _, err := st.WriteNVD(ctx, nvdFixture(t)); err != nil { // three nvd rows, all of CVE-2024-6387
 		t.Fatal(err)
 	}
 	if _, err := d.ExecContext(ctx, `INSERT INTO sec_cpe_matches (cve_id, source, ord, part, vendor, product) VALUES ('CVE-2024-0001', 'cna', 0, 'a', 'x', 'y')`); err != nil {

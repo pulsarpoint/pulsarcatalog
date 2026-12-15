@@ -58,9 +58,19 @@ func TestReadGivesEveryItem(t *testing.T) {
 	wantMatches := []security.CPEMatch{
 		{Source: "nvd", Part: "a", Vendor: "openbsd", Product: "openssh", StartIncluding: "8.5", EndExcluding: "9.8"},
 		{Source: "nvd", Part: "a", Vendor: "openbsd", Product: "openssh", Version: "4.4", Update: "p1"},
+		{Source: "nvd", Part: "a", Vendor: "openbsd", Product: "ignored_negated", Version: "1.0"},
+	}
+	// the one configuration is kept (a name that is only a requirement, and a negated node), and
+	// every match came from it
+	zero := 0
+	for i := range wantMatches {
+		wantMatches[i].ConfigurationOrd = &zero
 	}
 	if !reflect.DeepEqual(a.Matches, wantMatches) {
 		t.Fatalf("matches %+v", a.Matches)
+	}
+	if len(a.Configurations) != 1 || a.Configurations[0].Source != "nvd" || a.Configurations[0].Ord != 0 {
+		t.Fatalf("configurations %+v", a.Configurations)
 	}
 	if items[1].CVSS.Version != "" || len(items[1].Matches) != 0 {
 		t.Fatalf("item 1 %+v", items[1])
@@ -258,5 +268,103 @@ func TestAYearOverTheCapIsRefused(t *testing.T) {
 	_, _, err = readAll2(rc)
 	if err == nil || !strings.Contains(err.Error(), "cap of 200 bytes") {
 		t.Fatalf("err %v", err)
+	}
+}
+
+func conditions(t *testing.T) (map[string]security.NVDItem, int) {
+	t.Helper()
+	b, err := os.ReadFile("../testdata/nvd-conditions.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, refused, err := readAll(t, string(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]security.NVDItem{}
+	for _, it := range items {
+		byID[it.ID] = it
+	}
+	return byID, refused
+}
+
+func TestAConditionIsKeptWithItsMatches(t *testing.T) {
+	items, refused := conditions(t)
+	it := items["CVE-2099-0001"]
+	if refused != 0 || len(it.Matches) != 1 || it.Matches[0].ConfigurationOrd == nil || *it.Matches[0].ConfigurationOrd != 0 {
+		t.Fatalf("refused %d, matches %+v", refused, it.Matches)
+	}
+	if len(it.Configurations) != 1 {
+		t.Fatalf("configurations %+v", it.Configurations)
+	}
+	c := it.Configurations[0]
+	if c.Source != "nvd" || c.Ord != 0 || c.Container != "" || c.Expr.Operator != "AND" || len(c.Expr.Nodes) != 2 {
+		t.Fatalf("configuration %+v", c)
+	}
+}
+
+func TestEachRangeKeepsItsOwnEnvironment(t *testing.T) {
+	items, _ := conditions(t)
+	it := items["CVE-2099-0002"]
+	if len(it.Matches) != 2 || it.Matches[0].EndExcluding != "2.4.60" || it.Matches[1].EndExcluding != "2.4.55" {
+		t.Fatalf("matches %+v", it.Matches)
+	}
+	for i, m := range it.Matches {
+		if m.ConfigurationOrd == nil || *m.ConfigurationOrd != i {
+			t.Fatalf("match %d ConfigurationOrd %v", i, m.ConfigurationOrd)
+		}
+	}
+	if len(it.Configurations) != 2 {
+		t.Fatalf("configurations %+v", it.Configurations)
+	}
+	for i, product := range []string{"windows", "linux_kernel"} {
+		got := it.Configurations[i].Expr.Nodes[1].Matches
+		if it.Configurations[i].Ord != i || len(got) != 1 || got[0].Product != product || got[0].Vulnerable {
+			t.Fatalf("configuration %d: %+v", i, it.Configurations[i])
+		}
+	}
+}
+
+func TestAPlainListHasNoConfiguration(t *testing.T) {
+	items, _ := conditions(t)
+	it := items["CVE-2099-0003"]
+	if len(it.Matches) != 2 || len(it.Configurations) != 0 {
+		t.Fatalf("matches %+v, configurations %+v", it.Matches, it.Configurations)
+	}
+	for _, m := range it.Matches {
+		if m.ConfigurationOrd != nil {
+			t.Fatalf("ConfigurationOrd %d, want nil", *m.ConfigurationOrd)
+		}
+	}
+}
+
+func TestANegatedNodeAndAnUnknownOperatorAreStored(t *testing.T) {
+	items, _ := conditions(t)
+	it := items["CVE-2099-0004"]
+	if len(it.Configurations) != 2 {
+		t.Fatalf("configurations %+v", it.Configurations)
+	}
+	if nodes := it.Configurations[0].Expr.Nodes; len(nodes) != 1 || !nodes[0].Negate {
+		t.Fatalf("first configuration %+v", it.Configurations[0])
+	}
+	if it.Configurations[1].Ord != 1 || it.Configurations[1].Expr.Unreadable != `operator "XOR"` {
+		t.Fatalf("second configuration %+v", it.Configurations[1])
+	}
+	if len(it.Matches) != 2 {
+		t.Fatalf("matches %+v", it.Matches)
+	}
+	for i, m := range it.Matches {
+		if m.ConfigurationOrd == nil || *m.ConfigurationOrd != i {
+			t.Fatalf("match %d ConfigurationOrd %v", i, m.ConfigurationOrd)
+		}
+	}
+}
+
+// CVE-2099-0005 of the fixture is rejected and still carries a configuration.
+func TestARejectedItemHasNoConfigurations(t *testing.T) {
+	items, refused := conditions(t)
+	it, ok := items["CVE-2099-0005"]
+	if !ok || it.Status != "Rejected" || refused != 0 || len(it.Matches) != 0 || len(it.Configurations) != 0 {
+		t.Fatalf("%+v (refused %d)", it, refused)
 	}
 }
