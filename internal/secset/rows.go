@@ -215,8 +215,9 @@ type EPSS struct {
 
 func (r EPSS) PartName() string { return "epss" }
 
-// Exploit is a row of exploits (sec_exploits, all its columns). Details is the entry as the
-// source gave it (JSONB); the encoder writes it compacted.
+// Exploit is a row of exploits (sec_exploits, all its columns). Details is the JSON value as the
+// database holds it (JSONB: an object's keys reordered, a duplicate key dropped, white space
+// gone), not the source's bytes; the encoder writes it compacted.
 type Exploit struct {
 	CVEID     string          `json:"cve_id"`
 	Source    string          `json:"source"`

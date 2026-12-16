@@ -372,13 +372,13 @@ PulsarCatalog (fixed compression level, no name or time in the gzip header); a r
 expect a part's hash to stay the same across releases for the same rows, and finds parts
 through the pointer, never by a hash it remembers. A reader splits a part into lines at `\n`
 only: no line holds a raw `\n`, but a line may hold U+2028 or U+2029 unescaped inside
-`details`, which is the JSON value as the database holds it (JSONB: an object's keys
-reordered, a duplicate key dropped, white space gone), not the source's bytes. Times are RFC 3339 UTC with milliseconds
-(`2026-12-14T09:00:00.000Z`); dates are `YYYY-MM-DD`; a missing time, date or number is left
-out. A text is always written, empty or not; a list (`cwes`, `platforms`, `changes`,
-`sources`) is always written, `[]` when empty. A number that is a decimal (`cvss_score`,
-`nvd_cvss_score`, `score`, `percentile`) is a JSON number with exactly the digits Postgres
-prints (`7.5`, `10.0`, `0.00043`), never passed through a float *(my call)*.
+`details`, which is the JSON value as the database holds it (JSONB: an object's keys reordered,
+a duplicate key dropped, white space gone), not the source's bytes. Times are RFC 3339 UTC with
+milliseconds (`2026-12-14T09:00:00.000Z`); dates are `YYYY-MM-DD`; a missing time, date or
+number is left out. A text is always written, empty or not; a list (`cwes`, `platforms`,
+`changes`, `sources`) is always written, `[]` when empty. A number that is a decimal
+(`cvss_score`, `nvd_cvss_score`, `score`, `percentile`) is a JSON number with exactly the digits
+Postgres prints (`7.5`, `10.0`, `0.00043`), never passed through a float *(my call)*.
 
 `<year>` is the year in the CVE id, its four digits after `CVE-` (`CVE-2024-…` → 2024). One part
 of a kind exists for every year that has rows; a part with no rows is not made.

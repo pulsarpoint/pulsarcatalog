@@ -383,6 +383,10 @@ describe('a target\'s security line', () => {
 			'Security data: off. The target still holds the set of 2026-12-06 09:00 (150 parts, 50.0 MB); newer sets do not reach it.'
 		);
 		expect(securityTargetLine(off({ pushed_at: undefined, verified_at: undefined, made_at: undefined, parts: 0, bytes: 0 }), at)).toBe('Security data: off');
+		// pushed, but what it holds is not a set this release reads (no made_at)
+		expect(securityTargetLine(off({ verified_at: undefined, made_at: undefined, parts: 0, bytes: 0 }), at)).toBe(
+			'Security data: off. The target still holds what was pushed 2026-12-06 10:00; newer sets do not reach it.'
+		);
 		expect(securityTargetLine(off({ running: true }), at)).toBe(
 			'Security data: off. The target still holds the set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00; newer sets do not reach it.'
 		);

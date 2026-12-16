@@ -405,7 +405,8 @@ the Publishing page says the set waits:
 When a make fails (for example when the database's disk has no room for its sort files), the
 page says "the last make failed: …", the stored set is still pushed and checked as in any other
 round, and the make is tried again at every tick; the message goes at the first make that does
-not fail.
+not fail, and also when the service is restarted (the error is kept in the service's memory),
+and comes back if the next make fails.
 
 The upgrade that brings the set (migration 0032) adds the three tables, six columns on a publish
 target and two small indexes, and marks both big lists as not whole: it cannot know whether the

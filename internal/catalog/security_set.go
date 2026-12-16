@@ -212,7 +212,9 @@ func rowCVE(r secset.Row) string {
 // not make twice: the second's make finds the make lock taken and returns at once, as not needed,
 // and that call pushes the set stored then; a target's push lock is taken by one of the two
 // calls' pushes, the other's is Busy (not logged), and a push whose set is made again before it
-// writes the pointer starts again with the newer one.
+// writes the pointer starts again with the newer one. A call whose make finds the make lock taken
+// also forgets the kept error of the last make, so the page can miss that error for one tick; the
+// make that holds the lock keeps its error again if it fails.
 func (s *Service) StartSecuritySet() {
 	ctx := s.background()
 	if ctx == nil || ctx.Err() != nil { // none, or serve is stopping

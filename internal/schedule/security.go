@@ -309,7 +309,9 @@ func withRunLock(ctx context.Context, l *store.SessionLock) context.Context {
 
 // stillHeld is checked by the CVE list's and the NVD's imports before each write: once the run's
 // schedule lock is lost (its session ended), another run may be importing the list, and this one
-// writes nothing more (errImportLockLost). Without a lock in ctx there is nothing to check.
+// writes nothing more (errImportLockLost). Without a lock in ctx there is nothing to check. A
+// check that fails because ctx ended meanwhile (a stop of the service) answers ctx's error, not
+// a lost lock.
 func stillHeld(ctx context.Context) error {
 	l, _ := ctx.Value(runLockKey{}).(*store.SessionLock)
 	if l == nil {
@@ -319,6 +321,9 @@ func stillHeld(ctx context.Context) error {
 		return err
 	}
 	if l.Held(ctx) != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		return errImportLockLost
 	}
 	return nil

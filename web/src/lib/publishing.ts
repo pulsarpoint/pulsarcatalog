@@ -230,7 +230,8 @@ export function securityLeftOut(v: SecuritySet): string {
 
 /**
  * What the target holds of the security data, in one line ('' when it does not take it); at formats a time. A target that is off
- * and holds a set keeps it: the line says so, and that newer sets do not reach it. Its error is never in this line:
+ * and holds a set (or was pushed, though the set it holds cannot be read) keeps it: the line says so, and that newer sets do
+ * not reach it; it is plain "off" only when it was never pushed. Its error is never in this line:
  * securityErrorLine says it on its own.
  */
 export function securityTargetLine(t: PublishTarget, at: (s: string) => string): string {
@@ -238,7 +239,10 @@ export function securityTargetLine(t: PublishTarget, at: (s: string) => string):
 	if (!s.on) return '';
 	const held = s.made_at ? `set of ${at(s.made_at)} (${counted(s.parts, 'part', 'parts')}, ${formatBytes(s.bytes)})` : '';
 	if (!t.enabled) {
-		if (!held) return 'Security data: off';
+		if (!held) {
+			if (!s.pushed_at) return 'Security data: off';
+			return `Security data: off. The target still holds what was pushed ${at(s.pushed_at)}; newer sets do not reach it.`;
+		}
 		const pushed = s.pushed_at ? `, pushed ${at(s.pushed_at)}` : '';
 		return `Security data: off. The target still holds the ${held}${pushed}; newer sets do not reach it.`;
 	}
