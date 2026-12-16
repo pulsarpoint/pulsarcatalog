@@ -333,8 +333,12 @@ lists again by itself.
 
 The Vulnerabilities page searches vendor and product names in tables built from the CVE list and
 NVD ("Names for search" on the Imports page). The service builds them by itself after an import
-of either list, and at a tick when the lists' versions are not those of the last build (the
-first tick after this deploy, on a machine that has the lists); "Build now" builds them by hand.
+of either list, and at a tick when the lists' versions are not those of the last build and no
+import of a list with rows is unfinished; "Build now" builds them by hand. After the upgrade that
+brings migration 0032 (below) that can mean waiting until each list with rows has had its next
+whole run: with the daily import on, a list runs 24 hours after its last run started (an hour
+after the start of a run that failed or was cut off), so within a day; with
+`PC_SECURITY_SCHEDULE=off`, when "Import now" has been pressed for each list that has rows.
 They are not built while an import of a list that already has rows is running or did not finish
 (the list's mark, `sec_imports_open`, under the published security set below): the tick then
 builds nothing and records no run, and "Build now" says "The names for search wait: an import of
@@ -411,11 +415,12 @@ and comes back if the next make fails.
 The upgrade that brings the set (migration 0032) adds the three tables, six columns on a publish
 target and two small indexes, and marks both big lists as not whole: it cannot know whether the
 last run before the upgrade ended. So after the upgrade no set is made until the CVE list and
-the NVD have each run once more, and that run reads the whole list. Records already stored
-whole are compared and skipped: measured on 2026-12-15, the CVE list took 49 s (446,647 records,
-0 changed, 39 MB of write-ahead log) and the NVD 1 min 12 s (25 years, 0 changed). Applied
-together with migrations 0030 and 0031, which make both lists be rewritten, the cost is theirs
-(see "Security lists" above) and this adds nothing.
+the NVD have each run once more, and that run reads the whole list. The names for search are
+not built again until then either; the names built before the upgrade stay searchable meanwhile.
+Records already stored whole are compared and skipped: measured on 2026-12-15, the CVE list took
+49 s (446,647 records, 0 changed, 39 MB of write-ahead log) and the NVD 1 min 12 s (25 years, 0
+changed). Applied together with migrations 0030 and 0031, which make both lists be rewritten,
+the cost is theirs (see "Security lists" above) and this adds nothing.
 
 Measured on 2026-12-15 on an empty database with the lists of that day (a laptop's Docker
 Postgres 18 with fsync off, so production may take longer; the write-ahead log is read from the

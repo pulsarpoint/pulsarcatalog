@@ -60,7 +60,9 @@ func (s *Schedules) SecurityNames(ctx context.Context) {
 		return
 	}
 	if !taken {
-		return // a build runs, here or on another server; its second look sees a new version
+		// A build runs, or a call is checking whether to build (it may return at the wait, with
+		// no second look), here or on another server: what it does not build, the next tick builds.
+		return
 	}
 	defer l.Release()
 	built, _, err := st.SecNamesBuild(ctx)
