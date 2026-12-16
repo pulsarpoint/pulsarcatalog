@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
 // namesPage is the part of GET /api/imports the "Names for search" card needs.
@@ -42,7 +44,8 @@ func TestTheNamesCardAndBuildNow(t *testing.T) {
 		p.Names.NVDVersion != "" || string(p.Names.Counts) != "{}" {
 		t.Fatalf("before: %+v", p.Names)
 	}
-	e.exec(`INSERT INTO sec_feeds (name, version, imported_at, counts) VALUES ('cvelist', 'a', now(), '{}'), ('nvd', 'b', now(), '{}')`)
+	e.saveFeed("cvelist", "a") // as finished imports record them, which closes their marks
+	e.saveFeed("nvd", "b")
 	e.exec(`INSERT INTO sec_cves (id, state) VALUES ('CVE-2026-0001', 'published')`)
 	e.exec(`INSERT INTO sec_cpe_matches (cve_id, source, ord, part, vendor, product) VALUES ('CVE-2026-0001', 'nvd', 0, 'a', 'acme', 'widget')`)
 	if w := e.do("POST", "/api/imports/security-names", "", "", c); w.Code != http.StatusAccepted || w.Body.String() != "{\"ok\":true}\n" {
@@ -79,6 +82,47 @@ func TestBuildNowRefusals(t *testing.T) {
 	}
 	l.Release()
 	errCode(t, e.do("POST", "/api/imports/security-names", "", "", nil), http.StatusUnauthorized, "unauthorized")
+}
+
+// saveFeed records a list's version as a finished import does, which also closes its mark
+// (sec_imports_open).
+func (e *env) saveFeed(name, version string) {
+	e.t.Helper()
+	if err := e.st.SaveSecFeed(e.t.Context(), store.SecFeed{Name: name, Version: version, ImportedAt: e.clk.now()}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// "Build now" while an import of a list with rows is not whole (its mark open) is refused with
+// the list's name, and leaves the lock free and no run; once the import has ended it builds.
+func TestBuildNowWaitsForAnImportThatIsNotWhole(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	e.saveFeed("nvd", "b")
+	e.exec(`INSERT INTO sec_cves (id, state) VALUES ('CVE-2026-0001', 'published')`) // the CVE list has rows, its mark open
+	w := e.do("POST", "/api/imports/security-names", "", "", c)
+	errCode(t, w, http.StatusConflict, "conflict")
+	if !strings.Contains(w.Body.String(), `"error":"The names for search wait: an import of the list cvelist is running or did not finish."`) {
+		t.Errorf("409 %s", w.Body)
+	}
+	if held, err := e.st.ScheduleLockHeld(t.Context(), "security-names"); err != nil || held {
+		t.Errorf("the lock is held after the refusal (%v)", err)
+	}
+	var p namesPage
+	get(t, e, c, "/api/imports", &p)
+	if p.Names == nil || p.Names.Run != nil || p.Names.Built {
+		t.Errorf("after the refusal: %+v", p.Names)
+	}
+	e.saveFeed("cvelist", "a")
+	if w := e.do("POST", "/api/imports/security-names", "", "", c); w.Code != http.StatusAccepted {
+		t.Fatalf("after the import ended: %d %s", w.Code, w.Body)
+	}
+	e.srv.Wait()
+	p = namesPage{}
+	get(t, e, c, "/api/imports", &p)
+	if n := p.Names; n == nil || !n.Built || n.CVEListVersion != "a" || n.NVDVersion != "b" || n.Run == nil || n.Run.Error != "" {
+		t.Errorf("after the build: %+v", n)
+	}
 }
 
 // The suggestions of the "Vendor or product" field, in snake case; without q two empty groups

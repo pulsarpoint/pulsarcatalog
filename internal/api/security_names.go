@@ -39,11 +39,12 @@ func (s *Server) securityNamesView(r *http.Request) (securityNamesView, error) {
 }
 
 // startSecurityNames answers POST /api/imports/security-names ("Build now"): 202, and the names
-// are built in the background, due or not. 409 with the reason while a build runs.
+// are built in the background, due or not. 409 with the reason while a build runs, or while an
+// import of the CVE list or the NVD, a list with rows, is not whole.
 func (s *Server) startSecurityNames(w http.ResponseWriter, r *http.Request) {
 	run, err := s.sched.StartSecurityNames(s.bg, Username(r.Context()))
 	switch {
-	case errors.Is(err, schedule.ErrNamesBusy):
+	case errors.Is(err, schedule.ErrNamesBusy), errors.Is(err, schedule.ErrNamesWait):
 		httpx.WriteErr(w, http.StatusConflict, "conflict", err.Error())
 		return
 	case err != nil:

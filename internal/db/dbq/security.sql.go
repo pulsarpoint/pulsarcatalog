@@ -2781,6 +2781,39 @@ func (q *Queries) SecImportOpen(ctx context.Context, feed string) (bool, error) 
 	return exists, err
 }
 
+const secImportsHoldingNames = `-- name: SecImportsHoldingNames :many
+SELECT feed FROM sec_imports_open
+WHERE (feed = 'cvelist' AND EXISTS (SELECT 1 FROM sec_cves))
+   OR (feed = 'nvd' AND EXISTS (SELECT 1 FROM sec_nvd))
+ORDER BY feed COLLATE "C"
+`
+
+// The lists whose import is not whole and whose table has a row (sec_cves for cvelist, sec_nvd
+// for nvd), cvelist before nvd: the names for search wait for these. A list never imported
+// holds nothing back, mark or no mark.
+func (q *Queries) SecImportsHoldingNames(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, secImportsHoldingNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var feed string
+		if err := rows.Scan(&feed); err != nil {
+			return nil, err
+		}
+		items = append(items, feed)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const secImportsOpen = `-- name: SecImportsOpen :many
 SELECT feed FROM sec_imports_open ORDER BY feed COLLATE "C"
 `

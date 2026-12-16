@@ -452,6 +452,14 @@ func importFeed(feed string) error {
 	return nil
 }
 
+// SecImportsHoldingNames is the lists, cvelist before nvd, whose import is not whole (a mark of
+// sec_imports_open) and whose table has a row (sec_cves for cvelist, sec_nvd for nvd): the names
+// for search wait for them. A list never imported holds nothing back, mark or no mark.
+func (s *Store) SecImportsHoldingNames(ctx context.Context) ([]string, error) {
+	feeds, err := s.q.SecImportsHoldingNames(ctx)
+	return feeds, db.CleanError(err)
+}
+
 // OpenSecImport says, in a statement of its own that is committed before it returns, that an
 // import of the list is about to write rows (feed is "cvelist" or "nvd"; a row already there stays
 // as it is). SaveSecFeed removes the row in the statement that records the version.

@@ -446,3 +446,79 @@ func TestARestoreClearsTheNamesRun(t *testing.T) {
 		t.Errorf("the restored database has the names' run: %+v %v", r, err)
 	}
 }
+
+// The names are not built from an import that is not whole: while the mark of a list with rows
+// is open the tick builds nothing and records no run, and "Build now" says why and leaves the
+// lock free; the tick after the mark is closed builds.
+func TestTheNamesWaitForAnImportThatIsNotWhole(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	s := schedule.New(r.config(r.st))
+	saveFeed(t, r.st, security.CVEList, "a")
+	saveFeed(t, r.st, security.NVD, "n")
+	r.exec(`INSERT INTO sec_nvd (cve_id) VALUES ('CVE-2026-0001')`) // the NVD has rows
+	s.SecurityNames(ctx)
+	built := func() string {
+		t.Helper()
+		var b string
+		if err := r.d.QueryRowContext(ctx, `SELECT built_at::text || ' ' || cvelist_version || ' ' || nvd_version FROM sec_names_build`).Scan(&b); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	first, firstRun := built(), namesRun(t, s).Run
+	if err := r.st.OpenSecImport(ctx, string(security.NVD), r.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	saveFeed(t, r.st, security.CVEList, "b")
+	r.clk.add(time.Minute)
+	builds := countBuilds(s)
+	s.SecurityNames(ctx)
+	if n := builds.Load(); n != 0 || built() != first {
+		t.Errorf("with the NVD's mark open: %d builds, the build %q (was %q)", n, built(), first)
+	}
+	if run := namesRun(t, s).Run; run != firstRun {
+		t.Errorf("a run was recorded: %+v, before %+v", run, firstRun)
+	}
+	_, err := s.StartSecurityNames(ctx, "goran")
+	if !errors.Is(err, schedule.ErrNamesWait) || err.Error() != "The names for search wait: an import of the list nvd is running or did not finish." {
+		t.Errorf("Build now: %v", err)
+	}
+	if run := namesRun(t, s).Run; run != firstRun {
+		t.Errorf("Build now recorded a run: %+v, before %+v", run, firstRun)
+	}
+	if held, err := r.st.ScheduleLockHeld(ctx, namesJob); err != nil || held {
+		t.Errorf("the lock is held after Build now was refused (%v)", err)
+	}
+	saveFeed(t, r.st, security.NVD, "n")
+	s.SecurityNames(ctx)
+	if n := builds.Load(); n != 1 || !strings.HasSuffix(built(), " b n") {
+		t.Errorf("after the mark was closed: %d builds, the build %q", n, built())
+	}
+}
+
+// A list never imported (its table empty) holds nothing back, mark or no mark. With both marks
+// open (as migration 0032 leaves them), the CVE list imported (its rows written, its mark closed)
+// and the NVD's table empty with its mark still open, the tick builds the names.
+func TestANeverImportedListDoesNotHoldTheNamesBack(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	s := schedule.New(r.config(r.st))
+	if n := r.count(`SELECT count(*) FROM sec_imports_open`); n != 2 {
+		t.Fatalf("%d marks open on a fresh database, want both", n)
+	}
+	r.oneCPEName()
+	saveFeed(t, r.st, security.CVEList, "a")
+	if n := r.count(`SELECT count(*) FROM sec_imports_open WHERE feed = 'nvd'`); n != 1 || r.count(`SELECT count(*) FROM sec_nvd`) != 0 {
+		t.Fatalf("the NVD's mark open %d, its table not empty", n)
+	}
+	builds := countBuilds(s)
+	s.SecurityNames(ctx)
+	if n := builds.Load(); n != 1 {
+		t.Errorf("%d builds, want 1", n)
+	}
+	n := namesRun(t, s)
+	if !n.Built || n.CVEListVersion != "a" || n.NVDVersion != "" || n.Run.Error != "" || n.Run.Result != "1 pair, 1 name, 1 vendor" {
+		t.Errorf("names %+v", n)
+	}
+}

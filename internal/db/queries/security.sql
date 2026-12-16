@@ -26,6 +26,15 @@ SELECT EXISTS (SELECT 1 FROM sec_imports_open WHERE feed = @feed);
 -- name: SecImportsOpen :many
 SELECT feed FROM sec_imports_open ORDER BY feed COLLATE "C";
 
+-- The lists whose import is not whole and whose table has a row (sec_cves for cvelist, sec_nvd
+-- for nvd), cvelist before nvd: the names for search wait for these. A list never imported
+-- holds nothing back, mark or no mark.
+-- name: SecImportsHoldingNames :many
+SELECT feed FROM sec_imports_open
+WHERE (feed = 'cvelist' AND EXISTS (SELECT 1 FROM sec_cves))
+   OR (feed = 'nvd' AND EXISTS (SELECT 1 FROM sec_nvd))
+ORDER BY feed COLLATE "C";
+
 -- A run's longest wait for data joins the counts of the feed's last import (no row: nothing).
 -- name: SetSecFeedLongestWait :exec
 UPDATE sec_feeds SET counts = counts || jsonb_build_object('longest_wait_ms', @ms::bigint) WHERE name = @name;

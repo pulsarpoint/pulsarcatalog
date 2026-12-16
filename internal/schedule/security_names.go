@@ -20,9 +20,35 @@ const securityNamesName = "security-names"
 // ErrNamesBusy is the refusal of "Build now" while a build runs, here or on another server.
 var ErrNamesBusy = errors.New("the names are being built already")
 
+// ErrNamesWait is the refusal of "Build now" while an import of the CVE list or the NVD, a list
+// with rows, is not whole (a mark of sec_imports_open): errors.Is matches it; the error's text
+// names the list.
+var ErrNamesWait = errors.New("the names for search wait for an import")
+
+// namesWait is ErrNamesWait for the list feed.
+type namesWait struct{ feed string }
+
+func (e namesWait) Error() string {
+	return "The names for search wait: an import of the list " + e.feed + " is running or did not finish."
+}
+
+func (e namesWait) Is(target error) bool { return target == ErrNamesWait }
+
+// namesWaitFor is the list whose import the names wait for: the first, cvelist before nvd, whose
+// mark is open and whose table has a row (store.SecImportsHoldingNames); "" when none is. A list
+// never imported holds nothing back, so a machine that imports only the CVE list gets its names.
+func (s *Schedules) namesWaitFor(ctx context.Context) (string, error) {
+	held, err := s.c.Store.SecImportsHoldingNames(ctx)
+	if err != nil || len(held) == 0 {
+		return "", err
+	}
+	return held[0], nil
+}
+
 // SecurityNames is the names' part of serve's tick, after the lists: the names are built
-// when due under namesDue. It needs no sources and runs with the daily import off. "Import now"
-// of the CVE list or NVD runs it too, after the import has ended.
+// when due under namesDue and no list with rows has an import that is not whole (namesWaitFor:
+// the tick then builds nothing and records no run). It needs no sources and runs with the daily
+// import off. "Import now" of the CVE list or NVD runs it too, after the import has ended.
 func (s *Schedules) SecurityNames(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
@@ -49,6 +75,12 @@ func (s *Schedules) SecurityNames(ctx context.Context) {
 	}
 	if !namesDue(built, cvelist, nvd, namekey.Version) {
 		return
+	}
+	if feed, err := s.namesWaitFor(ctx); err != nil || feed != "" {
+		if err != nil {
+			s.c.Logf("schedule %s: reading the imports not whole: %v", name, err)
+		}
+		return // the names are not built from an import that is not whole; no run is recorded
 	}
 	if err := st.ScheduleStarted(ctx, name, s.c.Clock()); err != nil {
 		s.c.Logf("schedule %s: recording its start: %v", name, err)
@@ -84,9 +116,9 @@ func (s *Schedules) namesVersions(ctx context.Context) (cvelist, nvd string, err
 }
 
 // StartSecurityNames is "Build now": it takes the names' lock (ErrNamesBusy when a build
-// runs, here or on another server), records the start and returns the work, which builds due or
-// not; the caller runs it in the background; the work records the end and releases the lock.
-// by is logged.
+// runs, here or on another server; ErrNamesWait, the lock released, while namesWaitFor names a
+// list), records the start and returns the work, which builds due or not; the caller runs it in
+// the background; the work records the end and releases the lock. by is logged.
 func (s *Schedules) StartSecurityNames(ctx context.Context, by string) (func(), error) {
 	name := securityNamesName
 	l, taken, err := s.c.Store.TryLockSchedule(ctx, name)
@@ -95,6 +127,13 @@ func (s *Schedules) StartSecurityNames(ctx context.Context, by string) (func(), 
 	}
 	if !taken {
 		return nil, ErrNamesBusy
+	}
+	if feed, err := s.namesWaitFor(ctx); err != nil || feed != "" {
+		l.Release()
+		if err != nil {
+			return nil, err
+		}
+		return nil, namesWait{feed}
 	}
 	if err := s.c.Store.ScheduleStarted(ctx, name, s.c.Clock()); err != nil {
 		l.Release()

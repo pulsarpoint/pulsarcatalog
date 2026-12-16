@@ -335,6 +335,12 @@ The Vulnerabilities page searches vendor and product names in tables built from 
 NVD ("Names for search" on the Imports page). The service builds them by itself after an import
 of either list, and at a tick when the lists' versions are not those of the last build (the
 first tick after this deploy, on a machine that has the lists); "Build now" builds them by hand.
+They are not built while an import of a list that already has rows is running or did not finish
+(the list's mark, `sec_imports_open`, under the published security set below): the tick then
+builds nothing and records no run, and "Build now" says "The names for search wait: an import of
+the list … is running or did not finish." They are built when that import has ended, by the
+import itself or at the next tick after it. A list never imported (no rows) holds nothing back,
+so a machine that imports only the CVE list still gets its names.
 The build reads only the lists already in the database: it downloads nothing and needs no
 network, so a build that failed or was cut off by a stop is not held back an hour as an import
 is: it runs again at the next tick when the versions still differ. Measured on 2026-12-11 on a copy with the lists of that day (the development Postgres,

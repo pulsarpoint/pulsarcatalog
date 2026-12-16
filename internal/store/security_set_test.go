@@ -421,6 +421,42 @@ func TestTheMarkOfAnImportIsKeptAndRemovedInOneStatement(t *testing.T) {
 	}
 }
 
+// A list's open mark holds the names back only when the list has rows (sec_cves for the CVE
+// list, sec_nvd for the NVD); the lists come cvelist before nvd.
+func TestTheMarksThatHoldTheNamesBack(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	holding := func(when string, want ...string) {
+		t.Helper()
+		got, err := st.SecImportsHoldingNames(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != len(want) || (len(want) > 0 && !reflect.DeepEqual(got, want)) {
+			t.Errorf("%s: %v, want %v", when, got, want)
+		}
+	}
+	exec := func(q string) {
+		t.Helper()
+		if _, err := st.db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	holding("both marks open, both tables empty")
+	exec(`INSERT INTO sec_nvd (cve_id) VALUES ('CVE-2026-0001')`)
+	holding("the NVD has a row", "nvd")
+	exec(`INSERT INTO sec_cves (id, state) VALUES ('CVE-2026-0001', 'published')`)
+	holding("both have rows", "cvelist", "nvd")
+	if err := st.SaveSecFeed(ctx, SecFeed{Name: "cvelist", Version: "v", ImportedAt: setAt}); err != nil {
+		t.Fatal(err)
+	}
+	holding("the CVE list's mark closed", "nvd")
+	if err := st.SaveSecFeed(ctx, SecFeed{Name: "nvd", Version: "v", ImportedAt: setAt}); err != nil {
+		t.Fatal(err)
+	}
+	holding("both marks closed")
+}
+
 // pauseBefore makes the next statement of the kind on table wait, inside its transaction, on a
 // lock the test holds; resume lets it go on. The pause is taken once.
 func pauseBefore(t *testing.T, st *Store, table, event string, key int64) (waiting func() bool, resume func()) {
