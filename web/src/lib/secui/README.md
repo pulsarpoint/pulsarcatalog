@@ -1,7 +1,9 @@
 # secui: the security pages' UI, shared by two applications
 
-This folder holds the views of the security pages (the Vulnerabilities list, a CVE's page, an End of
-life product's page) with their parts, helpers, types and unit tests. Its files are byte-identical in
+This folder holds the views of the security pages (the Vulnerabilities list, a CVE's page, the End of
+life list and an End of life product's page, the index of the security lists and one table for each of
+them, described by data in `lists.ts`; the toolbar and the faceted filter are shared by the End of life
+list and those tables) with their parts, helpers, types and unit tests. Its files are byte-identical in
 PulsarCatalog (`web/src/lib/secui/`) and PulsarProtect (`admin/web/src/lib/secui/`).
 
 PulsarCatalog is the source; in PulsarProtect this folder is a copy: never edit it there.

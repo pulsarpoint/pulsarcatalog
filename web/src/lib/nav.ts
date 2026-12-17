@@ -1,4 +1,5 @@
 import type { Component } from 'svelte';
+import { listTitle } from './secui/lists';
 import ArchiveIcon from '@lucide/svelte/icons/archive';
 import Building2Icon from '@lucide/svelte/icons/building-2';
 import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
@@ -13,6 +14,7 @@ import NetworkIcon from '@lucide/svelte/icons/network';
 import PackageIcon from '@lucide/svelte/icons/package';
 import RadarIcon from '@lucide/svelte/icons/radar';
 import ServerIcon from '@lucide/svelte/icons/server';
+import TableIcon from '@lucide/svelte/icons/table';
 import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
 import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 import UploadIcon from '@lucide/svelte/icons/upload';
@@ -61,7 +63,8 @@ export const navGroups: NavGroup[] = [
 		label: 'Security',
 		entries: [
 			{ href: '/vulnerabilities', label: 'Vulnerabilities', icon: ShieldAlertIcon },
-			{ href: '/end-of-life', label: 'End of life', icon: CalendarClockIcon }
+			{ href: '/end-of-life', label: 'End of life', icon: CalendarClockIcon },
+			{ href: '/security-lists', label: 'Security lists', icon: TableIcon }
 		]
 	},
 	{
@@ -139,6 +142,7 @@ export function breadcrumbFor(pathname: string): Crumb[] {
 	let item = id;
 	if (m.prefix === '/proposals') item = `Proposal #${id}`;
 	else if (m.prefix === '/imports') item = `Import #${id}`;
+	else if (m.prefix === '/security-lists') item = listTitle(id);
 
 	return [{ label: m.entry.label, href: m.entry.href }, { label: item }];
 }

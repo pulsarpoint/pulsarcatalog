@@ -1,5 +1,5 @@
 import type { WappalyzerForm, WappalyzerSettings } from './types';
-import type { AcceptResult, BackupsView, CPEOptions, CveDetailNuclei, CveList, NameSuggestions, EolDetail, EolList, EntrySecurity, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, SecurityFeedName, UnknownDetail, UnknownList, VendorDetail, VendorList, VulnSortPref } from './types';
+import type { AcceptResult, BackupsView, CPEOptions, CveDetailNuclei, CveList, NameSuggestions, EolDetail, EolList, EntrySecurity, ListPage, ListsIndex, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, SecurityFeedName, UnknownDetail, UnknownList, VendorDetail, VendorList, VulnSortPref } from './types';
 import type { NucleiList, NucleiSources, NucleiTemplate } from './types';
 import type { ProviderDetail, ProviderList, ProviderRangeList, ProviderServiceList, RangeSearchList } from './providers';
 import type { NetworkServiceDetail, NetworkServiceForm, NetworkServiceList, NetworkServiceSaveResult } from './networkServices';
@@ -74,6 +74,8 @@ export const api = {
 	setReplacedBy: (key: string, target: string) =>
 		request<{ ok: boolean }>('PUT', '/api/entries/' + encodeURIComponent(key) + '/replaced-by', { target }),
 	entrySecurity: (key: string) => request<EntrySecurity>('GET', '/api/entries/' + encodeURIComponent(key) + '/security'),
+	securityLists: () => request<ListsIndex>('GET', '/api/security-lists'),
+	securityList: (key: string, query: string) => request<ListPage>('GET', '/api/security-lists/' + encodeURIComponent(key) + (query ? '?' + query : '')),
 	endOfLife: () => request<EolList>('GET', '/api/end-of-life'),
 	endOfLifeProduct: (name: string) => request<EolDetail>('GET', '/api/end-of-life/' + encodeURIComponent(name)),
 	vendors: (params: URLSearchParams) => {

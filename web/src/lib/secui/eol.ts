@@ -1,5 +1,6 @@
-import type { HeadState, SortItems } from './sortmenu';
-import type { EolProduct, EolRelease } from './types';
+import { headStateOf, menuItemsOf, type HeadState, type SortItems } from './sortmenu';
+import type { EolProduct, EolRelease, Facet } from './types';
+export type { Facet };
 
 /** A product's link from the end-of-life list, when it is an http(s) address on endoflife.date; else "" (no link). */
 export function eolLink(url: string): string {
@@ -83,7 +84,6 @@ export function eolStatus(p: EolProduct): EolStatus {
 	return p.supported > 0 ? 'supported' : 'eol';
 }
 
-export type Facet = { value: string; label: string; count: number };
 export const STATUS_LABELS: Record<EolStatus, string> = { supported: 'Has a supported release', eol: 'All releases end of life', none: 'No releases listed' };
 export const NO_CATEGORY = 'No category';
 
@@ -174,10 +174,7 @@ export function pageOf<T>(items: T[], page: number): { rows: T[]; page: number; 
 
 /** Where a column stands in a sort (see SortMenuHead). */
 export function eolHeadState(sort: EolSort, col: string): HeadState {
-	const n = normalEolSort(sort);
-	if (n.sort === col) return { level: 1, dir: dirOf(n.dir) };
-	if (n.then === col) return { level: 2, dir: dirOf(n.thendir) };
-	return { level: 0, dir: '' };
+	return headStateOf(normalEolSort(sort), col);
 }
 
 /** The sort in words, "Product ↑" or "Next end of life ↓, then Product ↑". */
@@ -188,25 +185,9 @@ export function eolSortWords(sort: EolSort): string {
 	return n.then ? first + ', then ' + EOL_COLUMNS[n.then] + ' ' + arrow(n.thendir) : first;
 }
 
-/**
- * The sort each item of a column's menu leads to: asc and desc (the second level's direction on the
- * second-level column, else the column becomes the first level and a second level that is it goes),
- * thenBy (a column not in the sort: its second level, ascending), remove (the second-level column
- * leaves; the first-level column hands over to the second level; null otherwise).
- */
+/** The sort each item of a column's menu leads to (see menuItemsOf). */
 export function eolMenuItems(sort: EolSort, col: string): SortItems<EolSort> {
-	const n = normalEolSort(sort);
-	const st = eolHeadState(n, col);
-	const first = (dir: 'asc' | 'desc'): EolSort => {
-		const drop = n.then === col;
-		return { sort: col, dir, then: drop ? '' : n.then, thendir: drop ? '' : n.thendir };
-	};
-	const dirTo = (dir: 'asc' | 'desc'): EolSort => (st.level === 2 ? { ...n, thendir: dir } : first(dir));
-	let remove: EolSort | null = null;
-	if (st.level === 2) remove = { ...n, then: '', thendir: '' };
-	else if (st.level === 1 && n.then) remove = { sort: n.then, dir: n.thendir, then: '', thendir: '' };
-	const thenBy: EolSort | null = st.level === 0 ? { ...n, then: col, thendir: 'asc' } : null;
-	return { asc: dirTo('asc'), desc: dirTo('desc'), thenBy, remove };
+	return menuItemsOf(normalEolSort(sort), col);
 }
 
 /** How far ahead "Ends soon" looks. 90 days is the text's own rule, a display hint, not a limit on anything. */

@@ -1,6 +1,6 @@
 import type { NmapEntry } from './nmapMappings';
 import type { CveRow, CveProduct, EolRelease, CveSubList, CveDetailOf } from './secui/types';
-export type { CveProduct, CveRow, CveSummary, VendorLabel, NameLabel, FilterNames, CveList, VendorHit, NameHit, NameSuggestions, CvssView, RecordScoreView, KevView, CpeMatch, CpeRefused, ConditionName, ConditionGroup, Condition, AffectedName, ExploitRow, SsvcView, ListRead, CveSubList, CveDetail, CveDetailOf, EolRelease, EolProduct, EolList, EolDetail, VulnSort, SecuiHost } from './secui/types';
+export type { CveProduct, CveRow, CveSummary, VendorLabel, NameLabel, FilterNames, CveList, VendorHit, NameHit, NameSuggestions, CvssView, RecordScoreView, KevView, CpeMatch, CpeRefused, ConditionName, ConditionGroup, Condition, AffectedName, ExploitRow, SsvcView, ListRead, CveSubList, CveDetail, CveDetailOf, EolRelease, EolProduct, EolList, EolDetail, VulnSort, ListKey, ListSummary, ListsIndex, ListRow, ListFacetCount, ListPage, SecuiHost } from './secui/types';
 /** A CVE's page with the Nuclei templates that name it. */
 export type CveDetailNuclei = CveDetailOf<CveNucleiRow> & { nuclei: CveSubList<CveNucleiRow> };
 

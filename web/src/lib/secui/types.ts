@@ -198,6 +198,21 @@ export type EolList = { items: EolProduct[]; total: number };
 /** One end-of-life product's page. */
 export type EolDetail = { product: EolProduct; releases: EolRelease[] };
 
+/** One value of a facet with how many rows hold it (a faceted filter's menu item). */
+export type Facet = { value: string; label: string; count: number };
+
+/** The security lists with a table; the End of life list is the eighth key of the index and has a page of its own. */
+export type ListKey = 'cvelist' | 'nvd' | 'kev' | 'epss' | 'exploitdb' | 'metasploit' | 'pocgithub';
+/** One row of the index of the lists (GET .../security-lists): rows counts the list, imported_at is null when it never was. */
+export type ListSummary = { key: string; rows: number; version: string; imported_at: string | null };
+export type ListsIndex = { lists: ListSummary[] };
+/** A row of a list's table: the JSON keys of its columns; a missing value is null. */
+export type ListRow = Record<string, string | number | boolean | null>;
+/** A facet value as the server counts it, over the whole list. */
+export type ListFacetCount = { value: string; count: number };
+/** One page of a list's table (GET .../security-lists/{key}). */
+export type ListPage = { items: ListRow[]; page: number; page_size: number; has_more: boolean; total: number; facets: Record<string, ListFacetCount[]> };
+
 /** What differs between the apps; each view takes it as the prop host. */
 export interface SecuiHost {
 	paths: {
@@ -208,6 +223,8 @@ export interface SecuiHost {
 		product?(key: string): string; // a catalogue product's page; absent = product names are plain text
 		lists: string; // where the security lists are imported/synced (empty-state links)
 		listsLabel: string; // that link's text, e.g. 'Imports'
+		securityLists: string; // the index of the security lists, e.g. '/security-lists'
+		securityList(key: string): string; // one list's table
 	};
 	api: {
 		vulnNames(text: string, signal?: AbortSignal): Promise<NameSuggestions>;

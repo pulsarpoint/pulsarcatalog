@@ -11,7 +11,9 @@ export const host: SecuiHost = {
 		eolProduct: (name) => '/end-of-life/' + encodeURIComponent(name),
 		product: (key) => '/entries/' + encodeURIComponent(key),
 		lists: '/imports',
-		listsLabel: 'Imports'
+		listsLabel: 'Imports',
+		securityLists: '/security-lists',
+		securityList: (key) => '/security-lists/' + encodeURIComponent(key)
 	},
 	api: {
 		vulnNames: (text) => api.vulnerabilityNames(text),

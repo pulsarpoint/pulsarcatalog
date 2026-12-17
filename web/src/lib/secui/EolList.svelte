@@ -4,14 +4,12 @@
 	// view can be linked: typing replaces the address, a filter, a sort or a page pushes a new one.
 	import { goto } from '$app/navigation';
 	import { page as route } from '$app/state';
-	import Search from '@lucide/svelte/icons/search';
-	import X from '@lucide/svelte/icons/x';
 	import { onDestroy, untrack } from 'svelte';
-	import EolFacet from './EolFacet.svelte';
+	import FacetFilter from './FacetFilter.svelte';
 	import SortMenuHead from './SortMenuHead.svelte';
+	import TableToolbar from './TableToolbar.svelte';
 	import { Button } from '$ui/button';
 	import { Card } from '$ui/card';
-	import { Input } from '$ui/input';
 	import * as Table from '$ui/table';
 	import { eolHeadState, eolHref, eolMenuItems, eolSortWords, eolViewFromURL, facetCounts, filterItems, pageOf, sortItems, type EolSort, type EolView } from './eol';
 	import { emptyNote } from './vulns';
@@ -92,22 +90,11 @@
 			</div>
 		</Card>
 	{:else}
-		<div class="flex flex-wrap items-center gap-2">
-			<div class="relative w-full sm:w-64">
-				<Search class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-				<Input class="h-8 pl-8" type="search" placeholder="Filter products…" aria-label="Filter products" autocomplete="off" bind:value={text} oninput={type} />
-			</div>
-			<EolFacet title="Category" options={facets.category} selected={view.category} onchange={(category) => go({ category })} />
-			<EolFacet title="Status" options={facets.status} selected={view.status} onchange={(status) => go({ status: status as EolView['status'] })} />
-			<EolFacet title="Catalogue" options={facets.linked} selected={view.linked ? [view.linked] : []} onchange={(v) => go({ linked: (v.find((x) => x !== view.linked) ?? '') as EolView['linked'] })} />
-			{#if filtered}
-				<Button variant="ghost" size="sm" class="h-8 px-2 lg:px-3" onclick={reset}>
-					Reset
-					<X aria-hidden="true" />
-				</Button>
-			{/if}
-			<p class="text-sm text-muted-foreground sm:ml-auto" aria-live="polite">{num(sorted.length)} of {num(items.length)} products</p>
-		</div>
+		<TableToolbar bind:text placeholder="Filter products…" label="Filter products" {filtered} count="{num(sorted.length)} of {num(items.length)} products" oninput={type} onreset={reset}>
+			<FacetFilter title="Category" options={facets.category} selected={view.category} onchange={(category) => go({ category })} />
+			<FacetFilter title="Status" options={facets.status} selected={view.status} onchange={(status) => go({ status: status as EolView['status'] })} />
+			<FacetFilter title="Catalogue" options={facets.linked} selected={view.linked ? [view.linked] : []} onchange={(v) => go({ linked: (v.find((x) => x !== view.linked) ?? '') as EolView['linked'] })} />
+		</TableToolbar>
 
 		<Card class="p-0">
 			{#if sorted.length === 0}

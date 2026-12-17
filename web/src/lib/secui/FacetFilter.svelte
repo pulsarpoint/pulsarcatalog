@@ -1,13 +1,13 @@
 <script lang="ts">
-	// A faceted filter of the End of life toolbar (the shadcn data table's): an outline button with a
-	// dashed border that opens a menu of checkbox items, each with how many products it holds. What
+	// A faceted filter of a data table's toolbar (the shadcn data table's): an outline button with a
+	// dashed border that opens a menu of checkbox items, each with how many rows it holds. What
 	// is chosen shows as badges inside the button (more than two: "3 selected"). It holds no state:
 	// props in, onchange out with the new choice.
 	import CirclePlus from '@lucide/svelte/icons/circle-plus';
 	import { Badge } from '$ui/badge';
 	import { Button } from '$ui/button';
 	import * as DropdownMenu from '$ui/dropdown-menu';
-	import type { Facet } from './eol';
+	import type { Facet } from './types';
 
 	let { title, options, selected, onchange }: { title: string; options: Facet[]; selected: string[]; onchange: (next: string[]) => void } = $props();
 
