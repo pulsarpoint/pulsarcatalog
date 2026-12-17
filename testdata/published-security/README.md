@@ -11,8 +11,9 @@ not copied with this folder.
 It is for PulsarProtect: its plan B copies this folder as the input of its loader's tests. The
 set is small (29 parts, 8,890 bytes) but holds every case of the contract a reader must handle
 (the table below); `internal/catalog/security_set_test.go`
-(`TestTheSecurityFixtureIsWhatTheMakeGives`) checks each case is where this table says, so none
-is here by luck.
+(`TestTheSecurityFixtureIsWhatTheMakeGives`) checks each case of the table but the five
+end-of-life ones is where this table says, so none is here by luck; `TestTheEOLRowsOfTheSet`
+(in the same file) pins the five end-of-life cases.
 
 Do not edit these files by hand; build them again:
 

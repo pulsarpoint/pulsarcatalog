@@ -382,8 +382,9 @@ read, or when what the stored set was made from has changed: the version or the 
 any of the eight lists (so also a list imported again at the same version: the forced whole read
 after the upgrade or after a cut-off run moves its import time), the time of the names build, or
 the release's way of making a set. A make reads every list in one view of the database, so a set
-is never a mix of two states. No set is made, and the stored one stays and is still pushed, while
-the Publishing page says the set waits:
+is never a mix of two states. No set is made, and the stored one stays and is still pushed (a
+stored set of the format before cannot be read by this release, and is not pushed), while the
+Publishing page says the set waits:
 
 - "the list … was never imported": one of the eight lists (the CVE list, NVD, CISA KEV, EPSS,
   Exploit-DB, Metasploit, PoC-in-GitHub, end-of-life from endoflife.date) has no import yet; the
@@ -488,9 +489,27 @@ Every database a restore keeps (`pc_before_<stamp>`) is larger by the set, about
 The set's format is `pulsarcatalog-security/v2`: end-of-life is its eighth list, in three more
 parts (`eol-products`, `eol-cpes`, `eol-releases`, about 10,000 rows). There is no migration. The
 stored set is made again at the next tick, once end-of-life has been imported. The existing
-parts keep their names, so a target is uploaded the pointer and the three new parts only. A
-PulsarProtect that reads v1 fails its sync with `format_unsupported` until it is upgraded, and
-keeps what it has.
+parts keep their names, so a target is uploaded the pointer and the three new parts only. This
+holds for the same rows, that is when no list changed since the last v1 set was made; a part
+whose rows changed is uploaded as on any day. A PulsarProtect that reads v1 fails its sync with
+`format_unsupported` until it is upgraded, and keeps what it has.
+
+This release cannot read the stored v1 set. Until the first v2 set is made, nothing is pushed,
+and each target keeps the v1 set it holds, so readers of v1 keep working. A make waits while
+end-of-life has no import (with `PC_SECURITY_SCHEDULE=off` that is until "Import now" is pressed
+for it, and where endoflife.date cannot be reached it is until it can be), while an import is open,
+or while the names are older than the lists. In that time the Publishing page says for the set:
+"the stored security set cannot be read; it is made again at the next make", with the reason the
+make waits, for example "the list eol was never imported". The target's own line shows no error.
+The log repeats one failed push per target that takes security data at every tick, such as
+`publish target <name>: security set not pushed: the stored security set cannot be read: …`.
+Once end-of-life has an import, the next tick makes the v2 set and the push succeeds with nothing
+done by hand. So before upgrading, check on the Imports page that end-of-life has an import (with
+the schedule off, press "Import now" for it): the time without a push is then one tick.
+
+Going back to the release before is not safe on a target that holds a v2 pointer: that release
+cannot read it and never writes it over, so its push fails at every tick. Delete
+`v1/security/latest.json` in the bucket by hand, then press "Publish security data now".
 
 ## Nuclei templates
 

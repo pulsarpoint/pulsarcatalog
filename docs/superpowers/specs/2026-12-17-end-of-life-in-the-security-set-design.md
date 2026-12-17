@@ -194,12 +194,14 @@ only a development machine sees it.
 ## Measured during the build
 
 On 2026-12-17, read only, on the development database, which held a v1 set made that day from
-the lists as they still were (448,783 CVE records among them): this branch's read of the set's rows, its parts built in memory and compared with
-the stored v1 pointer.
+the lists as they still were (448,783 CVE records among them): this branch's read of the set's
+rows, its parts built in memory and compared with the stored v1 pointer.
 
 - All 146 parts of the v1 set came out the same: name, SHA-256, bytes and rows. None differed.
 - Three parts are new: `eol-products` 490 rows and 7,852 bytes, `eol-cpes` 313 rows and 3,958
   bytes, `eol-releases` 9,573 rows and 222,004 bytes; 10,376 rows and 233,814 bytes together.
+- The three parts' row counts equal the three tables' counts, counted on the same day: 490
+  products, 313 CPE names and 9,573 releases.
 - The read of every kind took 44 s.
 
 Not run on the real lists: a whole make with its writes (keeping the parts, storing the set) and
