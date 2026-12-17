@@ -563,6 +563,56 @@ func TestTheEOLRowsOfTheSet(t *testing.T) {
 	}
 }
 
+// Product names are ordered byte by byte (COLLATE "C"): "red-hat-x" comes before "redhat-x",
+// which a locale's order, that skips the hyphen, reverses. A label that JSON escapes (a quote,
+// and a "<" it writes as it is) is read back as written. The shared fixture is not changed: the
+// list is the fixture's and two products more.
+func TestTheEOLProductsAreInByteOrderAndTheirTextsSurviveJSON(t *testing.T) {
+	e := newEnv(t)
+	fillSecurity(t, e, securityAt)
+	var collate string
+	if err := e.d.QueryRowContext(t.Context(), `SELECT datcollate FROM pg_database WHERE datname = current_database()`).Scan(&collate); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("the tests' database: lc_collate %q", collate)
+	label := `Red "Hat" <X> & \ co`
+	more := append(slices.Clone(fixtureEOL),
+		security.EOLProduct{Name: "redhat-x", Label: "Redhat X", Category: "os"},
+		security.EOLProduct{Name: "red-hat-x", Label: label, Category: "os",
+			Releases: []security.EOLRelease{{Cycle: `9"<`, Label: label}}})
+	if err := e.st.ReplaceEOL(t.Context(), strings.Repeat("3e3f", 16), more, 0, 0, securityAt.Add(8*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	at := securityMadeAt
+	makeSecurity(t, e.securitySvc(&at), true)
+	lines, parts := e.storedParts(e.storedSecurity())
+	var names []string
+	for _, r := range parts["eol-products"] {
+		names = append(names, r.(secset.EOLProduct).Name)
+	}
+	if want := []string{"acme-widget", "orphan-os", "red-hat-x", "redhat-x"}; !slices.Equal(names, want) {
+		t.Errorf("eol-products in the order %v, want %v", names, want)
+	}
+	if got := parts["eol-products"][2].(secset.EOLProduct); got.Label != label {
+		t.Errorf("the label is %q, written %q", got.Label, label)
+	}
+	var rel secset.EOLRelease
+	for _, r := range parts["eol-releases"] {
+		if r := r.(secset.EOLRelease); r.Name == "red-hat-x" {
+			rel = r
+		}
+	}
+	if rel.Cycle != `9"<` || rel.Label != label {
+		t.Errorf("the release is %+v", rel)
+	}
+	// on the wire: the quote and the backslash are escaped, the "<" and the "&" are not
+	if !slices.ContainsFunc(lines["eol-products"], func(l []byte) bool {
+		return bytes.Contains(l, []byte(`"label":"Red \"Hat\" <X> & \\ co"`))
+	}) {
+		t.Errorf("the line of red-hat-x is not as JSON writes it: %q", lines["eol-products"])
+	}
+}
+
 func TestAnotherEndOfLifeAnswerKeepsTheOtherParts(t *testing.T) {
 	e := newEnv(t)
 	fillSecurity(t, e, securityAt)
@@ -1392,6 +1442,9 @@ func checkContract(t *testing.T, e *env, set store.SecSet, parts map[string][]se
 	var names []secset.CVEName
 	var exploitRows []secset.Exploit
 	exploits := map[string]string{} // source → CVE
+	eolProducts := map[string]bool{}
+	var eolCPENames, eolReleaseNames []string
+	eolReleaseKeys := map[string]bool{}
 	for _, name := range slices.Sorted(maps.Keys(parts)) {
 		for _, r := range parts[name] {
 			switch v := r.(type) {
@@ -1417,10 +1470,34 @@ func checkContract(t *testing.T, e *env, set store.SecSet, parts map[string][]se
 				if bytes.Contains(v.Details, []byte("<proof> & a check")) {
 					exploits["<, > and & as they are"] = v.CVEID
 				}
-			case secset.EPSS, secset.ExploitLevel, secset.Name, secset.Vendor, secset.EOLProduct, secset.EOLCPE, secset.EOLRelease:
+			case secset.EOLProduct:
+				eolProducts[v.Name] = true
+			case secset.EOLCPE:
+				eolCPENames = append(eolCPENames, v.Name)
+			case secset.EOLRelease:
+				eolReleaseNames = append(eolReleaseNames, v.Name)
+				if key := fmt.Sprintf("%s/%d", v.Name, v.Ord); eolReleaseKeys[key] {
+					t.Errorf("eol-releases: (name, ord) %s twice", key)
+				} else {
+					eolReleaseKeys[key] = true
+				}
+			case secset.EPSS, secset.ExploitLevel, secset.Name, secset.Vendor:
 			default:
 				t.Errorf("%s: a row of type %T", name, r)
 			}
+		}
+	}
+	// the contract's two promises on the end-of-life rows: every name of an eol-cpes and an
+	// eol-releases row is the name of an eol-products row of the same set, and (name, ord) is
+	// unique among the eol-releases rows (checked as the rows are read)
+	for _, n := range eolCPENames {
+		if !eolProducts[n] {
+			t.Errorf("eol-cpes: name %q is no eol-products row", n)
+		}
+	}
+	for _, n := range eolReleaseNames {
+		if !eolProducts[n] {
+			t.Errorf("eol-releases: name %q is no eol-products row", n)
 		}
 	}
 	// where each case is: the README's table says the same
