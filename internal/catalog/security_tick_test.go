@@ -213,7 +213,7 @@ func TestDeliverySaysWhatWaits(t *testing.T) {
 	older := e.addSecurity(svc, "older")
 	same := e.addSecurity(svc, "same")
 	without := e.add(svc, "without", "")
-	off := e.addSecurity(svc, "off") // takes the set, switched off: nothing is pushed to it, so nothing is pending
+	off := e.addSecurity(svc, "off") // takes the set, its catalogue is off: the set is pushed to it, so it is pending
 	e.exec(`UPDATE publish_targets SET enabled = false WHERE id = $1`, off)
 	e.exec(`UPDATE publish_targets SET security_pointer = 'an older pointer' WHERE id IN ($1, $2, $3)`, older, without, off)
 	e.exec(`UPDATE publish_targets SET security_pointer = $1 WHERE id = $2`, set.Raw, same)
@@ -254,7 +254,7 @@ func TestDeliverySaysWhatWaits(t *testing.T) {
 	if v != want {
 		t.Fatalf("got  %+v\nwant %+v", v, want)
 	}
-	if !pending[older] || pending[same] || pending[without] || pending[off] {
+	if !pending[older] || pending[same] || pending[without] || !pending[off] {
 		t.Fatalf("pending %v (older %d, same %d, without %d, off %d)", pending, older, same, without, off)
 	}
 
@@ -317,19 +317,18 @@ func TestDeliveryOfAStoredSetThatCannotBeRead(t *testing.T) {
 	}
 }
 
-// The switch is saved through the form: on when given on a new target, kept by an edit that
-// leaves it out, written by one that gives it. A target saved on starts a push of the set, and so
-// does an edit that switches it from off to on.
-func TestTheSecuritySwitchThroughTheForm(t *testing.T) {
+// The switch is its own request (SwitchTarget), not the form's: a new location has it off, a save
+// keeps it as stored, on or off. Switching it from off to on starts a push of the set; a save of a
+// location whose switch is on starts one too, and one whose switch is off starts none.
+func TestTheSecuritySwitchIsNotTheFormsToChange(t *testing.T) {
 	e := newEnv(t)
 	var now time.Time
 	svc := securitySet(t, e, &now)
 	set := e.storedSecurity()
 	background(t, svc)
-	yes, no := true, false
-	input := func(name string, security *bool) catalog.TargetInput {
+	input := func(name string) catalog.TargetInput {
 		return catalog.TargetInput{Name: name, Endpoint: "https://s3.example", Region: "auto", Bucket: name,
-			AccessKey: "access-" + name, SecretKey: "secret-" + name, Enabled: true, Security: security}
+			AccessKey: "access-" + name, SecretKey: "secret-" + name}
 	}
 	switchOf := func(id int32) bool {
 		t.Helper()
@@ -339,34 +338,45 @@ func TestTheSecuritySwitchThroughTheForm(t *testing.T) {
 		}
 		return g.Security
 	}
-	on, err := svc.AddTarget(t.Context(), input("on", &yes), "owner")
-	if err != nil {
-		t.Fatal(err)
-	}
-	plain, err := svc.AddTarget(t.Context(), input("plain", nil), "owner")
+	plain, err := svc.AddTarget(t.Context(), input("plain"), "owner")
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc.Wait()
-	if !switchOf(on) || switchOf(plain) {
-		t.Fatalf("after the adds: %v %v", switchOf(on), switchOf(plain))
+	if switchOf(plain) {
+		t.Fatal("a new location takes the set")
 	}
-	e.holdsSet("on", set.Pointer, set.Raw)
 	if raw, _ := e.securityIn("plain"); raw != "" {
 		t.Fatal("a target that does not take the set was written")
 	}
 	for _, step := range []struct {
-		security *bool
-		want     bool
-	}{{nil, false}, {&yes, true}, {nil, true}, {&no, false}} {
-		if err := svc.EditTarget(t.Context(), plain, input("plain", step.security), "owner"); err != nil {
+		do     string
+		want   bool
+		pushed bool
+	}{{"save", false, false}, {"on", true, true}, {"save", true, true}, {"off", false, false}, {"save", false, false}} {
+		if raw, _ := e.securityIn("plain"); raw != "" { // each step starts from a bucket without the pointer
+			if err := e.bucket("plain").Delete(t.Context(), publish.SecurityLatestKey); err != nil {
+				t.Fatal(err)
+			}
+		}
+		switch step.do {
+		case "save":
+			err = svc.EditTarget(t.Context(), plain, input("plain"), "owner")
+		default:
+			err = svc.SwitchTarget(t.Context(), plain, store.KindSecurity, step.do == "on", "owner")
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 		svc.Wait()
 		if got := switchOf(plain); got != step.want {
-			t.Fatalf("after an edit with %v: %v, want %v", step.security, got, step.want)
+			t.Fatalf("after %s: %v, want %v", step.do, got, step.want)
 		}
-		if step.security == &yes { // switched from off to on: pushed
+		raw, _ := e.securityIn("plain")
+		if (raw != "") != step.pushed {
+			t.Fatalf("after %s: the pointer is held: %v, want %v", step.do, raw != "", step.pushed)
+		}
+		if step.pushed {
 			e.holdsSet("plain", set.Pointer, set.Raw)
 		}
 	}

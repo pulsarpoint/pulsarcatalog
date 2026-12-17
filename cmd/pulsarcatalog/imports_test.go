@@ -400,8 +400,12 @@ func TestTheCommandsPrintEachTargetsResult(t *testing.T) {
 	}
 	svc := catalog.New(store.New(c.db()), time.Now, catalog.WithKey(key))
 	for name, bucket := range map[string]string{"good": "good-bucket-value", "dead": "dead-bucket-value"} {
-		if _, err := svc.AddTarget(t.Context(), catalog.TargetInput{Name: name, Endpoint: "https://" + name + "-endpoint-value.example",
-			Bucket: bucket, AccessKey: "access-key-value", SecretKey: "secret-key-value", Enabled: true}, "owner"); err != nil {
+		id, err := svc.AddTarget(t.Context(), catalog.TargetInput{Name: name, Endpoint: "https://" + name + "-endpoint-value.example",
+			Bucket: bucket, AccessKey: "access-key-value", SecretKey: "secret-key-value"}, "owner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.SwitchTarget(t.Context(), id, store.KindCatalogue, true, "owner"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -474,8 +478,13 @@ func TestTheCommandsCheckTheTargetsBeforeTheMake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := catalog.New(store.New(c.db()), time.Now, catalog.WithKey(key)).AddTarget(t.Context(), catalog.TargetInput{Name: "r2",
-		Endpoint: "https://s3.example", Bucket: "b", AccessKey: "a", SecretKey: "s", Enabled: true}, "owner"); err != nil {
+	added := catalog.New(store.New(c.db()), time.Now, catalog.WithKey(key))
+	id, err := added.AddTarget(t.Context(), catalog.TargetInput{Name: "r2",
+		Endpoint: "https://s3.example", Bucket: "b", AccessKey: "a", SecretKey: "s"}, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := added.SwitchTarget(t.Context(), id, store.KindCatalogue, true, "owner"); err != nil {
 		t.Fatal(err)
 	}
 	code, o, errb := c.run("import", "custom", "-dir", testdata.Path("custom"))

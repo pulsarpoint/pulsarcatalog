@@ -27,7 +27,8 @@ const nucleiPushTries = 3
 
 // PushNuclei pushes the Nuclei templates to target id, under the target's template push lock
 // taken without waiting (Busy when a template push of it runs; the catalogue's push of the
-// target is another lock). Off when the target is switched off or does not take the templates.
+// target is another lock). Off when the target does not take the templates (its Nuclei switch is
+// off); its catalogue's switch is not asked.
 // One push:
 //
 //  1. a target marked ahead (nuclei_ahead) is Ahead, and nothing is read or written there;
@@ -106,7 +107,7 @@ func (s *Service) pushNucleiOnce(ctx context.Context, lock *store.SessionLock, i
 	}
 	p := &nucleiPush{s: s, ctx: ctx, t: t, r: PushResult{ID: id, Name: t.Name}}
 	switch {
-	case !t.Enabled || !t.Nuclei:
+	case !t.Nuclei:
 		p.r.Outcome = Off
 		return p.r
 	case t.NucleiAhead != 0: // 1
@@ -182,8 +183,8 @@ func (s *Service) pushNucleiOnce(ctx context.Context, lock *store.SessionLock, i
 // errNucleiNotMade begins the error of a push whose make failed: nothing is pushed then.
 const errNucleiNotMade = "the template archives could not be made, so nothing was pushed"
 
-// notMade records a make that failed (err) as the template error of every target that is on and
-// takes the templates, as the ruling has it: nothing is pushed in that round, to any of them.
+// notMade records a make that failed (err) as the template error of every target that takes
+// the templates, as the ruling has it: nothing is pushed in that round, to any of them.
 // It returns the error recorded. An import being written (store.ErrNucleiWriting) is no failure:
 // nothing is recorded, and the next round makes and pushes what waits.
 func (s *Service) notMade(ctx context.Context, err error) error {
@@ -191,7 +192,7 @@ func (s *Service) notMade(ctx context.Context, err error) error {
 	if errors.Is(err, store.ErrNucleiWriting) {
 		return err
 	}
-	targets, lerr := s.st.EnabledNucleiTargets(ctx)
+	targets, lerr := s.st.NucleiTargets(ctx)
 	if lerr != nil {
 		return fmt.Errorf("%w (reading the targets to record it on: %v)", err, lerr)
 	}
@@ -362,7 +363,7 @@ func nucleiLine(r PushResult) string {
 	case Unreadable:
 		return fmt.Sprintf("%s: templates not pushed: %s", r.Name, errUnreadableKeys)
 	case Off:
-		return fmt.Sprintf("%s: switched off or takes no templates, not pushed", r.Name)
+		return fmt.Sprintf("%s: does not take the templates, not pushed", r.Name)
 	default:
 		return fmt.Sprintf("%s: removed", r.Name)
 	}
@@ -390,8 +391,8 @@ func (s *Service) StartNucleiPush(id int32) {
 	s.wg.Go(func() { s.logNuclei(s.PushNuclei(ctx, id)) })
 }
 
-// StartNucleiPushAll starts, in the background, a template push of every target that is on and
-// takes them, each on its own, and returns at once. What is pending is made first: when that
+// StartNucleiPushAll starts, in the background, a template push of every target that takes
+// the templates, each on its own, and returns at once. What is pending is made first: when that
 // fails, nothing is pushed in this round and the failure is recorded as the template error of
 // each of those targets (the next make that works, and its push, clear it); an import being
 // written is logged once and recorded nowhere.
@@ -401,7 +402,7 @@ func (s *Service) StartNucleiPushAll() {
 		return
 	}
 	s.wg.Go(func() {
-		targets, err := s.st.EnabledNucleiTargets(ctx)
+		targets, err := s.st.NucleiTargets(ctx)
 		if err != nil {
 			s.logf("pushing the templates: reading the targets failed, the next tick tries again: %v", err)
 			return

@@ -45,8 +45,8 @@ func storedSetErr(err error) error {
 
 // PushSecurity pushes the stored security set to target id, under the target's security push
 // lock taken without waiting (Busy when a security push of it runs; the catalogue's and the
-// templates' pushes of the target hold other locks). Off when the target is switched off or does
-// not take the set. A push does not make: NoSet when no set is stored, and then nothing is opened
+// templates' pushes of the target hold other locks). Off when the target does not take the set (its
+// security switch is off); its catalogue's switch is not asked. A push does not make: NoSet when no set is stored, and then nothing is opened
 // or recorded. One push:
 //
 //  1. the target's pointer is read: one that cannot be read as the format is not written over
@@ -133,7 +133,7 @@ func (s *Service) pushSecurityOnce(ctx context.Context, lock *store.SessionLock,
 		return PushResult{ID: id, Outcome: Failed, Err: err}
 	}
 	p := &securityPush{s: s, ctx: ctx, t: t, r: PushResult{ID: id, Name: t.Name}}
-	if !t.Enabled || !t.Security {
+	if !t.Security {
 		p.r.Outcome = Off
 		return p.r
 	}
@@ -307,7 +307,7 @@ func securityLine(r PushResult) string {
 	case Unreadable:
 		return fmt.Sprintf("%s: security set not pushed: %s", r.Name, errUnreadableKeys)
 	case Off:
-		return fmt.Sprintf("%s: switched off or takes no security data, not pushed", r.Name)
+		return fmt.Sprintf("%s: does not take the security data, not pushed", r.Name)
 	default:
 		return fmt.Sprintf("%s: removed", r.Name)
 	}
@@ -337,8 +337,8 @@ func (s *Service) StartSecurityPush(id int32) {
 	s.wg.Go(func() { s.logSecurity(s.PushSecurity(ctx, id, true)) })
 }
 
-// StartSecurityPushAll starts, in the background, a security push of every target that is on and
-// takes the set, each on its own, and returns at once (the tick, after its make). A target that
+// StartSecurityPushAll starts, in the background, a security push of every target that takes the
+// security data, each on its own, and returns at once (the tick, after its make). A target that
 // holds the stored pointer is read and nothing more, unless its parts' last check is older than
 // securityVerifyEvery.
 func (s *Service) StartSecurityPushAll() {
@@ -349,10 +349,10 @@ func (s *Service) StartSecurityPushAll() {
 	s.wg.Go(func() { s.pushSecurityAll(ctx) })
 }
 
-// pushSecurityAll pushes the security set to every target that is on and takes it, each on its
+// pushSecurityAll pushes the security set to every target that takes it, each on its
 // own, and returns when all have ended.
 func (s *Service) pushSecurityAll(ctx context.Context) {
-	targets, err := s.st.EnabledSecurityTargets(ctx)
+	targets, err := s.st.SecurityTargets(ctx)
 	if err != nil {
 		s.logf("pushing the security set: reading the targets failed, the next tick tries again: %v", err)
 		return

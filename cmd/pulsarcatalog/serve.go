@@ -338,7 +338,7 @@ func periodic(ctx context.Context, every time.Duration, jobs ...func(context.Con
 // Then the security set (Service.StartSecuritySet, in the background: a make when one is needed,
 // then a push of every target that takes it), before the templates, so that their early return
 // never skips it. Then the Nuclei templates: their archives are made while a change waits, and
-// pushed to every target that is on and takes them (in the background, each on its own; a push
+// pushed to every target that takes them (in the background, each on its own; a push
 // makes what is still pending first, and pushes nothing when that fails). While an import of
 // templates is being written (store.ErrNucleiWriting) neither is done in this round: one line
 // says so, nothing is recorded on a target, and the next tick does both.

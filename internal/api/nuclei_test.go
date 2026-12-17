@@ -990,7 +990,7 @@ func TestNucleiRoutesNeedAnAdmin(t *testing.T) {
 func TestAnImportBeingWrittenIs409(t *testing.T) {
 	e := newEnv(t)
 	c := e.withNuclei()
-	takes := e.addTarget(c, nucTargetBody("takes", true, true))
+	takes := e.addWith(c, nucTargetBody("takes"), "catalogue", "nuclei")
 	e.cat.Wait()
 	ctx := t.Context()
 	rev, err := e.st.NucleiRevision(ctx)

@@ -1,5 +1,7 @@
 # Publish targets: the catalogue is pushed to a list of buckets set up in the admin
 
+Since 2026-12-17 a location's catalogue, templates and security data are switched each by itself and shown as three targets; see `2026-12-17-three-targets-in-one-location-design.md`, which changes how a target is switched and shown below.
+
 Short design. It replaces stage 2a's one publish bucket from the environment
 (`PC_PUBLISH_S3_*`), which was never deployed with a bucket.
 

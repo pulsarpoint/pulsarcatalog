@@ -2,18 +2,19 @@
 -- pg_locks there (sqlc does not know the view).
 
 -- name: InsertPublishTarget :one
+-- A new location has all three switches off: the catalogue's (enabled), the templates', the
+-- security data's.
 INSERT INTO publish_targets (name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, nuclei, security, updated_by, updated_at)
-VALUES (@name, @endpoint, @endpoint_key, @region, @bucket, @prefix, @access_key, @secret_key, @enabled, @nuclei, @security, @updated_by, @updated_at)
+VALUES (@name, @endpoint, @endpoint_key, @region, @bucket, @prefix, @access_key, @secret_key, false, false, false, @updated_by, @updated_at)
 RETURNING id;
 
--- An edit: a key left out (NULL) keeps the stored one, and so does the security switch left out
--- (NULL). A target moved to another place
+-- An edit: a key left out (NULL) keeps the stored one. An edit never changes a switch (enabled,
+-- nuclei, security): each is its own statement below. A target moved to another place
 -- (endpoint, bucket or prefix) holds no version, no templates and no security set there yet: its
 -- state, the catalogue's, the templates' and the security set's, starts again.
 -- name: UpdatePublishTarget :execrows
 UPDATE publish_targets SET name = @name, endpoint = @endpoint, endpoint_key = @endpoint_key, region = @region, bucket = @bucket, prefix = @prefix,
     access_key = COALESCE(sqlc.narg(access_key)::bytea, access_key), secret_key = COALESCE(sqlc.narg(secret_key)::bytea, secret_key),
-    enabled = @enabled, nuclei = @nuclei, security = COALESCE(sqlc.narg(security)::boolean, security),
     updated_by = @updated_by, updated_at = @updated_at,
     pushed_version = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN pushed_version ELSE 0 END,
     pushed_at = CASE WHEN endpoint_key = @endpoint_key AND bucket = @bucket AND prefix = @prefix THEN pushed_at END,
@@ -44,7 +45,24 @@ SELECT count(*) FROM publish_targets;
 -- name: PublishTarget :one
 SELECT * FROM publish_targets WHERE id = $1;
 
--- Every target that is on, by name.
+-- A switch of a location: the catalogue's (enabled), the templates' (nuclei) or the security
+-- data's (security), one column each. They return the value before. No row: no such target.
+-- name: SwitchTargetCatalogue :one
+UPDATE publish_targets t SET enabled = @switched, updated_by = @updated_by, updated_at = @updated_at
+FROM (SELECT p.id, p.enabled AS was FROM publish_targets p WHERE p.id = @id FOR UPDATE) old WHERE t.id = old.id
+RETURNING old.was;
+
+-- name: SwitchTargetNuclei :one
+UPDATE publish_targets t SET nuclei = @switched, updated_by = @updated_by, updated_at = @updated_at
+FROM (SELECT p.id, p.nuclei AS was FROM publish_targets p WHERE p.id = @id FOR UPDATE) old WHERE t.id = old.id
+RETURNING old.was;
+
+-- name: SwitchTargetSecurity :one
+UPDATE publish_targets t SET security = @switched, updated_by = @updated_by, updated_at = @updated_at
+FROM (SELECT p.id, p.security AS was FROM publish_targets p WHERE p.id = @id FOR UPDATE) old WHERE t.id = old.id
+RETURNING old.was;
+
+-- Every target whose catalogue is on, by name.
 -- name: EnabledPublishTargets :many
 SELECT id, name, pushed_version FROM publish_targets WHERE enabled ORDER BY name COLLATE "C", id;
 
@@ -64,9 +82,10 @@ WHERE id = @id AND endpoint_key = @endpoint_key AND bucket = @bucket AND prefix 
 -- name: NotePublishTarget :execrows
 UPDATE publish_targets SET last_error = @last_error WHERE id = @id AND last_error <> @last_error;
 
--- Every target that is on and takes the templates, by name.
--- name: EnabledNucleiTargets :many
-SELECT id, name FROM publish_targets WHERE enabled AND nuclei ORDER BY name COLLATE "C", id;
+-- Every target that takes the templates (its nuclei switch is on), by name, whatever its
+-- catalogue's switch says.
+-- name: NucleiTargets :many
+SELECT id, name FROM publish_targets WHERE nuclei ORDER BY name COLLATE "C", id;
 
 -- The target holds the templates' pointer (the text as written) at revision: nuclei_pushed_at
 -- moves only when the pointer is new to it; the error and a restore's floor are cleared. Only
@@ -104,9 +123,10 @@ UPDATE publish_targets SET nuclei_ahead = 0, nuclei_floor = NULL WHERE id = $1;
 -- name: SetNucleiFloors :exec
 UPDATE publish_targets SET nuclei_floor = (SELECT revision FROM nuclei_state);
 
--- Every target that is on and takes the security set, by name.
--- name: EnabledSecurityTargets :many
-SELECT id, name FROM publish_targets WHERE enabled AND security ORDER BY name COLLATE "C", id;
+-- Every target that takes the security set (its security switch is on), by name, whatever its
+-- catalogue's switch says.
+-- name: SecurityTargets :many
+SELECT id, name FROM publish_targets WHERE security ORDER BY name COLLATE "C", id;
 
 -- The target holds the security pointer (its text): security_pushed_at moves only when the text
 -- is new to it, security_verified_at only when the push listed the parts (verified); the error

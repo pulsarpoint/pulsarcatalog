@@ -1,6 +1,7 @@
 <script lang="ts">
-	// A dialog that asks for a confirmation before a step (the removal of a publish target). It is
-	// open while open is true.
+	// A dialog that asks for a confirmation before a step (the removal of a publish target, switching
+	// a kind on, publishing anyway). It is open while open is true; variant is the action button's:
+	// destructive (the default) for a step that cannot be taken back, default for one that can.
 	import type { Snippet } from 'svelte';
 	import { Button } from '#lib/components/ui/button';
 
@@ -9,6 +10,7 @@
 		title,
 		action,
 		busy = false,
+		variant = 'destructive',
 		error = '',
 		children,
 		onconfirm,
@@ -18,6 +20,7 @@
 		title: string;
 		action: string;
 		busy?: boolean;
+		variant?: 'destructive' | 'default';
 		error?: string;
 		children: Snippet;
 		onconfirm: () => void;
@@ -46,7 +49,7 @@
 		{#if error}<p class="text-destructive" role="alert">{error}</p>{/if}
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="outline" onclick={() => dialog?.close()}>Cancel</Button>
-			<Button type="button" variant="destructive" disabled={busy} onclick={onconfirm}>{action}</Button>
+			<Button type="button" {variant} disabled={busy} onclick={onconfirm}>{action}</Button>
 		</div>
 	</div>
 </dialog>

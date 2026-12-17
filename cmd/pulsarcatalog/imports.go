@@ -167,7 +167,7 @@ func pushAndPrint(ctx context.Context, stdout, stderr io.Writer, svc *catalog.Se
 }
 
 // noTargetOn is the line printed when no publish target is on.
-const noTargetOn = "no publish target is on: the version is kept in the database and pushed when one is"
+const noTargetOn = "no publish target has its catalogue on: the version is kept in the database and pushed when one has"
 
 // printVersion prints the version a command made (0: none).
 func printVersion(w io.Writer, v int64) {

@@ -140,6 +140,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/publish-targets", s.authed(s.publishTargets))
 	mux.Handle("POST /api/publish-targets", s.authed(s.addPublishTarget))
 	mux.Handle("PUT /api/publish-targets/{id}", s.authed(s.savePublishTarget))
+	mux.Handle("PUT /api/publish-targets/{id}/switches/{kind}", s.authed(s.switchTarget))
 	mux.Handle("DELETE /api/publish-targets/{id}", s.authed(s.removePublishTarget))
 	mux.Handle("POST /api/publish-targets/{id}/push", s.authed(s.pushPublishTarget))
 	mux.Handle("POST /api/publish-targets/push", s.authed(s.pushAllPublishTargets))

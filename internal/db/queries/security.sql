@@ -3,7 +3,7 @@ SELECT * FROM sec_feeds WHERE name = $1;
 
 -- Recording a list's version also ends its import that was not whole (sec_imports_open,
 -- amendment 12), in this one statement: a view of the database holds either the version and no
--- mark, or the mark. A list with no mark (the five small ones) loses nothing.
+-- mark, or the mark. A list with no mark (the six small ones) loses nothing.
 -- name: SaveSecFeed :exec
 WITH closed AS (DELETE FROM sec_imports_open WHERE feed = @name)
 INSERT INTO sec_feeds (name, version, imported_at, counts) VALUES (@name, @version, @imported_at, @counts)

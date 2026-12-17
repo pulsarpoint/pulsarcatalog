@@ -44,39 +44,6 @@ func (q *Queries) DeletePublishTarget(ctx context.Context, id int32) (int64, err
 	return result.RowsAffected()
 }
 
-const enabledNucleiTargets = `-- name: EnabledNucleiTargets :many
-SELECT id, name FROM publish_targets WHERE enabled AND nuclei ORDER BY name COLLATE "C", id
-`
-
-type EnabledNucleiTargetsRow struct {
-	ID   int32
-	Name string
-}
-
-// Every target that is on and takes the templates, by name.
-func (q *Queries) EnabledNucleiTargets(ctx context.Context) ([]EnabledNucleiTargetsRow, error) {
-	rows, err := q.db.QueryContext(ctx, enabledNucleiTargets)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []EnabledNucleiTargetsRow{}
-	for rows.Next() {
-		var i EnabledNucleiTargetsRow
-		if err := rows.Scan(&i.ID, &i.Name); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const enabledPublishTargets = `-- name: EnabledPublishTargets :many
 SELECT id, name, pushed_version FROM publish_targets WHERE enabled ORDER BY name COLLATE "C", id
 `
@@ -87,7 +54,7 @@ type EnabledPublishTargetsRow struct {
 	PushedVersion int64
 }
 
-// Every target that is on, by name.
+// Every target whose catalogue is on, by name.
 func (q *Queries) EnabledPublishTargets(ctx context.Context) ([]EnabledPublishTargetsRow, error) {
 	rows, err := q.db.QueryContext(ctx, enabledPublishTargets)
 	if err != nil {
@@ -111,43 +78,10 @@ func (q *Queries) EnabledPublishTargets(ctx context.Context) ([]EnabledPublishTa
 	return items, nil
 }
 
-const enabledSecurityTargets = `-- name: EnabledSecurityTargets :many
-SELECT id, name FROM publish_targets WHERE enabled AND security ORDER BY name COLLATE "C", id
-`
-
-type EnabledSecurityTargetsRow struct {
-	ID   int32
-	Name string
-}
-
-// Every target that is on and takes the security set, by name.
-func (q *Queries) EnabledSecurityTargets(ctx context.Context) ([]EnabledSecurityTargetsRow, error) {
-	rows, err := q.db.QueryContext(ctx, enabledSecurityTargets)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []EnabledSecurityTargetsRow{}
-	for rows.Next() {
-		var i EnabledSecurityTargetsRow
-		if err := rows.Scan(&i.ID, &i.Name); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const insertPublishTarget = `-- name: InsertPublishTarget :one
 
 INSERT INTO publish_targets (name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, enabled, nuclei, security, updated_by, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false, false, false, $9, $10)
 RETURNING id
 `
 
@@ -160,15 +94,14 @@ type InsertPublishTargetParams struct {
 	Prefix      string
 	AccessKey   []byte
 	SecretKey   []byte
-	Enabled     bool
-	Nuclei      bool
-	Security    bool
 	UpdatedBy   string
 	UpdatedAt   time.Time
 }
 
 // The publish targets (internal/store/targets.go). Whether a target's push runs is read from
 // pg_locks there (sqlc does not know the view).
+// A new location has all three switches off: the catalogue's (enabled), the templates', the
+// security data's.
 func (q *Queries) InsertPublishTarget(ctx context.Context, arg InsertPublishTargetParams) (int32, error) {
 	row := q.db.QueryRowContext(ctx, insertPublishTarget,
 		arg.Name,
@@ -179,9 +112,6 @@ func (q *Queries) InsertPublishTarget(ctx context.Context, arg InsertPublishTarg
 		arg.Prefix,
 		arg.AccessKey,
 		arg.SecretKey,
-		arg.Enabled,
-		arg.Nuclei,
-		arg.Security,
 		arg.UpdatedBy,
 		arg.UpdatedAt,
 	)
@@ -316,6 +246,40 @@ func (q *Queries) NucleiTargetPushed(ctx context.Context, arg NucleiTargetPushed
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const nucleiTargets = `-- name: NucleiTargets :many
+SELECT id, name FROM publish_targets WHERE nuclei ORDER BY name COLLATE "C", id
+`
+
+type NucleiTargetsRow struct {
+	ID   int32
+	Name string
+}
+
+// Every target that takes the templates (its nuclei switch is on), by name, whatever its
+// catalogue's switch says.
+func (q *Queries) NucleiTargets(ctx context.Context) ([]NucleiTargetsRow, error) {
+	rows, err := q.db.QueryContext(ctx, nucleiTargets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NucleiTargetsRow{}
+	for rows.Next() {
+		var i NucleiTargetsRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const publishTarget = `-- name: PublishTarget :one
@@ -548,6 +512,40 @@ func (q *Queries) SecurityTargetPushed(ctx context.Context, arg SecurityTargetPu
 	return result.RowsAffected()
 }
 
+const securityTargets = `-- name: SecurityTargets :many
+SELECT id, name FROM publish_targets WHERE security ORDER BY name COLLATE "C", id
+`
+
+type SecurityTargetsRow struct {
+	ID   int32
+	Name string
+}
+
+// Every target that takes the security set (its security switch is on), by name, whatever its
+// catalogue's switch says.
+func (q *Queries) SecurityTargets(ctx context.Context) ([]SecurityTargetsRow, error) {
+	rows, err := q.db.QueryContext(ctx, securityTargets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SecurityTargetsRow{}
+	for rows.Next() {
+		var i SecurityTargetsRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setNucleiFloors = `-- name: SetNucleiFloors :exec
 UPDATE publish_targets SET nuclei_floor = (SELECT revision FROM nuclei_state)
 `
@@ -559,11 +557,87 @@ func (q *Queries) SetNucleiFloors(ctx context.Context) error {
 	return err
 }
 
+const switchTargetCatalogue = `-- name: SwitchTargetCatalogue :one
+UPDATE publish_targets t SET enabled = $1, updated_by = $2, updated_at = $3
+FROM (SELECT p.id, p.enabled AS was FROM publish_targets p WHERE p.id = $4 FOR UPDATE) old WHERE t.id = old.id
+RETURNING old.was
+`
+
+type SwitchTargetCatalogueParams struct {
+	Switched  bool
+	UpdatedBy string
+	UpdatedAt time.Time
+	ID        int32
+}
+
+// A switch of a location: the catalogue's (enabled), the templates' (nuclei) or the security
+// data's (security), one column each. They return the value before. No row: no such target.
+func (q *Queries) SwitchTargetCatalogue(ctx context.Context, arg SwitchTargetCatalogueParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, switchTargetCatalogue,
+		arg.Switched,
+		arg.UpdatedBy,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	var was bool
+	err := row.Scan(&was)
+	return was, err
+}
+
+const switchTargetNuclei = `-- name: SwitchTargetNuclei :one
+UPDATE publish_targets t SET nuclei = $1, updated_by = $2, updated_at = $3
+FROM (SELECT p.id, p.nuclei AS was FROM publish_targets p WHERE p.id = $4 FOR UPDATE) old WHERE t.id = old.id
+RETURNING old.was
+`
+
+type SwitchTargetNucleiParams struct {
+	Switched  bool
+	UpdatedBy string
+	UpdatedAt time.Time
+	ID        int32
+}
+
+func (q *Queries) SwitchTargetNuclei(ctx context.Context, arg SwitchTargetNucleiParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, switchTargetNuclei,
+		arg.Switched,
+		arg.UpdatedBy,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	var was bool
+	err := row.Scan(&was)
+	return was, err
+}
+
+const switchTargetSecurity = `-- name: SwitchTargetSecurity :one
+UPDATE publish_targets t SET security = $1, updated_by = $2, updated_at = $3
+FROM (SELECT p.id, p.security AS was FROM publish_targets p WHERE p.id = $4 FOR UPDATE) old WHERE t.id = old.id
+RETURNING old.was
+`
+
+type SwitchTargetSecurityParams struct {
+	Switched  bool
+	UpdatedBy string
+	UpdatedAt time.Time
+	ID        int32
+}
+
+func (q *Queries) SwitchTargetSecurity(ctx context.Context, arg SwitchTargetSecurityParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, switchTargetSecurity,
+		arg.Switched,
+		arg.UpdatedBy,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	var was bool
+	err := row.Scan(&was)
+	return was, err
+}
+
 const updatePublishTarget = `-- name: UpdatePublishTarget :execrows
 UPDATE publish_targets SET name = $1, endpoint = $2, endpoint_key = $3, region = $4, bucket = $5, prefix = $6,
     access_key = COALESCE($7::bytea, access_key), secret_key = COALESCE($8::bytea, secret_key),
-    enabled = $9, nuclei = $10, security = COALESCE($11::boolean, security),
-    updated_by = $12, updated_at = $13,
+    updated_by = $9, updated_at = $10,
     pushed_version = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN pushed_version ELSE 0 END,
     pushed_at = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN pushed_at END,
     last_error = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN last_error ELSE '' END,
@@ -578,7 +652,7 @@ UPDATE publish_targets SET name = $1, endpoint = $2, endpoint_key = $3, region =
     security_error = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN security_error ELSE '' END,
     security_cleanup_failed = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN security_cleanup_failed ELSE 0 END,
     security_verified_at = CASE WHEN endpoint_key = $3 AND bucket = $5 AND prefix = $6 THEN security_verified_at END
-WHERE id = $14
+WHERE id = $11
 `
 
 type UpdatePublishTargetParams struct {
@@ -590,16 +664,13 @@ type UpdatePublishTargetParams struct {
 	Prefix      string
 	AccessKey   []byte
 	SecretKey   []byte
-	Enabled     bool
-	Nuclei      bool
-	Security    sql.NullBool
 	UpdatedBy   string
 	UpdatedAt   time.Time
 	ID          int32
 }
 
-// An edit: a key left out (NULL) keeps the stored one, and so does the security switch left out
-// (NULL). A target moved to another place
+// An edit: a key left out (NULL) keeps the stored one. An edit never changes a switch (enabled,
+// nuclei, security): each is its own statement below. A target moved to another place
 // (endpoint, bucket or prefix) holds no version, no templates and no security set there yet: its
 // state, the catalogue's, the templates' and the security set's, starts again.
 func (q *Queries) UpdatePublishTarget(ctx context.Context, arg UpdatePublishTargetParams) (int64, error) {
@@ -612,9 +683,6 @@ func (q *Queries) UpdatePublishTarget(ctx context.Context, arg UpdatePublishTarg
 		arg.Prefix,
 		arg.AccessKey,
 		arg.SecretKey,
-		arg.Enabled,
-		arg.Nuclei,
-		arg.Security,
 		arg.UpdatedBy,
 		arg.UpdatedAt,
 		arg.ID,

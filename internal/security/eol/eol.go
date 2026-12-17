@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/cpe"
 	"github.com/pulsarpoint/pulsarcatalog/internal/security"
@@ -53,9 +54,12 @@ type answer struct {
 }
 
 // Fetch reads every product; version is the sha256 (hex) of the answer; refused counts CPE
-// identifiers not read. An answer without products is an error. A product with U+0000 in a text
-// it stores (its own or a release's) is left out (the database would refuse the whole replace,
-// on every run); skipped counts those products.
+// identifiers not read. An answer without products is an error. A product is left out, and
+// skipped counts it, when it has U+0000 in a text it stores (its own or a release's: the
+// database would refuse the whole replace, on every run), or a release whose releaseDate,
+// eolFrom, eoasFrom or latest date is not empty and not exactly YYYY-MM-DD (an empty one is no
+// date, as the store reads it; the database would take `infinity` or `today`, and the set would
+// carry a date that is not YYYY-MM-DD).
 func Fetch(ctx context.Context, client *http.Client, url string) (version string, products []security.EOLProduct, refused, skipped int, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -90,7 +94,17 @@ func Fetch(ctx context.Context, client *http.Client, url string) (version string
 		}
 		return *p
 	}
+	// dateOK: an absent or empty date is fine (the store reads "" as no date); any other must be
+	// exactly YYYY-MM-DD.
+	dateOK := func(p *string) bool {
+		if p == nil || *p == "" {
+			return true
+		}
+		_, err := time.Parse("2006-01-02", *p)
+		return err == nil
+	}
 	for _, r := range a.Result {
+		badDate := false
 		p := security.EOLProduct{Name: r.Name, Label: r.Label, Category: r.Category, Link: r.Links.HTML}
 		seen := map[security.EOLCPE]bool{}
 		for _, id := range r.Identifiers {
@@ -109,6 +123,9 @@ func Fetch(ctx context.Context, client *http.Client, url string) (version string
 			}
 		}
 		for _, rel := range r.Releases {
+			if !dateOK(rel.ReleaseDate) || !dateOK(rel.EOLFrom) || !dateOK(rel.EOASFrom) || (rel.Latest != nil && !dateOK(rel.Latest.Date)) {
+				badDate = true
+			}
 			er := security.EOLRelease{Cycle: rel.Name, Label: rel.Label, ReleaseDate: str(rel.ReleaseDate),
 				EOLFrom: str(rel.EOLFrom), EOASFrom: str(rel.EOASFrom), IsEOL: rel.IsEOL, IsMaintained: rel.IsMaintained, IsLTS: rel.IsLTS}
 			if rel.Latest != nil {
@@ -116,7 +133,7 @@ func Fetch(ctx context.Context, client *http.Client, url string) (version string
 			}
 			p.Releases = append(p.Releases, er)
 		}
-		if security.HasNUL(p) {
+		if badDate || security.HasNUL(p) {
 			skipped++
 			continue
 		}

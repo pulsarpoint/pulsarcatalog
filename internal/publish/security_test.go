@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"strings"
@@ -29,7 +30,7 @@ func securityPointer(t *testing.T, data []byte) string {
 	t.Helper()
 	f := secset.Feed{Version: "v1", ImportedAt: "2026-12-15T00:00:00.000Z"}
 	p := secset.Pointer{Format: secset.Format, MadeAt: "2026-12-15T00:30:00.000Z",
-		Feeds:        secset.Feeds{CVEList: f, NVD: f, KEV: f, EPSS: f, ExploitDB: f, Metasploit: f, PoCGitHub: f},
+		Feeds:        secset.Feeds{CVEList: f, NVD: f, KEV: f, EPSS: f, ExploitDB: f, Metasploit: f, PoCGitHub: f, EOL: f},
 		NamesBuiltAt: "2026-12-15T00:10:00.000Z",
 		Parts:        []secset.PartRef{{Name: "cves-2024", SHA256: shaOf(data), Bytes: int64(len(data)), Rows: 1}}}
 	raw, err := p.Marshal()
@@ -161,7 +162,7 @@ func TestASecurityPointerIsReadStrictly(t *testing.T) {
 	}
 	good := securityPointer(t, []byte("part"))
 	for name, s := range map[string]string{
-		"a v2 format":      strings.Replace(good, secset.Format, "pulsarcatalog-security/v2", 1),
+		"a v3 format":      strings.Replace(good, secset.Format, "pulsarcatalog-security/v3", 1),
 		"an unknown field": strings.Replace(good, `{"format":`, `{"extra":1,"format":`, 1),
 		"over the cap":     good + strings.Repeat(" ", secset.MaxPointer),
 		"white space":      good + "\n",
@@ -203,7 +204,7 @@ func TestThePointerIsWrittenAsMade(t *testing.T) {
 	}
 	other := memblob.OpenBucket(nil)
 	defer other.Close()
-	for _, bad := range []string{raw + "\n", strings.Replace(raw, secset.Format, "pulsarcatalog-security/v2", 1), "{}", ""} {
+	for _, bad := range []string{raw + "\n", strings.Replace(raw, secset.Format, "pulsarcatalog-security/v3", 1), "{}", ""} {
 		if err := publish.WriteSecurityPointer(ctx, other, bad); err == nil {
 			t.Errorf("%q written", bad)
 		}
@@ -242,5 +243,25 @@ func TestAnUnreadablePointersErrorIsShort(t *testing.T) {
 			!strings.HasPrefix(text, "publish: "+publish.SecurityLatestKey+" is not a pointer of "+secset.Format+": ") {
 			t.Errorf("%s: %d bytes: %q", name, len(text), text)
 		}
+	}
+}
+
+func TestAV1PointerIsReadAsNone(t *testing.T) {
+	b := memblob.OpenBucket(nil)
+	defer b.Close()
+	ctx := t.Context()
+	v1 := `{"format":"pulsarcatalog-security/v1","made_at":"2026-12-15T09:11:00.000Z","feeds":{"cvelist":{"version":"a","imported_at":"2026-12-15T09:00:00.000Z"},"nvd":{"version":"b","imported_at":"2026-12-15T09:01:00.000Z"},"kev":{"version":"c","imported_at":"2026-12-15T09:02:00.000Z"},"epss":{"version":"d","imported_at":"2026-12-15T09:03:00.000Z"},"exploitdb":{"version":"e","imported_at":"2026-12-15T09:04:00.000Z"},"metasploit":{"version":"f","imported_at":"2026-12-15T09:05:00.000Z"},"pocgithub":{"version":"g","imported_at":"2026-12-15T09:06:00.000Z"}},"names_built_at":"2026-12-15T09:10:00.000Z","parts":[{"name":"cves-2024","sha256":"%s","bytes":10,"rows":1}]}`
+	v1 = fmt.Sprintf(v1, strings.Repeat("a", 64))
+	if err := b.WriteAll(ctx, publish.SecurityLatestKey, []byte(v1), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, raw, ok, err := publish.ReadSecurityPointer(ctx, b); ok || err != nil || raw != "" {
+		t.Fatalf("a v1 pointer: %q %v %v", raw, ok, err)
+	}
+	if err := b.WriteAll(ctx, publish.SecurityLatestKey, []byte(`{"format":"pulsarcatalog-security/v3"}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok, err := publish.ReadSecurityPointer(ctx, b); ok || err == nil {
+		t.Fatalf("a v3 pointer: %v %v", ok, err)
 	}
 }

@@ -1,5 +1,7 @@
 # Nuclei templates in PulsarCatalog
 
+Since 2026-12-17 a location's templates are switched on their own and shown as a target of their own; see `2026-12-17-three-targets-in-one-location-design.md`, which changes how a target is switched and shown below.
+
 Design note, 2026-12-14. Project 2 of three (1: exploit evidence, merged 2026-12-14; 3: Nuclei
 scanning in PulsarProtect). Written from the conversations with the owner on 2026-12-13 and
 2026-12-14. Revised on 2026-12-14 after the review in

@@ -11,6 +11,7 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
 // pointerAt puts latest.json naming v (with the file of v holding file) into bucket name.
@@ -141,7 +142,7 @@ func TestTargetsAheadByDifferentAmountsGetAVersionAboveBoth(t *testing.T) {
 }
 
 // A first check that hangs holds the first make: a request's make answers busy, the waiting
-// make says so, the page names the target; switching it off (or removing it) releases it.
+// make says so, the page names the target; switching its catalogue off (or removing it) releases it.
 func TestAFirstCheckThatHangsHoldsTheFirstMakeUntilTheTargetIsOff(t *testing.T) {
 	for _, how := range []string{"off", "removed"} {
 		t.Run(how, func(t *testing.T) {
@@ -176,7 +177,7 @@ func TestAFirstCheckThatHangsHoldsTheFirstMakeUntilTheTargetIsOff(t *testing.T) 
 			}
 			switch how {
 			case "off":
-				if err := s.EditTarget(ctx, hangs, catalog.TargetInput{Name: "hangs", Endpoint: "https://s3.example", Bucket: "hangs"}, "owner"); err != nil {
+				if err := s.SwitchTarget(ctx, hangs, store.KindCatalogue, false, "owner"); err != nil {
 					t.Fatal(err)
 				}
 			case "removed":

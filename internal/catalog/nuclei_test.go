@@ -435,16 +435,12 @@ func TestAMakeThatKeepsBeingOvertakenGivesUpAfterThree(t *testing.T) {
 	}
 }
 
-// addNuclei adds an enabled target named name, on the bucket of the same name, that takes the
-// templates.
+// addNuclei adds a target named name, on the bucket of the same name, whose catalogue is on and
+// that takes the templates.
 func (e *env) addNuclei(svc *catalog.Service, name string) int32 {
 	e.t.Helper()
-	id, err := svc.AddTarget(e.t.Context(), catalog.TargetInput{Name: name, Endpoint: "https://s3.example", Region: "auto", Bucket: name,
-		AccessKey: "access-" + name, SecretKey: "secret-" + name, Enabled: true, Nuclei: true}, "owner")
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	return id
+	return e.addInput(svc, catalog.TargetInput{Name: name, Endpoint: "https://s3.example", Region: "auto", Bucket: name,
+		AccessKey: "access-" + name, SecretKey: "secret-" + name}, store.KindCatalogue, store.KindNuclei)
 }
 
 // nucleiPointerIn reads the template pointer in the bucket named name, and its text.
@@ -567,9 +563,9 @@ func TestATargetWithoutTheSwitchGetsNothing(t *testing.T) {
 	if r := svc.Push(t.Context(), plain); r.Outcome != catalog.Pushed {
 		t.Fatalf("the catalogue's push: %+v", r)
 	}
-	// a target that takes templates but is switched off gets nothing either
+	// a target whose templates are switched off gets nothing either (its catalogue is on)
 	off := e.addNuclei(svc, "off")
-	if err := svc.EditTarget(t.Context(), off, catalog.TargetInput{Name: "off", Endpoint: "https://s3.example", Bucket: "off", Nuclei: true}, "owner"); err != nil {
+	if err := svc.SwitchTarget(t.Context(), off, store.KindNuclei, false, "owner"); err != nil {
 		t.Fatal(err)
 	}
 	e.pushNuclei(svc, off, catalog.Off)
@@ -590,8 +586,7 @@ func TestATargetSwitchedOnLaterGetsTheSameBytes(t *testing.T) {
 	later := e.add(svc, "later", "")
 	e.pushNuclei(svc, first, catalog.Pushed)
 	e.pushNuclei(svc, later, catalog.Off)
-	if err := svc.EditTarget(t.Context(), later, catalog.TargetInput{Name: "later", Endpoint: "https://s3.example", Bucket: "later",
-		Enabled: true, Nuclei: true}, "owner"); err != nil {
+	if err := svc.SwitchTarget(t.Context(), later, store.KindNuclei, true, "owner"); err != nil {
 		t.Fatal(err)
 	}
 	e.pushNuclei(svc, later, catalog.Pushed)
@@ -1131,8 +1126,7 @@ func TestAMovedTargetStartsItsTemplatesAgain(t *testing.T) {
 	id := e.addNuclei(svc, "r2")
 	e.pushNuclei(svc, id, catalog.Pushed)
 	e.exec(`UPDATE publish_targets SET nuclei_ahead = 9, nuclei_error = 'x', nuclei_cleanup_failed = 2`)
-	if err := svc.EditTarget(t.Context(), id, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "elsewhere",
-		Enabled: true, Nuclei: true}, "owner"); err != nil {
+	if err := svc.EditTarget(t.Context(), id, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "elsewhere"}, "owner"); err != nil {
 		t.Fatal(err)
 	}
 	if n := e.nucleiTarget("r2"); n != (nucleiTarget{}) {

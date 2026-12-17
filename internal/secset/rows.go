@@ -271,6 +271,44 @@ type Vendor struct {
 
 func (r Vendor) PartName() string { return "vendors" }
 
+// EOLProduct is a row of eol-products (sec_eol_products, all its columns).
+type EOLProduct struct {
+	Name     string `json:"name"`
+	Label    string `json:"label"`
+	Category string `json:"category"`
+	Link     string `json:"link"`
+}
+
+func (r EOLProduct) PartName() string { return "eol-products" }
+
+// EOLCPE is a row of eol-cpes (sec_eol_cpes, all its columns).
+type EOLCPE struct {
+	Name    string `json:"name"`
+	Part    string `json:"part"`
+	Vendor  string `json:"vendor"`
+	Product string `json:"product"`
+}
+
+func (r EOLCPE) PartName() string { return "eol-cpes" }
+
+// EOLRelease is a row of eol-releases (sec_eol_releases, all its columns).
+type EOLRelease struct {
+	Name         string `json:"name"`
+	Ord          int    `json:"ord"`
+	Cycle        string `json:"cycle"`
+	Label        string `json:"label"`
+	ReleaseDate  string `json:"release_date,omitempty"`
+	EOLFrom      string `json:"eol_from,omitempty"`
+	EOASFrom     string `json:"eoas_from,omitempty"`
+	IsEOL        bool   `json:"is_eol"`
+	IsMaintained bool   `json:"is_maintained"`
+	IsLTS        bool   `json:"is_lts"`
+	Latest       string `json:"latest"`
+	LatestDate   string `json:"latest_date,omitempty"`
+}
+
+func (r EOLRelease) PartName() string { return "eol-releases" }
+
 // Expr is a configuration as published: security.ConfigExpr with each version in its published
 // form. An unreadable one is {"unreadable": why, "negate": false}.
 type Expr struct {

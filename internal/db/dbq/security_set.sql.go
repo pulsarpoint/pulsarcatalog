@@ -134,7 +134,7 @@ func (q *Queries) SecSet(ctx context.Context) (SecSetRow, error) {
 const secSetFeeds = `-- name: SecSetFeeds :many
 
 SELECT name, version, imported_at FROM sec_feeds
-WHERE name IN ('cvelist', 'nvd', 'kev', 'epss', 'exploitdb', 'metasploit', 'pocgithub')
+WHERE name IN ('cvelist', 'nvd', 'kev', 'epss', 'exploitdb', 'metasploit', 'pocgithub', 'eol')
 `
 
 type SecSetFeedsRow struct {
@@ -146,7 +146,7 @@ type SecSetFeedsRow struct {
 // The published security set (internal/store/security_set.go). The rows of the parts are read
 // by statements the store streams (sqlc's database/sql code reads a whole result into a slice);
 // these are the set's own small statements.
-// The seven lists the set carries, as sec_feeds has them (a list never imported has no row).
+// The eight lists the set carries, as sec_feeds has them (a list never imported has no row).
 func (q *Queries) SecSetFeeds(ctx context.Context) ([]SecSetFeedsRow, error) {
 	rows, err := q.db.QueryContext(ctx, secSetFeeds)
 	if err != nil {

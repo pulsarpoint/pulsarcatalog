@@ -239,7 +239,7 @@ func TestATargetMovedToAnotherPlaceGetsEveryIconAgain(t *testing.T) {
 		t.Fatalf("%+v %v", res, err)
 	}
 	for _, place := range []struct{ bucket, prefix string }{{"two", ""}, {"two", "cat"}} {
-		in := catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Region: "auto", Bucket: place.bucket, Prefix: place.prefix, Enabled: true}
+		in := catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Region: "auto", Bucket: place.bucket, Prefix: place.prefix}
 		if err := svc.EditTarget(t.Context(), id, in, "owner"); err != nil {
 			t.Fatal(err)
 		}
@@ -261,7 +261,7 @@ func TestATargetMovedToAnotherPlaceGetsEveryIconAgain(t *testing.T) {
 		}
 	}
 	// an edit that keeps the place keeps the record
-	in := catalog.TargetInput{Name: "renamed", Endpoint: "https://s3.example", Region: "auto", Bucket: "two", Prefix: "cat", Enabled: true}
+	in := catalog.TargetInput{Name: "renamed", Endpoint: "https://s3.example", Region: "auto", Bucket: "two", Prefix: "cat"}
 	if err := svc.EditTarget(t.Context(), id, in, "owner"); err != nil {
 		t.Fatal(err)
 	}
@@ -398,8 +398,7 @@ func TestATargetMovedWhileItsIconsAreUploadedGetsThemAtItsNewPlace(t *testing.T)
 	e.hook("r2").set(func(key string) error {
 		if strings.HasPrefix(key, "v1/icons/") && !once {
 			once = true
-			if err := svc.EditTarget(t.Context(), id, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "r2-new",
-				Enabled: true}, "owner"); err != nil {
+			if err := svc.EditTarget(t.Context(), id, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "r2-new"}, "owner"); err != nil {
 				t.Error(err)
 			}
 		}

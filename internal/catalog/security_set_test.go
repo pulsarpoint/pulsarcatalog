@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -156,12 +157,31 @@ func serveFile(t *testing.T, path string) string {
 	return srv.URL
 }
 
+// fixtureEOL is the end-of-life list of the set's fixture: a product with two CPE names, three
+// releases (all four dates and LTS; no date, end-of-life, no latest; a release date only) and a
+// product with no link and no CPE name.
+var fixtureEOL = []security.EOLProduct{
+	{Name: "acme-widget", Label: "Acme Widget", Category: "app", Link: "https://endoflife.date/acme-widget",
+		CPEs: []security.EOLCPE{{Part: "a", Vendor: "acme", Product: "widget"}, {Part: "a", Vendor: "acme", Product: "widget_pro"}},
+		Releases: []security.EOLRelease{
+			{Cycle: "3", Label: "3", ReleaseDate: "2025-03-01", EOLFrom: "2099-01-01", EOASFrom: "2027-06-01",
+				IsMaintained: true, IsLTS: true, Latest: "3.4.1", LatestDate: "2026-11-20"},
+			{Cycle: "2", Label: "2 (Legacy)", ReleaseDate: "2022-01-15", EOLFrom: "2024-01-15", IsEOL: true,
+				Latest: "2.9.9", LatestDate: "2023-12-01"},
+			{Cycle: "1", Label: "1", IsEOL: true},
+		}},
+	{Name: "orphan-os", Label: "Orphan OS", Category: "os",
+		Releases: []security.EOLRelease{
+			{Cycle: "2026.1", Label: "2026.1", ReleaseDate: "2026-01-10", IsMaintained: true, Latest: "2026.1.3"},
+		}},
+}
+
 // fillSecurity fills e's database the way the imports do, every list at a fixed time from at on:
 // the CVE list (internal/security/testdata's cve-conditions and cve records, and
 // fixtureRecords) at at, the NVD (nvd-2024.json and fixtureNVD) at +1m, both through SaveSecFeed,
 // which closes the two marks the migration opened; KEV (kev.json, through its reader) at +2m,
 // EPSS (fixtureEPSS) at +3m, Exploit-DB and Metasploit (exploitdb.csv, metasploit.json, through
-// their readers) at +4m and +5m, PoC-in-GitHub (fixturePoC) at +6m; the names at +10m. Then the
+// their readers) at +4m and +5m, PoC-in-GitHub (fixturePoC) at +6m, end-of-life (fixtureEOL) at +7m; the names at +10m. Then the
 // record of pendingRecord and the NVD item of pendingNVD are marked as not read since the last
 // upgrade (their hashes emptied), so their names stay in the set while their rows leave it.
 func fillSecurity(t *testing.T, e *env, at time.Time) {
@@ -249,6 +269,9 @@ func fillSecurity(t *testing.T, e *env, at time.Time) {
 		if err := e.st.ReplaceExploits(ctx, list.feed, version, rows, stats, at.Add(time.Duration(4+i)*time.Minute)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := e.st.ReplaceEOL(ctx, strings.Repeat("0e0f", 16), fixtureEOL, 0, 0, at.Add(7*time.Minute)); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := e.st.BuildSecNames(ctx, at.Add(10*time.Minute), nil); err != nil {
 		t.Fatal(err)
@@ -382,6 +405,12 @@ func decodeRow(kind string, line []byte) (secset.Row, error) {
 		return strict[secset.Refused](line)
 	case "vendors":
 		return strict[secset.Vendor](line)
+	case "eol-products":
+		return strict[secset.EOLProduct](line)
+	case "eol-cpes":
+		return strict[secset.EOLCPE](line)
+	case "eol-releases":
+		return strict[secset.EOLRelease](line)
 	}
 	return nil, fmt.Errorf("no row type for the kind %q", kind)
 }
@@ -489,7 +518,7 @@ func TestAMakeStoresTheSet(t *testing.T) {
 		}
 	}
 	_, parts := e.storedParts(set)
-	if len(parts) != len(set.Pointer.Parts) || len(parts) < 12 {
+	if len(parts) != len(set.Pointer.Parts) || len(parts) < 15 {
 		t.Errorf("%d parts", len(parts))
 	}
 	if n := e.count(`SELECT count(*) FROM sec_set_parts`); n != len(set.Pointer.Parts) {
@@ -501,6 +530,136 @@ func TestAMakeStoresTheSet(t *testing.T) {
 	}
 	if want := fmt.Sprintf("security set: made at 2026-12-15T00:30:00.000Z: %d parts, %d bytes\n", len(set.Pointer.Parts), size); e.logged() != want {
 		t.Errorf("the log:\n got %q\nwant %q", e.logged(), want)
+	}
+}
+
+func TestTheEOLRowsOfTheSet(t *testing.T) {
+	e := newEnv(t)
+	fillSecurity(t, e, securityAt)
+	at := securityMadeAt
+	makeSecurity(t, e.securitySvc(&at), true)
+	_, parts := e.storedParts(e.storedSecurity())
+	wantProducts := []secset.Row{
+		secset.EOLProduct{Name: "acme-widget", Label: "Acme Widget", Category: "app", Link: "https://endoflife.date/acme-widget"},
+		secset.EOLProduct{Name: "orphan-os", Label: "Orphan OS", Category: "os"},
+	}
+	wantCPEs := []secset.Row{
+		secset.EOLCPE{Name: "acme-widget", Part: "a", Vendor: "acme", Product: "widget"},
+		secset.EOLCPE{Name: "acme-widget", Part: "a", Vendor: "acme", Product: "widget_pro"},
+	}
+	wantReleases := []secset.Row{
+		secset.EOLRelease{Name: "acme-widget", Ord: 0, Cycle: "3", Label: "3", ReleaseDate: "2025-03-01", EOLFrom: "2099-01-01",
+			EOASFrom: "2027-06-01", IsMaintained: true, IsLTS: true, Latest: "3.4.1", LatestDate: "2026-11-20"},
+		secset.EOLRelease{Name: "acme-widget", Ord: 1, Cycle: "2", Label: "2 (Legacy)", ReleaseDate: "2022-01-15", EOLFrom: "2024-01-15",
+			IsEOL: true, Latest: "2.9.9", LatestDate: "2023-12-01"},
+		secset.EOLRelease{Name: "acme-widget", Ord: 2, Cycle: "1", Label: "1", IsEOL: true},
+		secset.EOLRelease{Name: "orphan-os", Ord: 0, Cycle: "2026.1", Label: "2026.1", ReleaseDate: "2026-01-10", IsMaintained: true,
+			Latest: "2026.1.3"},
+	}
+	for name, want := range map[string][]secset.Row{"eol-products": wantProducts, "eol-cpes": wantCPEs, "eol-releases": wantReleases} {
+		if !reflect.DeepEqual(parts[name], want) {
+			t.Errorf("%s:\n got %+v\nwant %+v", name, parts[name], want)
+		}
+	}
+}
+
+// Product names are ordered byte by byte (COLLATE "C"): "red-hat-x" comes before "redhat-x",
+// which a locale's order, that skips the hyphen, reverses. A label that JSON escapes (a quote,
+// and a "<" it writes as it is) is read back as written. The shared fixture is not changed: the
+// list is the fixture's and two products more.
+func TestTheEOLProductsAreInByteOrderAndTheirTextsSurviveJSON(t *testing.T) {
+	e := newEnv(t)
+	fillSecurity(t, e, securityAt)
+	var collate string
+	if err := e.d.QueryRowContext(t.Context(), `SELECT datcollate FROM pg_database WHERE datname = current_database()`).Scan(&collate); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("the tests' database: lc_collate %q", collate)
+	label := `Red "Hat" <X> & \ co`
+	more := append(slices.Clone(fixtureEOL),
+		security.EOLProduct{Name: "redhat-x", Label: "Redhat X", Category: "os"},
+		security.EOLProduct{Name: "red-hat-x", Label: label, Category: "os",
+			Releases: []security.EOLRelease{{Cycle: `9"<`, Label: label}}})
+	if err := e.st.ReplaceEOL(t.Context(), strings.Repeat("3e3f", 16), more, 0, 0, securityAt.Add(8*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	at := securityMadeAt
+	makeSecurity(t, e.securitySvc(&at), true)
+	lines, parts := e.storedParts(e.storedSecurity())
+	var names []string
+	for _, r := range parts["eol-products"] {
+		names = append(names, r.(secset.EOLProduct).Name)
+	}
+	if want := []string{"acme-widget", "orphan-os", "red-hat-x", "redhat-x"}; !slices.Equal(names, want) {
+		t.Errorf("eol-products in the order %v, want %v", names, want)
+	}
+	if got := parts["eol-products"][2].(secset.EOLProduct); got.Label != label {
+		t.Errorf("the label is %q, written %q", got.Label, label)
+	}
+	var rel secset.EOLRelease
+	for _, r := range parts["eol-releases"] {
+		if r := r.(secset.EOLRelease); r.Name == "red-hat-x" {
+			rel = r
+		}
+	}
+	if rel.Cycle != `9"<` || rel.Label != label {
+		t.Errorf("the release is %+v", rel)
+	}
+	// on the wire: the quote and the backslash are escaped, the "<" and the "&" are not
+	if !slices.ContainsFunc(lines["eol-products"], func(l []byte) bool {
+		return bytes.Contains(l, []byte(`"label":"Red \"Hat\" <X> & \\ co"`))
+	}) {
+		t.Errorf("the line of red-hat-x is not as JSON writes it: %q", lines["eol-products"])
+	}
+}
+
+func TestAnotherEndOfLifeAnswerKeepsTheOtherParts(t *testing.T) {
+	e := newEnv(t)
+	fillSecurity(t, e, securityAt)
+	at := securityMadeAt
+	svc := e.securitySvc(&at)
+	makeSecurity(t, svc, true)
+	old := e.storedSecurity()
+	again := slices.Clone(fixtureEOL)
+	again[0].Releases = slices.Clone(again[0].Releases)
+	again[0].Releases[0].Latest = "3.4.2"
+	if err := e.st.ReplaceEOL(t.Context(), strings.Repeat("1e1f", 16), again, 0, 0, securityAt.Add(8*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	at = at.Add(time.Hour)
+	makeSecurity(t, svc, true)
+	set := e.storedSecurity()
+	if set.Pointer.Feeds.EOL.Version != strings.Repeat("1e1f", 16) {
+		t.Errorf("feeds.eol %+v", set.Pointer.Feeds.EOL)
+	}
+	for _, ref := range old.Pointer.Parts {
+		now, ok := partRef(set.Pointer, ref.Name)
+		if !ok {
+			t.Errorf("part %s is gone", ref.Name)
+			continue
+		}
+		if changed := now.SHA256 != ref.SHA256; changed != (ref.Name == "eol-releases") {
+			t.Errorf("part %s: changed %v", ref.Name, changed)
+		}
+	}
+}
+
+func TestASetWithoutEndOfLifeRowsHasNoEOLParts(t *testing.T) {
+	e := newEnv(t)
+	fillSecurity(t, e, securityAt)
+	if err := e.st.ReplaceEOL(t.Context(), strings.Repeat("2e2f", 16), nil, 0, 0, securityAt.Add(7*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	at := securityMadeAt
+	makeSecurity(t, e.securitySvc(&at), true)
+	set := e.storedSecurity()
+	if err := set.Pointer.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range set.Pointer.Parts {
+		if strings.HasPrefix(ref.Name, "eol-") {
+			t.Errorf("part %s", ref.Name)
+		}
 	}
 }
 
@@ -1262,12 +1421,12 @@ func checkContract(t *testing.T, e *env, set store.SecSet, parts map[string][]se
 		}
 	}
 	for _, k := range []string{"cves", "matches", "configurations", "affected", "cve-names", "kev", "epss", "exploits",
-		"exploit-levels", "names", "refused", "vendors"} {
+		"exploit-levels", "names", "refused", "vendors", "eol-products", "eol-cpes", "eol-releases"} {
 		if !kinds[k] {
 			t.Errorf("no part of the kind %s", k)
 		}
 	}
-	if len(kinds) != 12 {
+	if len(kinds) != 15 {
 		t.Errorf("%d kinds of part", len(kinds))
 	}
 	if !years["2024"] || !years["2099"] || len(years) < 2 {
@@ -1283,6 +1442,9 @@ func checkContract(t *testing.T, e *env, set store.SecSet, parts map[string][]se
 	var names []secset.CVEName
 	var exploitRows []secset.Exploit
 	exploits := map[string]string{} // source → CVE
+	eolProducts := map[string]bool{}
+	var eolCPENames, eolReleaseNames []string
+	eolReleaseKeys := map[string]bool{}
 	for _, name := range slices.Sorted(maps.Keys(parts)) {
 		for _, r := range parts[name] {
 			switch v := r.(type) {
@@ -1308,10 +1470,34 @@ func checkContract(t *testing.T, e *env, set store.SecSet, parts map[string][]se
 				if bytes.Contains(v.Details, []byte("<proof> & a check")) {
 					exploits["<, > and & as they are"] = v.CVEID
 				}
+			case secset.EOLProduct:
+				eolProducts[v.Name] = true
+			case secset.EOLCPE:
+				eolCPENames = append(eolCPENames, v.Name)
+			case secset.EOLRelease:
+				eolReleaseNames = append(eolReleaseNames, v.Name)
+				if key := fmt.Sprintf("%s/%d", v.Name, v.Ord); eolReleaseKeys[key] {
+					t.Errorf("eol-releases: (name, ord) %s twice", key)
+				} else {
+					eolReleaseKeys[key] = true
+				}
 			case secset.EPSS, secset.ExploitLevel, secset.Name, secset.Vendor:
 			default:
 				t.Errorf("%s: a row of type %T", name, r)
 			}
+		}
+	}
+	// the contract's two promises on the end-of-life rows: every name of an eol-cpes and an
+	// eol-releases row is the name of an eol-products row of the same set, and (name, ord) is
+	// unique among the eol-releases rows (checked as the rows are read)
+	for _, n := range eolCPENames {
+		if !eolProducts[n] {
+			t.Errorf("eol-cpes: name %q is no eol-products row", n)
+		}
+	}
+	for _, n := range eolReleaseNames {
+		if !eolProducts[n] {
+			t.Errorf("eol-releases: name %q is no eol-products row", n)
 		}
 	}
 	// where each case is: the README's table says the same

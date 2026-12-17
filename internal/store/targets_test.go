@@ -14,7 +14,7 @@ var targetAt = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 
 func target(name, endpoint, bucket, prefix string) store.PublishTarget {
 	return store.PublishTarget{Name: name, Endpoint: endpoint, Region: "auto", Bucket: bucket, Prefix: prefix,
-		AccessKey: []byte("sealed-a-" + name), SecretKey: []byte("sealed-s-" + name), Enabled: true, UpdatedBy: "owner", UpdatedAt: targetAt}
+		AccessKey: []byte("sealed-a-" + name), SecretKey: []byte("sealed-s-" + name), UpdatedBy: "owner", UpdatedAt: targetAt}
 }
 
 func TestPublishTargetsAreAddedEditedAndRemoved(t *testing.T) {
@@ -23,6 +23,9 @@ func TestPublishTargetsAreAddedEditedAndRemoved(t *testing.T) {
 	id, err := st.InsertPublishTarget(ctx, target("r2", "https://r2.example", "catalog", ""))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if g, err := st.PublishTarget(ctx, id); err != nil || g.Enabled || g.Nuclei || g.Security {
+		t.Fatalf("a new location has all three switches off: %+v %v", g, err)
 	}
 	if _, err := st.InsertPublishTarget(ctx, target("r2", "https://other.example", "x", "")); !errors.Is(err, store.ErrTargetNameUsed) {
 		t.Fatalf("the same name again: %v", err)
@@ -42,9 +45,15 @@ func TestPublishTargetsAreAddedEditedAndRemoved(t *testing.T) {
 	if ok, err := st.PublishTargetPushed(ctx, placed, 4, targetAt); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	// an edit with no keys keeps the stored ones; the same place keeps the state
+	for _, kind := range []store.TargetKind{store.KindCatalogue, store.KindNuclei, store.KindSecurity} {
+		if _, err := st.SwitchPublishTarget(ctx, id, kind, true, "owner", targetAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// an edit with no keys keeps the stored ones; the same place keeps the state; the switches
+	// the edit carries (all off here) are not read: the three stay on
 	edit := target("r2", "https://r2.example", "catalog", "")
-	edit.ID, edit.AccessKey, edit.SecretKey, edit.Enabled, edit.Region = id, nil, nil, false, "eu"
+	edit.ID, edit.AccessKey, edit.SecretKey, edit.Enabled, edit.Nuclei, edit.Security, edit.Region = id, nil, nil, false, false, false, "eu"
 	if err := st.UpdatePublishTarget(ctx, edit); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +61,7 @@ func TestPublishTargetsAreAddedEditedAndRemoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(got.AccessKey, []byte("sealed-a-r2")) || !bytes.Equal(got.SecretKey, []byte("sealed-s-r2")) || got.Enabled ||
+	if !bytes.Equal(got.AccessKey, []byte("sealed-a-r2")) || !bytes.Equal(got.SecretKey, []byte("sealed-s-r2")) || !got.Enabled || !got.Nuclei || !got.Security ||
 		got.Region != "eu" || got.PushedVersion != 4 || !got.PushedAt.Equal(targetAt) {
 		t.Fatalf("after an edit without keys: %+v", got)
 	}
@@ -122,7 +131,7 @@ func TestPublishTargetsAreAddedEditedAndRemoved(t *testing.T) {
 }
 
 func TestPublishTargetsAreListedByNameAndPaged(t *testing.T) {
-	st := newStore(t)
+	st, d := newStoreAndDB(t)
 	ctx := t.Context()
 	for i := store.PageSize; i >= 0; i-- { // one more than a page, added in reverse
 		if _, err := st.InsertPublishTarget(ctx, target(fmt.Sprintf("t%03d", i), "https://s3.example", fmt.Sprintf("b%d", i), "")); err != nil {
@@ -139,6 +148,13 @@ func TestPublishTargetsAreListedByNameAndPaged(t *testing.T) {
 	}
 	if n, err := st.CountPublishTargets(ctx); err != nil || n != store.PageSize+1 {
 		t.Fatalf("count %d (%v)", n, err)
+	}
+	// a new location is on nowhere; the catalogue's switch makes it one the catalogue is pushed to
+	if enabled, err := st.EnabledPublishTargets(ctx); err != nil || len(enabled) != 0 {
+		t.Fatalf("enabled before any switch: %d (%v)", len(enabled), err)
+	}
+	if _, err := d.ExecContext(ctx, `UPDATE publish_targets SET enabled = true`); err != nil {
+		t.Fatal(err)
 	}
 	enabled, err := st.EnabledPublishTargets(ctx)
 	if err != nil || len(enabled) != store.PageSize+1 || enabled[0].Name != "t000" {
@@ -384,14 +400,18 @@ func TestTheTargetsThatTakeSecurityDataAndTheirLock(t *testing.T) {
 		}
 		ids[name] = id
 	}
+	// the security data is its own switch: a location takes it whatever its catalogue's switch says
 	if _, err := d.ExecContext(ctx, `UPDATE publish_targets SET security = name <> 'on-without', enabled = name <> 'off-with'`); err != nil {
 		t.Fatal(err)
 	}
-	refs, err := st.EnabledSecurityTargets(ctx)
-	if err != nil || len(refs) != 1 || refs[0].ID != ids["on-with"] || refs[0].Name != "on-with" {
+	refs, err := st.SecurityTargets(ctx)
+	if err != nil || len(refs) != 2 || refs[0].ID != ids["off-with"] || refs[0].Name != "off-with" || refs[1].ID != ids["on-with"] {
 		t.Fatalf("%+v %v", refs, err)
 	}
 	if g, _ := st.PublishTarget(ctx, ids["on-with"]); !g.Security || !g.Enabled {
+		t.Fatalf("%+v", g)
+	}
+	if g, _ := st.PublishTarget(ctx, ids["off-with"]); !g.Security || g.Enabled {
 		t.Fatalf("%+v", g)
 	}
 	running := func() map[string]bool {
@@ -443,50 +463,45 @@ func TestTheTargetsThatTakeSecurityDataAndTheirLock(t *testing.T) {
 	}
 }
 
-// The security switch is written by an insert and by an edit that gives it; an edit that leaves it
-// out (UpdatePublishTarget, or EditPublishTarget with nil) keeps the stored value.
-func TestTheSecuritySwitchIsSaved(t *testing.T) {
+// No insert and no edit writes a switch: they are written by SwitchPublishTarget only, and a
+// move of the target to another place keeps them.
+func TestNoSaveWritesASwitch(t *testing.T) {
 	st, _ := newStoreAndDB(t)
 	ctx := t.Context()
 	on := target("on", "https://r2.example", "on", "")
-	on.Security = true
+	on.Enabled, on.Nuclei, on.Security = true, true, true
 	id, err := st.InsertPublishTarget(ctx, on)
 	if err != nil {
 		t.Fatal(err)
 	}
-	off, err := st.InsertPublishTarget(ctx, target("off", "https://r2.example", "off", ""))
-	if err != nil {
-		t.Fatal(err)
-	}
-	switchOf := func(id int32) bool {
+	switches := func() [3]bool {
 		t.Helper()
 		g, err := st.PublishTarget(ctx, id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return g.Security
+		return [3]bool{g.Enabled, g.Nuclei, g.Security}
 	}
-	if !switchOf(id) || switchOf(off) {
-		t.Fatalf("after the inserts: %v %v", switchOf(id), switchOf(off))
+	if got := switches(); got != [3]bool{} {
+		t.Fatalf("after the insert of a target that says on: %v", got)
+	}
+	if _, err := st.SwitchPublishTarget(ctx, id, store.KindSecurity, true, "owner", targetAt); err != nil {
+		t.Fatal(err)
 	}
 	edit := target("on", "https://r2.example", "on", "")
 	edit.ID, edit.AccessKey, edit.SecretKey = id, nil, nil
-	no, yes := false, true
-	for _, step := range []struct {
-		security *bool
-		want     bool
-	}{{nil, true}, {&no, false}, {nil, false}, {&yes, true}} {
-		if err := st.EditPublishTarget(ctx, edit, step.security); err != nil {
-			t.Fatal(err)
-		}
-		if got := switchOf(id); got != step.want {
-			t.Fatalf("after an edit with %v: %v, want %v", step.security, got, step.want)
-		}
+	edit.Enabled, edit.Nuclei, edit.Security = true, true, false
+	if err := st.UpdatePublishTarget(ctx, edit); err != nil {
+		t.Fatal(err)
 	}
-	if err := st.UpdatePublishTarget(ctx, edit); err != nil || !switchOf(id) {
-		t.Fatalf("an edit without the switch: %v %v", switchOf(id), err)
+	if got := switches(); got != [3]bool{false, false, true} {
+		t.Fatalf("after an edit that says otherwise: %v", got)
 	}
-	if err := st.EditPublishTarget(ctx, store.PublishTarget{ID: 9999, Name: "x", Endpoint: "https://x.example", Bucket: "x"}, &yes); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("no such target: %v", err)
+	edit.Bucket = "elsewhere"
+	if err := st.UpdatePublishTarget(ctx, edit); err != nil {
+		t.Fatal(err)
+	}
+	if got := switches(); got != [3]bool{false, false, true} {
+		t.Fatalf("after a move: %v", got)
 	}
 }

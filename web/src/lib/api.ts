@@ -4,7 +4,7 @@ import type { NucleiList, NucleiSources, NucleiTemplate } from './types';
 import type { ProviderDetail, ProviderList, ProviderRangeList, ProviderServiceList, RangeSearchList } from './providers';
 import type { NetworkServiceDetail, NetworkServiceForm, NetworkServiceList, NetworkServiceSaveResult } from './networkServices';
 import type { CreateProductFromNmapPayload, MapNmapPayload, NmapEntry, NmapEntryList, NmapMutationResult } from './nmapMappings';
-import type { TargetForm } from './publishing';
+import type { TargetForm, TargetKind } from './publishing';
 import type { KeyForm } from './keys';
 
 /** An error answer of the API ({error, code}), or a failed connection (status 0, code "network"). */
@@ -168,6 +168,11 @@ export const api = {
 	/** "Publish templates now": what is pending is made and the templates pushed, in the background (202). */
 	pushNucleiTarget: (id: number) => request<{ ok: boolean }>('POST', '/api/publish-targets/' + id + '/nuclei/push'),
 	pushNucleiAll: () => request<{ ok: boolean }>('POST', '/api/publish-targets/nuclei/push'),
+	/** Switches one kind (catalogue, nuclei, security) of a target on or off; 409 when switching on without the machine's secret key. */
+	switchPublishTarget: (id: number, kind: TargetKind, on: boolean) =>
+		request<{ ok: boolean }>('PUT', '/api/publish-targets/' + id + '/switches/' + kind, { on }),
+	/** "Publish security data to all": the stored set goes to every target that takes it. */
+	pushSecurityAll: () => request<{ ok: boolean }>('POST', '/api/publish-targets/security/push'),
 	/** "Publish security data now": the stored set is pushed and the parts on the target are checked (409 when it does not take it). */
 	pushSecurityTarget: (id: number) => request<{ ok: boolean }>('POST', '/api/publish-targets/' + id + '/security/push'),
 	/** Raises the decisions' revision above the one a target marked ahead holds; its templates are then pushed. */

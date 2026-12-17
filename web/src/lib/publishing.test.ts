@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	TARGET_KINDS, anyOn, kindLabel, kindOn, switchOnNote,
 	NO_SECRET_KEY, NUCLEI_LAYOUT_NOTE, NUCLEI_SHEET_NOTE, POLLS_AFTER_PUSH, REMOVE_TARGET_TEXT, SECURITY_NOTE, anyRunning, securityErrorLine, securityLeftOut, securitySetLine,
 	securityTargetLine, publishAnywayText, publishAnywayTitle, canAdd, keepLooking, credentialsLine, emptyForm, formError, iconsLine, keyLabel, nextPoll, nucleiTargetLine,
 	publishingHref, stateLine, targetBody, targetForm, waitingLine
@@ -85,14 +86,8 @@ describe('the target form', () => {
 		const f = targetForm(target());
 		expect(f.access_key).toBe('');
 		expect(f.secret_key).toBe('');
-		expect(f).toEqual({
-			name: 'r2', endpoint: 'https://acc.r2.cloudflarestorage.com', region: 'auto', bucket: 'catalog', prefix: '', enabled: true,
-			nuclei: false, security: false, access_key: '', secret_key: ''
-		});
-		expect(targetForm(target({ nuclei: delivery() })).nuclei).toBe(true);
-		expect(emptyForm()).toEqual({
-			name: '', endpoint: '', region: 'auto', bucket: '', prefix: '', enabled: true, nuclei: false, security: false, access_key: '', secret_key: ''
-		});
+		expect(f).toEqual({ name: 'r2', endpoint: 'https://acc.r2.cloudflarestorage.com', region: 'auto', bucket: 'catalog', prefix: '', access_key: '', secret_key: '' });
+		expect(emptyForm()).toEqual({ name: '', endpoint: '', region: 'auto', bucket: '', prefix: '', access_key: '', secret_key: '' });
 	});
 	it('takes a whole target', () => {
 		const ok = { ...emptyForm(), name: 'r2', endpoint: 'https://acc.r2.cloudflarestorage.com', bucket: 'catalog', access_key: 'a', secret_key: 's' };
@@ -129,20 +124,46 @@ describe('the target form', () => {
 		expect(formError(ok, false)).toBe('');
 		expect(formError({ ...ok, secret_key: 's' }, false)).toBe('');
 	});
-	it('sends the fields trimmed and empty keys as empty', () => {
-		const f = { ...emptyForm(), name: ' r2 ', endpoint: ' https://s3.example/ ', region: ' auto ', bucket: ' catalog ', prefix: ' pc ', enabled: false,
-			nuclei: true };
+	it('sends the fields trimmed and empty keys as empty, without a switch', () => {
+		const f = { ...emptyForm(), name: ' r2 ', endpoint: ' https://s3.example/ ', region: ' auto ', bucket: ' catalog ', prefix: ' pc ' };
 		expect(targetBody(f)).toEqual({
-			name: 'r2', endpoint: 'https://s3.example', region: 'auto', bucket: 'catalog', prefix: 'pc', enabled: false, nuclei: true, security: false, access_key: '',
-			secret_key: ''
+			name: 'r2', endpoint: 'https://s3.example', region: 'auto', bucket: 'catalog', prefix: 'pc', access_key: '', secret_key: ''
 		});
 	});
-	it('has the security data off in a new form, the stored value in an edit, and sends it', () => {
-		expect(emptyForm().security).toBe(false);
-		expect(targetForm(target()).security).toBe(false);
-		expect(targetForm(target({ security: secDelivery() })).security).toBe(true);
-		expect(targetBody({ ...emptyForm(), security: true }).security).toBe(true);
-		expect(targetBody({ ...emptyForm(), security: false }).security).toBe(false);
+	it('has no switch in the form, in an edit or in the body', () => {
+		for (const o of [emptyForm(), targetForm(target({ nuclei: delivery(), security: secDelivery() })), targetBody(emptyForm())]) {
+			expect(o).not.toHaveProperty('enabled');
+			expect(o).not.toHaveProperty('nuclei');
+			expect(o).not.toHaveProperty('security');
+		}
+	});
+});
+
+describe('the three kinds', () => {
+	it('are the catalogue, the templates and the security data, in this order', () => {
+		expect([...TARGET_KINDS]).toEqual(['catalogue', 'nuclei', 'security']);
+		expect(TARGET_KINDS.map(kindLabel)).toEqual(['Catalogue', 'Nuclei templates', 'Security data']);
+	});
+	it('are on by their own switch', () => {
+		const t = target({ enabled: false, nuclei: delivery(), security: secDelivery({ on: false }) });
+		expect(kindOn(t, 'catalogue')).toBe(false);
+		expect(kindOn(t, 'nuclei')).toBe(true);
+		expect(kindOn(t, 'security')).toBe(false);
+		expect(kindOn(target(), 'catalogue')).toBe(true);
+	});
+	it('are on for all when one target has the kind on', () => {
+		const v = view({ items: [target({ enabled: false }), target({ id: 2, nuclei: delivery(), security: secDelivery() })] });
+		expect(anyOn(v, 'catalogue')).toBe(true);
+		expect(anyOn(v, 'nuclei')).toBe(true);
+		expect(anyOn(v, 'security')).toBe(true);
+		const none = view({ items: [target({ enabled: false })] });
+		for (const k of TARGET_KINDS) expect(anyOn(none, k)).toBe(false);
+		expect(anyOn(view({ items: [] }), 'catalogue')).toBe(false);
+	});
+	it('say what switching on does: nothing for the catalogue, the notes for the others', () => {
+		expect(switchOnNote('catalogue')).toBe('');
+		expect(switchOnNote('nuclei')).toBe(NUCLEI_SHEET_NOTE);
+		expect(switchOnNote('security')).toBe(SECURITY_NOTE);
 	});
 });
 
@@ -151,6 +172,7 @@ describe('the machine without its secret key', () => {
 		expect(canAdd(view())).toBe(true);
 		expect(canAdd(view({ machine_key: false }))).toBe(false);
 		expect(NO_SECRET_KEY).toContain('PC_SECRET_KEY');
+		expect(NO_SECRET_KEY).toContain('added, saved or switched on');
 	});
 	it('words the credentials', () => {
 		expect(credentialsLine(target())).toBe('Keys set.');
@@ -173,7 +195,8 @@ describe('a target state', () => {
 		expect(stateLine(target({ pushed_version: 2 }), view().newest, at)).toBe('Holds version 2; version 3 is to be pushed.');
 		expect(stateLine(target({ pushed_version: 0, pushed_at: null }), view().newest, at)).toBe('Nothing pushed yet; version 3 is to be pushed.');
 		expect(stateLine(target({ pushed_version: 0, pushed_at: null }), null, at)).toBe('Nothing pushed yet; no version is made yet.');
-		expect(stateLine(target({ enabled: false, pushed_version: 2 }), view().newest, at)).toBe('Switched off; holds version 2.');
+		expect(stateLine(target({ enabled: false, pushed_version: 7 }), view().newest, at)).toBe('Off. The target still holds version 7; newer versions do not reach it.');
+		expect(stateLine(target({ enabled: false, pushed_version: 0, pushed_at: null }), view().newest, at)).toBe('Off');
 		expect(stateLine(target({ running: true }), view().newest, at)).toBe('Pushing now…');
 	});
 	it('keeps looking while a push runs or the first make waits for a check', () => {
@@ -192,7 +215,7 @@ describe('a target state', () => {
 	it('names the targets the first make waits for', () => {
 		expect(waitingLine([])).toBe('');
 		expect(waitingLine(['slow'])).toBe(
-			'The first version after the start waits for the first check of slow. Switch it off or remove it to go on without its check.'
+			'The first version after the start waits for the first check of slow. Switch its catalogue off or remove it to go on without its check.'
 		);
 		expect(waitingLine(['a', 'b'])).toContain('of a, b.');
 	});
@@ -226,14 +249,17 @@ describe('the templates line', () => {
 	it('says the target takes no templates', () => {
 		expect(nucleiTargetLine(target(), 12, at)).toBe('Templates: off');
 	});
+	it('is off by the templates switch alone', () => {
+		expect(nucleiTargetLine(target({ enabled: false, nuclei: delivery() }), 12, at)).toBe('Templates: revision 12, pushed 2026-12-08 10:00');
+	});
 	it('says what a target that is off still holds', () => {
-		expect(nucleiTargetLine(target({ enabled: false, nuclei: delivery() }), 14, at)).toBe(
+		expect(nucleiTargetLine(target({ nuclei: delivery({ on: false }) }), 14, at)).toBe(
 			'Templates: off. The target still holds revision 12, pushed 2026-12-08 10:00; later decisions do not reach it.'
 		);
 		expect(nucleiTargetLine(target({ nuclei: delivery({ on: false, revision: 1, pushed_at: null }) }), 14, at)).toBe(
 			'Templates: off. The target still holds revision 1; later decisions do not reach it.'
 		);
-		expect(nucleiTargetLine(target({ enabled: false, nuclei: delivery({ revision: 0, pushed_at: null }) }), 14, at)).toBe('Templates: off');
+		expect(nucleiTargetLine(target({ nuclei: delivery({ on: false, revision: 0, pushed_at: null }) }), 14, at)).toBe('Templates: off');
 	});
 	it('says the revision the target holds and when it was pushed', () => {
 		expect(nucleiTargetLine(t(), 12, at)).toBe('Templates: revision 12, pushed 2026-12-08 10:00');
@@ -287,6 +313,10 @@ describe('the templates texts', () => {
 	it('says what a removal leaves in the bucket', () => {
 		expect(REMOVE_TARGET_TEXT).toContain('v1/latest.json');
 		expect(REMOVE_TARGET_TEXT).toContain('v1/nuclei/');
+		expect(REMOVE_TARGET_TEXT).toBe(
+			'The target leaves this list and is no longer pushed to. Its bucket keeps every file it holds, v1/latest.json, the templates under v1/nuclei/ and the security data under v1/security/ among them: ' +
+				'readers of that bucket keep reading the last version, the last templates and the last security data pushed there until the files are deleted in the store itself.'
+		);
 		expect(REMOVE_TARGET_TEXT).toContain('until the files are deleted in the store itself');
 	});
 });
@@ -355,9 +385,12 @@ describe('the security left-out line', () => {
 
 describe('a target\'s security line', () => {
 	const t = (d: Partial<SecurityDelivery> = {}) => target({ security: secDelivery(d) });
-	it('says nothing for a target that does not take it', () => {
-		expect(securityTargetLine(target(), at)).toBe('');
-		expect(securityTargetLine(t({ on: false, error: 'boom' }), at)).toBe('');
+	it('is never empty, and takes the security switch alone', () => {
+		expect(securityTargetLine(target(), at)).toBe('Security data: off');
+		expect(securityTargetLine(t({ on: false, pushed_at: undefined, made_at: undefined, parts: 0, bytes: 0, error: 'boom' }), at)).toBe('Security data: off');
+		expect(securityTargetLine(target({ enabled: false, security: secDelivery({ verified_at: undefined }) }), at)).toBe(
+			'Security data: set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00'
+		);
 	});
 	it('says a push runs', () => {
 		expect(securityTargetLine(t({ running: true, pending: true, error: 'boom' }), at)).toBe('Security data: being pushed now');
@@ -375,7 +408,7 @@ describe('a target\'s security line', () => {
 		);
 	});
 	it('says a target that is switched off is off, and what it still holds', () => {
-		const off = (d: Partial<SecurityDelivery> = {}) => target({ enabled: false, security: secDelivery(d) });
+		const off = (d: Partial<SecurityDelivery> = {}) => target({ security: secDelivery({ on: false, ...d }) });
 		expect(securityTargetLine(off({ pending: true }), at)).toBe(
 			'Security data: off. The target still holds the set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00; newer sets do not reach it.'
 		);
@@ -416,7 +449,7 @@ describe('a target\'s security line', () => {
 describe('the security note', () => {
 	it('says beside the checkbox what is written, what the key needs and what switching off does', () => {
 		expect(SECURITY_NOTE).toBe(
-			'A target that takes the security data is also written v1/security/latest.json and v1/security/parts/<sha256>.jsonl.gz (the CVE list, NVD, CISA KEV, EPSS and the exploit lists, about 150 parts); its key then needs to list and delete under v1/security/parts/ (without the delete, old parts stay and are counted here). Once a day, and whenever "Publish security data now" is pressed, the parts on the target are checked and a missing one is put back. Switching this off stops the pushes and deletes nothing.'
+			'A target that takes the security data is also written v1/security/latest.json and v1/security/parts/<sha256>.jsonl.gz (the CVE list, NVD, CISA KEV, EPSS, the exploit lists and end-of-life, about 150 parts); its key then needs to list and delete under v1/security/parts/ (without the delete, old parts stay and are counted here). Once a day, and whenever "Publish security data now" is pressed, the parts on the target are checked and a missing one is put back. Switching this off stops the pushes and deletes nothing.'
 		);
 	});
 });

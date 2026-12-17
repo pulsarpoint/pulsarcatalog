@@ -176,8 +176,12 @@ func (f *fixture) publish(name string) {
 		f.t.Fatal(err)
 	}
 	svc := catalog.New(f.st, func() time.Time { return fixtureTime }, catalog.WithKey(key), catalog.WithOpener(open))
-	if _, err := svc.AddTarget(ctx, catalog.TargetInput{Name: "fixture", Endpoint: "https://fixture.example", Bucket: "fixture",
-		AccessKey: "a", SecretKey: "s", Enabled: true}, "fixture"); err != nil {
+	id, err := svc.AddTarget(ctx, catalog.TargetInput{Name: "fixture", Endpoint: "https://fixture.example", Bucket: "fixture",
+		AccessKey: "a", SecretKey: "s"}, "fixture")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := svc.SwitchTarget(ctx, id, store.KindCatalogue, true, "fixture"); err != nil {
 		f.t.Fatal(err)
 	}
 	v, res, err := svc.MakeAndPush(ctx)
