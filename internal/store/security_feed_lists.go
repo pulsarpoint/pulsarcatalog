@@ -164,7 +164,8 @@ func signOf(dir, col string) (int32, bool) {
 
 // check judges a list's query. ErrBadFilter for a sort column the list does not have, a bad
 // direction, a second level that is the first level's column, a facet value the list does not
-// have or a NUL character in the text.
+// have, or a NUL character or bytes that are not UTF-8 in a text. An NVD status that is not present
+// now is no error: no row matches it.
 func (s *Store) feedCheck(ctx context.Context, key string, q FeedListQuery) (feedOrder, error) {
 	d := feedDefs[key]
 	var o feedOrder
@@ -191,7 +192,7 @@ func (s *Store) feedCheck(ctx context.Context, key string, q FeedListQuery) (fee
 		o.secondSign, _ = signOf(q.ThenDir, q.Then)
 	}
 	o.byDefault = first == d.sorts[0] && o.sign == -1 && o.second == ""
-	if strings.ContainsRune(q.Q, 0) {
+	if strings.ContainsRune(q.Q, 0) || notUTF8(q.Q, q.Sort, q.Dir, q.Then, q.ThenDir) {
 		return o, ErrBadFilter
 	}
 	text := strings.TrimSpace(q.Q)
@@ -211,19 +212,27 @@ func (s *Store) feedCheck(ctx context.Context, key string, q FeedListQuery) (fee
 		if len(vals) == 0 {
 			continue
 		}
+		if notUTF8(vals...) || slices.ContainsFunc(vals, func(v string) bool { return strings.ContainsRune(v, 0) }) {
+			return o, ErrBadFilter
+		}
 		offered, err := s.feedFacetValues(ctx, key, name)
 		if err != nil {
 			return o, err
 		}
-		for _, v := range vals {
-			if !slices.Contains(offered, v) {
-				return o, ErrBadFilter
+		if name != "status" { // the statuses are what the import brought: one that is not present now is no error
+			for _, v := range vals {
+				if !slices.Contains(offered, v) {
+					return o, ErrBadFilter
+				}
 			}
 		}
 		for _, v := range offered {
 			if slices.Contains(vals, v) {
 				o.chosen[name] = append(o.chosen[name], v)
 			}
+		}
+		if len(o.chosen[name]) == 0 { // only values that are not present: no row matches (not every row)
+			o.none = true
 		}
 	}
 	return o, nil
@@ -278,7 +287,7 @@ type feedFacetSet struct {
 }
 
 // feedCache keeps the facets and totals of the three big lists (about 450 thousand rows each: a
-// count of them reads the table) per imported version, so that a page of a list counts nothing
+// count of them reads the table) per imported version (and for at most five minutes), so that a page of a list counts nothing
 // it counted before. A list that was never imported (no sec_feeds row) is never kept.
 type feedCache struct {
 	mu sync.Mutex
@@ -287,8 +296,13 @@ type feedCache struct {
 
 type feedCached struct {
 	stamp string
+	at    time.Time
 	set   feedFacetSet
 }
+
+// feedCacheTTL is how long counts are kept at most: an import that failed half-way changes rows
+// without changing the stamp.
+const feedCacheTTL = 5 * time.Minute
 
 // feedStamp is what changes when a list is imported again: its version and the time.
 func (s *Store) feedStamp(ctx context.Context, key string) (string, error) {
@@ -312,7 +326,7 @@ func (s *Store) feedFacets(ctx context.Context, key string) (feedFacetSet, error
 			s.feeds.mu.Lock()
 			c, ok := s.feeds.m[key]
 			s.feeds.mu.Unlock()
-			if ok && c.stamp == stamp {
+			if ok && c.stamp == stamp && s.now().Sub(c.at) < feedCacheTTL {
 				return c.set, nil
 			}
 		}
@@ -326,7 +340,7 @@ func (s *Store) feedFacets(ctx context.Context, key string) (feedFacetSet, error
 		if s.feeds.m == nil {
 			s.feeds.m = map[string]feedCached{}
 		}
-		s.feeds.m[key] = feedCached{stamp, set}
+		s.feeds.m[key] = feedCached{stamp, s.now(), set}
 		s.feeds.mu.Unlock()
 	}
 	return set, nil

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countText, facetChoice, vulnsFiltered, vulnsReset } from './toolbar';
+import { addressChange, countText, facetChoice, vulnsFiltered, vulnsReset } from './toolbar';
 import { emptyVulnFilters } from './vulns';
 
 const opts = [{ value: 'a' }, { value: 'b' }, { value: 'c' }];
@@ -37,5 +37,16 @@ describe('the Vulnerabilities list toolbar', () => {
 	it('resets everything but the sort', () => {
 		const f = { ...emptyVulnFilters, q: 'x', severity: 'low', kev: true, vendors: ['v'], sort: 'epss', dir: 'asc', then: 'cve', thendir: 'desc' };
 		expect(vulnsReset(f)).toEqual({ ...emptyVulnFilters, sort: 'epss', dir: 'asc', then: 'cve', thendir: 'desc' });
+	});
+});
+
+describe('addressChange', () => {
+	it('lets the table\'s own navigation land without cancelling typing that went on meanwhile', () => {
+		expect(addressChange('/l?q=a', '/l?q=a', 'a', 'a', true)).toEqual({ own: undefined, cancel: false, text: null });
+		expect(addressChange('/l?q=a', '/l?q=a', 'a', 'b', false)).toEqual({ own: undefined, cancel: false, text: 'a' });
+	});
+	it('cancels pending typing when the address changes for any other reason, and shows its q', () => {
+		expect(addressChange('/l?page=2', undefined, '', '', true)).toEqual({ own: undefined, cancel: true, text: '' });
+		expect(addressChange('/m?q=z', '/l?q=a', 'z', 'abc', true)).toEqual({ own: undefined, cancel: true, text: 'z' });
 	});
 });

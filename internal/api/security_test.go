@@ -879,6 +879,10 @@ func TestVulnerabilitiesByName(t *testing.T) {
 	for _, q := range []string{"vendor=%00", "vendor=fortinet&vproduct=%00", "vendor=a%00b", "product=%00"} {
 		errCode(t, e.do("GET", "/api/vulnerabilities?"+q, "", "", c), 400, "bad_request")
 	}
+	// bytes that are not UTF-8 are as bad: Postgres would refuse them (a 500)
+	for _, q := range []string{"q=%ff", "vendor=%ff", "vendor=fortinet&vproduct=%c3%28", "product=%ff", "sort=%ff", "severity=%ff"} {
+		errCode(t, e.do("GET", "/api/vulnerabilities?"+q, "", "", c), 400, "bad_request")
+	}
 	// in the CVE id it is a text no id starts with: nothing matches
 	if w := e.do("GET", "/api/vulnerabilities?q=%00", "", "", c); w.Code != 200 || !strings.Contains(w.Body.String(), `"total":0`) {
 		t.Errorf("q=%%00: %d %s", w.Code, w.Body)

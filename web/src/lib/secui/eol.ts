@@ -72,6 +72,11 @@ export function eolHref(v: EolView, base = '/end-of-life'): string {
 	return q ? base + '?' + q : base;
 }
 
+/** What Reset leads to: no search, no filter, the first page; the order (both levels) is kept. */
+export function eolReset(v: EolView): EolView {
+	return { q: '', category: [], status: [], linked: '', sort: v.sort, page: 1 };
+}
+
 /** Whether a text, case-insensitively, is anywhere in the product's name, label, category, a CPE name or a catalogue product's name; an empty text matches all. */
 export function matchesText(p: EolProduct, text: string): boolean {
 	const t = text.trim().toLowerCase();

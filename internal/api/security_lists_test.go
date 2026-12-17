@@ -115,6 +115,8 @@ func TestSecurityListAnswersEachList(t *testing.T) {
 		{"/api/security-lists/cvelist?q=nothing", []string{}, false},
 		{"/api/security-lists/nvd", []string{"CVE-2024-0001", "CVE-2024-0002"}, false},
 		{"/api/security-lists/nvd?status=Awaiting+Analysis", []string{"CVE-2024-0002"}, false},
+		// a status that is not present now is no error (it was 400): no row, the facets as usual
+		{"/api/security-lists/nvd?status=Received", []string{}, false},
 		{"/api/security-lists/kev", []string{"CVE-2023-0002", "CVE-2024-0001"}, false},
 		{"/api/security-lists/kev?ransomware=known&q=ZED", []string{"CVE-2024-0001"}, false},
 		{"/api/security-lists/epss", []string{"CVE-2024-0001", "CVE-2024-0002"}, false},
@@ -183,7 +185,12 @@ func TestSecurityListRefusals(t *testing.T) {
 		"/api/security-lists/cvelist?state=draft",
 		"/api/security-lists/cvelist?severity=high&severity=extreme",
 		"/api/security-lists/cvelist?q=" + url.QueryEscape("CVE-2024\x00"),
-		"/api/security-lists/nvd?status=Nope",
+		"/api/security-lists/nvd?status=a%00b", // (status=Nope answered 400 before: it is a 200 with no rows now)
+		"/api/security-lists/nvd?status=%ff",
+		"/api/security-lists/cvelist?q=%ff",
+		"/api/security-lists/kev?q=%c3%28",
+		"/api/security-lists/kev?sort=%ff",
+		"/api/security-lists/exploitdb?level=%ff",
 		"/api/security-lists/nvd?sort=published_at",
 		"/api/security-lists/kev?ransomware=maybe",
 		"/api/security-lists/kev?sort=score",

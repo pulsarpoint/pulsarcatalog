@@ -242,6 +242,10 @@ func (f CVEFilter) check() (cveQuery, error) {
 	if slices.ContainsFunc(append([]string{f.VProduct, f.Product}, vendors...), hasNUL) {
 		return cveQuery{}, ErrBadFilter
 	}
+	// bytes that are no UTF-8 are refused by Postgres in a text too (in the query they would only match nothing)
+	if notUTF8(append([]string{f.Query, f.VProduct, f.Product, f.Sort, f.Dir, f.Then, f.ThenDir, f.Severity}, vendors...)...) {
+		return cveQuery{}, ErrBadFilter
+	}
 	q := strings.ToUpper(strings.TrimSpace(f.Query))
 	if strings.HasPrefix("CVE-", q) { // "" too
 		return cveQuery{}, nil

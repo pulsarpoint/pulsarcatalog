@@ -27,3 +27,15 @@ export function vulnsFiltered(f: VulnFilters): boolean {
 export function vulnsReset(f: VulnFilters): VulnFilters {
 	return { ...emptyVulnFilters, sort: f.sort, dir: f.dir, then: f.then, thendir: f.thendir };
 }
+
+/**
+ * What a table does when its address (as a link, `href`) is read again. `own` is the address the table
+ * itself navigated to (typing, a facet, Reset) and has not yet seen arrive. Own arrival: nothing is
+ * cancelled, and the field follows the address's `q` only when no typing is pending. Any other arrival
+ * (a Previous/Next link, a header sort, Back, another list in the reused component): the pending typing
+ * timer is cancelled and the field shows the address's `q`.
+ */
+export function addressChange(href: string, own: string | undefined, q: string, written: string, pending: boolean): { own: string | undefined; cancel: boolean; text: string | null } {
+	if (href === own) return { own: undefined, cancel: false, text: !pending && q !== written ? q : null };
+	return { own: undefined, cancel: pending, text: q };
+}

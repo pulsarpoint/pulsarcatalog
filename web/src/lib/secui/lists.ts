@@ -209,6 +209,11 @@ export function isFiltered(state: ListState): boolean {
 	return state.q.trim() !== '' || Object.values(state.facets).some((v) => v.length > 0);
 }
 
+/** What Reset leads to: no search, no facet, the first page; the order (both levels) is kept. */
+export function listReset(state: ListState): ListState {
+	return { q: '', facets: {}, sort: state.sort, page: 1 };
+}
+
 /** A facet's menu: the counts the server gave (the whole list's), each with its words. */
 export function facetOptions(f: FacetDef, counts: ListFacetCount[] | undefined): Facet[] {
 	return (counts ?? []).map((c) => ({ value: c.value, label: f.label(c.value), count: c.count }));

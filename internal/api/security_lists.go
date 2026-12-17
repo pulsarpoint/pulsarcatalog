@@ -26,7 +26,8 @@ func (s *Server) securityLists(w http.ResponseWriter, r *http.Request) {
 // that match, and the facets' counts of the whole list. A facet may repeat (any of its values).
 // 404 for a key that is no table ("eol" too); 400 for a sort column the list does not have, a bad
 // direction, a second level that is the first level's column, a facet value the list does not
-// have or a NUL character in q.
+// have, or a NUL character or bytes that are not UTF-8 in a text. An NVD status that is not present
+// now is no error: the answer has no rows (and the facets as usual).
 func (s *Server) securityList(w http.ResponseWriter, r *http.Request) {
 	key, q := r.PathValue("key"), r.URL.Query()
 	f := store.FeedListQuery{Q: q.Get("q"), Sort: q.Get("sort"), Dir: q.Get("dir"), Then: q.Get("then"), ThenDir: q.Get("thendir"),

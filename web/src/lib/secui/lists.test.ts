@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	LISTS, LIST_KEYS, defaultListSort, emptyListState, facetOptions, isFiltered, listDef, listHeadState, listHref, listMenuItems, listQuery, listSortWords, listStateFromURL,
+	LISTS, LIST_KEYS, defaultListSort, emptyListState, facetOptions, isFiltered, listDef, listHeadState, listHref, listReset, listMenuItems, listQuery, listSortWords, listStateFromURL,
 	listTitle, naturalDir, normalListSort, rowsText, sortLabel, sortNames
 } from './lists';
 import type { ListState } from './lists';
@@ -162,5 +162,13 @@ describe('the toolbar’s words', () => {
 			{ value: '0', label: 'Below 1%', count: 9 }
 		]);
 		expect(facetOptions(band, undefined)).toEqual([]);
+	});
+});
+
+describe('Reset', () => {
+	it('clears the search, the facets and the page, and keeps both levels of the sort', () => {
+		const s: ListState = { q: 'x', facets: { level: ['2'] }, sort: { sort: 'published', dir: 'asc', then: 'id', thendir: 'desc' }, page: 4 };
+		expect(listReset(s)).toEqual({ q: '', facets: {}, sort: s.sort, page: 1 });
+		expect(listHref(LISTS.exploitdb, listReset(s), '/b')).toBe('/b?sort=published&dir=asc&then=id&thendir=desc');
 	});
 });

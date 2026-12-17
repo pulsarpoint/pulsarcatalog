@@ -1179,6 +1179,7 @@ func TestBadNameFilters(t *testing.T) {
 		{Vendors: []string{""}}, {Vendors: []string{"fortinet", ""}}, {Vendors: []string{"a", "b"}, VProduct: "x"},
 		{Vendors: []string{"\x00"}}, {Vendors: []string{"fortinet", "a\x00b"}}, {Vendors: []string{"fortinet"}, VProduct: "\x00"},
 		{VProduct: "x\x00"}, {Product: "\x00"},
+		{Query: "\xff"}, {Product: "a\xc3"}, {Vendors: []string{"\xff"}}, {Vendors: []string{"fortinet"}, VProduct: "\xfe"}, {Sort: "\xff"},
 	} {
 		if _, _, err := st.CVEs(ctx, f, 1); !errors.Is(err, ErrBadFilter) {
 			t.Errorf("%+v: list %v, want ErrBadFilter", f, err)

@@ -7,12 +7,12 @@
 	import { onDestroy, untrack } from 'svelte';
 	import FacetFilter from './FacetFilter.svelte';
 	import SortMenuHead from './SortMenuHead.svelte';
-	import { countText } from './toolbar';
+	import { addressChange, countText } from './toolbar';
 	import TableToolbar from './TableToolbar.svelte';
 	import { Button } from '$ui/button';
 	import { Card } from '$ui/card';
 	import * as Table from '$ui/table';
-	import { eolHasSupport, eolHeadState, eolHref, eolMenuItems, eolSortWords, eolViewFromURL, facetCounts, filterItems, pageOf, sortItems, type EolSort, type EolView } from './eol';
+	import { eolHasSupport, eolHeadState, eolHref, eolMenuItems, eolReset, eolSortWords, eolViewFromURL, facetCounts, filterItems, pageOf, sortItems, type EolSort, type EolView } from './eol';
 	import { emptyNote } from './vulns';
 	import type { EolProduct, SecuiHost } from './types';
 
@@ -22,17 +22,29 @@
 	const fromURL = $derived(eolViewFromURL(route.url));
 
 	// The field holds what is typed, and the table follows it at once; the address follows 250 ms
-	// after the last key (replaced, not pushed). The address's q is shown when something else
-	// changes it (a link, the back button).
+	// after the last key (replaced, not pushed). Any change of the address that the table did not make
+	// itself (a link, a header sort, the back button) cancels the pending typing and shows its q.
 	const WRITE_DELAY_MS = 250;
 	let text = $state(untrack(() => fromURL.q));
 	let written = untrack(() => fromURL.q);
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	let own: string | undefined;
+	const here = $derived(eolHref(fromURL, base));
 	$effect(() => {
+		const href = here;
 		const q = fromURL.q;
-		if (q === written || timer !== undefined) return;
-		written = q;
-		text = q;
+		untrack(() => {
+			const r = addressChange(href, own, q, written, timer !== undefined);
+			own = r.own;
+			if (r.cancel) {
+				clearTimeout(timer);
+				timer = undefined;
+			}
+			if (r.text !== null) {
+				written = r.text;
+				text = r.text;
+			}
+		});
 	});
 	onDestroy(() => clearTimeout(timer));
 
@@ -46,12 +58,16 @@
 	const num = (n: number) => n.toLocaleString('en-US');
 	const filtered = $derived(view.q.trim() !== '' || view.category.length > 0 || view.status.length > 0 || view.linked !== '');
 
+	function nav(href: string, replace = false) {
+		own = href;
+		void goto(href, { replace, reset: false });
+	}
 	function type() {
 		clearTimeout(timer);
 		timer = setTimeout(() => {
 			timer = undefined;
 			written = text;
-			void goto(eolHref({ ...view, page: 1 }, base), { replace: true, reset: false });
+			nav(eolHref({ ...view, page: 1 }, base), true);
 		}, WRITE_DELAY_MS);
 	}
 	// a filter, a sort or a page: pushes the address, with the text as it is now
@@ -59,17 +75,18 @@
 		clearTimeout(timer);
 		timer = undefined;
 		written = text;
-		void goto(eolHref({ ...view, ...next, page }, base), { reset: false });
+		nav(eolHref({ ...view, ...next, page }, base));
 	}
 	function sortTo(sort: EolSort) {
 		go({ sort });
 	}
+	// no search, no filter, the first page; the order stays
 	function reset() {
 		clearTimeout(timer);
 		timer = undefined;
 		text = '';
 		written = '';
-		void goto(base, { reset: false });
+		nav(eolHref(eolReset(view), base));
 	}
 	const none = $derived(emptyNote('eol', 0, false, base, base, host.paths.lists, host.paths.listsLabel, host.notLoaded));
 </script>

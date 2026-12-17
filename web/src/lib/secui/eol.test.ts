@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	eolReset,
 	EOL_PAGE_SIZE, eolHasSupport, eolHeadState, eolHref, eolLink, eolMenuItems, eolSortWords, eolStatus, eolViewFromURL, facetCounts, filterItems, matchesText, pageOf, releaseState, sortItems, type EolSort
 } from './eol';
 import type { EolProduct, EolRelease } from './types';
@@ -217,5 +218,13 @@ describe('a product list whose backend does not count supported releases', () =>
 	it('sorts without a value for the counts, those last', () => {
 		expect(sortItems([a, nginx], { sort: 'supported', dir: 'asc', then: '', thendir: '' }).map((p) => p.name)).toEqual(['nginx', 'a']);
 		expect(sortItems([a, nginx], { sort: 'next_eol', dir: 'desc', then: '', thendir: '' }).map((p) => p.name)).toEqual(['nginx', 'a']);
+	});
+});
+
+describe('Reset', () => {
+	it('clears the search, the filters and the page, and keeps both levels of the sort', () => {
+		const v = { q: 'x', category: ['os'], status: ['eol' as const], linked: 'yes' as const, sort: { sort: 'releases', dir: 'desc', then: 'product', thendir: 'asc' }, page: 3 };
+		expect(eolReset(v)).toEqual({ q: '', category: [], status: [], linked: '', sort: v.sort, page: 1 });
+		expect(eolHref(eolReset(v), '/e')).toBe('/e?sort=releases&dir=desc&then=product&thendir=asc');
 	});
 });

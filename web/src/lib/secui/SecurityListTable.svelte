@@ -10,12 +10,13 @@
 	import FacetFilter from './FacetFilter.svelte';
 	import SortMenuHead from './SortMenuHead.svelte';
 	import TableToolbar from './TableToolbar.svelte';
+	import { addressChange } from './toolbar';
 	import { Badge } from '$ui/badge';
 	import { Button } from '$ui/button';
 	import { Card } from '$ui/card';
 	import * as Table from '$ui/table';
 	import { exploitLink } from './exploits';
-	import { facetOptions, isFiltered, listHeadState, listHref, listMenuItems, listSortWords, rowsText, type ListColumn, type ListDef, type ListSort, type ListState } from './lists';
+	import { facetOptions, isFiltered, listHeadState, listHref, listMenuItems, listReset, listSortWords, rowsText, type ListColumn, type ListDef, type ListSort, type ListState } from './lists';
 	import type { ListPage, ListRow, SecuiHost } from './types';
 	import { epssPercent, severityLabel } from './vulns';
 
@@ -24,17 +25,30 @@
 
 	const base = $derived(host.paths.securityList(def.key));
 
-	// The field holds what is typed; the address follows 300 ms after the last key. The address's q is
-	// shown when something else changes it (a link, the back button, another list).
+	// The field holds what is typed; the address follows 300 ms after the last key. Any change of the
+	// address that the table did not make itself (a link, a header sort, the back button, another list)
+	// cancels the pending typing and shows the address's q.
 	const WRITE_DELAY_MS = 300;
 	let text = $state(untrack(() => address.q));
 	let written = untrack(() => address.q);
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	let own: string | undefined;
+	const here = $derived(listHref(def, address, base));
 	$effect(() => {
+		const href = here;
 		const q = address.q;
-		if (q === written || timer !== undefined) return;
-		written = q;
-		text = q;
+		untrack(() => {
+			const r = addressChange(href, own, q, written, timer !== undefined);
+			own = r.own;
+			if (r.cancel) {
+				clearTimeout(timer);
+				timer = undefined;
+			}
+			if (r.text !== null) {
+				written = r.text;
+				text = r.text;
+			}
+		});
 	});
 	onDestroy(() => clearTimeout(timer));
 
@@ -42,36 +56,41 @@
 	const filtered = $derived(isFiltered(view));
 	const empty = $derived(data.total === 0 && !filtered);
 
+	function nav(href: string, replace = false) {
+		own = href;
+		void goto(href, { replace, reset: false });
+	}
 	function type(replace = true) {
 		clearTimeout(timer);
 		timer = setTimeout(() => {
 			timer = undefined;
 			written = text;
-			void goto(listHref(def, { ...view, page: 1 }, base), { replace, reset: false });
+			nav(listHref(def, { ...view, page: 1 }, base), replace);
 		}, WRITE_DELAY_MS);
 	}
 	function enter() {
 		clearTimeout(timer);
 		timer = undefined;
 		written = text;
-		void goto(listHref(def, { ...view, page: 1 }, base), { replace: true, reset: false });
+		nav(listHref(def, { ...view, page: 1 }, base), true);
 	}
 	// a facet or a sort: pushes the address, with the text as it is now
 	function go(next: Partial<ListState>, page = 1) {
 		clearTimeout(timer);
 		timer = undefined;
 		written = text;
-		void goto(listHref(def, { ...view, ...next, page }, base), { reset: false });
+		nav(listHref(def, { ...view, ...next, page }, base));
 	}
 	function sortTo(sort: ListSort) {
 		go({ sort });
 	}
+	// no search, no facet, the first page; the order stays
 	function reset() {
 		clearTimeout(timer);
 		timer = undefined;
 		text = '';
 		written = '';
-		void goto(base, { reset: false });
+		nav(listHref(def, listReset(view), base));
 	}
 
 	const str = (v: ListRow[string] | undefined) => (typeof v === 'string' && v !== '' ? v : null);
@@ -145,10 +164,10 @@
 			{#if data.items.length === 0}
 				<div class="p-6 text-sm">
 					<p class="text-muted-foreground">
-						{#if filtered}
+						{#if data.total === 0}
 							No row matches these filters. <button type="button" class="text-primary underline underline-offset-2" onclick={reset}>Reset</button>
 						{:else}
-							This page is past the last one. <a class="text-primary underline underline-offset-2" href={base}>Go to the first page</a>
+							This page is past the last one. <a class="text-primary underline underline-offset-2" href={listHref(def, { ...view, page: 1 }, base)}>Go to the first page</a>
 						{/if}
 					</p>
 				</div>

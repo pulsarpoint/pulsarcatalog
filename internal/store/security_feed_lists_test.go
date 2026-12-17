@@ -209,9 +209,13 @@ func TestFeedListNVD(t *testing.T) {
 	if want := `{"id":"CVE-2023-0003","status":"Analyzed","modified_at":"2024-07-01T00:00:00Z","severity":"medium","score":5,"cvss_version":"3.0"}`; !strings.Contains(string(b), want) {
 		t.Errorf("rows %s lack %s", b, want)
 	}
-	// a status that is not present is no facet value
-	if _, err := st.FeedList(t.Context(), "nvd", FeedListQuery{Facets: f("status", "Deferred")}, 1); !errors.Is(err, ErrBadFilter) {
-		t.Errorf("an unknown status: %v", err)
+	// a status that is not present now is no error: no row, the facets as usual (an old link must not break the page)
+	gone, err := st.FeedList(t.Context(), "nvd", FeedListQuery{Facets: f("status", "Deferred")}, 1)
+	if err != nil || gone.Total != 0 || len(feedKeys(t, gone)) != 0 || !reflect.DeepEqual(gone.Facets, p.Facets) {
+		t.Errorf("an absent status: %v %+v", err, gone)
+	}
+	if got := feedKeysOf(t, st, "nvd", FeedListQuery{Facets: f("status", "Deferred", "Rejected")}); !reflect.DeepEqual(got, []string{"CVE-2024-0004"}) {
+		t.Errorf("an absent status with a present one: %v", got)
 	}
 }
 
@@ -394,11 +398,11 @@ func TestFeedListRefusals(t *testing.T) {
 		}
 	}
 	bad := map[string][]FeedListQuery{
-		"cvelist":   {{Sort: "vendor"}, {Sort: "score", Dir: "up"}, {Sort: "score", Then: "score"}, {Then: "published_at"}, {Then: "vendor"}, {Then: "score", ThenDir: "x"}, {Q: "CVE\x00"}, {Facets: map[string][]string{"state": {"draft"}}}, {Facets: map[string][]string{"severity": {"Critical"}}}, {Dir: "ASC"}},
-		"nvd":       {{Sort: "published_at"}, {Facets: map[string][]string{"severity": {"unknown"}}}, {Facets: map[string][]string{"status": {"nope"}}}},
-		"kev":       {{Sort: "score"}, {Sort: "vendor", Then: "vendor"}, {Facets: map[string][]string{"ransomware": {"yes"}}}, {Q: "a\x00b"}},
+		"cvelist":   {{Sort: "vendor"}, {Sort: "score", Dir: "up"}, {Sort: "score", Then: "score"}, {Then: "published_at"}, {Then: "vendor"}, {Then: "score", ThenDir: "x"}, {Q: "CVE\x00"}, {Q: "CVE\xff"}, {Sort: "\xff"}, {Dir: "\xfe"}, {Then: "\xff"}, {Facets: map[string][]string{"state": {"draft"}}}, {Facets: map[string][]string{"severity": {"Critical"}}}, {Dir: "ASC"}},
+		"nvd":       {{Sort: "published_at"}, {Facets: map[string][]string{"severity": {"unknown"}}}, {Facets: map[string][]string{"status": {"a\x00b"}}}, {Facets: map[string][]string{"status": {"\xff"}}}},
+		"kev":       {{Sort: "score"}, {Sort: "vendor", Then: "vendor"}, {Facets: map[string][]string{"ransomware": {"yes"}}}, {Q: "a\x00b"}, {Q: "\xc3\x28"}},
 		"epss":      {{Sort: "published"}, {Facets: map[string][]string{"band": {"5"}}}, {Facets: map[string][]string{"band": {"50", ""}}}},
-		"exploitdb": {{Sort: "title"}, {Facets: map[string][]string{"level": {"4"}}}, {Facets: map[string][]string{"level": {"0"}}}, {Facets: map[string][]string{"level": {"two"}}}, {Q: "\x00"}},
+		"exploitdb": {{Sort: "title"}, {Facets: map[string][]string{"level": {"4"}}}, {Facets: map[string][]string{"level": {"0"}}}, {Facets: map[string][]string{"level": {"two"}}}, {Q: "\x00"}, {Q: "\xff"}, {Facets: map[string][]string{"level": {"\xff"}}}},
 	}
 	for list, qs := range bad {
 		for _, q := range qs {
@@ -559,4 +563,31 @@ func TestFeedListsReadTheirIndexes(t *testing.T) {
 		_, err := q.FeedCVEsCountByPrefix(ctx, dbq.FeedCVEsCountByPrefixParams{IDFrom: "CVE-2010-0", IDTo: "CVE-2010-1", States: none, Severities: none})
 		return err
 	})
+}
+
+// A big list's counts are recomputed when older than five minutes, by the store's clock, though the version and
+// the import time are the same (an import that failed half-way changes rows without changing them).
+func TestFeedListCountsExpire(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	st.SetClock(func() time.Time { return now })
+	at := time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC)
+	if err := st.ReplaceEPSS(ctx, "v1", []security.EPSSScore{{CVE: "CVE-2025-1000", Score: "0.90000", Percentile: "0.99000"}}, at); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.FeedList(ctx, "epss", FeedListQuery{}, 1); p.Total != 1 {
+		t.Fatalf("first: %d", p.Total)
+	}
+	if _, err := st.db.ExecContext(ctx, `INSERT INTO sec_epss (cve_id, score, percentile) VALUES ('CVE-2025-1001', 0.001, 0.1)`); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(4*time.Minute + 59*time.Second)
+	if p, _ := st.FeedList(ctx, "epss", FeedListQuery{}, 1); p.Total != 1 {
+		t.Errorf("inside five minutes the count is kept: %d", p.Total)
+	}
+	now = now.Add(2 * time.Second)
+	if p, _ := st.FeedList(ctx, "epss", FeedListQuery{}, 1); p.Total != 2 || p.Facets["band"][3].Count != 1 {
+		t.Errorf("after five minutes it is counted again: %+v", p)
+	}
 }

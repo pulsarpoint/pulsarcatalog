@@ -9,6 +9,7 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/httpx"
 	"github.com/pulsarpoint/pulsarcatalog/internal/schedule"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
 // securityNamesView is the "Names for search" card on the Imports page: the job's last run (null
@@ -62,6 +63,10 @@ func (s *Server) startSecurityNames(w http.ResponseWriter, r *http.Request) {
 // both are empty. One read (store.SearchSecNames).
 func (s *Server) securityNameSuggestions(w http.ResponseWriter, r *http.Request) {
 	found, err := s.st.SearchSecNames(r.Context(), r.URL.Query().Get("q"))
+	if errors.Is(err, store.ErrBadFilter) {
+		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "the text is not valid")
+		return
+	}
 	if err != nil {
 		slog.Error("name suggestions failed", "err", err)
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the suggestions")
