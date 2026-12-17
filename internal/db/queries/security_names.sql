@@ -315,12 +315,21 @@ WHERE c.state = 'published'
   AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
       JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
   AND (@exploit::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= @exploit::int))
-ORDER BY (CASE @sort::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
-        WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
+ORDER BY (CASE @sort::text
+        WHEN 'epss' THEN CASE WHEN @second::text = '' THEN e.score ELSE round(e.score, 2) END
+        WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+        WHEN 'cve' THEN substr(c.id, 5, 4)::numeric
+        WHEN 'published' THEN CASE WHEN @second::text = '' THEN extract(epoch FROM c.published_at)
+            ELSE extract(epoch FROM date_trunc('day', c.published_at AT TIME ZONE 'UTC')) END END)
         * @sign::int NULLS LAST,
     CASE WHEN @sort::text = 'cve' THEN substr(c.id, 10)::numeric * @sign::int END,
-    CASE WHEN @sort::text = 'epss' AND @sign::int < 0 THEN e.cve_id WHEN @sort::text = 'published' AND @sign::int > 0 THEN c.id END,
-    CASE WHEN @sort::text = 'epss' AND @sign::int > 0 THEN e.cve_id END DESC,
+    (CASE @second::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+        WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
+        * @secondsign::int NULLS LAST,
+    CASE WHEN @second::text = 'cve' THEN substr(c.id, 10)::numeric * @secondsign::int END,
+    CASE WHEN @second::text = '' AND @sort::text = 'epss' AND @sign::int < 0 THEN e.cve_id
+        WHEN @second::text = '' AND @sort::text = 'published' AND @sign::int > 0 THEN c.id END,
+    CASE WHEN @second::text = '' AND @sort::text = 'epss' AND @sign::int > 0 THEN e.cve_id END DESC,
     c.published_at DESC, c.id DESC
 LIMIT @page_limit::int OFFSET @page_offset::int;
 
@@ -362,12 +371,21 @@ WHERE cn.vendor_key = @vendor::text AND cn.product_key = @vproduct::text AND c.s
   AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
       JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
   AND (@exploit::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= @exploit::int))
-ORDER BY (CASE @sort::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
-        WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
+ORDER BY (CASE @sort::text
+        WHEN 'epss' THEN CASE WHEN @second::text = '' THEN e.score ELSE round(e.score, 2) END
+        WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+        WHEN 'cve' THEN substr(c.id, 5, 4)::numeric
+        WHEN 'published' THEN CASE WHEN @second::text = '' THEN extract(epoch FROM c.published_at)
+            ELSE extract(epoch FROM date_trunc('day', c.published_at AT TIME ZONE 'UTC')) END END)
         * @sign::int NULLS LAST,
     CASE WHEN @sort::text = 'cve' THEN substr(c.id, 10)::numeric * @sign::int END,
-    CASE WHEN @sort::text = 'epss' AND @sign::int < 0 THEN e.cve_id WHEN @sort::text = 'published' AND @sign::int > 0 THEN c.id END,
-    CASE WHEN @sort::text = 'epss' AND @sign::int > 0 THEN e.cve_id END DESC,
+    (CASE @second::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+        WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
+        * @secondsign::int NULLS LAST,
+    CASE WHEN @second::text = 'cve' THEN substr(c.id, 10)::numeric * @secondsign::int END,
+    CASE WHEN @second::text = '' AND @sort::text = 'epss' AND @sign::int < 0 THEN e.cve_id
+        WHEN @second::text = '' AND @sort::text = 'published' AND @sign::int > 0 THEN c.id END,
+    CASE WHEN @second::text = '' AND @sort::text = 'epss' AND @sign::int > 0 THEN e.cve_id END DESC,
     c.published_at DESC, c.id DESC
 LIMIT @page_limit::int OFFSET @page_offset::int;
 

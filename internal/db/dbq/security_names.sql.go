@@ -298,14 +298,23 @@ WHERE cn.vendor_key = $1::text AND cn.product_key = $2::text AND c.state = 'publ
   AND (NOT $7::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
       JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
   AND ($8::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= $8::int))
-ORDER BY (CASE $9::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+ORDER BY (CASE $9::text
+        WHEN 'epss' THEN CASE WHEN $10::text = '' THEN e.score ELSE round(e.score, 2) END
+        WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+        WHEN 'cve' THEN substr(c.id, 5, 4)::numeric
+        WHEN 'published' THEN CASE WHEN $10::text = '' THEN extract(epoch FROM c.published_at)
+            ELSE extract(epoch FROM date_trunc('day', c.published_at AT TIME ZONE 'UTC')) END END)
+        * $11::int NULLS LAST,
+    CASE WHEN $9::text = 'cve' THEN substr(c.id, 10)::numeric * $11::int END,
+    (CASE $10::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
         WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
-        * $10::int NULLS LAST,
-    CASE WHEN $9::text = 'cve' THEN substr(c.id, 10)::numeric * $10::int END,
-    CASE WHEN $9::text = 'epss' AND $10::int < 0 THEN e.cve_id WHEN $9::text = 'published' AND $10::int > 0 THEN c.id END,
-    CASE WHEN $9::text = 'epss' AND $10::int > 0 THEN e.cve_id END DESC,
+        * $12::int NULLS LAST,
+    CASE WHEN $10::text = 'cve' THEN substr(c.id, 10)::numeric * $12::int END,
+    CASE WHEN $10::text = '' AND $9::text = 'epss' AND $11::int < 0 THEN e.cve_id
+        WHEN $10::text = '' AND $9::text = 'published' AND $11::int > 0 THEN c.id END,
+    CASE WHEN $10::text = '' AND $9::text = 'epss' AND $11::int > 0 THEN e.cve_id END DESC,
     c.published_at DESC, c.id DESC
-LIMIT $12::int OFFSET $11::int
+LIMIT $14::int OFFSET $13::int
 `
 
 type ListCVEsOfNameParams struct {
@@ -318,7 +327,9 @@ type ListCVEsOfNameParams struct {
 	Linked     bool
 	Exploit    int32
 	Sort       string
+	Second     string
 	Sign       int32
+	Secondsign int32
 	PageOffset int32
 	PageLimit  int32
 }
@@ -348,7 +359,9 @@ func (q *Queries) ListCVEsOfName(ctx context.Context, arg ListCVEsOfNameParams) 
 		arg.Linked,
 		arg.Exploit,
 		arg.Sort,
+		arg.Second,
 		arg.Sign,
+		arg.Secondsign,
 		arg.PageOffset,
 		arg.PageLimit,
 	)
@@ -405,14 +418,23 @@ WHERE c.state = 'published'
   AND (NOT $6::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
       JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
   AND ($7::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= $7::int))
-ORDER BY (CASE $8::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+ORDER BY (CASE $8::text
+        WHEN 'epss' THEN CASE WHEN $9::text = '' THEN e.score ELSE round(e.score, 2) END
+        WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
+        WHEN 'cve' THEN substr(c.id, 5, 4)::numeric
+        WHEN 'published' THEN CASE WHEN $9::text = '' THEN extract(epoch FROM c.published_at)
+            ELSE extract(epoch FROM date_trunc('day', c.published_at AT TIME ZONE 'UTC')) END END)
+        * $10::int NULLS LAST,
+    CASE WHEN $8::text = 'cve' THEN substr(c.id, 10)::numeric * $10::int END,
+    (CASE $9::text WHEN 'epss' THEN e.score WHEN 'severity' THEN COALESCE(n.cvss_score, c.cvss_score)
         WHEN 'cve' THEN substr(c.id, 5, 4)::numeric WHEN 'published' THEN extract(epoch FROM c.published_at) END)
-        * $9::int NULLS LAST,
-    CASE WHEN $8::text = 'cve' THEN substr(c.id, 10)::numeric * $9::int END,
-    CASE WHEN $8::text = 'epss' AND $9::int < 0 THEN e.cve_id WHEN $8::text = 'published' AND $9::int > 0 THEN c.id END,
-    CASE WHEN $8::text = 'epss' AND $9::int > 0 THEN e.cve_id END DESC,
+        * $11::int NULLS LAST,
+    CASE WHEN $9::text = 'cve' THEN substr(c.id, 10)::numeric * $11::int END,
+    CASE WHEN $9::text = '' AND $8::text = 'epss' AND $10::int < 0 THEN e.cve_id
+        WHEN $9::text = '' AND $8::text = 'published' AND $10::int > 0 THEN c.id END,
+    CASE WHEN $9::text = '' AND $8::text = 'epss' AND $10::int > 0 THEN e.cve_id END DESC,
     c.published_at DESC, c.id DESC
-LIMIT $11::int OFFSET $10::int
+LIMIT $13::int OFFSET $12::int
 `
 
 type ListCVEsOfVendorsParams struct {
@@ -424,7 +446,9 @@ type ListCVEsOfVendorsParams struct {
 	Linked     bool
 	Exploit    int32
 	Sort       string
+	Second     string
 	Sign       int32
+	Secondsign int32
 	PageOffset int32
 	PageLimit  int32
 }
@@ -506,7 +530,9 @@ func (q *Queries) ListCVEsOfVendors(ctx context.Context, arg ListCVEsOfVendorsPa
 		arg.Linked,
 		arg.Exploit,
 		arg.Sort,
+		arg.Second,
 		arg.Sign,
+		arg.Secondsign,
 		arg.PageOffset,
 		arg.PageLimit,
 	)

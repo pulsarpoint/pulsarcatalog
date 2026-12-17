@@ -32,6 +32,8 @@ type CVEFilter struct {
 	VProduct string   // a product key (namekey.ProductKey) of the one vendor of Vendors, or of no vendor (the key "") when Vendors is empty
 	Sort     string   // the column the list is ordered by: "" or "published" (the publication date), "severity" (the score), "epss", "cve" (the id's year and number)
 	Dir      string   // "" or "desc" (the newest or highest first), "asc"; CVEs without a score are last either way
+	Then     string   // the second level: "" none, else "published", "severity", "epss" or "cve"; not the first level's column, and not with the first level "cve"
+	ThenDir  string   // "" or "desc" (the newest or highest first), "asc"; read only with Then
 	Exploit  int      // 0 off; 1 to 4: the CVEs at that level of exploit evidence (sec_exploit_levels) or stronger
 }
 
@@ -225,15 +227,8 @@ func (f CVEFilter) check() (cveQuery, error) {
 	default:
 		return cveQuery{}, ErrBadFilter
 	}
-	switch f.Sort {
-	case "", "published", "severity", "epss", "cve":
-	default:
-		return cveQuery{}, ErrBadFilter
-	}
-	switch f.Dir {
-	case "", "desc", "asc":
-	default:
-		return cveQuery{}, ErrBadFilter
+	if err := (VulnSort{Sort: f.Sort, Dir: f.Dir, Then: f.Then, ThenDir: f.ThenDir}).Check(); err != nil {
+		return cveQuery{}, err
 	}
 	if f.Exploit < 0 || f.Exploit > 4 {
 		return cveQuery{}, ErrBadFilter
@@ -260,13 +255,49 @@ func (f CVEFilter) check() (cveQuery, error) {
 	return cveQuery{prefix: q}, nil
 }
 
+// VulnSort is the list's order as the page writes it and a user pins it: the same four values
+// as the list's sort, dir, then and thendir parameters.
+type VulnSort struct {
+	Sort    string `json:"sort"`
+	Dir     string `json:"dir"`
+	Then    string `json:"then"`
+	ThenDir string `json:"thendir"`
+}
+
+// Check is ErrBadFilter for a value the list does not take: a column or a direction outside the
+// lists, a second level that is the first level's column (with no sort, the first is the
+// publication date), or any second level when the first is the id (which is unique).
+func (v VulnSort) Check() error {
+	cols := []string{"published", "severity", "epss", "cve"}
+	first := v.Sort
+	if first == "" {
+		first = "published"
+	}
+	switch {
+	case v.Sort != "" && !slices.Contains(cols, v.Sort),
+		v.Dir != "" && v.Dir != "desc" && v.Dir != "asc",
+		v.Then != "" && !slices.Contains(cols, v.Then),
+		v.Then != "" && (v.Then == first || first == "cve"),
+		v.Then != "" && v.ThenDir != "" && v.ThenDir != "desc" && v.ThenDir != "asc":
+		return ErrBadFilter
+	}
+	return nil
+}
+
 // order is a checked filter's order as the list statements take it: the sort column ("" for the
 // publication date, newest first, which every statement ends on) and the sign its key is
-// multiplied by (-1 the highest first, 1 the lowest).
+// multiplied by (-1 the highest first, 1 the lowest). With a second level the first is always
+// named ("published" too: its key is then the day) and the statements coarsen it.
 func (f CVEFilter) order() (sort string, sign int32) {
 	sort, sign = f.Sort, -1
 	if f.Dir == "asc" {
 		sign = 1
+	}
+	if f.Then != "" {
+		if sort == "" {
+			sort = "published"
+		}
+		return sort, sign
 	}
 	if sort == "" && sign > 0 {
 		sort = "published"
@@ -275,6 +306,18 @@ func (f CVEFilter) order() (sort string, sign int32) {
 		sort = ""
 	}
 	return sort, sign
+}
+
+// secondOrder is a checked filter's second level as the list statements take it: the column
+// ("" none) and its sign (-1 the highest first, the default; 1 the lowest).
+func (f CVEFilter) secondOrder() (second string, sign int32) {
+	if f.Then == "" {
+		return "", -1
+	}
+	if f.ThenDir == "asc" {
+		return f.Then, 1
+	}
+	return f.Then, -1
 }
 
 // vendorKeys is the filter's vendor keys, each once, in their first order.
@@ -319,12 +362,13 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 	}
 	limit, offset := int32(PageSize+1), int32((Page(pageNo)-1)*PageSize)
 	sort, sign := f.order()
+	second, secondSign := f.secondOrder()
 	var rows []dbq.ListCVEsRow
 	switch {
 	case f.VProduct != "":
 		got, err := s.q.ListCVEsOfName(ctx, dbq.ListCVEsOfNameParams{Vendor: f.nameVendor(), Vproduct: f.VProduct,
 			Product: f.Product, Q: cq.prefix, Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Exploit: int32(f.Exploit),
-			Sort: sort, Sign: sign, PageLimit: limit, PageOffset: offset})
+			Sort: sort, Sign: sign, Second: second, Secondsign: secondSign, PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
 		}
@@ -337,7 +381,7 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 			return nil, false, err
 		}
 		got, err := s.q.ListCVEsOfVendors(ctx, dbq.ListCVEsOfVendorsParams{Vendors: vendors, Product: f.Product, Q: cq.prefix,
-			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Exploit: int32(f.Exploit), Sort: sort, Sign: sign,
+			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Exploit: int32(f.Exploit), Sort: sort, Sign: sign, Second: second, Secondsign: secondSign,
 			PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
@@ -347,7 +391,7 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 		}
 	case f.Product != "": // a product's CVEs are all linked: Linked is no condition here
 		got, err := s.q.ListCVEsOfProduct(ctx, dbq.ListCVEsOfProductParams{Product: f.Product, Q: cq.prefix, Kev: f.KEV,
-			Severity: f.Severity, Exploit: int32(f.Exploit), Sort: sort, Sign: sign, PageLimit: limit, PageOffset: offset})
+			Severity: f.Severity, Exploit: int32(f.Exploit), Sort: sort, Sign: sign, Second: second, Secondsign: secondSign, PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
 		}
@@ -356,7 +400,7 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 		}
 	case cq.prefix != "":
 		got, err := s.q.ListCVEsByPrefix(ctx, dbq.ListCVEsByPrefixParams{IDFrom: cq.prefix, IDTo: prefixEnd(cq.prefix),
-			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Exploit: int32(f.Exploit), Sort: sort, Sign: sign,
+			Kev: f.KEV, Severity: f.Severity, Linked: f.Linked, Exploit: int32(f.Exploit), Sort: sort, Sign: sign, Second: second, Secondsign: secondSign,
 			PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
@@ -366,7 +410,7 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 		}
 	case f.KEV:
 		got, err := s.q.ListCVEsInKEV(ctx, dbq.ListCVEsInKEVParams{Severity: f.Severity, Linked: f.Linked, Exploit: int32(f.Exploit),
-			Sort: sort, Sign: sign, PageLimit: limit, PageOffset: offset})
+			Sort: sort, Sign: sign, Second: second, Secondsign: secondSign, PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
 		}
@@ -375,7 +419,7 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 		}
 	case f.Exploit > 0 && f.Linked: // a pair of its own, so that each pair's generic plan has one honest cost (security.sql)
 		got, err := s.q.ListCVEsWithExploitLinked(ctx, dbq.ListCVEsWithExploitLinkedParams{Exploit: int32(f.Exploit),
-			Severity: f.Severity, Sort: sort, Sign: sign, PageLimit: limit, PageOffset: offset})
+			Severity: f.Severity, Sort: sort, Sign: sign, Second: second, Secondsign: secondSign, PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
 		}
@@ -384,7 +428,16 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 		}
 	case f.Exploit > 0:
 		got, err := s.q.ListCVEsWithExploit(ctx, dbq.ListCVEsWithExploitParams{Exploit: int32(f.Exploit), Severity: f.Severity,
-			Sort: sort, Sign: sign, PageLimit: limit, PageOffset: offset})
+			Sort: sort, Sign: sign, Second: second, Secondsign: secondSign, PageLimit: limit, PageOffset: offset})
+		if err != nil {
+			return nil, false, db.CleanError(err)
+		}
+		for _, r := range got {
+			rows = append(rows, dbq.ListCVEsRow(r))
+		}
+	case f.Then != "": // a two-level order: every published CVE is read and sorted, as for severity
+		got, err := s.q.ListCVEsSorted(ctx, dbq.ListCVEsSortedParams{Sort: sort, Sign: sign, Second: second, Secondsign: secondSign,
+			Severity: f.Severity, Linked: f.Linked, PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
 		}
@@ -396,7 +449,7 @@ func (s *Store) CVEs(ctx context.Context, f CVEFilter, pageNo int64) ([]CVERow, 
 			return nil, false, err
 		}
 	case sort == "severity", sort == "cve":
-		got, err := s.q.ListCVEsSorted(ctx, dbq.ListCVEsSortedParams{Sort: sort, Sign: sign, Severity: f.Severity, Linked: f.Linked,
+		got, err := s.q.ListCVEsSorted(ctx, dbq.ListCVEsSortedParams{Sort: sort, Sign: sign, Second: second, Secondsign: secondSign, Severity: f.Severity, Linked: f.Linked,
 			PageLimit: limit, PageOffset: offset})
 		if err != nil {
 			return nil, false, db.CleanError(err)
