@@ -4,6 +4,10 @@ Since 2026-12-17 the set carries end-of-life data as its eighth list, in format
 `pulsarcatalog-security/v2`; see `2026-12-17-end-of-life-in-the-security-set-design.md`, which
 changes "The published set (the contract)" below. This text is brought in line with it.
 
+Since 2026-12-17 a location's security data is switched on its own, and the Publishing page shows it
+as a target of its own; see `2026-12-17-three-targets-in-one-location-design.md`, which changes how a
+target is switched and shown below.
+
 Design note, 2026-12-14. This is part C of `2026-12-10-security-lists-design.md` ("Publishing as
 a file of its own; PulsarProtect loads and shows it"), widened by what the owner asked for on
 2026-12-14: PulsarProtect must also say which of a company's discovered software is affected.

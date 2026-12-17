@@ -99,10 +99,19 @@ A CLI import pinned with `-ref` lasts only until the next synchronization with t
 They are set up in the admin, on the Publishing page, not in the vault: a name, the endpoint,
 the region (`auto` on R2), the bucket, an optional prefix (the files then sit under it), the
 access key and the secret key (written there, stored sealed, never shown again; an edit with the
-keys left empty keeps them), and on or off. Each version is pushed to every target that is on,
-each on its own: a target that fails or hangs holds back neither the others nor an import, a
-merge or a person's request; it shows its last error and is tried again on every 5-minute tick
-and by its Push now button.
+keys left empty keeps them). A saved location is shown on the page as three targets, in this
+order: the catalogue, the Nuclei templates and the security data. Each has its own switch
+("Switch on", "Switch off"), its own state lines and error, and its own push button, which is
+shown only while it is on. The three switches are independent of each other: templates and
+security data are pushed to a location whose catalogue is off. A new location starts with all
+three off and pushes nothing. Saving a location never changes a switch; it starts a push of each
+kind that is on. Switching on needs the machine's secret key and starts that kind's push;
+switching on the templates or the security data asks for a confirmation that shows the kind's
+note. Switching off always works, stops that kind's pushes, deletes nothing in the bucket and
+clears no state (the page still says what the location holds of it). Each version of the
+catalogue is pushed to every location whose catalogue is on, each on its own: a target that
+fails or hangs holds back neither the others nor an import, a merge or a person's request; it
+shows its last error and is tried again on every 5-minute tick and by its Push now button.
 
 - The key a target is given needs to read, list and write under its prefix (`v1/latest.json`,
   `v1/versions/`, `v1/icons/`; the list is for Push now's repair of icon objects). Readers get
@@ -114,7 +123,7 @@ and by its Push now button.
   demand for as long as a version is loaded, and an older version's objects stay valid. The
   catalogue's push only writes (removing a target leaves its bucket as it is), so do not clean
   `v1/icons/` in the store by hand either.
-- A target whose "Nuclei templates" box is ticked also holds `v1/nuclei/latest.json` and
+- A location whose Nuclei templates are switched on also holds `v1/nuclei/latest.json` and
   `v1/nuclei/archives/<sha256>.tar.gz`, pushed on their own (their own lock, their own line on
   the page): a failure of one push holds back neither the other nor another target. Apart from the
   security set's old parts (the next item), this is the only delete PulsarCatalog does on a
@@ -122,15 +131,15 @@ and by its Push now button.
   deletes the archives that neither the new pointer nor the one it replaced names. Its key then
   needs read, write and list under its prefix as above, and delete under `v1/nuclei/archives/`
   only. Without the delete right nothing fails: the old archives stay, and the page counts those
-  it could not delete. A target switched off (or whose box is unticked) keeps its last pointer
+  it could not delete. A location whose templates are switched off keeps its last pointer
   and archives, and later decisions do not reach it (the Publishing page says which revision it
   still holds): to withdraw templates from its readers,
-  switch the source's publishing off and push while the target is still on (or switch it on
-  again for that push), or remove the objects in the bucket by hand. A reader needs GET of
+  switch the source's publishing off and push while the templates are still switched on (or
+  switch them on again for that push), or remove the objects in the bucket by hand. A reader needs GET of
   `v1/nuclei/latest.json` and `v1/nuclei/archives/*`, and no list. What a reader is told: load
   the sources in the pointer's order. Check each archive's sha256 against the pointer. When an
   archive the pointer names is gone, read the pointer again and start over.
-- A target whose "Security data" box is ticked also holds `v1/security/latest.json` and
+- A location whose security data is switched on also holds `v1/security/latest.json` and
   `v1/security/parts/<sha256>.jsonl.gz` (the CVE list, NVD, CISA KEV, EPSS, the exploit lists
   and end-of-life as one set: 146 parts and 152 MB on 2026-12-15, before end-of-life was in it,
   which the page shows as 145.0 MB, counting in units of 1024; end-of-life adds three parts
@@ -140,7 +149,7 @@ and by its Push now button.
   key then needs read, write and list under its prefix as above, and delete under
   `v1/security/parts/` only. The list right is needed: a push that cannot list the parts fails
   and writes nothing. Without the delete right nothing fails: the old parts stay, and the page
-  counts those it could not delete. Switching the box off stops the pushes and deletes nothing.
+  counts those it could not delete. Switching the security data off stops the pushes and deletes nothing.
   A reader needs GET of `v1/security/latest.json` and `v1/security/parts/*`, and no list. What a
   reader is told: a part's name is the sha256 of its bytes, so check it (PulsarCatalog itself
   takes a part on a target as there when a listing shows its key with the pointer's size, and
@@ -157,9 +166,17 @@ and by its Push now button.
   by the new PulsarProtect.
 - The backup bucket is refused as a target (readers read the targets; the dumps hold password
   and key hashes), and serve switches the backup off when a later backup setting names a
-  target's bucket.
+  target's bucket. A backup is refused into a location's bucket whatever its switches.
 - Removing a target only takes it off the list: its bucket keeps every file, so its readers keep
   the last version pushed there until the files are deleted in the store itself.
+
+#### The upgrade to three switches (migration 0033)
+
+Before it, a target had one switch and two boxes, and templates and security data went only where
+the target was on and the box was ticked. Migration 0033 switches off the templates and the
+security data of every location that was off, as it pushed nothing whatever its boxes said, so
+nothing starts being pushed because of the upgrade. A location that was on keeps what it had.
+Switch on, on the Publishing page, what a location that was off should take.
 
 ## First deploy, in this order
 
@@ -374,8 +391,8 @@ creating them.
 The security lists above are also published as one set, for PulsarProtect to load: a pointer
 (`v1/security/latest.json`) and the parts it names, each a gzip file of JSON lines named by the
 sha256 of its bytes. The set is made in this service's database (`sec_set`, `sec_set_parts`) and
-pushed to every target whose "Security data" box is ticked (see publish targets above). Nothing
-needs setting up beyond that box and the target key's rights.
+pushed to every location whose security data is switched on (see publish targets above). Nothing
+needs setting up beyond that switch and the target key's rights.
 
 When a set is made: at a 5-minute tick, when no set is stored, when the stored one cannot be
 read, or when what the stored set was made from has changed: the version or the import time of
@@ -498,7 +515,7 @@ The deploy that brings the Nuclei templates (migration 0029) seeds two sources, 
 (`projectdiscovery/nuclei-templates`) and `wordpress` (`topscoder/nuclei-wordfence-cve`), both
 with the automatic import off and publishing off: nothing is downloaded until a person presses
 "Import now" on the Sources page, and nothing reaches a target until a source's publishing is
-switched on and a target's "Nuclei templates" box is ticked. Outgoing, an import calls
+switched on and a location's Nuclei templates are switched on. Outgoing, an import calls
 `api.github.com` (the newest commit) and `codeload.github.com` (the archive; with a token,
 `api.github.com` serves it).
 
@@ -617,29 +634,29 @@ done about it by hand. What keeps a version number from being given twice with o
 - A restore from the Backups page writes the live database's newest version (or its floor,
   when higher) into the restored database as its floor: no number at or below it is made
   again, whatever any target holds, also one that is off or unreachable.
-- On every start (and before the commands make a version) each target that is on is checked
+- On every start (and before the commands make a version) each location whose catalogue is on is checked
   first: its `latest.json` is read, and one that names a version above the database's newest
   (or the same number with another file, or holds a file of that number with other bytes) is
   ahead. Nothing is written there, the floor rises to it, and no version is made until every
-  target that is on was checked; then the next version is made above all of them and pushed
+  location whose catalogue is on was checked; then the next version is made above all of them and pushed
   everywhere. Until then the admin's changes are kept (pending) and made right after. A
   target whose check never answers holds that first version (there is no timeout): the
-  Publishing page names it; switch it off or remove it to go on without it.
+  Publishing page names it; switch its catalogue off or remove it to go on without it.
 - A version file is only written when the target does not hold that number yet (it is looked
   at first, and written with If-None-Match as well), and `latest.json` never moves back.
 - The Nuclei templates: a restore from the Backups page sets the restored decisions' revision as
-  a floor on every target, on or off. A target whose `v1/nuclei/latest.json` names a revision
+  a floor on every location, whatever its switches. A target whose `v1/nuclei/latest.json` names a revision
   above the floor may hold a disallow made after the backup, so it is shown as ahead and nothing
   is written there, even once decisions made after the restore have raised the revision past
   it. Look at the decisions, then press "Publish anyway" on that target. The floor is cleared by
   the first push that writes the target's pointer, and by "Publish anyway".
 
-The limit: after a restore done outside the admin page (by hand, below), a target that is
-switched off, removed or unreachable when the targets are checked is not accounted for. Its
+The limit: after a restore done outside the admin page (by hand, below), a location whose
+catalogue is switched off, removed or unreachable when the targets are checked is not accounted for. Its
 `latest.json` may name a number the restored database then makes again with other bytes;
-switching it on later finds it ahead (nothing is written there, a version above it follows),
-but the number it holds is then held by other targets with other bytes. Before switching such a
-target on, compare its `latest.json` with the Publishing page's newest version. Leave the
+switching its catalogue on later finds it ahead (nothing is written there, a version above it follows),
+but the number it holds is then held by other targets with other bytes. Before switching the catalogue of such a
+location on, compare its `latest.json` with the Publishing page's newest version. Leave the
 buckets' files as they are (do not delete `latest.json` or versions to "match" the restored
 database).
 
