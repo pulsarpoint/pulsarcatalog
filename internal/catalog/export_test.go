@@ -96,3 +96,15 @@ func SetSecurityBeforeDeliveryRead(f func()) (reset func()) {
 	securityBeforeDeliveryRead = f
 	return func() { securityBeforeDeliveryRead = nil }
 }
+
+// SetTaskStepHook installs the seam called at every write of a task's progress; the returned
+// function removes it.
+func SetTaskStepHook(f func()) (reset func()) {
+	taskStepHook = f
+	return func() { taskStepHook = nil }
+}
+
+// Begin starts the record of a run (the unexported begin).
+func (s *Service) Begin(ctx context.Context, kind store.TaskKind, targetID int32, targetName, by string) *Run {
+	return s.begin(ctx, kind, targetID, targetName, by)
+}

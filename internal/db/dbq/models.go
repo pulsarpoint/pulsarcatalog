@@ -805,6 +805,23 @@ type SourceRecord struct {
 	ImportID    int64
 }
 
+type Task struct {
+	ID         int64
+	Kind       string
+	TargetID   sql.NullInt32
+	TargetName string
+	StartedBy  string
+	Status     string
+	Step       string
+	Done       int64
+	Total      int64
+	Result     string
+	Error      string
+	Repeats    int32
+	StartedAt  time.Time
+	FinishedAt sql.NullTime
+}
+
 type UnknownName struct {
 	Client     string
 	Normalized string

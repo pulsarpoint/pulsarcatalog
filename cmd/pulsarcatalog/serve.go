@@ -43,6 +43,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	defer closeDB()
 	logf := func(format string, args ...any) { fmt.Fprintf(stderr, "pulsarcatalog: "+format+"\n", args...) }
 	svc := openCatalog(cfg, st, catalog.WithLog(logf))
+	// no task runs yet, before anything can start a run: one left running is one a stop or a crash cut off
+	if err := svc.InterruptRunningTasks(ctx); err != nil {
+		logf("running tasks not cleared: %v", err)
+	}
 	// every version made is pushed at once in the background; a stop ends the pushes
 	svc.Background(ctx)
 	defer svc.Wait()
@@ -344,6 +348,9 @@ func periodic(ctx context.Context, every time.Duration, jobs ...func(context.Con
 // says so, nothing is recorded on a target, and the next tick does both.
 func publishTick(svc *catalog.Service, logf func(string, ...any)) func(context.Context) {
 	return func(ctx context.Context) {
+		if err := svc.PruneTasks(ctx); err != nil {
+			logf("old tasks not pruned: %v", err)
+		}
 		mergeUnmergedLogged(ctx, svc, logf)
 		makeLogged(ctx, svc.MakeIfPending, logf)
 		svc.StartPushAll(true)

@@ -484,3 +484,50 @@ func TestTheUpgradeDropsTheSwitches(t *testing.T) {
 		t.Errorf("after down the location takes all three: %q %v", on, err)
 	}
 }
+
+// 0035: the tasks table is there after up, refuses a kind or a status it does not know, and
+// goes with a down.
+func TestTheTasksMigrationGoesDownAndUp(t *testing.T) {
+	dsn := dbtest.NewEmpty(t)
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	tables := func() int {
+		t.Helper()
+		var n int
+		if err := d.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_tables WHERE tablename = 'tasks'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if err := db.MigrateTo(t.Context(), dsn, 34); err != nil {
+		t.Fatal(err)
+	}
+	if n := tables(); n != 0 {
+		t.Fatalf("after down: %d tables tasks", n)
+	}
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	if n := tables(); n != 1 {
+		t.Fatalf("after up: %d tables tasks", n)
+	}
+	insert := func(kind, status string) error {
+		_, err := d.ExecContext(t.Context(), `INSERT INTO tasks (kind, started_by, status, started_at) VALUES ($1, 'o', $2, now())`, kind, status)
+		return err
+	}
+	if err := insert("check", "running"); err != nil {
+		t.Fatalf("a good row: %v", err)
+	}
+	if err := insert("x", "running"); err == nil {
+		t.Error("kind x was accepted")
+	}
+	if err := insert("check", "x"); err == nil {
+		t.Error("status x was accepted")
+	}
+}

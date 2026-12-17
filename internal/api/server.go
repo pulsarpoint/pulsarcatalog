@@ -137,6 +137,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/backups", s.authed(s.backUpNow))
 	mux.Handle("POST /api/backups/restore", s.authed(s.restore))
 	mux.Handle("DELETE /api/backups/old-databases/{name}", s.authed(s.deleteOldDatabase))
+	mux.Handle("GET /api/tasks", s.authed(s.tasks))
 	mux.Handle("GET /api/publish-targets", s.authed(s.publishTargets))
 	mux.Handle("POST /api/publish-targets", s.authed(s.addPublishTarget))
 	mux.Handle("PUT /api/publish-targets/{id}", s.authed(s.savePublishTarget))
