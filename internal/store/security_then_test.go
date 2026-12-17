@@ -211,3 +211,61 @@ func TestATwoLevelOrderIsPaged(t *testing.T) {
 		t.Errorf("thendir with no second level changed the page: %v", err)
 	}
 }
+
+// A pinned sort is one row per user, written out in full, read back, replaced, removed, and
+// gone with its user; the list's rules judge it.
+func TestAPinnedVulnSort(t *testing.T) {
+	st := catalogue(t)
+	ctx := t.Context()
+	for _, u := range []string{"ann", "bob"} {
+		if err := st.AddUser(ctx, u, "hash", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := st.VulnSortPref(ctx, "ann"); err != nil || got != nil {
+		t.Fatalf("before a pin: %+v, %v", got, err)
+	}
+	if err := st.SetVulnSortPref(ctx, "ann", VulnSort{Sort: "published", Then: "severity"}, at); err != nil {
+		t.Fatal(err)
+	}
+	want := VulnSort{Sort: "published", Dir: "desc", Then: "severity", ThenDir: "desc"}
+	if got, err := st.VulnSortPref(ctx, "ann"); err != nil || got == nil || *got != want {
+		t.Errorf("after a pin: %+v, %v, want %+v", got, err, want)
+	}
+	if got, err := st.VulnSortPref(ctx, "bob"); err != nil || got != nil {
+		t.Errorf("another user's: %+v, %v", got, err)
+	}
+	if err := st.SetVulnSortPref(ctx, "ann", VulnSort{Sort: "epss", Dir: "asc", ThenDir: "asc"}, at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.VulnSortPref(ctx, "ann"); err != nil || got == nil || *got != (VulnSort{Sort: "epss", Dir: "asc"}) {
+		t.Errorf("replaced: %+v, %v", got, err)
+	}
+	for _, v := range []VulnSort{{Sort: "title"}, {Dir: "up"}, {Sort: "cve", Then: "epss"}, {Then: "published"}, {Sort: "severity", Then: "severity"}} {
+		if err := st.SetVulnSortPref(ctx, "ann", v, at); !errors.Is(err, ErrBadFilter) {
+			t.Errorf("%+v: %v, want ErrBadFilter", v, err)
+		}
+	}
+	if err := st.SetVulnSortPref(ctx, "nobody", VulnSort{}, at); !errors.Is(err, ErrNotFound) {
+		t.Errorf("no such user: %v", err)
+	}
+	if err := st.ClearVulnSortPref(ctx, "ann"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ClearVulnSortPref(ctx, "ann"); err != nil {
+		t.Errorf("clearing when nothing is pinned: %v", err)
+	}
+	if got, err := st.VulnSortPref(ctx, "ann"); err != nil || got != nil {
+		t.Errorf("after clearing: %+v, %v", got, err)
+	}
+	if err := st.SetVulnSortPref(ctx, "bob", VulnSort{Sort: "cve"}, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx, `DELETE FROM users WHERE username = 'bob'`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := st.db.QueryRowContext(ctx, `SELECT count(*) FROM user_prefs`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("rows after the user went: %d, %v", n, err)
+	}
+}

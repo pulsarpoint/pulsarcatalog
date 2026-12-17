@@ -852,6 +852,13 @@ type User struct {
 	CreatedAt    time.Time
 }
 
+type UserPref struct {
+	UserID    int64
+	Key       string
+	Value     json.RawMessage
+	UpdatedAt time.Time
+}
+
 type Vendor struct {
 	Key          string
 	Name         string

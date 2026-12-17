@@ -378,6 +378,63 @@ func TestVulnerabilitiesAPITwoLevelOrder(t *testing.T) {
 	}
 }
 
+func TestAPinnedVulnSortIsMine(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn() // the user "owner"
+	me := func() string {
+		w := e.do("GET", "/api/me", "", "", c)
+		if w.Code != 200 {
+			t.Fatalf("me: %d %s", w.Code, w.Body)
+		}
+		return strings.TrimSpace(w.Body.String())
+	}
+	if got := me(); got != `{"prefs":{"vuln_sort":null},"username":"owner"}` {
+		t.Errorf("before a pin: %s", got)
+	}
+	if w := e.do("DELETE", "/api/me/prefs/vuln-sort", "", "", c); w.Code != 204 { // nothing is pinned
+		t.Errorf("unpin with no pin: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("PUT", "/api/me/prefs/vuln-sort", `{"sort":"published","dir":"desc","then":"severity","thendir":"desc"}`, "", c); w.Code != 204 {
+		t.Fatalf("pin: %d %s", w.Code, w.Body)
+	}
+	const pinned = `{"prefs":{"vuln_sort":{"sort":"published","dir":"desc","then":"severity","thendir":"desc"}},"username":"owner"}`
+	if got := me(); got != pinned {
+		t.Errorf("after a pin: %s", got)
+	}
+	if w := e.do("PUT", "/api/me/prefs/vuln-sort", `{"sort":"epss","dir":"asc","then":"","thendir":""}`, "", c); w.Code != 204 {
+		t.Fatalf("pin again: %d %s", w.Code, w.Body)
+	}
+	if got := me(); got != `{"prefs":{"vuln_sort":{"sort":"epss","dir":"asc","then":"","thendir":""}},"username":"owner"}` {
+		t.Errorf("after a second pin: %s", got)
+	}
+	for _, body := range []string{`{"sort":"title"}`, `{"sort":"cve","then":"epss"}`, `{"sort":"epss","then":"epss"}`, `{"then":"published"}`,
+		`{"sort":"severity","dir":"up"}`, `{"sort":"epss","extra":1}`, `[]`, `nope`, ``} {
+		errCode(t, e.do("PUT", "/api/me/prefs/vuln-sort", body, "", c), 400, "bad_request")
+	}
+	if got := me(); got != `{"prefs":{"vuln_sort":{"sort":"epss","dir":"asc","then":"","thendir":""}},"username":"owner"}` {
+		t.Errorf("a refused pin changed the pin: %s", got)
+	}
+	// a pin is the user's own: another user sees none, and unpinning leaves this one alone
+	if err := e.st.AddUser(t.Context(), "other", "x", e.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetVulnSortPref(t.Context(), "other", store.VulnSort{Sort: "cve"}, e.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	if w := e.do("DELETE", "/api/me/prefs/vuln-sort", "", "", c); w.Code != 204 {
+		t.Fatalf("unpin: %d %s", w.Code, w.Body)
+	}
+	if got := me(); got != `{"prefs":{"vuln_sort":null},"username":"owner"}` {
+		t.Errorf("after unpinning: %s", got)
+	}
+	if p, err := e.st.VulnSortPref(t.Context(), "other"); err != nil || p == nil || p.Sort != "cve" {
+		t.Errorf("the other user's pin: %+v, %v", p, err)
+	}
+	// signed in
+	errCode(t, e.do("PUT", "/api/me/prefs/vuln-sort", `{"sort":"cve"}`, "", nil), 401, "unauthorized")
+	errCode(t, e.do("DELETE", "/api/me/prefs/vuln-sort", "", "", nil), 401, "unauthorized")
+}
+
 func TestVulnerabilityAPI(t *testing.T) {
 	e := newEnv(t)
 	c := e.withVulnerabilities()

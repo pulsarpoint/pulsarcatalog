@@ -139,6 +139,49 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// me answers GET /api/me: the signed-in user's name and preferences: prefs.vuln_sort is the
+// order pinned for the Vulnerabilities list, or null.
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
-	httpx.WriteJSON(w, http.StatusOK, map[string]string{"username": Username(r.Context())})
+	name := Username(r.Context())
+	pin, err := s.st.VulnSortPref(r.Context(), name)
+	if err != nil {
+		slog.Error("reading the preferences failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the preferences")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"username": name, "prefs": map[string]any{"vuln_sort": pin}})
+}
+
+// pinVulnSort answers PUT /api/me/prefs/vuln-sort with {sort, dir, then, thendir}: the user's
+// pinned order for the Vulnerabilities list, judged by the rules of the list's parameters (400
+// otherwise; unknown fields are refused too). 204.
+func (s *Server) pinVulnSort(w http.ResponseWriter, r *http.Request) {
+	var v store.VulnSort
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&v); err != nil {
+		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "the body must be {sort, dir, then, thendir}")
+		return
+	}
+	err := s.st.SetVulnSortPref(r.Context(), Username(r.Context()), v, s.clock())
+	switch {
+	case errors.Is(err, store.ErrBadFilter):
+		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "the sort is not valid")
+		return
+	case err != nil:
+		slog.Error("pinning the sort failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not pin the sort")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// unpinVulnSort answers DELETE /api/me/prefs/vuln-sort: 204, also when nothing was pinned.
+func (s *Server) unpinVulnSort(w http.ResponseWriter, r *http.Request) {
+	if err := s.st.ClearVulnSortPref(r.Context(), Username(r.Context())); err != nil {
+		slog.Error("unpinning the sort failed", "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not unpin the sort")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
