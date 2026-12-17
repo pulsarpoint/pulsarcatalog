@@ -131,10 +131,11 @@ and by its Push now button.
   the sources in the pointer's order. Check each archive's sha256 against the pointer. When an
   archive the pointer names is gone, read the pointer again and start over.
 - A target whose "Security data" box is ticked also holds `v1/security/latest.json` and
-  `v1/security/parts/<sha256>.jsonl.gz` (the CVE list, NVD, CISA KEV, EPSS, the exploit lists and end-of-life
-  as one set: 146 parts and 152 MB on 2026-12-15, which the page shows as 145.0 MB, counting
-  in units of 1024), pushed on their own (their own lock, their
-  own line on the page). The parts go up first and the pointer last; after a new pointer is
+  `v1/security/parts/<sha256>.jsonl.gz` (the CVE list, NVD, CISA KEV, EPSS, the exploit lists
+  and end-of-life as one set: 146 parts and 152 MB on 2026-12-15, before end-of-life was in it,
+  which the page shows as 145.0 MB, counting in units of 1024; end-of-life adds three parts
+  and 234 kB, measured on 2026-12-17), pushed on their own (their own lock, their own line on
+  the page). The parts go up first and the pointer last; after a new pointer is
   written, the parts that neither it nor the pointer it replaced names are deleted. The target's
   key then needs read, write and list under its prefix as above, and delete under
   `v1/security/parts/` only. The list right is needed: a push that cannot list the parts fails
@@ -463,13 +464,14 @@ push that failed is checked in full again at the next tick. "Publish security da
 the stored set and makes none; the tick makes first and pushes after.
 
 A target whose `v1/security/latest.json` cannot be read as a pointer (written by hand, or by
-another program) is never written over (one exception: a pointer of the format before,
-`pulsarcatalog-security/v1`, is written over by itself, as if the target held none, and its
-parts go when the set next changes): its push fails at every tick, the page shows the error,
+another program) is never written over: its push fails at every tick, the page shows the error,
 and it does not heal by itself. Delete that object in the bucket, then press "Publish security
 data now": the stored set is pushed as to a new target, and the old parts it does not name go
-at the next change of the set. Two installations publishing to one bucket and prefix overwrite
-each other's pointer at every tick; publish one installation to each place.
+at the next change of the set. One pointer that cannot be read is no such case: a pointer of
+the format before, `pulsarcatalog-security/v1`, is written over by itself, as if the target
+held none, and its parts go when the set next changes. Two installations publishing to one
+bucket and prefix overwrite each other's pointer at every tick; publish one installation to
+each place.
 
 The line "N … were not read since the last upgrade" can stay for good: a record or an NVD item
 that its source no longer carries is never read again. The set is right without it, and nothing
