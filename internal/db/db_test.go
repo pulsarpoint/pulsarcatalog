@@ -633,3 +633,47 @@ func TestTheUserPrefsMigrationGoesDownAndUp(t *testing.T) {
 		t.Errorf("after up: %d, %v", n, err)
 	}
 }
+
+// 0038 goes down and up again; its indexes are speed only, so the rows stay and the five names
+// come and go with it.
+func TestTheSecurityListIndexesMigrationGoesDownAndUp(t *testing.T) {
+	dsn := dbtest.NewEmpty(t)
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	const names = `'sec_cves_listed', 'sec_nvd_modified', 'sec_nvd_id_prefix', 'sec_epss_id_prefix', 'sec_exploits_id_prefix'`
+	count := func() int {
+		var n int
+		if err := d.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_indexes WHERE indexname IN (`+names+`)`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count(); n != 5 {
+		t.Errorf("indexes after up: %d, want 5", n)
+	}
+	if _, err := d.ExecContext(t.Context(), `INSERT INTO sec_epss (cve_id, score, percentile) VALUES ('CVE-2025-0001', 0.5, 0.9)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MigrateTo(t.Context(), dsn, 37); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 0 {
+		t.Errorf("indexes after down: %d, want 0", n)
+	}
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	if err := d.QueryRowContext(t.Context(), `SELECT count(*) FROM sec_epss`).Scan(&rows); err != nil || rows != 1 {
+		t.Errorf("rows after up: %d, %v", rows, err)
+	}
+	if n := count(); n != 5 {
+		t.Errorf("indexes after up again: %d, want 5", n)
+	}
+}

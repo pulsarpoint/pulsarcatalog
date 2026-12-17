@@ -157,5 +157,9 @@ func TestNameSuggestions(t *testing.T) {
 			t.Errorf("q=%s: %d %s", q, w.Code, w.Body)
 		}
 	}
+	errCode(t, e.do("GET", "/api/vulnerabilities/names?q="+strings.Repeat("a", 201), "", "", c), http.StatusBadRequest, "bad_request")
+	// bytes that are not UTF-8: a bad request
+	errCode(t, e.do("GET", "/api/vulnerabilities/names?q=%ff", "", "", c), http.StatusBadRequest, "bad_request")
+	errCode(t, e.do("GET", "/api/vulnerabilities/names?q=fort%c3%28", "", "", c), http.StatusBadRequest, "bad_request")
 	errCode(t, e.do("GET", "/api/vulnerabilities/names?q=fortin", "", "", nil), http.StatusUnauthorized, "unauthorized")
 }

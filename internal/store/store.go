@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"math"
+	"slices"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbq"
 )
@@ -30,6 +32,15 @@ const lockUnknownNamesClient int32 = 7050203
 type Store struct {
 	db *sql.DB
 	q  *dbq.Queries
+
+	// feeds holds the facet counts of the big security lists (security_feed_lists.go); nil in a view.
+	feeds *feedCache
+
+	// beforeFeedCount, when set (only by tests), is called right before a list's facets are counted.
+	beforeFeedCount func(key string)
+
+	// clock tells the time to the parts that expire what they keep (the security lists' counts); nil is time.Now.
+	clock func() time.Time
 
 	// beforeDetections, when set (only by tests), is called inside a merge's transaction
 	// before the detections are written; its error fails the merge.
@@ -58,7 +69,30 @@ type Store struct {
 }
 
 // New returns a Store on the pool.
-func New(d *sql.DB) *Store { return &Store{db: d, q: dbq.New(d)} }
+func New(d *sql.DB) *Store { return &Store{db: d, q: dbq.New(d), feeds: &feedCache{}} }
+
+// SetClock sets the clock the store's caches expire by (the server's own, so that a test can move it). Call it
+// before the store is used by other goroutines.
+func (s *Store) SetClock(now func() time.Time) { s.clock = now }
+
+func (s *Store) now() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+	return time.Now()
+}
+
+// The caps of a request's values: a search text, name or facet value is at most maxTextBytes bytes; a facet
+// (or the vendor filter) takes at most maxFacetValues values.
+const (
+	maxTextBytes   = 200
+	maxFacetValues = 20
+)
+
+// notUTF8 says whether any of the texts is not valid UTF-8, which Postgres refuses in a text.
+func notUTF8(texts ...string) bool {
+	return slices.ContainsFunc(texts, func(t string) bool { return !utf8.ValidString(t) })
+}
 
 // Page turns a requested page number into one that is safe to use: below 1 or so large that
 // its offset would not fit an int32 it is the first page. The comparison does not multiply,

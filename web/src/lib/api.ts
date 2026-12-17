@@ -1,5 +1,5 @@
 import type { WappalyzerForm, WappalyzerSettings } from './types';
-import type { AcceptResult, BackupsView, CPEOptions, CveDetail, CveList, NameSuggestions, EolDetail, EolList, EntrySecurity, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, SecurityFeedName, UnknownDetail, UnknownList, VendorDetail, VendorList, VulnSortPref } from './types';
+import type { AcceptResult, BackupsView, CPEOptions, CveDetailNuclei, CveList, NameSuggestions, EolDetail, EolList, EntrySecurity, ListPage, ListsIndex, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, SecurityFeedName, UnknownDetail, UnknownList, VendorDetail, VendorList, VulnSortPref } from './types';
 import type { NucleiList, NucleiSources, NucleiTemplate } from './types';
 import type { ProviderDetail, ProviderList, ProviderRangeList, ProviderServiceList, RangeSearchList } from './providers';
 import type { NetworkServiceDetail, NetworkServiceForm, NetworkServiceList, NetworkServiceSaveResult } from './networkServices';
@@ -20,14 +20,15 @@ export class ApiError extends Error {
 	}
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
 	let res: Response;
 	try {
 		res = await fetch(path, {
 			method,
 			credentials: 'same-origin',
 			headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-			body: body === undefined ? undefined : JSON.stringify(body)
+			body: body === undefined ? undefined : JSON.stringify(body),
+			signal
 		});
 	} catch {
 		throw new ApiError(0, 'network', 'The service cannot be reached.');
@@ -74,10 +75,9 @@ export const api = {
 	setReplacedBy: (key: string, target: string) =>
 		request<{ ok: boolean }>('PUT', '/api/entries/' + encodeURIComponent(key) + '/replaced-by', { target }),
 	entrySecurity: (key: string) => request<EntrySecurity>('GET', '/api/entries/' + encodeURIComponent(key) + '/security'),
-	endOfLife: (params: URLSearchParams) => {
-		const q = params.toString();
-		return request<EolList>('GET', '/api/end-of-life' + (q ? '?' + q : ''));
-	},
+	securityLists: () => request<ListsIndex>('GET', '/api/security-lists'),
+	securityList: (key: string, query: string) => request<ListPage>('GET', '/api/security-lists/' + encodeURIComponent(key) + (query ? '?' + query : '')),
+	endOfLife: () => request<EolList>('GET', '/api/end-of-life'),
 	endOfLifeProduct: (name: string) => request<EolDetail>('GET', '/api/end-of-life/' + encodeURIComponent(name)),
 	vendors: (params: URLSearchParams) => {
 		const q = params.toString();
@@ -88,10 +88,10 @@ export const api = {
 		return request<CveList>('GET', '/api/vulnerabilities' + (q ? '?' + q : ''));
 	},
 	/** Up to 10 vendors and 10 products for the typed text of the "Vendor or product" field. */
-	vulnerabilityNames: (q: string) => request<NameSuggestions>('GET', '/api/vulnerabilities/names?q=' + encodeURIComponent(q)),
+	vulnerabilityNames: (q: string, signal?: AbortSignal) => request<NameSuggestions>('GET', '/api/vulnerabilities/names?q=' + encodeURIComponent(q), undefined, signal),
 	vulnerability: (id: string, params: URLSearchParams) => {
 		const q = params.toString();
-		return request<CveDetail>('GET', '/api/vulnerabilities/' + encodeURIComponent(id) + (q ? '?' + q : ''));
+		return request<CveDetailNuclei>('GET', '/api/vulnerabilities/' + encodeURIComponent(id) + (q ? '?' + q : ''));
 	},
 	vendor: (key: string) => request<VendorDetail>('GET', '/api/vendors/' + encodeURIComponent(key)),
 	providers: (params: URLSearchParams) => {

@@ -5,15 +5,17 @@
 	// field and each row is a link to the list with that name filter added; q is not touched.
 	// Emptying the field removes the id filter. within is the element whose width the panel may
 	// take: never more, so it stays in the card and in the window (the field itself when null).
-	import { goto } from '$app/navigation';
-	import Search from '@lucide/svelte/icons/search';
-	import { api } from '#lib/api.js';
-	import { Input } from '#lib/components/ui/input';
-	import { NAMES_NOT_BUILT, focusReopens, nextRow, panelBox, panelColumns, panelFit, pickProduct, pickVendor, plainClick, productLabel, searchKind, searchQuery, vulnsHref, type VulnFilters } from '#lib/security.js';
+		import Search from '@lucide/svelte/icons/search';
+	import { Input } from '$ui/input';
+	import { NAMES_NOT_BUILT, focusReopens, nextRow, panelBox, panelColumns, panelFit, pickProduct, pickVendor, plainClick, productLabel, searchKind, searchQuery, vulnsHref, type VulnFilters } from './vulns';
 	import { onDestroy, tick, untrack } from 'svelte';
-	import type { NameSuggestions } from '#lib/types.js';
+	import type { NameSuggestions, SecuiHost } from './types';
 
-	let { filters, within = null }: { filters: VulnFilters; within?: HTMLElement | null } = $props();
+	// filters: the loaded ones (the field follows their q); current: the newest requested state, which the
+	// links of the suggestions are built from; text: what the field holds, shared with the list, which builds
+	// every navigation from it (an id's too: onnavigate says "go to the address of the typed id")
+	let { filters, current = filters, text = $bindable(''), host, within = null, onnavigate }: { filters: VulnFilters; current?: VulnFilters; text?: string; host: SecuiHost; within?: HTMLElement | null; onnavigate: (replace: boolean) => void } = $props();
+	const vulns = $derived(host.paths.vulns);
 
 	const PLACEHOLDER = 'Search a CVE id, vendor or product';
 	// the id filter follows the typing after this long
@@ -21,7 +23,6 @@
 
 	const num = (n: number) => n.toLocaleString('en-US');
 
-	let text = $state(untrack(() => filters.q));
 	let open = $state(false);
 	let searching = $state(false);
 	let failed = $state(false);
@@ -54,11 +55,15 @@
 	// about 150 ms; through the API, both together, 165 ms.
 	const DELAY_MS = 150;
 
+	// the request on its way: aborted when a new one starts and when the field is gone
+	let controller: AbortController | undefined;
 	async function search(q: string) {
 		const s = ++seq;
+		controller?.abort();
+		controller = new AbortController();
 		searching = true;
 		try {
-			const res = await api.vulnerabilityNames(q);
+			const res = await host.api.vulnNames(q, controller.signal);
 			if (s !== seq) return;
 			found = res;
 			failed = false;
@@ -74,6 +79,7 @@
 	function closePanel() {
 		// an answer still on its way is dropped
 		clearTimeout(timer);
+		controller?.abort();
 		seq++;
 		searching = false;
 		failed = false;
@@ -89,7 +95,21 @@
 		const q = searchQuery(text);
 		if (q === shownQ) return;
 		shownQ = q;
-		void goto(vulnsHref({ ...filters, q }, 1), { replace, reset: false });
+		onnavigate(replace);
+	}
+
+	/** Any navigation of the list (a facet, a sort, Reset, an id): the typing delay is over, the address carries the field's id. */
+	export function navigated() {
+		clearTimeout(queryTimer);
+		if (searchKind(text) !== 'name') shownQ = searchQuery(text);
+	}
+
+	/** Reset empties the field. */
+	export function clear() {
+		clearTimeout(queryTimer);
+		text = '';
+		shownQ = '';
+		closePanel();
 	}
 
 	function oninput(e: Event) {
@@ -134,6 +154,7 @@
 		clearTimeout(timer);
 		clearTimeout(pickTimer);
 		clearTimeout(queryTimer);
+		controller?.abort();
 		seq++;
 	});
 
@@ -223,12 +244,12 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="relative w-full" bind:this={root} {onkeydown} {onfocusout}>
 	<div class="relative">
-		<Search class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+		<Search class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
 		<Input
 			bind:ref={input}
 			bind:value={text}
 			type="text"
-			class="pl-9"
+			class="h-8 pl-9"
 			placeholder={PLACEHOLDER}
 			aria-label={PLACEHOLDER}
 			autocomplete="off"
@@ -263,7 +284,7 @@
 			{:else if !found.built}
 				<!-- before the first build (or after a restore) every group would be empty: say why -->
 				<p class="px-2 py-1 text-muted-foreground">
-					{NAMES_NOT_BUILT} <a class="text-primary underline underline-offset-2" href="/imports">Imports</a>
+					{NAMES_NOT_BUILT} <a class="text-primary underline underline-offset-2" href={host.paths.lists}>{host.paths.listsLabel}</a>
 				</p>
 			{:else}
 				<!-- in a panel of 640 px or more two columns, Vendors and Products (the longer labels get
@@ -272,7 +293,7 @@
 					<div>
 						<p class="px-2 pb-1 text-xs font-medium text-muted-foreground">Vendors</p>
 						{#each found.vendors as v (v.key)}
-							<a class="flex items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" href={vulnsHref(pickVendor(filters, v.key), 1)} data-sveltekit-reset="false" onclick={picked}>
+							<a class="flex items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" href={vulnsHref(pickVendor(current, v.key), 1, vulns)} data-sveltekit-reset="false" onclick={picked}>
 								<span class="min-w-0 truncate" title={v.name}>{v.name}</span>
 								<span class="shrink-0 text-xs text-muted-foreground tabular">{num(v.cves)}</span>
 							</a>
@@ -283,7 +304,7 @@
 					<div>
 						<p class="px-2 pb-1 text-xs font-medium text-muted-foreground">Products</p>
 						{#each found.products as p (p.vendor_key + '\u0000' + p.product_key)}
-							<a class="flex items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" href={vulnsHref(pickProduct(filters, p.vendor_key, p.product_key), 1)} data-sveltekit-reset="false" onclick={picked}>
+							<a class="flex items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" href={vulnsHref(pickProduct(current, p.vendor_key, p.product_key), 1, vulns)} data-sveltekit-reset="false" onclick={picked}>
 								<span class="min-w-0 truncate" title={productLabel(p)}>{productLabel(p)}</span>
 								<span class="shrink-0 text-xs text-muted-foreground tabular">{num(p.cves)}</span>
 							</a>

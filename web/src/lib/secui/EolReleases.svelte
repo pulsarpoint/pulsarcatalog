@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { Badge } from '#lib/components/ui/badge';
-	import * as Table from '#lib/components/ui/table';
-	import { releaseState } from '#lib/security.js';
-	import type { EolRelease } from '#lib/types.js';
+	import { Badge } from '$ui/badge';
+	import * as Table from '$ui/table';
+	import { releaseState } from './eol';
+	import type { EolRelease } from './types';
 
 	let { releases }: { releases: EolRelease[] } = $props();
 	// The current day in UTC; the state function itself never reads the clock.

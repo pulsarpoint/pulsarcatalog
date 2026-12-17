@@ -736,25 +736,47 @@ func TestEndOfLifeAPI(t *testing.T) {
 	e := newEnv(t)
 	c := e.signedIn()
 	nginx := security.EOLProduct{Name: "nginx", Label: "nginx", Category: "server-app", Link: "https://endoflife.date/nginx",
-		CPEs:     []security.EOLCPE{{Part: "a", Vendor: "f5", Product: "nginx"}},
-		Releases: []security.EOLRelease{{Cycle: "1.31", Label: "1.31", ReleaseDate: "2026-05-13", IsMaintained: true, Latest: "1.31.11", LatestDate: "2026-12-09"}}}
-	if err := e.st.ReplaceEOL(t.Context(), "h", []security.EOLProduct{nginx}, 0, 0, e.clk.now()); err != nil {
+		CPEs: []security.EOLCPE{{Part: "a", Vendor: "f5", Product: "nginx"}},
+		Releases: []security.EOLRelease{
+			{Cycle: "1.31", Label: "1.31", ReleaseDate: "2026-05-13", IsMaintained: true, Latest: "1.31.11", LatestDate: "2026-12-09"}}}
+	// releases on both sides of today, one without a date, one flagged; and a product with none
+	mixed := security.EOLProduct{Name: "mixed", Label: "Mixed", Releases: []security.EOLRelease{
+		{Cycle: "1", Label: "1", EOLFrom: "2020-01-01"},
+		{Cycle: "2", Label: "2", EOLFrom: "2999-06-01", IsMaintained: true},
+		{Cycle: "3", Label: "3", EOLFrom: "2998-01-01", IsMaintained: true},
+		{Cycle: "4", Label: "4", IsMaintained: true},
+		{Cycle: "5", Label: "5", EOLFrom: "2997-01-01", IsEOL: true}}}
+	none := security.EOLProduct{Name: "none", Label: "None"}
+	if err := e.st.ReplaceEOL(t.Context(), "h", []security.EOLProduct{nginx, mixed, none}, 0, 0, e.clk.now()); err != nil {
 		t.Fatal(err)
 	}
 	var l struct {
 		Items []map[string]json.RawMessage `json:"items"`
 		Total int                          `json:"total"`
 	}
-	get(t, e, c, "/api/end-of-life?q=NGI&linked=no", &l)
-	if l.Total != 1 || len(l.Items) != 1 {
+	// the old page's parameters are ignored, not an error
+	get(t, e, c, "/api/end-of-life?q=NGI&linked=maybe&page=7", &l)
+	if l.Total != 3 || len(l.Items) != 3 {
 		t.Fatalf("%+v", l)
 	}
-	it := l.Items[0]
+	for i, name := range []string{`"mixed"`, `"nginx"`, `"none"`} {
+		if string(l.Items[i]["name"]) != name {
+			t.Errorf("item %d is %s", i, l.Items[i]["name"])
+		}
+	}
+	it := l.Items[1]
 	if string(it["name"]) != `"nginx"` || string(it["releases"]) != "1" || string(it["cpes"]) != `["a:f5:nginx"]` || string(it["products"]) != "[]" ||
-		string(it["category"]) != `"server-app"` || string(it["label"]) != `"nginx"` || string(it["link"]) != `"https://endoflife.date/nginx"` {
+		string(it["category"]) != `"server-app"` || string(it["label"]) != `"nginx"` || string(it["link"]) != `"https://endoflife.date/nginx"` ||
+		string(it["supported"]) != "1" || string(it["unknown"]) != "0" || string(it["next_eol"]) != "null" {
 		t.Errorf("%v", it)
 	}
-	errCode(t, e.do("GET", "/api/end-of-life?linked=maybe", "", "", c), 400, "bad_request")
+	if m := l.Items[0]; string(m["releases"]) != "5" || string(m["supported"]) != "3" || string(m["unknown"]) != "0" || string(m["next_eol"]) != `"2998-01-01"` {
+		t.Errorf("mixed %v", m)
+	}
+	if n := l.Items[2]; string(n["releases"]) != "0" || string(n["supported"]) != "0" || string(n["next_eol"]) != "null" {
+		t.Errorf("none %v", n)
+	}
+	t.Logf("item: %s", e.do("GET", "/api/end-of-life", "", "", c).Body.String())
 	var d struct {
 		Product  map[string]json.RawMessage   `json:"product"`
 		Releases []map[string]json.RawMessage `json:"releases"`
@@ -855,6 +877,14 @@ func TestVulnerabilitiesByName(t *testing.T) {
 	errCode(t, e.do("GET", "/api/vulnerabilities?vendor=a&vendor=b&vproduct=x", "", "", c), 400, "bad_request")
 	// a NUL character, which Postgres refuses in a text, is a bad filter
 	for _, q := range []string{"vendor=%00", "vendor=fortinet&vproduct=%00", "vendor=a%00b", "product=%00"} {
+		errCode(t, e.do("GET", "/api/vulnerabilities?"+q, "", "", c), 400, "bad_request")
+	}
+	// the caps: a text over 200 bytes, more than 20 vendors
+	for _, q := range []string{"q=" + strings.Repeat("1", 201), "product=" + strings.Repeat("a", 201), strings.Repeat("vendor=a&", 21)} {
+		errCode(t, e.do("GET", "/api/vulnerabilities?"+q, "", "", c), 400, "bad_request")
+	}
+	// bytes that are not UTF-8 are as bad: Postgres would refuse them (a 500)
+	for _, q := range []string{"q=%ff", "vendor=%ff", "vendor=fortinet&vproduct=%c3%28", "product=%ff", "sort=%ff", "severity=%ff"} {
 		errCode(t, e.do("GET", "/api/vulnerabilities?"+q, "", "", c), 400, "bad_request")
 	}
 	// in the CVE id it is a text no id starts with: nothing matches

@@ -1,4 +1,9 @@
 import type { NmapEntry } from './nmapMappings';
+import type { CveRow, CveProduct, EolRelease, CveSubList, CveDetailOf } from './secui/types';
+export type { CveProduct, CveRow, CveSummary, VendorLabel, NameLabel, FilterNames, CveList, VendorHit, NameHit, NameSuggestions, CvssView, RecordScoreView, KevView, CpeMatch, CpeRefused, ConditionName, ConditionGroup, Condition, AffectedName, ExploitRow, SsvcView, ListRead, CveSubList, CveDetail, CveDetailOf, EolRelease, EolProduct, EolList, EolDetail, VulnSort, ListKey, ListSummary, ListsIndex, ListRow, ListFacetCount, ListPage, SecuiHost } from './secui/types';
+/** A CVE's page with the Nuclei templates that name it. */
+export type CveDetailNuclei = CveDetailOf<CveNucleiRow> & { nuclei: CveSubList<CveNucleiRow> };
+
 import type { Task } from './tasks';
 
 // The shapes of the API's answers. Field names are those of internal/api and internal/store/lists.go.
@@ -457,194 +462,10 @@ export type KeysView = { items: ApiKey[] };
 /** The answer of POST /api/keys: the only one that holds the key. */
 export type NewKey = ApiKey & { key: string };
 
-/** A catalogue product named in a CVE's row. */
-export type CveProduct = { key: string; name: string };
-/** One item of the vulnerabilities list. */
-export type CveRow = {
-	id: string;
-	published_at: string | null;
-	title: string;
-	summary: string;
-	severity: string;
-	score: number | null;
-	score_source: string;
-	kev: boolean;
-	epss: number | null;
-	products: CveProduct[] | null;
-	/** The strongest exploit evidence: 0 none, 1 unverified, 2 public, 3 weaponised, 4 exploited. */
-	exploit_level: number;
-};
-export type CveSummary = { published: number; with_cpe: number; in_kev: number; linked: number; with_exploit: number };
-/** A vendor filter's key and shown spelling. */
-export type VendorLabel = { key: string; name: string };
-/** A product filter's keys and shown spellings; vendor_key and vendor are "" for a product of no vendor. */
-export type NameLabel = { vendor_key: string; vendor: string; product_key: string; product: string };
-/**
- * The shown spellings of the list's name filters: the vendors in the filter's order, the product when one is set;
- * built is false while the names were never built (a name filter then finds nothing).
- */
-export type FilterNames = { built: boolean; vendors: VendorLabel[]; product: NameLabel | null };
-export type CveList = { items: CveRow[]; page: number; page_size: number; has_more: boolean; total: number; summary: CveSummary; names: FilterNames };
-/** A vendor suggested for a typed text, with its CVE count. */
-export type VendorHit = VendorLabel & { cves: number };
-/** A product suggested for a typed text, with its CVE count. */
-export type NameHit = NameLabel & { cves: number };
-/** GET /api/vulnerabilities/names: whether the names were ever built, and up to 10 of each, both always present. */
-export type NameSuggestions = { built: boolean; vendors: VendorHit[]; products: NameHit[] };
-export type CvssView = { version: string; score: number; severity: string; vector: string };
-/** The record's own score: source "cna" is the publisher's, "adp" an ADP's. */
-export type RecordScoreView = CvssView & { source: 'cna' | 'adp' };
-export type KevView = {
-	vendor_project: string;
-	product: string;
-	name: string;
-	date_added: string;
-	due_date: string | null;
-	ransomware: boolean;
-	short_description: string;
-	required_action: string;
-	notes: string;
-};
-/** One CPE match row; version and update are in escaped CPE form ("" any, "-" not applicable). */
-export type CpeMatch = {
-	source: string;
-	part: string;
-	vendor: string;
-	product: string;
-	/** The keys the list's name filters take; "" when the name has none. */
-	vendor_key: string;
-	product_key: string;
-	version: string;
-	update: string;
-	start_including: string;
-	start_excluding: string;
-	end_including: string;
-	end_excluding: string;
-	rest: string;
-	owner: CveProduct | null;
-	/** What the match applies only together with; null when it stands alone. */
-	condition: Condition | null;
-	/** The publisher's affected entry this generic name came from; null for a name of its own. */
-	affected_entry: number | null;
-	/** Not read since the last upgrade: the row may lack its conditions and its entry, so nothing about its applicability can be read from it. */
-	pending: boolean;
-};
-/** A CPE name of a CVE that could not be read: the criteria as the source wrote it (cut to 512 bytes); vulnerable is false for a name that was only a requirement. */
-export type CpeRefused = { source: string; container: string; vulnerable: boolean; criteria: string };
-/** One name of a condition: a CPE name with its versions, in escaped CPE form. */
-export type ConditionName = {
-	part: string;
-	vendor: string;
-	product: string;
-	version: string;
-	update: string;
-	start_including: string;
-	start_excluding: string;
-	end_including: string;
-	end_excluding: string;
-	rest: string;
-};
-/** Names that apply together; more counts the names left out. */
-export type ConditionGroup = { names: ConditionName[]; more: number };
-/** What a match applies only together with: every group must hold. */
-export type Condition = { groups: ConditionGroup[]; unclear: boolean };
-/** One "affected" statement of the record's publisher. */
-export type AffectedName = {
-	vendor: string;
-	product: string;
-	/** The keys the list's name filters take; "" when the name has none. */
-	vendor_key: string;
-	product_key: string;
-	default_status: string;
-	version: string;
-	less_than: string;
-	less_than_or_equal: string;
-	version_type: string;
-	status: string;
-	/** "cna" is the record's publisher, "adp" an ADP container. */
-	source: 'cna' | 'adp';
-	entry_ord: number;
-	container: string;
-	platforms: string[];
-	changes: { at: string; status: string }[];
-	/** The record was not read since the last upgrade: its platforms and changes may be missing, not none. */
-	pending: boolean;
-};
-/** One entry of an exploit list about a CVE; details is the entry as the list gave it, so any field may be missing or of another type. */
-export type ExploitRow = {
-	source: string;
-	source_id: string;
-	level: number;
-	title: string;
-	url: string;
-	published: string | null;
-	details: unknown;
-};
-/** CISA's SSVC assessment; a value CISA did not give is "". */
-export type SsvcView = { exploitation: string; automatable: string; technical_impact: string; at: string | null };
-/** When a list that feeds the level last ended well (null when never). */
-export type ListRead = { list: string; checked_at: string | null };
-export type CveSubList<T> = { items: T[]; page: number; has_more: boolean; total: number };
-export type CveDetail = CveRow & {
-	state: string;
-	assigner: string;
-	updated_at: string | null;
-	cwes: string[] | null;
-	record: RecordScoreView | null;
-	nvd: CvssView | null;
-	nvd_status: string;
-	nvd_modified_at: string | null;
-	kev_entry: KevView | null;
-	epss_percentile: number | null;
-	matches: CveSubList<CpeMatch>;
-	affected: CveSubList<AffectedName>;
-	/** The PoC-in-GitHub repositories, paged like matches and affected (page parameter gpage). */
-	github: CveSubList<ExploitRow>;
-	/** The Nuclei templates that name the CVE (page parameter npage): a display only, never part of the level. */
-	nuclei: CveSubList<CveNucleiRow>;
-	ssvc: SsvcView | null;
-	/** The sources that give the level: kev, ssvc, exploitdb, metasploit, pocgithub. */
-	exploit_sources: string[];
-	/** Every source's rows but PoC-in-GitHub, which is the sub-list github. */
-	exploits: ExploitRow[];
-	lists_read: ListRead[];
-	/** The record was not read since the last upgrade: what is shown of it may be incomplete, whether or not it has rows. */
-	record_pending: boolean;
-	/** The CPE names that could not be read: the first ones (at most 20) and how many there are. */
-	refused: { items: CpeRefused[]; total: number };
-};
-
-/** One release cycle of an endoflife.date product; dates are "YYYY-MM-DD" or null. */
-export type EolRelease = {
-	cycle: string;
-	label: string;
-	release_date: string | null;
-	eol_from: string | null;
-	eoas_from: string | null;
-	is_eol: boolean;
-	is_maintained: boolean;
-	is_lts: boolean;
-	latest: string;
-	latest_date: string | null;
-};
 /** An end-of-life product linked to a catalogue product, with its releases. */
 export type EntryEol = { name: string; label: string; link: string; releases: EolRelease[] };
 /** What a catalogue entry's page shows about security. */
 export type EntrySecurity = { cves: number; kev: number; newest: CveRow[]; eol: EntryEol[]; exploits: number };
-/** One item of the end-of-life list. */
-export type EolProduct = {
-	name: string;
-	label: string;
-	category: string;
-	link: string;
-	releases: number;
-	cpes: string[];
-	products: CveProduct[] | null;
-};
-export type EolList = { items: EolProduct[]; page: number; page_size: number; has_more: boolean; total: number };
-/** One end-of-life product's page. */
-export type EolDetail = { product: EolProduct; releases: EolRelease[] };
-
 type WappalyzerSource = {
 	repository: string;
 	branch: string;

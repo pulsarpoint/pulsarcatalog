@@ -10,7 +10,8 @@
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-		"test": "vitest run"
+		"test": "vitest run",
+		"secui:manifest": "node scripts/secui-manifest.mjs"
 	},
 	"devDependencies": {
 		"@internationalized/date": "^3.12.0",

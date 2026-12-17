@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import PlusIcon from '@lucide/svelte/icons/plus';
-	import FilterSelect from '#lib/components/FilterSelect.svelte';
+	import FilterSelect from '#lib/secui/FilterSelect.svelte';
 	import Sheet from '#lib/components/Sheet.svelte';
 	import * as Alert from '#lib/components/ui/alert';
 	import { Badge } from '#lib/components/ui/badge';

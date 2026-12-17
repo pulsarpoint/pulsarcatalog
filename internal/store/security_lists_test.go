@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -351,6 +352,9 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 	// key; a walk of sec_cves that probes the levels for each row (the optional form "($1 = 0 OR
 	// EXISTS ...)", a hashed SubPlan) has no read of a CVE by x.cve_id
 	exploitPlan := []string{"on sec_exploit_levels x", "Index Cond: (level >= $1)", "Index Cond: (id = x.cve_id)"}
+	// the per-row join to sec_nvd is an index lookup, by the primary key or by the id-prefix index (text_pattern_ops
+	// serves an equality too); never a scan of the table ("re:" is a regular expression)
+	nvdLookup := `re:Index (Only )?Scan using (sec_nvd_pkey|sec_nvd_id_prefix) on sec_nvd n`
 	exploitAbsent := append(driven, "sec_cpe_matches", "hashed SubPlan")
 	for _, tc := range []struct {
 		name                string
@@ -363,10 +367,10 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 		{"epss, lowest first", CVEFilter{Sort: "epss", Dir: "asc"}, []string{"Backward using sec_epss_score on sec_epss e", "Index Cond: (id = e.cve_id)"},
 			[]string{"on sec_cves c"}, []string{"Sort Key"}},
 		// a sort of every published CVE: only ids and keys are sorted, and the page's rows are read by their keys after the limit
-		{"severity", CVEFilter{Sort: "severity"}, []string{"Index Cond: (id = pc.id)", "sec_nvd_pkey on sec_nvd n", "Index Cond: (cve_id = c.id)"},
-			[]string{"on sec_cves c"}, []string{"sec_epss_score", "Hash Cond: (e.cve_id"}},
-		{"cve", CVEFilter{Sort: "cve", Dir: "asc"}, []string{"Index Cond: (id = pc.id)", "sec_nvd_pkey on sec_nvd n", "Index Cond: (cve_id = c.id)"},
-			[]string{"on sec_cves c"}, []string{"sec_epss_score", "Hash Cond: (e.cve_id"}},
+		{"severity", CVEFilter{Sort: "severity"}, []string{"Index Cond: (id = pc.id)", nvdLookup, "Index Cond: (cve_id = c.id)"},
+			[]string{"on sec_cves c"}, []string{"sec_epss_score", "Hash Cond: (e.cve_id", "Seq Scan on sec_nvd"}},
+		{"cve", CVEFilter{Sort: "cve", Dir: "asc"}, []string{"Index Cond: (id = pc.id)", nvdLookup, "Index Cond: (cve_id = c.id)"},
+			[]string{"on sec_cves c"}, []string{"sec_epss_score", "Hash Cond: (e.cve_id", "Seq Scan on sec_nvd"}},
 		{"id prefix", CVEFilter{Query: "CVE-2023-1"}, []string{"sec_cves_id_prefix", "Index Cond: ((id ~>=~ $1) AND (id ~<~ $2))"},
 			[]string{"sec_cves_id_prefix", "Index Cond: ((id ~>=~ $1) AND (id ~<~ $2))"}, []string{"sec_cves_published", "sec_epss_score"}},
 		{"kev", CVEFilter{KEV: true}, []string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"}, []string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"}, driven},
@@ -405,7 +409,11 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 	} {
 		check := func(what, plan string, want, absent []string) {
 			for _, w := range want {
-				if !strings.Contains(plan, w) {
+				if re, ok := strings.CutPrefix(w, "re:"); ok {
+					if !regexp.MustCompile(re).MatchString(plan) {
+						t.Errorf("%s: the %s's generic plan does not match %q:\n%s", tc.name, what, re, plan)
+					}
+				} else if !strings.Contains(plan, w) {
 					t.Errorf("%s: the %s's generic plan has no %q:\n%s", tc.name, what, w, plan)
 				}
 			}
@@ -900,9 +908,9 @@ func TestEOLProducts(t *testing.T) {
 	st := catalogue(t)
 	securityFixture(t, st)
 	nginx := nginxProduct(t, st)
-	rows, more, err := st.EOLProducts(t.Context(), EOLFilter{}, 1)
-	if err != nil || more || !reflect.DeepEqual(eolNames(rows), []string{"almalinux", "nginx"}) {
-		t.Fatalf("%v %v %v", eolNames(rows), more, err)
+	rows, err := st.EOLProducts(t.Context(), eolToday)
+	if err != nil || !reflect.DeepEqual(eolNames(rows), []string{"almalinux", "nginx"}) {
+		t.Fatalf("%v %v", eolNames(rows), err)
 	}
 	a, n := rows[0], rows[1]
 	if n.Label != "nginx" || n.Category != "server-app" || n.Link != "https://endoflife.date/nginx" || n.Releases != 2 ||
@@ -912,31 +920,101 @@ func TestEOLProducts(t *testing.T) {
 	if a.Releases != 1 || a.Products == nil || len(a.Products) != 0 || !reflect.DeepEqual(a.CPEs, []string{"o:almalinux:almalinux"}) {
 		t.Errorf("almalinux %+v", a)
 	}
-	for _, tc := range []struct {
-		f    EOLFilter
-		want []string
-	}{
-		{EOLFilter{Linked: "yes"}, []string{"nginx"}},
-		{EOLFilter{Linked: "no"}, []string{"almalinux"}},
-		{EOLFilter{Query: "ALMA"}, []string{"almalinux"}},
-		{EOLFilter{Query: "almalinux os"}, []string{"almalinux"}},
-		{EOLFilter{Query: "NGI", Linked: "no"}, []string{}},
-		{EOLFilter{Query: "%"}, []string{}},
-		{EOLFilter{Query: "n_inx"}, []string{}},
-	} {
-		got, _, err := st.EOLProducts(t.Context(), tc.f, 1)
-		if err != nil || !reflect.DeepEqual(eolNames(got), tc.want) {
-			t.Errorf("%+v: %v (%v), want %v", tc.f, eolNames(got), err, tc.want)
+	// nginx: 1.31 has no date and is not end of life, 1.28 is; almalinux 9 ends 2032-05-31
+	if n.Supported != 1 || n.NextEOL != nil {
+		t.Errorf("nginx supported %d next %v", n.Supported, n.NextEOL)
+	}
+	if a.Supported != 1 || a.NextEOL == nil || *a.NextEOL != "2032-05-31" {
+		t.Errorf("almalinux supported %d next %v", a.Supported, a.NextEOL)
+	}
+}
+
+var eolToday = time.Date(2026, 12, 17, 15, 4, 5, 0, time.UTC)
+
+// Supported counts the releases that are not end of life today (is_eol, or eol_from on or before
+// the UTC day, ends them); next_eol is the soonest eol_from after today among those.
+func TestEOLSupportedAndNextEOL(t *testing.T) {
+	st := catalogue(t)
+	ctx := t.Context()
+	rel := func(cycle, eol string, isEOL bool) security.EOLRelease {
+		return security.EOLRelease{Cycle: cycle, Label: cycle, EOLFrom: eol, IsEOL: isEOL, IsMaintained: !isEOL}
+	}
+	prods := []security.EOLProduct{
+		{Name: "both", Label: "Both", Releases: []security.EOLRelease{
+			rel("1", "2025-01-01", false),  // date passed, flag not set: end of life
+			rel("2", "2026-12-17", false),  // today: end of life
+			rel("3", "2026-12-18", false),  // tomorrow: supported, the soonest
+			rel("4", "2030-01-01", false),  // supported
+			rel("5", "", false),            // no date: supported, no next
+			rel("6", "2026-12-20", true)}}, // flagged: end of life, not the next
+		{Name: "dateless", Label: "Dateless", Releases: []security.EOLRelease{rel("1", "", false), rel("2", "", true)}},
+		{Name: "empty", Label: "Empty"},
+	}
+	if err := st.ReplaceEOL(ctx, "h", prods, 0, 0, eolToday); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.EOLProducts(ctx, eolToday)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("%+v %v", rows, err)
+	}
+	type want struct {
+		supported int
+		next      string
+	}
+	for i, w := range map[string]want{"both": {3, "2026-12-18"}, "dateless": {1, ""}, "empty": {0, ""}} {
+		var r *EOLProductRow
+		for j := range rows {
+			if rows[j].Name == i {
+				r = &rows[j]
+			}
 		}
-		if c, err := st.CountEOLProducts(t.Context(), tc.f); err != nil || c != int64(len(tc.want)) {
-			t.Errorf("%+v: count %d (%v)", tc.f, c, err)
+		if r == nil || r.Supported != w.supported || (w.next == "") != (r.NextEOL == nil) || (w.next != "" && *r.NextEOL != w.next) {
+			t.Errorf("%s: %+v, want %+v", i, r, w)
 		}
 	}
-	if _, _, err := st.EOLProducts(t.Context(), EOLFilter{Linked: "maybe"}, 1); !errors.Is(err, ErrBadFilter) {
-		t.Errorf("list: %v", err)
+	// the same rule at the end of the next day, and the detail's product agrees
+	tomorrow := eolToday.AddDate(0, 0, 1)
+	rows, _ = st.EOLProducts(ctx, tomorrow)
+	for _, r := range rows {
+		if r.Name == "both" && (r.Supported != 2 || *r.NextEOL != "2030-01-01") {
+			t.Errorf("tomorrow: %+v", r)
+		}
 	}
-	if _, err := st.CountEOLProducts(t.Context(), EOLFilter{Linked: "maybe"}); !errors.Is(err, ErrBadFilter) {
-		t.Errorf("count: %v", err)
+	p, _, err := st.EOLProduct(ctx, "both", eolToday)
+	if err != nil || p.Supported != 3 || p.NextEOL == nil || *p.NextEOL != "2026-12-18" {
+		t.Errorf("detail %+v %v", p, err)
+	}
+}
+
+// A release whose support is not known (not flagged, no date, not marked maintained) is neither supported nor
+// end of life: it is counted as unknown. Maintained without a date, and a future date without the mark, are supported.
+func TestEOLUnknownSupport(t *testing.T) {
+	st := catalogue(t)
+	ctx := t.Context()
+	prods := []security.EOLProduct{
+		{Name: "p", Label: "P", Releases: []security.EOLRelease{
+			{Cycle: "1", Label: "1"},                                            // unknown
+			{Cycle: "2", Label: "2", IsMaintained: true},                        // maintained, no date: supported
+			{Cycle: "3", Label: "3", EOLFrom: "2030-01-01"},                     // future date, not marked: supported
+			{Cycle: "4", Label: "4", EOLFrom: "2020-01-01", IsMaintained: true}, // date passed: end of life, whatever the mark
+			{Cycle: "5", Label: "5", IsEOL: true, IsMaintained: true}}},         // flagged: end of life
+		{Name: "q", Label: "Q", Releases: []security.EOLRelease{{Cycle: "1", Label: "1"}, {Cycle: "2", Label: "2"}}},
+	}
+	if err := st.ReplaceEOL(ctx, "h", prods, 0, 0, eolToday); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.EOLProducts(ctx, eolToday)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("%+v %v", rows, err)
+	}
+	if r := rows[0]; r.Releases != 5 || r.Supported != 2 || r.Unknown != 1 || r.NextEOL == nil || *r.NextEOL != "2030-01-01" {
+		t.Errorf("p: %+v", r)
+	}
+	if r := rows[1]; r.Releases != 2 || r.Supported != 0 || r.Unknown != 2 || r.NextEOL != nil {
+		t.Errorf("q: %+v", r)
+	}
+	if p, _, err := st.EOLProduct(ctx, "p", eolToday); err != nil || p.Supported != 2 || p.Unknown != 1 {
+		t.Errorf("detail: %+v %v", p, err)
 	}
 }
 
@@ -949,14 +1027,11 @@ func TestARetiredProductWithTheCPEIsLinkedEverywhere(t *testing.T) {
 	if _, err := st.db.ExecContext(t.Context(), `UPDATE products SET retired_at = now() WHERE key = $1`, nginx.Key); err != nil {
 		t.Fatal(err)
 	}
-	rows, _, err := st.EOLProducts(t.Context(), EOLFilter{Linked: "yes"}, 1)
-	if err != nil || !reflect.DeepEqual(eolNames(rows), []string{"nginx"}) || !reflect.DeepEqual(rows[0].Products, []ProductRef{nginx}) {
+	rows, err := st.EOLProducts(t.Context(), eolToday)
+	if err != nil || !reflect.DeepEqual(eolNames(rows), []string{"almalinux", "nginx"}) || !reflect.DeepEqual(rows[1].Products, []ProductRef{nginx}) || len(rows[0].Products) != 0 {
 		t.Fatalf("linked: %+v %v", rows, err)
 	}
-	if c, err := st.CountEOLProducts(t.Context(), EOLFilter{Linked: "yes"}); err != nil || c != 1 {
-		t.Errorf("count %d (%v)", c, err)
-	}
-	if p, _, err := st.EOLProduct(t.Context(), "nginx"); err != nil || !reflect.DeepEqual(p.Products, []ProductRef{nginx}) {
+	if p, _, err := st.EOLProduct(t.Context(), "nginx", eolToday); err != nil || !reflect.DeepEqual(p.Products, []ProductRef{nginx}) {
 		t.Errorf("the product's page %+v %v", p, err)
 	}
 }
@@ -964,12 +1039,12 @@ func TestARetiredProductWithTheCPEIsLinkedEverywhere(t *testing.T) {
 func TestEOLProduct(t *testing.T) {
 	st := catalogue(t)
 	securityFixture(t, st)
-	p, rels, err := st.EOLProduct(t.Context(), "nginx")
+	p, rels, err := st.EOLProduct(t.Context(), "nginx", eolToday)
 	if err != nil || p.Name != "nginx" || p.Releases != 2 || len(rels) != 2 || rels[0].Cycle != "1.31" || !rels[0].IsMaintained ||
 		rels[0].EOLFrom != nil || len(p.Products) != 1 {
 		t.Fatalf("%+v %+v %v", p, rels, err)
 	}
-	if _, _, err := st.EOLProduct(t.Context(), "nope"); !errors.Is(err, ErrNotFound) {
+	if _, _, err := st.EOLProduct(t.Context(), "nope", eolToday); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("%v", err)
 	}
 }
@@ -1144,6 +1219,7 @@ func TestBadNameFilters(t *testing.T) {
 		{Vendors: []string{""}}, {Vendors: []string{"fortinet", ""}}, {Vendors: []string{"a", "b"}, VProduct: "x"},
 		{Vendors: []string{"\x00"}}, {Vendors: []string{"fortinet", "a\x00b"}}, {Vendors: []string{"fortinet"}, VProduct: "\x00"},
 		{VProduct: "x\x00"}, {Product: "\x00"},
+		{Query: "\xff"}, {Product: "a\xc3"}, {Vendors: []string{"\xff"}}, {Vendors: []string{"fortinet"}, VProduct: "\xfe"}, {Sort: "\xff"},
 	} {
 		if _, _, err := st.CVEs(ctx, f, 1); !errors.Is(err, ErrBadFilter) {
 			t.Errorf("%+v: list %v, want ErrBadFilter", f, err)

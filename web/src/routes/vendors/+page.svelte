@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import FilterSelect from '#lib/components/FilterSelect.svelte';
+	import FilterSelect from '#lib/secui/FilterSelect.svelte';
 	import IconImage from '#lib/components/IconImage.svelte';
 	import { ICON_FILTERS } from '#lib/icons.js';
 	import { Badge } from '#lib/components/ui/badge';

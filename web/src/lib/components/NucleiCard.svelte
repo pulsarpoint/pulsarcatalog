@@ -4,11 +4,11 @@
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card';
 	import * as Table from '#lib/components/ui/table';
 	import { CVE_TEMPLATES_NOTE, cveTemplateBadges, stateLabel, templateHref } from '#lib/nuclei.js';
-	import { cveHref, subPageLine } from '#lib/security.js';
-	import type { CveDetail } from '#lib/types.js';
+	import { cveHref, subPageLine } from '#lib/secui/vulns.js';
+	import type { CveDetailNuclei } from '#lib/types.js';
 
 	/** gpage is the GitHub list's page from the address, kept by this card's links. */
-	let { c, gpage }: { c: CveDetail; gpage: number } = $props();
+	let { c, gpage }: { c: CveDetailNuclei; gpage: number } = $props();
 
 	const n = $derived(c.nuclei);
 	const href = (page: number) => cveHref(c.id, c.matches.page, c.affected.page, gpage, page);

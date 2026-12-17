@@ -15,6 +15,7 @@ describe('the navigation', () => {
 			'/proposals',
 			'/vulnerabilities',
 			'/end-of-life',
+			'/security-lists',
 			'/nuclei/templates',
 			'/nuclei/sources',
 			'/imports',
@@ -75,6 +76,10 @@ describe('the navigation', () => {
 		expect(breadcrumbFor('/end-of-life/nginx')).toEqual([
 			{ label: 'End of life', href: '/end-of-life' },
 			{ label: 'nginx' }
+		]);
+		expect(breadcrumbFor('/security-lists/pocgithub')).toEqual([
+			{ label: 'Security lists', href: '/security-lists' },
+			{ label: 'PoC on GitHub' }
 		]);
 		expect(breadcrumbFor('/vulnerabilities/CVE-2024-6387')).toEqual([
 			{ label: 'Vulnerabilities', href: '/vulnerabilities' },

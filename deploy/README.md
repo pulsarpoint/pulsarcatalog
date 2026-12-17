@@ -170,7 +170,10 @@ drops the three switch columns: a location always takes all three, so every loca
 takes the templates and the security data from the next tick on, whatever it had switched off, and
 its key then needs the delete rights above (read, write and list under the prefix, and delete under
 `v1/nuclei/archives/` and `v1/security/parts/`; without the delete nothing fails, the old archives
-and parts stay and are counted). To stop publishing to a location, remove it. Going down (the
+and parts stay and are counted). To stop publishing to a location, remove it: a location that
+must not receive anything (a bucket that is not ready, or one taken out of use whose keys still
+work) is removed on the Publishing page BEFORE the upgrade, because after it the first tick
+publishes to it and the cleanups delete what the new pointers do not name. Going down (the
 migration's down file) brings the three columns back, all on. A backup made before the upgrade
 restores as before: the restore migrates the restored database forward, which drops the columns.
 Reload a Publishing page left open from before the upgrade: its switch buttons are gone from the

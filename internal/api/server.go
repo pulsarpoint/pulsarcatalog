@@ -57,6 +57,7 @@ type Server struct {
 // New returns the API on the store; cat makes the version of what a request changed (its
 // pushes run in the background) and holds the publish targets.
 func New(st *store.Store, cat *catalog.Service, clock func() time.Time) *Server {
+	st.SetClock(clock) // the store's caches expire by the server's clock
 	return &Server{st: st, cat: cat, clock: clock, userByName: st.UserByName, bg: context.Background(), wappalyzer: cat.DownloadWappalyzer, nmap: downloadNmap,
 		mcp:   mcp.Handler(mcp.Deps{Store: st, KeyName: KeyName}),
 		sched: schedule.New(schedule.Config{Store: st, Clock: clock, Logf: logf})}
@@ -114,6 +115,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/vulnerabilities", s.authed(s.vulnerabilities))
 	mux.Handle("GET /api/vulnerabilities/names", s.authed(s.securityNameSuggestions))
 	mux.Handle("GET /api/vulnerabilities/{id}", s.authed(s.vulnerability))
+	mux.Handle("GET /api/security-lists", s.authed(s.securityLists))
+	mux.Handle("GET /api/security-lists/{key}", s.authed(s.securityList))
 	mux.Handle("GET /api/end-of-life", s.authed(s.endOfLife))
 	mux.Handle("GET /api/end-of-life/{name}", s.authed(s.endOfLifeProduct))
 	mux.Handle("POST /api/imports/merge", s.authed(s.startMerge))

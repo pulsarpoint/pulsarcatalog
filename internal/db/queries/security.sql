@@ -994,34 +994,38 @@ LIMIT @page_limit::int OFFSET @page_offset::int;
 -- name: CountCVEAffected :one
 SELECT count(*) FROM sec_cna_affected a WHERE a.cve_id = @cve_id::text;
 
--- The end-of-life list: one row per endoflife.date product, by name. A name or label matches a
--- text at any place and in any case ("%" and "_" are plain characters); linked is '', 'yes' (the
--- product names an application CPE of a catalogue product) or 'no'. The list is a few hundred
--- rows, so these are plain statements.
-
+-- The end-of-life list: one row per endoflife.date product, by name, all of them (about 500; the page
+-- filters, sorts and pages them in the browser). A release is end of life on @today when the file
+-- flags it or its eol_from is that day or before. Supported: not end of life and (eol_from after @today, or
+-- no date and the file marks it maintained); unknown: not end of life, no date, not marked maintained
+-- (support is not known, so it is neither supported nor end of life). next_eol is the soonest eol_from
+-- after @today among the supported (empty when none has a date).
 -- name: ListEOLProducts :many
 SELECT p.name, p.label, p.category, p.link,
     (SELECT count(*) FROM sec_eol_releases r WHERE r.name = p.name)::bigint AS releases,
+    (SELECT count(*) FROM sec_eol_releases r WHERE r.name = p.name AND NOT r.is_eol
+        AND (r.eol_from > @today::date OR (r.eol_from IS NULL AND r.is_maintained)))::bigint AS supported,
+    (SELECT count(*) FROM sec_eol_releases r WHERE r.name = p.name AND NOT r.is_eol
+        AND r.eol_from IS NULL AND NOT r.is_maintained)::bigint AS unknown,
+    COALESCE((SELECT min(r.eol_from) FROM sec_eol_releases r WHERE r.name = p.name AND NOT r.is_eol
+        AND r.eol_from > @today::date)::text, '')::text AS next_eol,
     COALESCE((SELECT jsonb_agg(c.part || ':' || c.vendor || ':' || c.product ORDER BY c.part, c.vendor, c.product)
         FROM sec_eol_cpes c WHERE c.name = p.name), '[]'::jsonb)::jsonb AS cpes,
     COALESCE((SELECT jsonb_agg(jsonb_build_object('key', x.key, 'name', x.pname) ORDER BY x.pname, x.key)
         FROM (SELECT DISTINCT pe.product_key AS key, pr.name AS pname FROM sec_product_eol pe
               JOIN products pr ON pr.key = pe.product_key WHERE pe.name = p.name) x), '[]'::jsonb)::jsonb AS products
 FROM sec_eol_products p
-WHERE (@q::text = '' OR position(lower(@q::text) in lower(p.name)) > 0 OR position(lower(@q::text) in lower(p.label)) > 0)
-  AND (@linked::text = '' OR (@linked::text = 'yes') = EXISTS (SELECT 1 FROM sec_product_eol pe WHERE pe.name = p.name))
-ORDER BY p.name COLLATE "C"
-LIMIT @page_limit::int OFFSET @page_offset::int;
-
--- name: CountEOLProducts :one
-SELECT count(*)
-FROM sec_eol_products p
-WHERE (@q::text = '' OR position(lower(@q::text) in lower(p.name)) > 0 OR position(lower(@q::text) in lower(p.label)) > 0)
-  AND (@linked::text = '' OR (@linked::text = 'yes') = EXISTS (SELECT 1 FROM sec_product_eol pe WHERE pe.name = p.name));
+ORDER BY p.name COLLATE "C";
 
 -- name: EOLProductByName :one
 SELECT p.name, p.label, p.category, p.link,
     (SELECT count(*) FROM sec_eol_releases r WHERE r.name = p.name)::bigint AS releases,
+    (SELECT count(*) FROM sec_eol_releases r WHERE r.name = p.name AND NOT r.is_eol
+        AND (r.eol_from > @today::date OR (r.eol_from IS NULL AND r.is_maintained)))::bigint AS supported,
+    (SELECT count(*) FROM sec_eol_releases r WHERE r.name = p.name AND NOT r.is_eol
+        AND r.eol_from IS NULL AND NOT r.is_maintained)::bigint AS unknown,
+    COALESCE((SELECT min(r.eol_from) FROM sec_eol_releases r WHERE r.name = p.name AND NOT r.is_eol
+        AND r.eol_from > @today::date)::text, '')::text AS next_eol,
     COALESCE((SELECT jsonb_agg(c.part || ':' || c.vendor || ':' || c.product ORDER BY c.part, c.vendor, c.product)
         FROM sec_eol_cpes c WHERE c.name = p.name), '[]'::jsonb)::jsonb AS cpes,
     COALESCE((SELECT jsonb_agg(jsonb_build_object('key', x.key, 'name', x.pname) ORDER BY x.pname, x.key)

@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { api, ApiError } from '#lib/api.js';
 import { signedIn } from '#lib/guard.js';
-import { pageParam } from '#lib/security.js';
+import { pageParam } from '#lib/secui/vulns.js';
 import type { PageLoad } from './$types';
 
 export const load: PageLoad = async ({ params, url }) => {

@@ -5,7 +5,7 @@
 	import { Card } from '#lib/components/ui/card';
 	import { Checkbox } from '#lib/components/ui/checkbox';
 	import { Input } from '#lib/components/ui/input';
-	import FilterSelect from '#lib/components/FilterSelect.svelte';
+	import FilterSelect from '#lib/secui/FilterSelect.svelte';
 	import IconImage from '#lib/components/IconImage.svelte';
 	import { ICON_FILTERS } from '#lib/icons.js';
 	import CpeFilterSheet from '#lib/components/CpeFilterSheet.svelte';

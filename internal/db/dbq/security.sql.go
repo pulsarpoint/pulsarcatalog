@@ -901,25 +901,6 @@ func (q *Queries) CountCVEsWithExploitLinked(ctx context.Context, arg CountCVEsW
 	return count, err
 }
 
-const countEOLProducts = `-- name: CountEOLProducts :one
-SELECT count(*)
-FROM sec_eol_products p
-WHERE ($1::text = '' OR position(lower($1::text) in lower(p.name)) > 0 OR position(lower($1::text) in lower(p.label)) > 0)
-  AND ($2::text = '' OR ($2::text = 'yes') = EXISTS (SELECT 1 FROM sec_product_eol pe WHERE pe.name = p.name))
-`
-
-type CountEOLProductsParams struct {
-	Q      string
-	Linked string
-}
-
-func (q *Queries) CountEOLProducts(ctx context.Context, arg CountEOLProductsParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countEOLProducts, arg.Q, arg.Linked)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const countNVDCVEsWithCPE = `-- name: CountNVDCVEsWithCPE :one
 SELECT count(DISTINCT cve_id) FROM sec_cpe_matches WHERE source = 'nvd'
 `
@@ -1066,27 +1047,41 @@ func (q *Queries) DeleteNVDRefused(ctx context.Context, ids json.RawMessage) err
 const eOLProductByName = `-- name: EOLProductByName :one
 SELECT p.name, p.label, p.category, p.link,
     (SELECT count(*) FROM sec_eol_releases r WHERE r.name = p.name)::bigint AS releases,
+    (SELECT count(*) FROM sec_eol_releases r WHERE r.name = p.name AND NOT r.is_eol
+        AND (r.eol_from > $1::date OR (r.eol_from IS NULL AND r.is_maintained)))::bigint AS supported,
+    (SELECT count(*) FROM sec_eol_releases r WHERE r.name = p.name AND NOT r.is_eol
+        AND r.eol_from IS NULL AND NOT r.is_maintained)::bigint AS unknown,
+    COALESCE((SELECT min(r.eol_from) FROM sec_eol_releases r WHERE r.name = p.name AND NOT r.is_eol
+        AND r.eol_from > $1::date)::text, '')::text AS next_eol,
     COALESCE((SELECT jsonb_agg(c.part || ':' || c.vendor || ':' || c.product ORDER BY c.part, c.vendor, c.product)
         FROM sec_eol_cpes c WHERE c.name = p.name), '[]'::jsonb)::jsonb AS cpes,
     COALESCE((SELECT jsonb_agg(jsonb_build_object('key', x.key, 'name', x.pname) ORDER BY x.pname, x.key)
         FROM (SELECT DISTINCT pe.product_key AS key, pr.name AS pname FROM sec_product_eol pe
               JOIN products pr ON pr.key = pe.product_key WHERE pe.name = p.name) x), '[]'::jsonb)::jsonb AS products
 FROM sec_eol_products p
-WHERE p.name = $1::text
+WHERE p.name = $2::text
 `
 
-type EOLProductByNameRow struct {
-	Name     string
-	Label    string
-	Category string
-	Link     string
-	Releases int64
-	Cpes     json.RawMessage
-	Products json.RawMessage
+type EOLProductByNameParams struct {
+	Today time.Time
+	Name  string
 }
 
-func (q *Queries) EOLProductByName(ctx context.Context, name string) (EOLProductByNameRow, error) {
-	row := q.db.QueryRowContext(ctx, eOLProductByName, name)
+type EOLProductByNameRow struct {
+	Name      string
+	Label     string
+	Category  string
+	Link      string
+	Releases  int64
+	Supported int64
+	Unknown   int64
+	NextEol   string
+	Cpes      json.RawMessage
+	Products  json.RawMessage
+}
+
+func (q *Queries) EOLProductByName(ctx context.Context, arg EOLProductByNameParams) (EOLProductByNameRow, error) {
+	row := q.db.QueryRowContext(ctx, eOLProductByName, arg.Today, arg.Name)
 	var i EOLProductByNameRow
 	err := row.Scan(
 		&i.Name,
@@ -1094,6 +1089,9 @@ func (q *Queries) EOLProductByName(ctx context.Context, name string) (EOLProduct
 		&i.Category,
 		&i.Link,
 		&i.Releases,
+		&i.Supported,
+		&i.Unknown,
+		&i.NextEol,
 		&i.Cpes,
 		&i.Products,
 	)
@@ -2594,49 +2592,44 @@ func (q *Queries) ListCVEsWithoutEPSS(ctx context.Context, arg ListCVEsWithoutEP
 }
 
 const listEOLProducts = `-- name: ListEOLProducts :many
-
 SELECT p.name, p.label, p.category, p.link,
     (SELECT count(*) FROM sec_eol_releases r WHERE r.name = p.name)::bigint AS releases,
+    (SELECT count(*) FROM sec_eol_releases r WHERE r.name = p.name AND NOT r.is_eol
+        AND (r.eol_from > $1::date OR (r.eol_from IS NULL AND r.is_maintained)))::bigint AS supported,
+    (SELECT count(*) FROM sec_eol_releases r WHERE r.name = p.name AND NOT r.is_eol
+        AND r.eol_from IS NULL AND NOT r.is_maintained)::bigint AS unknown,
+    COALESCE((SELECT min(r.eol_from) FROM sec_eol_releases r WHERE r.name = p.name AND NOT r.is_eol
+        AND r.eol_from > $1::date)::text, '')::text AS next_eol,
     COALESCE((SELECT jsonb_agg(c.part || ':' || c.vendor || ':' || c.product ORDER BY c.part, c.vendor, c.product)
         FROM sec_eol_cpes c WHERE c.name = p.name), '[]'::jsonb)::jsonb AS cpes,
     COALESCE((SELECT jsonb_agg(jsonb_build_object('key', x.key, 'name', x.pname) ORDER BY x.pname, x.key)
         FROM (SELECT DISTINCT pe.product_key AS key, pr.name AS pname FROM sec_product_eol pe
               JOIN products pr ON pr.key = pe.product_key WHERE pe.name = p.name) x), '[]'::jsonb)::jsonb AS products
 FROM sec_eol_products p
-WHERE ($1::text = '' OR position(lower($1::text) in lower(p.name)) > 0 OR position(lower($1::text) in lower(p.label)) > 0)
-  AND ($2::text = '' OR ($2::text = 'yes') = EXISTS (SELECT 1 FROM sec_product_eol pe WHERE pe.name = p.name))
 ORDER BY p.name COLLATE "C"
-LIMIT $4::int OFFSET $3::int
 `
 
-type ListEOLProductsParams struct {
-	Q          string
-	Linked     string
-	PageOffset int32
-	PageLimit  int32
-}
-
 type ListEOLProductsRow struct {
-	Name     string
-	Label    string
-	Category string
-	Link     string
-	Releases int64
-	Cpes     json.RawMessage
-	Products json.RawMessage
+	Name      string
+	Label     string
+	Category  string
+	Link      string
+	Releases  int64
+	Supported int64
+	Unknown   int64
+	NextEol   string
+	Cpes      json.RawMessage
+	Products  json.RawMessage
 }
 
-// The end-of-life list: one row per endoflife.date product, by name. A name or label matches a
-// text at any place and in any case ("%" and "_" are plain characters); linked is ”, 'yes' (the
-// product names an application CPE of a catalogue product) or 'no'. The list is a few hundred
-// rows, so these are plain statements.
-func (q *Queries) ListEOLProducts(ctx context.Context, arg ListEOLProductsParams) ([]ListEOLProductsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listEOLProducts,
-		arg.Q,
-		arg.Linked,
-		arg.PageOffset,
-		arg.PageLimit,
-	)
+// The end-of-life list: one row per endoflife.date product, by name, all of them (about 500; the page
+// filters, sorts and pages them in the browser). A release is end of life on @today when the file
+// flags it or its eol_from is that day or before. Supported: not end of life and (eol_from after @today, or
+// no date and the file marks it maintained); unknown: not end of life, no date, not marked maintained
+// (support is not known, so it is neither supported nor end of life). next_eol is the soonest eol_from
+// after @today among the supported (empty when none has a date).
+func (q *Queries) ListEOLProducts(ctx context.Context, today time.Time) ([]ListEOLProductsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEOLProducts, today)
 	if err != nil {
 		return nil, err
 	}
@@ -2650,6 +2643,9 @@ func (q *Queries) ListEOLProducts(ctx context.Context, arg ListEOLProductsParams
 			&i.Category,
 			&i.Link,
 			&i.Releases,
+			&i.Supported,
+			&i.Unknown,
+			&i.NextEol,
 			&i.Cpes,
 			&i.Products,
 		); err != nil {

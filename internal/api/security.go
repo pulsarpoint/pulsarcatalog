@@ -241,33 +241,24 @@ func (s *Server) entrySecurity(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, d)
 }
 
-// endOfLife answers GET /api/end-of-life?q=&linked=&page=: one page of the end-of-life products
-// that match, and the number that match.
+// endOfLife answers GET /api/end-of-life: every end-of-life product, by name, with how many of
+// its releases are supported today (UTC) and the soonest end date after today. It takes no
+// parameter: the page filters, sorts and pages in the browser, and a parameter an older page
+// sends (q, linked, page) is ignored.
 func (s *Server) endOfLife(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	f := store.EOLFilter{Query: q.Get("q"), Linked: q.Get("linked")}
-	page := pageParam(r)
-	rows, more, err := s.st.EOLProducts(r.Context(), f, page)
-	var total int64
-	if err == nil {
-		total, err = s.st.CountEOLProducts(r.Context(), f)
-	}
-	if errors.Is(err, store.ErrBadFilter) {
-		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "a filter is not valid")
-		return
-	}
+	rows, err := s.st.EOLProducts(r.Context(), s.clock())
 	if err != nil {
 		slog.Error("end-of-life list failed", "err", err)
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the end-of-life products")
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, listFrame(rows, page, more, total))
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": rows, "total": len(rows)})
 }
 
 // endOfLifeProduct answers GET /api/end-of-life/{name}: the product and its release cycles in the
 // file's order. 404 for a name that is no product.
 func (s *Server) endOfLifeProduct(w http.ResponseWriter, r *http.Request) {
-	p, rels, err := s.st.EOLProduct(r.Context(), r.PathValue("name"))
+	p, rels, err := s.st.EOLProduct(r.Context(), r.PathValue("name"), s.clock())
 	if errors.Is(err, store.ErrNotFound) {
 		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such end-of-life product")
 		return
