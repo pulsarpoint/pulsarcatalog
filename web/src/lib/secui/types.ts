@@ -161,6 +161,8 @@ export type CveDetailOf<N = unknown> = CveRow & {
 	lists_read: ListRead[];
 	/** The record was not read since the last upgrade: what is shown of it may be incomplete, whether or not it has rows. */
 	record_pending: boolean;
+	/** The NVD's item was not read since the last upgrade: its CPE match rows are left out until it is imported again (a backend without it leaves it out). */
+	nvd_pending?: boolean;
 	/** The CPE names that could not be read: the first ones (at most 20) and how many there are. */
 	refused: { items: CpeRefused[]; total: number };
 };
@@ -186,15 +188,15 @@ export type EolProduct = {
 	category: string;
 	link: string;
 	releases: number;
-	/** The releases that are not end of life today (UTC). */
-	supported: number;
-	/** The soonest end date after today among those, "YYYY-MM-DD"; null when none has one. */
-	next_eol: string | null;
+	/** The releases that are not end of life today (UTC); a backend that does not count them leaves it out, and the view its columns and status. */
+	supported?: number;
+	/** The soonest end date after today among those, "YYYY-MM-DD"; null when none has one; left out with supported. */
+	next_eol?: string | null;
 	cpes: string[];
 	products: CveProduct[] | null;
 };
 /** The End of life list: every product, by name. */
-export type EolList = { items: EolProduct[]; total: number };
+export type EolList = { items: EolProduct[]; total: number; page?: number; page_size?: number; has_more?: boolean };
 /** One end-of-life product's page. */
 export type EolDetail = { product: EolProduct; releases: EolRelease[] };
 
@@ -231,6 +233,8 @@ export interface SecuiHost {
 		pinVulnSort(sort: VulnSort): Promise<void>;
 		unpinVulnSort(): Promise<void>;
 	};
+	/** The app's own words for a list with nothing loaded, when they differ from "The CVE list has not been imported yet." and the like. */
+	notLoaded?: string;
 	reloadMe(): Promise<void>; // after a pin/unpin: load "me" again so `pinned` updates
 	errorText(e: unknown): string; // the app's way to turn a failed request into a text
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	EOL_PAGE_SIZE, eolHeadState, eolHref, eolLink, eolMenuItems, eolSortWords, eolStatus, eolViewFromURL, facetCounts, filterItems, matchesText, pageOf, releaseState, sortItems, type EolSort
+	EOL_PAGE_SIZE, eolHasSupport, eolHeadState, eolHref, eolLink, eolMenuItems, eolSortWords, eolStatus, eolViewFromURL, facetCounts, filterItems, matchesText, pageOf, releaseState, sortItems, type EolSort
 } from './eol';
 import type { EolProduct, EolRelease } from './types';
 
@@ -192,5 +192,30 @@ describe('the end-of-life link', () => {
 		expect(eolLink('https://endoflife.date/nginx')).toBe('https://endoflife.date/nginx');
 		for (const bad of ['https://endoflife.date.evil.example/nginx', 'https://evil.example/endoflife.date', 'https://user@evil.example/', 'javascript:alert(1)', 'endoflife.date/nginx', '', 'https://www.endoflife.date/x'])
 			expect(eolLink(bad)).toBe('');
+	});
+});
+
+describe('a product list whose backend does not count supported releases', () => {
+	// supported and next_eol are optional: a product without them is not "all releases end of life"
+	const bare2 = (o: Partial<EolProduct>): EolProduct => ({ name: 'x', label: 'X', category: '', link: '', releases: 3, cpes: [], products: null, ...o });
+	const a = bare2({ name: 'a', label: 'A' });
+	const b = bare2({ name: 'b', label: 'B', releases: 0 });
+	it('knows whether any product carries the counts', () => {
+		expect(eolHasSupport([a, b])).toBe(false);
+		expect(eolHasSupport([a, nginx])).toBe(true);
+		expect(eolHasSupport([])).toBe(false);
+	});
+	it('has no status for releases whose support is not known, never "eol"', () => {
+		expect(eolStatus(a)).toBe('unknown');
+		expect(eolStatus(b)).toBe('none');
+	});
+	it('offers no status facet and finds nothing by a status the data cannot tell', () => {
+		expect(facetCounts([a, b]).status).toEqual([]);
+		expect(filterItems([a, b], { q: '', category: [], status: ['eol'], linked: '' })).toEqual([]);
+		expect(filterItems([a, b], { q: '', category: [], status: [], linked: '' })).toEqual([a, b]);
+	});
+	it('sorts without a value for the counts, those last', () => {
+		expect(sortItems([a, nginx], { sort: 'supported', dir: 'asc', then: '', thendir: '' }).map((p) => p.name)).toEqual(['nginx', 'a']);
+		expect(sortItems([a, nginx], { sort: 'next_eol', dir: 'desc', then: '', thendir: '' }).map((p) => p.name)).toEqual(['nginx', 'a']);
 	});
 });

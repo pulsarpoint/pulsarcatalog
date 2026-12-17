@@ -12,7 +12,7 @@
 	import { Button } from '$ui/button';
 	import { Card } from '$ui/card';
 	import * as Table from '$ui/table';
-	import { eolHeadState, eolHref, eolMenuItems, eolSortWords, eolViewFromURL, facetCounts, filterItems, pageOf, sortItems, type EolSort, type EolView } from './eol';
+	import { eolHasSupport, eolHeadState, eolHref, eolMenuItems, eolSortWords, eolViewFromURL, facetCounts, filterItems, pageOf, sortItems, type EolSort, type EolView } from './eol';
 	import { emptyNote } from './vulns';
 	import type { EolProduct, SecuiHost } from './types';
 
@@ -38,6 +38,8 @@
 
 	const view = $derived<EolView>({ ...fromURL, q: text });
 	const facets = $derived(facetCounts(items));
+	// a backend that does not count the supported releases has no such columns and no status to filter by
+	const counted = $derived(eolHasSupport(items));
 	const matching = $derived(filterItems(items, view));
 	const sorted = $derived(sortItems(matching, view.sort));
 	const shown = $derived(pageOf(sorted, view.page));
@@ -69,7 +71,7 @@
 		written = '';
 		void goto(base, { reset: false });
 	}
-	const none = $derived(emptyNote('eol', 0, false, base, base, host.paths.lists, host.paths.listsLabel));
+	const none = $derived(emptyNote('eol', 0, false, base, base, host.paths.lists, host.paths.listsLabel, host.notLoaded));
 </script>
 
 {#snippet head(label: string, col: string)}
@@ -92,7 +94,7 @@
 	{:else}
 		<TableToolbar bind:text placeholder="Filter products…" label="Filter products" {filtered} count={countText(sorted.length, items.length, 'product', 'products')} oninput={type} onreset={reset}>
 			<FacetFilter title="Category" options={facets.category} selected={view.category} onchange={(category) => go({ category })} />
-			<FacetFilter title="Status" options={facets.status} selected={view.status} onchange={(status) => go({ status: status as EolView['status'] })} />
+			{#if counted}<FacetFilter title="Status" options={facets.status} selected={view.status} onchange={(status) => go({ status: status as EolView['status'] })} />{/if}
 			<FacetFilter title="Catalogue" options={facets.linked} selected={view.linked ? [view.linked] : []} onchange={(v) => go({ linked: (v.find((x) => x !== view.linked) ?? '') as EolView['linked'] })} />
 		</TableToolbar>
 
@@ -110,8 +112,10 @@
 							{@render head('Product', 'product')}
 							{@render head('Category', 'category')}
 							{@render head('Releases', 'releases')}
-							{@render head('Supported', 'supported')}
-							{@render head('Next end of life', 'next_eol')}
+							{#if counted}
+								{@render head('Supported', 'supported')}
+								{@render head('Next end of life', 'next_eol')}
+							{/if}
 							<Table.Head>CPE names</Table.Head>
 							<Table.Head>Catalogue product</Table.Head>
 						</Table.Row>
@@ -122,8 +126,10 @@
 								<Table.Cell class="align-top"><a class="font-medium text-primary hover:underline" href={host.paths.eolProduct(p.name)}>{p.label}</a></Table.Cell>
 								<Table.Cell class="align-top">{p.category || '—'}</Table.Cell>
 								<Table.Cell class="align-top tabular">{p.releases}</Table.Cell>
-								<Table.Cell class="align-top tabular">{p.supported}</Table.Cell>
-								<Table.Cell class="align-top tabular">{p.next_eol ?? '—'}</Table.Cell>
+								{#if counted}
+									<Table.Cell class="align-top tabular">{p.supported ?? '—'}</Table.Cell>
+									<Table.Cell class="align-top tabular">{p.next_eol ?? '—'}</Table.Cell>
+								{/if}
 								<Table.Cell class="align-top whitespace-normal">
 									{#if p.cpes?.length}<div class="flex flex-wrap gap-x-2 font-mono text-xs">{#each p.cpes as c (c)}<span>{c}</span>{/each}</div>{:else}—{/if}
 								</Table.Cell>

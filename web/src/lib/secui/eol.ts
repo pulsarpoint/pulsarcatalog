@@ -79,8 +79,15 @@ export function matchesText(p: EolProduct, text: string): boolean {
 	return [p.name, p.label, p.category, ...(p.cpes ?? []), ...(p.products ?? []).map((c) => c.name)].some((x) => x.toLowerCase().includes(t));
 }
 
-export function eolStatus(p: EolProduct): EolStatus {
+/** Whether any product carries the count of supported releases (a backend without it leaves it out, and the view leaves out what depends on it). */
+export function eolHasSupport(items: EolProduct[]): boolean {
+	return items.some((p) => p.supported !== undefined);
+}
+
+/** A product's status; 'unknown' for one with releases whose support the backend did not count (never "all releases end of life"). */
+export function eolStatus(p: EolProduct): EolStatus | 'unknown' {
 	if (p.releases === 0) return 'none';
+	if (p.supported === undefined) return 'unknown';
 	return p.supported > 0 ? 'supported' : 'eol';
 }
 
@@ -94,7 +101,8 @@ export function facetCounts(items: EolProduct[]): { category: Facet[]; status: F
 	let linked = 0;
 	for (const p of items) {
 		cats.set(p.category, (cats.get(p.category) ?? 0) + 1);
-		st[eolStatus(p)]++;
+		const s = eolStatus(p);
+		if (s !== 'unknown') st[s]++;
 		if (p.products?.length) linked++;
 	}
 	const named = [...cats.keys()].filter((c) => c !== '').sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : a < b ? -1 : a > b ? 1 : 0));
@@ -102,7 +110,7 @@ export function facetCounts(items: EolProduct[]): { category: Facet[]; status: F
 	if (cats.has('')) category.push({ value: '', label: NO_CATEGORY, count: cats.get('') ?? 0 });
 	return {
 		category,
-		status: STATUSES.map((s) => ({ value: s, label: STATUS_LABELS[s], count: st[s] })),
+		status: eolHasSupport(items) ? STATUSES.map((s) => ({ value: s, label: STATUS_LABELS[s], count: st[s] })) : [],
 		linked: [
 			{ value: 'yes', label: 'Linked to a catalogue product', count: linked },
 			{ value: 'no', label: 'Not linked', count: items.length - linked }
@@ -116,7 +124,7 @@ export function filterItems(items: EolProduct[], f: { q: string; category: reado
 		(p) =>
 			matchesText(p, f.q) &&
 			(f.category.length === 0 || f.category.includes(p.category)) &&
-			(f.status.length === 0 || f.status.includes(eolStatus(p))) &&
+			(f.status.length === 0 || (f.status as readonly string[]).includes(eolStatus(p))) &&
 			(f.linked === '' || (f.linked === 'yes') === ((p.products?.length ?? 0) > 0))
 	);
 }
@@ -139,10 +147,11 @@ function compareBy(col: string, dir: 'asc' | 'desc', a: EolProduct, b: EolProduc
 			c = a.releases - b.releases;
 			break;
 		case 'supported':
+			if (a.supported === undefined || b.supported === undefined) return a.supported === b.supported ? 0 : a.supported === undefined ? 1 : -1;
 			c = a.supported - b.supported;
 			break;
 		case 'next_eol':
-			if (a.next_eol === null || b.next_eol === null) return a.next_eol === b.next_eol ? 0 : a.next_eol === null ? 1 : -1;
+			if (!a.next_eol || !b.next_eol) return a.next_eol === b.next_eol ? 0 : !a.next_eol ? 1 : -1;
 			c = a.next_eol < b.next_eol ? -1 : a.next_eol > b.next_eol ? 1 : 0;
 			break;
 		default:

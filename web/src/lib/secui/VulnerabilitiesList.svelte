@@ -141,7 +141,7 @@
 
 	<Card class="p-0">
 		{#if list.items.length === 0}
-			{@const note = emptyNote('cve', list.total, filtered, href(f, 1), href(emptyVulnFilters, 1), host.paths.lists, host.paths.listsLabel)}
+			{@const note = emptyNote('cve', list.total, filtered, href(f, 1), href(emptyVulnFilters, 1), host.paths.lists, host.paths.listsLabel, host.notLoaded)}
 			<div class="p-6 text-sm">
 				<p class="text-muted-foreground">
 					{note.text} <a class="text-primary underline underline-offset-2" href={note.href}>{note.label}</a>

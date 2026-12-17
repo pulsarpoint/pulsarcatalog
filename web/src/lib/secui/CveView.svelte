@@ -6,13 +6,14 @@
 	import { Button } from '$ui/button';
 	import { Card, CardContent, CardHeader, CardTitle } from '$ui/card';
 	import * as Table from '$ui/table';
-	import { affectedFrom, affectedPendingNote, affectedRange, conditionText, cveQuery, epssPercent, matchVersions, nameHrefs, partLabel, platformsText, refusedParts, scoreSourceLabel, severityLabel, subPageLine } from './vulns';
+	import { affectedFrom, affectedPendingNote, affectedRange, conditionText, cpePendingNote, cveQuery, epssPercent, matchVersions, nameHrefs, nvdScoreMissingText, partLabel, platformsText, refusedParts, scoreSourceLabel, severityLabel, subPageLine } from './vulns';
 	import type { CveDetail, CvssView, SecuiHost } from './types';
 
 	// gpage is the GitHub list's page from the address, kept by the other lists' links; extra is what only one
 	// app has (PulsarCatalog's Nuclei card), shown under the exploits
 	let { c, gpage, host, extra }: { c: CveDetail; gpage: number; host: SecuiHost; extra?: Snippet } = $props();
 	const gp = $derived(gpage);
+	const cpeNote = $derived(cpePendingNote(c));
 	const cveTo = (mpage: number, apage: number) => host.paths.cve(c.id) + cveQuery(mpage, apage, gp, c.nuclei?.page ?? 1);
 
 	const when = (t: string | null) => (t ? new Date(t).toLocaleString() : '—');
@@ -24,8 +25,8 @@
 	const refused = $derived(refusedParts(c.refused.items, c.refused.total));
 
 	const scores = $derived([
-		{ who: c.record ? scoreSourceLabel(c.record.source) : 'Publisher', v: c.record },
-		{ who: 'NVD', v: c.nvd }
+		{ who: c.record ? scoreSourceLabel(c.record.source) : 'Publisher', v: c.record, missing: 'No score' },
+		{ who: 'NVD', v: c.nvd, missing: nvdScoreMissingText(c) }
 	]);
 </script>
 
@@ -35,12 +36,12 @@
 	{#if href}<a class="text-primary hover:underline" {href} data-sveltekit-preload-data="tap">{text}</a>{:else}{text}{/if}
 {/snippet}
 
-{#snippet score(v: CvssView | null)}
+{#snippet score(v: CvssView | null, missing: string)}
 	{#if v}
 		<span class="tabular">{v.score.toFixed(1)}</span> <Badge variant={v.severity === 'critical' || v.severity === 'high' ? 'destructive' : 'secondary'}>{severityLabel(v.severity)}</Badge>
 		<span class="text-muted-foreground">CVSS {v.version}</span>
 		<code class="block break-all font-mono text-xs text-muted-foreground">{v.vector}</code>
-	{:else}<span class="text-muted-foreground">No score</span>{/if}
+	{:else}<span class="text-muted-foreground">{missing}</span>{/if}
 {/snippet}
 
 <div class="space-y-6">
@@ -76,7 +77,7 @@
 		<CardHeader><CardTitle>Scores</CardTitle></CardHeader>
 		<CardContent class="space-y-3 text-sm">
 			{#each scores as s (s.who)}
-				<div><span class="font-medium">{s.who}</span> {@render score(s.v)}</div>
+				<div><span class="font-medium">{s.who}</span> {@render score(s.v, s.missing)}</div>
 			{/each}
 			{#if c.nvd_status}<p class="text-muted-foreground">NVD status: {c.nvd_status}{c.nvd_modified_at ? ', changed ' + when(c.nvd_modified_at) : ''}</p>{/if}
 		</CardContent>
@@ -148,6 +149,7 @@
 	<Card>
 		<CardHeader><CardTitle>Affected, by CPE</CardTitle></CardHeader>
 		<CardContent class="p-0">
+			{#if cpeNote && c.matches.items.length > 0}<p class="px-6 pb-3 text-sm text-muted-foreground">{cpeNote}</p>{/if}
 			<Table.Root>
 				<Table.Header>
 					<Table.Row>
@@ -179,7 +181,7 @@
 							</Table.Cell>
 						</Table.Row>
 					{:else}
-						<Table.Row><Table.Cell colspan={7} class="text-muted-foreground">No CPE data.</Table.Cell></Table.Row>
+						<Table.Row><Table.Cell colspan={7} class="text-muted-foreground">{cpeNote || 'No CPE data.'}</Table.Cell></Table.Row>
 					{/each}
 				</Table.Body>
 			</Table.Root>

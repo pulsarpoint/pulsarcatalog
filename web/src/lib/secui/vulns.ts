@@ -319,10 +319,14 @@ function bounds(from: string, after: string, upTo: string, below: string): strin
 /** CPE 2.3 escapes punctuation with a backslash; shown without. */
 const unescapeCpe = (s: string) => s.replace(/\\(.)/g, '$1');
 
+/** What the API writes for a version that could not be read (never "", which is every version). */
+const UNREADABLE_VERSION = '?';
+
 /** A CPE match's versions in words; version and update are in escaped CPE form. */
 export function versionRange(m: Pick<CpeMatch, 'version' | 'update' | 'start_including' | 'start_excluding' | 'end_including' | 'end_excluding'>): string {
 	const r = bounds(m.start_including, m.start_excluding, m.end_including, m.end_excluding);
 	if (r) return r;
+	if (m.version === UNREADABLE_VERSION) return 'Version not readable'; // never "All versions"
 	if (m.version === '-') return 'No version';
 	if (m.version === '' || m.version === '*') return 'All versions';
 	const v = unescapeCpe(m.version);
@@ -405,7 +409,7 @@ export function conditionText(c: Condition | null): string {
 	if (!c) return '';
 	const unclear = 'Only under a further condition this page cannot spell out.';
 	if (c.unclear || c.groups.length === 0) return unclear; // never "", which would say "no condition"
-	if (c.groups.some((g) => g.names.some((n) => !n.part || !n.vendor || !n.product))) return unclear;
+	if (c.groups.some((g) => g.names.some((n) => !n.part || !n.vendor || !n.product || n.version === UNREADABLE_VERSION))) return unclear;
 	// the versions without the update, which nameQualifiers says (versionRange appends it to an exact version)
 	const name = (n: ConditionName) => {
 		const q = nameQualifiers(n);
@@ -443,6 +447,18 @@ export function affectedPendingNote(recordPending: boolean): string {
 		: '';
 }
 
+/** The line of the "Affected, by CPE" card when rows of the CVE were not read since the last upgrade (the record's or the NVD's); "" when none. */
+export function cpePendingNote(d: { record_pending: boolean; nvd_pending?: boolean }): string {
+	return d.record_pending || d.nvd_pending
+		? 'Applicability data pending reimport: CPE rows of this CVE may be missing here until it is imported again.'
+		: '';
+}
+
+/** What the NVD's score line says when the CVE has none: the item is pending, or it has no score. */
+export function nvdScoreMissingText(d: { nvd_pending?: boolean }): string {
+	return d.nvd_pending ? 'Pending reimport' : 'No score';
+}
+
 /** The names under the "Affected, by CPE" table that could not be read, as the page prints them. */
 export type RefusedParts = { lead: string; names: { text: string; requirement: boolean }[]; more: number };
 
@@ -470,6 +486,7 @@ function visible(s: string): string {
 
 /** An affected statement's platforms: up to five, then how many more. */
 export function platformsText(platforms: string[]): string {
+	if (platforms.length === 1 && platforms[0] === 'unknown') return 'Platforms not readable'; // the API's marker; never read as "no restriction"
 	const text = platforms.slice(0, 5).join(', ');
 	return platforms.length > 5 ? `${text} and ${platforms.length - 5} more` : text;
 }
@@ -517,6 +534,19 @@ export function partLabel(p: string): string {
 	return p === 'a' ? 'Application' : p === 'o' ? 'Operating system' : p === 'h' ? 'Device' : p;
 }
 
+/** The pinned sort of "me" (prefs.vuln_sort) as a sort the list takes; null for none or one it would refuse. */
+export function readPinnedSort(v: unknown): VulnSort | null {
+	if (typeof v !== 'object' || v === null) return null;
+	const o = v as Record<string, unknown>;
+	const isColumn = (c: unknown): c is string => typeof c === 'string' && c in COLUMN_NAMES;
+	const isDir = (d: unknown): d is string => d === 'asc' || d === 'desc';
+	if (!isColumn(o.sort) || !isDir(o.dir)) return null;
+	const then = o.then ?? '';
+	if (then === '') return { sort: o.sort, dir: o.dir, then: '', thendir: '' };
+	if (!isColumn(then) || then === o.sort || o.sort === 'cve' || !isDir(o.thendir)) return null;
+	return { sort: o.sort, dir: o.dir, then, thendir: o.thendir };
+}
+
 /** What a list page says when its page has no rows: a sentence and one link. */
 export type EmptyNote = { text: string; href: string; label: string };
 
@@ -530,11 +560,11 @@ const NO_MATCH: Record<'cve' | 'eol', string> = { cve: 'No CVE matches.', eol: '
  * The note of the Vulnerabilities or End of life page when its page has no rows. total is the
  * server's count of what matches; filtered says a filter is set; firstPage is the address of the
  * first page with the same filters, cleared the page with none. "Not imported yet" only when
- * the unfiltered list is empty on the server.
+ * the unfiltered list is empty on the server; notLoaded is the app's own words for it (the host's), if it has any.
  */
-export function emptyNote(list: 'cve' | 'eol', total: number, filtered: boolean, firstPage: string, cleared: string, lists = '/imports', listsLabel = 'Imports'): EmptyNote {
+export function emptyNote(list: 'cve' | 'eol', total: number, filtered: boolean, firstPage: string, cleared: string, lists = '/imports', listsLabel = 'Imports', notLoaded = ''): EmptyNote {
 	if (total > 0) return { text: 'This page is past the last one.', href: firstPage, label: 'Go to the first page' };
 	if (filtered) return { text: NO_MATCH[list], href: cleared, label: 'Clear the filters' };
-	return { text: NOT_IMPORTED[list], href: lists, label: 'Go to ' + listsLabel };
+	return { text: notLoaded || NOT_IMPORTED[list], href: lists, label: 'Go to ' + listsLabel };
 }
 

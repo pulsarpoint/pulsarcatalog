@@ -30,3 +30,19 @@ the folder and the manifest differ, in either app.
 
 From PulsarCatalog: `rsync -a --delete web/src/lib/secui/ <PulsarProtect>/admin/web/src/lib/secui/`,
 then run that app's tests (the manifest test proves the copy is exact).
+
+## What differs by backend
+
+A field one backend does not send is optional in `types.ts`, and a view shows its element only when the field is there. Missing, pending or unreadable applicability data is never shown as unrestricted.
+
+| Field or value | Sent by | What the view does |
+| --- | --- | --- |
+| `nvd_pending` (CVE) | PulsarProtect only | With `record_pending`, the note "Applicability data pending reimport: ..." in the "Affected, by CPE" card (`cpePendingNote`); it replaces "No CPE data." when there are no rows; the NVD score line says "Pending reimport" in place of "No score" (`nvdScoreMissingText`) |
+| match `version` `"?"` | PulsarProtect | "Version not readable", never "All versions" (`versionRange`); a condition name with it makes the condition unclear (`conditionText`) |
+| `platforms` `['unknown']` | PulsarProtect | "Platforms not readable", never "no restriction" (`platformsText`) |
+| `supported`, `next_eol` (End of life product) | PulsarCatalog only | The Supported and Next end of life columns, their sorts and the Status filter exist only when some product has `supported` (`eolHasSupport`); a product without it has the status `unknown`, never "all releases end of life" |
+| `page`, `page_size`, `has_more` (End of life list) | PulsarProtect (paged) | Not read: the view takes every product at once; the app's loader must fetch them all |
+| `nuclei` (CVE) | PulsarCatalog only | The Nuclei card, through the `extra` snippet |
+| `host.paths.product` | PulsarCatalog only | Product names are links; without it plain text |
+| `host.notLoaded` | PulsarProtect | Its words ("No security data is loaded yet.") for a list with nothing loaded, in place of "The CVE list has not been imported yet." |
+| pinned sort (`prefs.vuln_sort`) | both | `readPinnedSort` keeps only a sort the list takes; anything else is no pinned sort |

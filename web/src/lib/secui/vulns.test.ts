@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	chooseFirst, headLabel, headState, isPinned, menuItems, normalSort, sameSort, searchKind, searchQuery, shownSort, withSort, affectedFrom, affectedPendingNote, affectedRange, conditionText, matchVersions, nameQualifiers, platformsText, refusedParts, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, epssPercent, focusReopens, nameChips, nameHrefs, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, sortWords, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	chooseFirst, headLabel, headState, isPinned, menuItems, normalSort, sameSort, searchKind, searchQuery, shownSort, withSort, affectedFrom, affectedPendingNote, affectedRange, cpePendingNote, nvdScoreMissingText, readPinnedSort, conditionText, matchVersions, nameQualifiers, platformsText, refusedParts, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, epssPercent, focusReopens, nameChips, nameHrefs, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, sortWords, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './vulns';
 import type { VulnSort } from './types';
 import type { AffectedName, Condition, ConditionName, CpeMatch, CpeRefused, FilterNames } from './types';
@@ -701,5 +701,56 @@ describe('the note of a list page with no rows', () => {
 		const past = { text: 'This page is past the last one.', label: 'Go to the first page' };
 		expect(emptyNote('eol', 490, false, '/end-of-life', '/end-of-life')).toEqual({ ...past, href: '/end-of-life' });
 		expect(emptyNote('cve', 12, true, '/vulnerabilities?kev=1', '/vulnerabilities')).toEqual({ ...past, href: '/vulnerabilities?kev=1' });
+	});
+});
+
+describe('applicability data that is pending or unreadable (never read as unrestricted)', () => {
+	const row = { version: '?', update: '', start_including: '', start_excluding: '', end_including: '', end_excluding: '' };
+	const cn = (o: Partial<ConditionName> = {}): ConditionName => ({
+		part: 'o', vendor: 'microsoft', product: 'windows', version: '', update: '', start_including: '', start_excluding: '', end_including: '', end_excluding: '', rest: '', ...o
+	});
+	it('says a platform list that could not be read, never that there is no restriction', () => {
+		expect(platformsText(['unknown'])).toBe('Platforms not readable');
+	});
+	it('says a version that could not be read, never "All versions"', () => {
+		expect(versionRange(row)).toBe('Version not readable');
+		expect(versionRange({ ...row, version: '' })).toBe('All versions');
+		expect(versionRange({ ...row, version: '-' })).toBe('No version');
+	});
+	it('reads so in a match row too', () => {
+		expect(matchVersions({ ...row, pending: false, affected_entry: null } as unknown as CpeMatch)).toBe('Version not readable');
+	});
+	it('makes a condition with a name of an unreadable version unclear', () => {
+		const unclear = 'Only under a further condition this page cannot spell out.';
+		expect(conditionText({ groups: [{ names: [cn({ version: '?' })], more: 0 }], unclear: false })).toBe(unclear);
+		expect(conditionText({ groups: [{ names: [cn(), cn({ version: '?' })], more: 0 }], unclear: false })).toBe(unclear);
+	});
+	it('says rows of the CVE were not read since the upgrade, for the record or the NVD, and not otherwise', () => {
+		const note = 'Applicability data pending reimport: CPE rows of this CVE may be missing here until it is imported again.';
+		expect(cpePendingNote({ record_pending: true, nvd_pending: false })).toBe(note);
+		expect(cpePendingNote({ record_pending: false, nvd_pending: true })).toBe(note);
+		expect(cpePendingNote({ record_pending: false, nvd_pending: false })).toBe('');
+		expect(cpePendingNote({ record_pending: false })).toBe('');
+		expect(cpePendingNote({ record_pending: true })).toBe(note);
+	});
+	it('says why the NVD has no score', () => {
+		expect(nvdScoreMissingText({ nvd_pending: true })).toBe('Pending reimport');
+		expect(nvdScoreMissingText({ nvd_pending: false })).toBe('No score');
+		expect(nvdScoreMissingText({})).toBe('No score');
+	});
+	it('reads the pinned sort of "me" only when it is a sort the list takes', () => {
+		expect(readPinnedSort({ sort: 'severity', dir: 'desc', then: 'published', thendir: 'asc' })).toEqual({ sort: 'severity', dir: 'desc', then: 'published', thendir: 'asc' });
+		expect(readPinnedSort({ sort: 'epss', dir: 'asc', then: '', thendir: '' })).toEqual({ sort: 'epss', dir: 'asc', then: '', thendir: '' });
+		for (const bad of [null, undefined, 3, 'x', {}, { sort: 'name', dir: 'desc', then: '', thendir: '' }, { sort: 'cve', dir: 'desc', then: 'epss', thendir: 'desc' },
+			{ sort: 'epss', dir: 'desc', then: 'epss', thendir: 'desc' }, { sort: 'epss', dir: 'up', then: '', thendir: '' }]) {
+			expect(readPinnedSort(bad)).toBeNull();
+		}
+	});
+	it('says the list is not loaded in the app’s words when the host has them', () => {
+		expect(emptyNote('cve', 0, false, '/v', '/v', '/security-data', 'Security data', 'No security data is loaded yet.')).toEqual({
+			text: 'No security data is loaded yet.', href: '/security-data', label: 'Go to Security data'
+		});
+		expect(emptyNote('eol', 0, false, '/e', '/e', '/security-data', 'Security data', 'No security data is loaded yet.').text).toBe('No security data is loaded yet.');
+		expect(emptyNote('eol', 0, true, '/e?q=zz', '/e', '/security-data', 'Security data', 'No security data is loaded yet.').text).toBe('No product matches.');
 	});
 });
