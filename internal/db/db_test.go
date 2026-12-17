@@ -484,3 +484,52 @@ func TestTheUpgradeDropsTheSwitches(t *testing.T) {
 		t.Errorf("after down the location takes all three: %q %v", on, err)
 	}
 }
+
+// 0036 goes down and up again; the table keeps one row per location and kind and goes with its
+// location.
+func TestTheTargetChecksMigrationGoesDownAndUp(t *testing.T) {
+	dsn := dbtest.NewEmpty(t)
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.ExecContext(t.Context(), `INSERT INTO publish_targets (name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, updated_by, updated_at)
+		VALUES ('a', 'https://s3.example', 'k', 'auto', 'a', '', '\x00', '\x00', 'o', now())`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ExecContext(t.Context(), `INSERT INTO target_checks (target_id, kind, checked_at, found) SELECT id, 'catalogue', now(), 'none' FROM publish_targets`); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO target_checks (target_id, kind, checked_at, found) SELECT id, 'catalogue', now(), 'none' FROM publish_targets`,
+		`INSERT INTO target_checks (target_id, kind, checked_at, found) SELECT id, 'other', now(), 'none' FROM publish_targets`,
+		`INSERT INTO target_checks (target_id, kind, checked_at, found) SELECT id, 'security', now(), 'maybe' FROM publish_targets`,
+	} {
+		if _, err := d.ExecContext(t.Context(), q); err == nil {
+			t.Errorf("%s: accepted", q)
+		}
+	}
+	if _, err := d.ExecContext(t.Context(), `DELETE FROM publish_targets`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := d.QueryRowContext(t.Context(), `SELECT count(*) FROM target_checks`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("checks after the location went: %d, %v", n, err)
+	}
+	if err := db.MigrateTo(t.Context(), dsn, 34); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_tables WHERE tablename = 'target_checks'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("table after down: %d, %v", n, err)
+	}
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRowContext(t.Context(), `SELECT count(*) FROM target_checks`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("after up: %d, %v", n, err)
+	}
+}
