@@ -1,5 +1,12 @@
 # Publishing: one location, three targets shown
 
+## Changed on 2026-12-17: no switches
+
+The owner used the first build and removed the switches: a location always takes all three (the
+catalogue, the Nuclei templates and the security data), and to stop publishing to a location it is
+removed. Every button that publishes reads "Publish", and the header has "Publish all". Migration
+0034 drops the three switch columns. The passages below about switches describe the first build.
+
 Short design. It changes how `2026-12-08-publish-targets-design.md` and the two designs that
 added a switch to a target (the Nuclei templates, the security data) show and switch what is
 pushed. What is pushed, where in the bucket, and every guarantee of a push stand.

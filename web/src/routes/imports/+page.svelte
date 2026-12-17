@@ -131,7 +131,7 @@
 
 	<div class="space-y-3">
 		<div>
-			<h2 class="text-lg font-semibold">Security lists</h2>
+			<h2 id="security-lists" class="text-lg font-semibold">Security lists</h2>
 			{#if feeds.length > 0}<p class="mt-1 text-sm text-muted-foreground">{securityScheduleLine(list)}</p>{/if}
 		</div>
 		{#if feeds.length > 0}

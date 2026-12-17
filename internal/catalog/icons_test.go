@@ -100,7 +100,7 @@ func TestAPushUploadsOnlyTheIconsTheTargetLacksBeforeTheVersionAndThePointer(t *
 	if _, _, v, err := svc.Import(t.Context(), withIcons("a", map[string]string{"A.svg": a, "B.png": pngData, "C.svg": a}), nil, "test"); err != nil || v != 1 {
 		t.Fatalf("made %d: %v", v, err)
 	}
-	if res, err := svc.PushAll(t.Context(), true); err != nil || outcomes(res) != "r2=pushed" {
+	if res, err := svc.PushAll(t.Context(), true, "test"); err != nil || outcomes(res) != "r2=pushed" {
 		t.Fatalf("%+v %v", res, err)
 	}
 	w := e.hook("r2").written()
@@ -128,7 +128,7 @@ func TestAPushUploadsOnlyTheIconsTheTargetLacksBeforeTheVersionAndThePointer(t *
 	if _, _, v, err := svc.Import(t.Context(), withIcons("b", map[string]string{"A.svg": a, "B.png": b, "C.svg": a}), nil, "test"); err != nil || v != 2 {
 		t.Fatalf("made %d: %v", v, err)
 	}
-	if res, err := svc.PushAll(t.Context(), true); err != nil || outcomes(res) != "r2=pushed" {
+	if res, err := svc.PushAll(t.Context(), true, "test"); err != nil || outcomes(res) != "r2=pushed" {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if w := e.hook("r2").written(); strings.Join(w, " ") != iconKey(b)+" "+publish.VersionKey(2)+" "+publish.LatestKey {
@@ -145,7 +145,7 @@ func TestAPushThatStopsWhileUploadingIconsResumesWhereItWas(t *testing.T) {
 	if _, _, _, err := svc.Import(t.Context(), batch("a", "Nginx"), nil, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := svc.PushAll(t.Context(), true); err != nil || outcomes(res) != "r2=pushed" {
+	if res, err := svc.PushAll(t.Context(), true, "test"); err != nil || outcomes(res) != "r2=pushed" {
 		t.Fatalf("%+v %v", res, err)
 	}
 	icons := map[string]string{"A.svg": svgOf("a"), "B.svg": svgOf("b"), "C.svg": svgOf("c")}
@@ -162,7 +162,7 @@ func TestAPushThatStopsWhileUploadingIconsResumesWhereItWas(t *testing.T) {
 		}
 		return nil
 	}, nil)
-	res, err := svc.PushAll(t.Context(), true)
+	res, err := svc.PushAll(t.Context(), true, "test")
 	if err != nil || outcomes(res) != "r2=failed" {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -182,7 +182,7 @@ func TestAPushThatStopsWhileUploadingIconsResumesWhereItWas(t *testing.T) {
 	}
 	e.hook("r2").set(nil, nil)
 	e.hook("r2").wrote = nil
-	if res, err := svc.PushAll(t.Context(), true); err != nil || outcomes(res) != "r2=pushed" || res[0].Version != 2 {
+	if res, err := svc.PushAll(t.Context(), true, "test"); err != nil || outcomes(res) != "r2=pushed" || res[0].Version != 2 {
 		t.Fatalf("%+v %v", res, err)
 	}
 	second := e.hook("r2").written()
@@ -206,11 +206,11 @@ func TestASecondTargetAndOneAddedLaterGetEveryIcon(t *testing.T) {
 	if _, _, _, err := svc.Import(t.Context(), withIcons("a", icons), nil, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := svc.PushAll(t.Context(), true); err != nil || outcomes(res) != "r2=pushed rustfs=pushed" {
+	if res, err := svc.PushAll(t.Context(), true, "test"); err != nil || outcomes(res) != "r2=pushed rustfs=pushed" {
 		t.Fatalf("%+v %v", res, err)
 	}
 	e.add(svc, "later", "")
-	if res, err := svc.PushAll(t.Context(), true); err != nil || outcomes(res) != "later=pushed" {
+	if res, err := svc.PushAll(t.Context(), true, "test"); err != nil || outcomes(res) != "later=pushed" {
 		t.Fatalf("%+v %v", res, err)
 	}
 	want := []string{iconKey(icons["A.svg"]), iconKey(pngData), "v1/latest.json", "v1/versions/1.json.gz"}
@@ -235,7 +235,7 @@ func TestATargetMovedToAnotherPlaceGetsEveryIconAgain(t *testing.T) {
 	if _, _, _, err := svc.Import(t.Context(), withIcons("a", icons), nil, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := svc.PushAll(t.Context(), true); err != nil || outcomes(res) != "r2=pushed" {
+	if res, err := svc.PushAll(t.Context(), true, "test"); err != nil || outcomes(res) != "r2=pushed" {
 		t.Fatalf("%+v %v", res, err)
 	}
 	for _, place := range []struct{ bucket, prefix string }{{"two", ""}, {"two", "cat"}} {
@@ -247,7 +247,7 @@ func TestATargetMovedToAnotherPlaceGetsEveryIconAgain(t *testing.T) {
 			t.Fatalf("moved to %+v: %d icons still recorded", place, n)
 		}
 		e.hook(place.bucket).wrote = nil
-		if res, err := svc.PushAll(t.Context(), true); err != nil || outcomes(res) != "r2=pushed" {
+		if res, err := svc.PushAll(t.Context(), true, "test"); err != nil || outcomes(res) != "r2=pushed" {
 			t.Fatalf("%+v %v", res, err)
 		}
 		pre := ""
@@ -270,7 +270,7 @@ func TestATargetMovedToAnotherPlaceGetsEveryIconAgain(t *testing.T) {
 	}
 }
 
-// "Push now" lists the target's icons and uploads what is missing, also when the pointer
+// "Publish" lists the target's icons and uploads what is missing, also when the pointer
 // already names the newest version; a background push trusts the record.
 func TestPushNowRepairsADeletedIconOnATargetThatIsUpToDate(t *testing.T) {
 	e := newEnv(t)
@@ -280,17 +280,17 @@ func TestPushNowRepairsADeletedIconOnATargetThatIsUpToDate(t *testing.T) {
 	if _, _, _, err := svc.Import(t.Context(), withIcons("a", icons), nil, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if r := svc.Push(t.Context(), id); r.Outcome != catalog.Pushed {
+	if r := svc.Push(t.Context(), id, "test"); r.Outcome != catalog.Pushed {
 		t.Fatalf("%+v", r)
 	}
 	if err := e.bucket("r2").Delete(t.Context(), iconKey(pngData)); err != nil {
 		t.Fatal(err)
 	}
 	e.hook("r2").wrote = nil
-	if r := svc.Push(t.Context(), id); r.Outcome != catalog.UpToDate {
+	if r := svc.Push(t.Context(), id, "test"); r.Outcome != catalog.UpToDate {
 		t.Fatalf("%+v", r)
 	}
-	if r := svc.PushNow(t.Context(), id); r.Outcome != catalog.Pushed || r.Version != 1 {
+	if r := svc.PushNow(t.Context(), id, "test"); r.Outcome != catalog.Pushed || r.Version != 1 {
 		t.Fatalf("%+v", r)
 	}
 	if w := e.hook("r2").written(); strings.Join(w, " ") != iconKey(pngData) {
@@ -300,7 +300,7 @@ func TestPushNowRepairsADeletedIconOnATargetThatIsUpToDate(t *testing.T) {
 		t.Fatalf("%q %v", got, err)
 	}
 	e.hook("r2").wrote = nil
-	if r := svc.PushNow(t.Context(), id); r.Outcome != catalog.UpToDate {
+	if r := svc.PushNow(t.Context(), id, "test"); r.Outcome != catalog.UpToDate {
 		t.Fatalf("%+v", r)
 	}
 	if w := e.hook("r2").written(); len(w) != 0 {
@@ -338,7 +338,7 @@ func TestAPushWhoseVersionIsReplacedWhileItUploadsIconsGoesOnToTheNewer(t *testi
 		}
 		return nil
 	}, nil)
-	r := svc.Push(t.Context(), id)
+	r := svc.Push(t.Context(), id, "test")
 	if r.Outcome != catalog.Pushed || r.Version != 2 {
 		t.Fatalf("%+v", r)
 	}
@@ -369,7 +369,7 @@ func TestALargeIconGoesThroughWholeEndToEnd(t *testing.T) {
 	if _, _, _, err := svc.Import(t.Context(), withIcons("a", map[string]string{"CopilotLive.svg": measured, "Larger.png": larger}), nil, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := svc.PushAll(t.Context(), true); err != nil || outcomes(res) != "r2=pushed" {
+	if res, err := svc.PushAll(t.Context(), true, "test"); err != nil || outcomes(res) != "r2=pushed" {
 		t.Fatalf("%+v %v", res, err)
 	}
 	for _, c := range []string{measured, larger} {
@@ -404,7 +404,7 @@ func TestATargetMovedWhileItsIconsAreUploadedGetsThemAtItsNewPlace(t *testing.T)
 		}
 		return nil
 	}, nil)
-	if r := svc.Push(t.Context(), id); r.Outcome != catalog.Pushed || r.Version != 1 {
+	if r := svc.Push(t.Context(), id, "test"); r.Outcome != catalog.Pushed || r.Version != 1 {
 		t.Fatalf("%+v", r)
 	}
 	w := e.hook("r2-new").written()
@@ -431,7 +431,7 @@ func TestAListingRefusedSaysTheKeyMayLackTheListPermission(t *testing.T) {
 	e.hook("r2").mu.Lock()
 	e.hook("r2").list = func() error { return errDenied }
 	e.hook("r2").mu.Unlock()
-	r := svc.PushNow(t.Context(), id)
+	r := svc.PushNow(t.Context(), id, "test")
 	if r.Outcome != catalog.Failed || !strings.Contains(r.Err.Error(), "list permission") {
 		t.Fatalf("%+v", r)
 	}
@@ -456,7 +456,7 @@ func TestABackgroundPushOfAnEmptiedTargetUploadsTheIconsAgain(t *testing.T) {
 	if _, _, _, err := svc.Import(t.Context(), withIcons("a", icons), nil, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if r := svc.Push(t.Context(), id); r.Outcome != catalog.Pushed {
+	if r := svc.Push(t.Context(), id, "test"); r.Outcome != catalog.Pushed {
 		t.Fatalf("%+v", r)
 	}
 	for _, missing := range []bool{true, false} { // the pointer gone, then only the version's file
@@ -468,7 +468,7 @@ func TestABackgroundPushOfAnEmptiedTargetUploadsTheIconsAgain(t *testing.T) {
 			}
 		}
 		e.hook("r2").wrote = nil
-		if r := svc.Push(t.Context(), id); r.Outcome != catalog.Pushed {
+		if r := svc.Push(t.Context(), id, "test"); r.Outcome != catalog.Pushed {
 			t.Fatalf("%+v", r)
 		}
 		w := e.hook("r2").written()

@@ -16,22 +16,12 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/secset"
-	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
 // pushSvc is the service with the tests' machine key, buckets and log, and a clock the test moves.
 func (e *env) pushSvc(at *time.Time) *catalog.Service {
 	return catalog.New(e.st, func() time.Time { return *at }, catalog.WithKey(machineKey(e.t, testKey)), catalog.WithOpener(e.opener),
 		catalog.WithLog(e.logf))
-}
-
-// addSecurity adds a target named name on the bucket of the same name whose catalogue is on and
-// that takes the security set (and not the templates).
-func (e *env) addSecurity(svc *catalog.Service, name string) int32 {
-	e.t.Helper()
-	id := e.add(svc, name, "")
-	e.exec(`UPDATE publish_targets SET security = true WHERE id = $1`, id)
-	return id
 }
 
 // remakeSecurity imports another EPSS list (its n-th: another score, so another epss part) and
@@ -49,7 +39,7 @@ func (e *env) remakeSecurity(svc *catalog.Service, n int) {
 // pushSecurity pushes the security set to target id and wants outcome.
 func (e *env) pushSecurity(svc *catalog.Service, id int32, verify bool, want catalog.Outcome) catalog.PushResult {
 	e.t.Helper()
-	r := svc.PushSecurity(e.t.Context(), id, verify)
+	r := svc.PushSecurity(e.t.Context(), id, verify, "test")
 	if r.Outcome != want {
 		e.t.Fatalf("security push of %d (verify %v): %+v, want %s", id, verify, r, want)
 	}
@@ -142,6 +132,16 @@ type recorder struct {
 	fail func(op, key string) error
 }
 
+// withoutCheck is a person's publish's calls without those of the check it ends with (the pointer
+// read and the parts listed again, TestAPublishEndsWithItsCheck).
+func withoutCheck(ops []string) []string {
+	tail := []string{"read " + publish.SecurityLatestKey, "list " + publish.SecurityPartsPrefix}
+	if n := len(ops); n >= 2 && slices.Equal(ops[n-2:], tail) {
+		return ops[:n-2]
+	}
+	return ops
+}
+
 func (e *env) record(name string) *recorder {
 	r := &recorder{}
 	h := e.hook(name)
@@ -210,7 +210,7 @@ func TestAFirstPushWritesEveryPartThenThePointer(t *testing.T) {
 	e := newEnv(t)
 	var now time.Time
 	svc := securitySet(t, e, &now)
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	rec := e.record("r2")
 	now = now.Add(time.Minute)
 	e.pushSecurity(svc, id, false, catalog.Pushed)
@@ -219,7 +219,7 @@ func TestAFirstPushWritesEveryPartThenThePointer(t *testing.T) {
 	if _, parts := e.securityIn("r2"); !maps.Equal(parts, partsOf(set.Pointer)) {
 		t.Fatalf("the bucket holds %v, want %v", parts, partsOf(set.Pointer))
 	}
-	ops := rec.take()
+	ops := withoutCheck(rec.take())
 	if len(ops) < 4 || ops[0] != "read "+publish.SecurityLatestKey || ops[1] != "list "+publish.SecurityPartsPrefix ||
 		ops[len(ops)-1] != putPointer || count(ops, putPart) != len(set.Pointer.Parts) || count(ops, "put ") != len(set.Pointer.Parts)+1 ||
 		count(ops, "delete ") != 0 {
@@ -241,7 +241,7 @@ func TestThePointerIsWrittenAfterItsParts(t *testing.T) {
 	var now time.Time
 	svc := securitySet(t, e, &now)
 	set := e.storedSecurity()
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	last := "put " + publish.SecurityPartKey(set.Pointer.Parts[len(set.Pointer.Parts)-1].SHA256)
 	rec := e.record("r2")
 	rec.failWith(func(op, key string) error {
@@ -264,7 +264,7 @@ func TestThePointerIsWrittenAfterItsParts(t *testing.T) {
 	e.pushSecurity(svc, id, false, catalog.Pushed)
 	e.holdsSet("r2", set.Pointer, set.Raw)
 	// the parts the failed push wrote were there: only the last one is put now
-	if ops := rec.take(); count(ops, putPart) != 1 || !slices.Contains(ops, last) || ops[len(ops)-1] != putPointer {
+	if ops := withoutCheck(rec.take()); count(ops, putPart) != 1 || !slices.Contains(ops, last) || ops[len(ops)-1] != putPointer {
 		t.Fatalf("calls %v", ops)
 	}
 	if s := e.securityTarget("r2"); s.err != "" || s.pointer != set.Raw {
@@ -276,7 +276,7 @@ func TestAPushOfTheSameSetReadsOnlyThePointer(t *testing.T) {
 	e := newEnv(t)
 	var now time.Time
 	svc := securitySet(t, e, &now)
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	e.pushSecurity(svc, id, false, catalog.Pushed)
 	pushed := now
 	rec := e.record("r2")
@@ -284,7 +284,7 @@ func TestAPushOfTheSameSetReadsOnlyThePointer(t *testing.T) {
 	if r := e.pushSecurity(svc, id, false, catalog.UpToDate); r.Restored != 0 || r.Err != nil {
 		t.Fatalf("%+v", r)
 	}
-	if ops := rec.take(); !slices.Equal(ops, []string{"read " + publish.SecurityLatestKey}) {
+	if ops := withoutCheck(rec.take()); !slices.Equal(ops, []string{"read " + publish.SecurityLatestKey}) {
 		t.Fatalf("calls %v", ops)
 	}
 	if s := e.securityTarget("r2"); !at(s.pushedAt, pushed) || !at(s.verifiedAt, pushed) || s.err != "" {
@@ -297,7 +297,7 @@ func TestAPushRepairsAMissingPart(t *testing.T) {
 	var now time.Time
 	svc := securitySet(t, e, &now)
 	set := e.storedSecurity()
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	e.pushSecurity(svc, id, false, catalog.Pushed)
 	pushed := now
 	b := e.bucket("r2")
@@ -320,7 +320,7 @@ func TestAPushRepairsAMissingPart(t *testing.T) {
 	// the tick, an hour on: the cheap path, as it is
 	now = now.Add(time.Hour)
 	e.pushSecurity(svc, id, false, catalog.UpToDate)
-	if ops := rec.take(); count(ops, "put ") != 0 || count(ops, "list ") != 0 {
+	if ops := withoutCheck(rec.take()); count(ops, "put ") != 0 || count(ops, "list ") != 0 {
 		t.Fatalf("calls %v", ops)
 	}
 	// "Publish security data now": checked and put back, the pointer not written again
@@ -329,7 +329,7 @@ func TestAPushRepairsAMissingPart(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	e.holdsSet("r2", set.Pointer, set.Raw)
-	if ops := rec.take(); count(ops, putPart) != 2 || count(ops, putPointer) != 0 || count(ops, "list ") != 1 || count(ops, "delete ") != 0 {
+	if ops := withoutCheck(rec.take()); count(ops, putPart) != 2 || count(ops, putPointer) != 0 || count(ops, "list ") != 1 || count(ops, "delete ") != 0 {
 		t.Fatalf("calls %v", ops)
 	}
 	if line := catalog.SecurityLine(r); !strings.Contains(line, "2 parts were put back") || !strings.HasPrefix(line, "r2: ") {
@@ -345,7 +345,7 @@ func TestAPushRepairsAMissingPart(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	e.holdsSet("r2", set.Pointer, set.Raw)
-	if ops := rec.take(); count(ops, putPart) != 2 || count(ops, putPointer) != 0 {
+	if ops := withoutCheck(rec.take()); count(ops, putPart) != 2 || count(ops, putPointer) != 0 {
 		t.Fatalf("calls %v", ops)
 	}
 	if s := e.securityTarget("r2"); !at(s.pushedAt, pushed) || !at(s.verifiedAt, now) {
@@ -356,7 +356,7 @@ func TestAPushRepairsAMissingPart(t *testing.T) {
 	if r := e.pushSecurity(svc, id, true, catalog.UpToDate); r.Restored != 0 {
 		t.Fatalf("%+v", r)
 	}
-	if ops := rec.take(); count(ops, "put ") != 0 || count(ops, "list ") != 1 {
+	if ops := withoutCheck(rec.take()); count(ops, "put ") != 0 || count(ops, "list ") != 1 {
 		t.Fatalf("calls %v", ops)
 	}
 	if s := e.securityTarget("r2"); !at(s.pushedAt, pushed) || !at(s.verifiedAt, now) {
@@ -369,7 +369,7 @@ func TestANewPointerNeverNamesAMissingPart(t *testing.T) {
 	var now time.Time
 	svc := securitySet(t, e, &now)
 	a := e.storedSecurity()
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	e.pushSecurity(svc, id, false, catalog.Pushed)
 	now = now.Add(time.Hour)
 	e.remakeSecurity(svc, 1)
@@ -395,7 +395,7 @@ func TestASetMadeAfterTheLastUploadIsNotOvertaken(t *testing.T) {
 	e := newEnv(t)
 	var now time.Time
 	svc := securitySet(t, e, &now)
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	rec := e.record("r2")
 	made := 0
 	defer catalog.SetSecurityBeforeRecheck(func() {
@@ -430,7 +430,7 @@ func TestAListingThatFailsWritesNothing(t *testing.T) {
 	e := newEnv(t)
 	var now time.Time
 	svc := securitySet(t, e, &now)
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	rec := e.record("r2")
 	rec.failWith(func(op, _ string) error {
 		if op == "list" {
@@ -457,7 +457,7 @@ func TestThePartsOfTheReplacedPointerStay(t *testing.T) {
 	var now time.Time
 	svc := securitySet(t, e, &now)
 	a := e.storedSecurity()
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	e.pushSecurity(svc, id, false, catalog.Pushed)
 	now = now.Add(time.Hour)
 	e.remakeSecurity(svc, 1)
@@ -493,7 +493,7 @@ func TestAPartThatCannotBeDeletedIsCounted(t *testing.T) {
 	var now time.Time
 	svc := securitySet(t, e, &now)
 	a := e.storedSecurity()
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	e.pushSecurity(svc, id, false, catalog.Pushed)
 	now = now.Add(time.Hour)
 	e.remakeSecurity(svc, 1)
@@ -525,7 +525,7 @@ func TestAPushStartsAgainWhenTheSetWasMadeAgain(t *testing.T) {
 		e := newEnv(t)
 		var now time.Time
 		svc := securitySet(t, e, &now)
-		id := e.addSecurity(svc, "r2")
+		id := e.add(svc, "r2", "")
 		made := 0
 		defer catalog.SetSecurityBeforePartRead(func() {
 			if made == 0 {
@@ -546,7 +546,7 @@ func TestAPushStartsAgainWhenTheSetWasMadeAgain(t *testing.T) {
 		var now time.Time
 		svc := securitySet(t, e, &now)
 		a := e.storedSecurity()
-		id := e.addSecurity(svc, "r2")
+		id := e.add(svc, "r2", "")
 		e.pushSecurity(svc, id, false, catalog.Pushed)
 		now = now.Add(time.Hour)
 		e.remakeSecurity(svc, 1)
@@ -570,7 +570,7 @@ func TestNothingIsPushedWhileNoSetIsStored(t *testing.T) {
 	e := newEnv(t)
 	now := securityMadeAt
 	svc := e.pushSvc(&now)
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	// a pointer the target held before a restore emptied the sec_ tables
 	held := `{"format":"pulsarcatalog-security/v2","an old":"pointer"}`
 	if err := e.bucket("r2").WriteAll(t.Context(), publish.SecurityLatestKey, []byte(held), nil); err != nil {
@@ -584,8 +584,9 @@ func TestNothingIsPushedWhileNoSetIsStored(t *testing.T) {
 			t.Fatalf("%+v", r)
 		}
 	}
-	if e.opened != 0 {
-		t.Fatalf("the bucket was opened %d times", e.opened)
+	// a person's publish that finds no set only checks the location (a read): once each time
+	if e.opened != 2 {
+		t.Fatalf("the bucket was opened %d times, want 2 (one check per publish)", e.opened)
 	}
 	if s := e.securityTarget("r2"); s != before {
 		t.Fatalf("%+v, was %+v", s, before)
@@ -597,14 +598,16 @@ func TestNothingIsPushedWhileNoSetIsStored(t *testing.T) {
 	bg, stop := context.WithCancel(t.Context())
 	svc.Background(bg)
 	t.Cleanup(func() { stop(); svc.Wait() })
-	svc.StartSecurityPush(id)
-	svc.StartSecurityPushAll()
+	svc.StartSecurityPush(id, "test")
+	svc.StartSecurityPushAll(catalog.BySchedule)
 	svc.Wait()
-	if l := e.logged(); l != "" {
+	// the button's make says once why it waits (the list was never imported); the push says nothing
+	if l := e.logged(); strings.Contains(l, "publish target") || strings.Count(l, "\n") > 1 {
 		t.Errorf("logged %q", l)
 	}
-	if e.opened != 0 {
-		t.Fatalf("the bucket was opened %d times", e.opened)
+	// the person's background push checked once more (a read); the scheduled round opened nothing
+	if e.opened != 3 {
+		t.Fatalf("the bucket was opened %d times, want 3", e.opened)
 	}
 	if line := (catalog.PushResult{Name: "r2", Outcome: catalog.NoSet}).Line(); line != "r2: no security set is made yet" {
 		t.Errorf("the catalogue's line of a NoSet: %q", line)
@@ -617,7 +620,7 @@ func TestAStoredSetThatCannotBeReadIsAFailure(t *testing.T) {
 	e := newEnv(t)
 	var now time.Time
 	svc := securitySet(t, e, &now)
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	e.exec(`UPDATE sec_set SET pointer = replace(pointer, '"format":', '"format" :')`)
 	r := e.pushSecurity(svc, id, true, catalog.Failed)
 	if r.Err == nil || !strings.Contains(r.Err.Error(), "the stored security set cannot be read") ||
@@ -636,7 +639,7 @@ func TestAPointerThatCannotBeReadIsNotWrittenOver(t *testing.T) {
 	e := newEnv(t)
 	var now time.Time
 	svc := securitySet(t, e, &now)
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	held := `{"format":"pulsarcatalog-security/v3"}`
 	if err := e.bucket("r2").WriteAll(t.Context(), publish.SecurityLatestKey, []byte(held), nil); err != nil {
 		t.Fatal(err)
@@ -658,46 +661,11 @@ func TestAPointerThatCannotBeReadIsNotWrittenOver(t *testing.T) {
 	}
 }
 
-func TestATargetThatDoesNotTakeSecurityDataIsOff(t *testing.T) {
-	e := newEnv(t)
-	var now time.Time
-	svc := securitySet(t, e, &now)
-	plain := e.add(svc, "plain", "")
-	off := e.addSecurity(svc, "off")
-	if err := svc.SwitchTarget(t.Context(), off, store.KindSecurity, false, "owner"); err != nil { // its own switch, not the catalogue's
-		t.Fatal(err)
-	}
-	for _, id := range []int32{plain, off} {
-		for _, verify := range []bool{false, true} {
-			e.pushSecurity(svc, id, verify, catalog.Off)
-		}
-	}
-	if e.opened != 0 {
-		t.Fatalf("a bucket was opened %d times", e.opened)
-	}
-	for _, name := range []string{"plain", "off"} {
-		if s := e.securityTarget(name); s != (securityTarget{}) {
-			t.Errorf("%s: %+v", name, s)
-		}
-	}
-	// in the background, an Off is not logged (the make's own line is before)
-	before := e.logged()
-	bg, stop := context.WithCancel(t.Context())
-	svc.Background(bg)
-	t.Cleanup(func() { stop(); svc.Wait() })
-	svc.StartSecurityPush(plain)
-	svc.StartSecurityPush(off)
-	svc.Wait()
-	if l := strings.TrimPrefix(e.logged(), before); l != "" {
-		t.Errorf("logged %q", l)
-	}
-}
-
 func TestASecurityPushRunsBesideTheOthers(t *testing.T) {
 	e := newEnv(t)
 	var now time.Time
 	svc := securitySet(t, e, &now)
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	cl, taken, err := e.st.TryLockPushTarget(t.Context(), id)
 	if err != nil || !taken {
 		t.Fatal(taken, err)
@@ -719,25 +687,20 @@ func TestASecurityPushRunsBesideTheOthers(t *testing.T) {
 	}
 }
 
-func TestPushAllPushesEveryTargetThatTakesIt(t *testing.T) {
+func TestPushAllPushesEveryTarget(t *testing.T) {
 	e := newEnv(t)
 	var now time.Time
 	svc := securitySet(t, e, &now)
 	set := e.storedSecurity()
-	e.addSecurity(svc, "on-with")
-	e.add(svc, "on-without", "")
-	off := e.addSecurity(svc, "off-with") // takes the set, its catalogue is off: the set is pushed to it all the same
-	e.exec(`UPDATE publish_targets SET enabled = false WHERE id = $1`, off)
+	e.add(svc, "on-with", "")
+	e.add(svc, "on-too", "")
 	bg, stop := context.WithCancel(t.Context())
 	svc.Background(bg)
 	t.Cleanup(func() { stop(); svc.Wait() })
-	svc.StartSecurityPushAll()
+	svc.StartSecurityPushAll(catalog.BySchedule)
 	svc.Wait()
 	e.holdsSet("on-with", set.Pointer, set.Raw)
-	e.holdsSet("off-with", set.Pointer, set.Raw)
-	if raw, parts := e.securityIn("on-without"); raw != "" || len(parts) != 0 {
-		t.Errorf("on-without: %q %v", raw, parts)
-	}
+	e.holdsSet("on-too", set.Pointer, set.Raw)
 	if !strings.Contains(e.logged(), "on-with: ") {
 		t.Errorf("the log: %s", e.logged())
 	}
@@ -746,7 +709,7 @@ func TestPushAllPushesEveryTargetThatTakesIt(t *testing.T) {
 	before := e.logged()
 	rec := e.record("on-with")
 	now = now.Add(time.Hour)
-	svc.StartSecurityPushAll()
+	svc.StartSecurityPushAll(catalog.BySchedule)
 	svc.Wait()
 	if after := e.logged(); after != before {
 		t.Errorf("logged %q", strings.TrimPrefix(after, before))
@@ -762,7 +725,7 @@ func TestAFailureNamesNoPlace(t *testing.T) {
 	svc := securitySet(t, e, &now)
 	const bucket = "secret-bucket-7"
 	id := e.addInput(svc, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Region: "auto", Bucket: bucket,
-		AccessKey: "access-r2", SecretKey: "secret-r2"}, store.KindSecurity)
+		AccessKey: "access-r2", SecretKey: "secret-r2"})
 	bg, stop := context.WithCancel(t.Context())
 	svc.Background(bg)
 	t.Cleanup(func() { stop(); svc.Wait() })
@@ -776,7 +739,7 @@ func TestAFailureNamesNoPlace(t *testing.T) {
 			return nil
 		})
 		before := e.logged()
-		svc.StartSecurityPush(id)
+		svc.StartSecurityPush(id, "test")
 		svc.Wait()
 		line := strings.TrimPrefix(e.logged(), before)
 		s := e.securityTarget("r2")
@@ -804,7 +767,7 @@ func TestALostSecurityLockWritesNoPointerAndDeletesNothing(t *testing.T) {
 	var now time.Time
 	svc := securitySet(t, e, &now)
 	a := e.storedSecurity()
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	rec := e.record("r2")
 	// lost while a part is written: no pointer
 	rec.failWith(func(op, key string) error {
@@ -848,7 +811,7 @@ func TestALostSecurityLockWritesNoPointerAndDeletesNothing(t *testing.T) {
 	// the pointer is C's, its record is not: the next tick checks the parts and records it
 	e.holdsSet("r2", c.Pointer, c.Raw)
 	e.pushSecurity(svc, id, false, catalog.UpToDate)
-	if ops := rec.take(); count(ops, "list ") != 1 || count(ops, "put ") != 0 {
+	if ops := withoutCheck(rec.take()); count(ops, "list ") != 1 || count(ops, "put ") != 0 {
 		t.Fatalf("calls %v", ops)
 	}
 	if s := e.securityTarget("r2"); s.pointer != c.Raw || s.err != "" {
@@ -863,7 +826,7 @@ func TestAFailedCheckIsCheckedAgainByTheNextTick(t *testing.T) {
 	var now time.Time
 	svc := securitySet(t, e, &now)
 	set := e.storedSecurity()
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	e.pushSecurity(svc, id, false, catalog.Pushed)
 	checked := now
 	gone := publish.SecurityPartKey(set.Pointer.Parts[0].SHA256)
@@ -915,7 +878,7 @@ func TestTheButtonChecksTheParts(t *testing.T) {
 	var now time.Time
 	svc := securitySet(t, e, &now)
 	set := e.storedSecurity()
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	e.pushSecurity(svc, id, false, catalog.Pushed)
 	gone := publish.SecurityPartKey(set.Pointer.Parts[0].SHA256)
 	if err := e.bucket("r2").Delete(t.Context(), gone); err != nil {
@@ -925,7 +888,7 @@ func TestTheButtonChecksTheParts(t *testing.T) {
 	bg, stop := context.WithCancel(t.Context())
 	svc.Background(bg)
 	t.Cleanup(func() { stop(); svc.Wait() })
-	svc.StartSecurityPush(id)
+	svc.StartSecurityPush(id, "test")
 	svc.Wait()
 	e.holdsSet("r2", set.Pointer, set.Raw)
 	if l := e.logged(); !strings.Contains(l, "r2: ") || !strings.Contains(l, "1 part was put back") {
@@ -941,7 +904,7 @@ func TestTheTickReadsTheTargetsOwnPointer(t *testing.T) {
 	var now time.Time
 	svc := securitySet(t, e, &now)
 	a := e.storedSecurity()
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	e.pushSecurity(svc, id, false, catalog.Pushed)
 	now = now.Add(time.Hour)
 	e.remakeSecurity(svc, 1)
@@ -969,13 +932,13 @@ func TestTheTickReadsTheTargetsOwnPointer(t *testing.T) {
 }
 
 // A target moved to another place during its push is pushed again where it is now: the new place
-// holds the whole set, the switch stays, the record is the new place's.
+// holds the whole set, the record is the new place's.
 func TestATargetMovedDuringItsSecurityPushIsPushedWhereItIsNow(t *testing.T) {
 	e := newEnv(t)
 	var now time.Time
 	svc := securitySet(t, e, &now)
 	set := e.storedSecurity()
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	moved := false
 	defer catalog.SetSecurityBeforeRecheck(func() {
 		if !moved {
@@ -993,7 +956,7 @@ func TestATargetMovedDuringItsSecurityPushIsPushedWhereItIsNow(t *testing.T) {
 	if s := e.securityTarget("r2"); s.pointer != set.Raw || s.err != "" || !at(s.verifiedAt, now) {
 		t.Fatalf("%+v", s)
 	}
-	if g, err := e.st.PublishTarget(t.Context(), id); err != nil || !g.Security || g.Bucket != "elsewhere" {
+	if g, err := e.st.PublishTarget(t.Context(), id); err != nil || g.Bucket != "elsewhere" {
 		t.Fatalf("%+v %v", g, err)
 	}
 }
@@ -1004,7 +967,7 @@ func TestTheFirstPushDeletesNothing(t *testing.T) {
 	e := newEnv(t)
 	var now time.Time
 	svc := securitySet(t, e, &now)
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	stray := publish.SecurityPartKey(sumOf("a part of someone else's"))
 	if err := e.bucket("r2").WriteAll(t.Context(), stray, []byte("x"), nil); err != nil {
 		t.Fatal(err)
@@ -1025,7 +988,7 @@ func TestATargetThatHoldsAV1SetIsWrittenOver(t *testing.T) {
 	e := newEnv(t)
 	var now time.Time
 	svc := securitySet(t, e, &now)
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	v1 := `{"format":"pulsarcatalog-security/v1","made_at":"2026-12-15T09:11:00.000Z","feeds":{"cvelist":{"version":"a","imported_at":"2026-12-15T09:00:00.000Z"},"nvd":{"version":"b","imported_at":"2026-12-15T09:01:00.000Z"},"kev":{"version":"c","imported_at":"2026-12-15T09:02:00.000Z"},"epss":{"version":"d","imported_at":"2026-12-15T09:03:00.000Z"},"exploitdb":{"version":"e","imported_at":"2026-12-15T09:04:00.000Z"},"metasploit":{"version":"f","imported_at":"2026-12-15T09:05:00.000Z"},"pocgithub":{"version":"g","imported_at":"2026-12-15T09:06:00.000Z"}},"names_built_at":"2026-12-15T09:10:00.000Z","parts":[{"name":"cves-2024","sha256":"%s","bytes":10,"rows":1}]}`
 	v1 = fmt.Sprintf(v1, strings.Repeat("a", 64))
 	oldPart := publish.SecurityPartKey(strings.Repeat("a", 64))
@@ -1092,7 +1055,7 @@ func TestTheUpgradeFromV1HealsWhenEndOfLifeIsImported(t *testing.T) {
 	var now time.Time
 	svc := securitySet(t, e, &now) // the lists as the fixture's helper imports them, and a v2 set from them
 	ctx := t.Context()
-	id := e.addSecurity(svc, "r2")
+	id := e.add(svc, "r2", "")
 	v2 := e.storedSecurity()
 
 	// the v1 text: v2's without feeds.eol and the eol parts, its format v1
@@ -1153,7 +1116,7 @@ func TestTheUpgradeFromV1HealsWhenEndOfLifeIsImported(t *testing.T) {
 
 	// this release: the make waits, the push fails, the bucket is untouched
 	rec := e.record("r2")
-	made, waits, err := svc.MakeSecuritySet(ctx)
+	made, waits, err := svc.MakeSecuritySet(ctx, "test")
 	if err != nil || made || !strings.Contains(waits, "the list eol was never imported") {
 		t.Fatalf("MakeSecuritySet = %v, %q, %v", made, waits, err)
 	}

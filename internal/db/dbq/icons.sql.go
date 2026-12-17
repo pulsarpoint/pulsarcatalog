@@ -209,12 +209,13 @@ func (q *Queries) PublishedIconCount(ctx context.Context) (int64, error) {
 }
 
 const publishedIconObjects = `-- name: PublishedIconObjects :many
-SELECT DISTINCT sha256, content_type FROM published_icons WHERE version = $1 ORDER BY sha256
+SELECT sha256, content_type, max(bytes)::bigint AS bytes FROM published_icons WHERE version = $1 GROUP BY sha256, content_type ORDER BY sha256
 `
 
 type PublishedIconObjectsRow struct {
 	Sha256      string
 	ContentType string
+	Bytes       int64
 }
 
 // The objects of version's list: one per content.
@@ -227,7 +228,7 @@ func (q *Queries) PublishedIconObjects(ctx context.Context, version int64) ([]Pu
 	items := []PublishedIconObjectsRow{}
 	for rows.Next() {
 		var i PublishedIconObjectsRow
-		if err := rows.Scan(&i.Sha256, &i.ContentType); err != nil {
+		if err := rows.Scan(&i.Sha256, &i.ContentType, &i.Bytes); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -23,24 +23,59 @@ type targetView struct {
 	Region        string             `json:"region"`
 	Bucket        string             `json:"bucket"`
 	Prefix        string             `json:"prefix"`
-	Enabled       bool               `json:"enabled"`
 	Credentials   string             `json:"credentials"`
 	PushedVersion int64              `json:"pushed_version"`
 	PushedAt      *time.Time         `json:"pushed_at"`
 	LastError     string             `json:"last_error"`
 	Running       bool               `json:"running"`
 	IconsPushed   int64              `json:"icons_pushed"` // of the newest version's icon objects (newest.icons), how many it holds
+	Catalogue     kindView           `json:"catalogue"`
 	Nuclei        nucleiView         `json:"nuclei"`
 	Security      targetSecurityView `json:"security"`
+	CheckTask     *taskView          `json:"check_task"` // the location's running or last check, null when none
 }
 
-// nucleiView is what a target holds of the Nuclei templates: on (it takes them), the decisions'
+// kindView is what the last check of one kind of a location found, with the state worked out
+// from it (catalog.TargetStatuses) and the kind's running or last publish: reason is the error
+// for a state failed or check_failed, and what differs for differs; checked_at is null when the
+// kind was never checked; remote is null or the summary of the pointer S3 holds (the kind's
+// catalog.*Remote); task is null or the task view of the kind's publish.
+type kindView struct {
+	State     string     `json:"state"`
+	Reason    string     `json:"reason"`
+	CheckedAt *time.Time `json:"checked_at"`
+	Files     int        `json:"files"`
+	Missing   int        `json:"missing"`
+	Remote    any        `json:"remote"`
+	Task      *taskView  `json:"task"`
+}
+
+// kindViewOf is the view of one kind: its status and its publish task (nil: none).
+func kindViewOf(st catalog.KindStatus, task *store.Task) kindView {
+	v := kindView{State: string(st.State), Reason: st.Reason, CheckedAt: timeOrNil(st.CheckedAt), Files: st.Files, Missing: st.Missing,
+		Remote: st.Remote}
+	if task != nil {
+		tv := taskViewOf(*task)
+		v.Task = &tv
+	}
+	return v
+}
+
+// taskOf is the task of kind of one location in what TasksOfTargets read (nil: none).
+func taskOf(tasks map[int32]map[store.TaskKind]store.Task, id int32, kind store.TaskKind) *store.Task {
+	if t, ok := tasks[id][kind]; ok {
+		return &t
+	}
+	return nil
+}
+
+// nucleiView is what a target holds of the Nuclei templates: the decisions'
 // revision and when its pointer was written, its template error, the revision of a pointer found
 // above the database's (ahead, 0: none), the old archives its last cleanup could not delete,
 // whether the pointer a push would build now differs from the one it was left holding
 // (pending), and whether a template push of it runs.
 type nucleiView struct {
-	On            bool       `json:"on"`
+	kindView
 	Revision      int64      `json:"revision"`
 	PushedAt      *time.Time `json:"pushed_at"`
 	Error         string     `json:"error"`
@@ -50,14 +85,14 @@ type nucleiView struct {
 	Running       bool       `json:"running"`
 }
 
-// targetSecurityView is what a target holds of the security set: on (it takes it), when the
+// targetSecurityView is what a target holds of the security set: when the
 // pointer it was last left holding was written to it and when its parts were last checked there
 // (both left out when never), when that pointer's set was made and its parts and their bytes
 // (read from the pointer's text: made_at left out, and zeros, when there is none or it does not
 // parse), its security error, the old parts its last cleanup could not delete, whether the stored
 // set is not the one it holds (pending), and whether a security push of it runs.
 type targetSecurityView struct {
-	On            bool       `json:"on"`
+	kindView
 	PushedAt      *time.Time `json:"pushed_at,omitempty"`
 	VerifiedAt    *time.Time `json:"verified_at,omitempty"`
 	MadeAt        *time.Time `json:"made_at,omitempty"`
@@ -75,15 +110,16 @@ type targetSecurityView struct {
 // fail), and the rows left out as not read since the last
 // upgrade (records of the CVE list, items of the NVD).
 type securitySetView struct {
-	MadeAt         *time.Time `json:"made_at,omitempty"`
-	Parts          int        `json:"parts"`
-	Bytes          int64      `json:"bytes"`
-	Rows           int64      `json:"rows"`
-	Waits          string     `json:"waits"`
-	Due            bool       `json:"due"`
-	Error          string     `json:"error"`
-	LeftOutRecords int64      `json:"left_out_records"`
-	LeftOutNVD     int64      `json:"left_out_nvd"`
+	MadeAt         *time.Time             `json:"made_at,omitempty"`
+	Parts          int                    `json:"parts"`
+	Bytes          int64                  `json:"bytes"`
+	Rows           int64                  `json:"rows"`
+	Waits          string                 `json:"waits"`
+	Due            bool                   `json:"due"`
+	Error          string                 `json:"error"`
+	LeftOutRecords int64                  `json:"left_out_records"`
+	LeftOutNVD     int64                  `json:"left_out_nvd"`
+	Feeds          []catalog.SecurityFeed `json:"feeds,omitempty"` // the eight lists the stored set was made from, in order
 }
 
 // timeOrNil is t in UTC, nil when it is zero.
@@ -95,11 +131,37 @@ func timeOrNil(t time.Time) *time.Time {
 	return &t
 }
 
+// targetIDs are the ids of the targets.
+func targetIDs(rows []store.PublishTarget) []int32 {
+	ids := make([]int32, len(rows))
+	for i, t := range rows {
+		ids[i] = t.ID
+	}
+	return ids
+}
+
+// makeOf is the running make of kind (nil: none runs).
+func makeOf(makes map[store.TaskKind]store.Task, kind store.TaskKind) *store.Task {
+	if t, ok := makes[kind]; ok {
+		return &t
+	}
+	return nil
+}
+
+// optTaskView is the view of a task, nil for none.
+func optTaskView(t *store.Task) *taskView {
+	if t == nil {
+		return nil
+	}
+	v := taskViewOf(*t)
+	return &v
+}
+
 // publishTargets answers GET /api/publish-targets?page=: the newest version (null before the
 // first; icons its icon names by kind and its files, null when they were not counted;
 // icon_objects how many icon objects a target must hold for it), whether the machine has its secret key (machine_key: without it no target can be
 // saved), the targets whose first check after the start the first make waits for
-// (waiting_for: switching one off or removing it releases the make), and one page of the
+// (waiting_for: removing one releases the make), and one page of the
 // targets by name. nuclei_revision is the decisions' revision of the Nuclei templates;
 // security_set is the stored security set (securitySetView).
 func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
@@ -135,6 +197,22 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		set, secPending, err = s.cat.SecurityDelivery(r.Context(), rows)
 	}
+	var statuses map[int32]map[store.CheckKind]catalog.KindStatus
+	var tasks map[int32]map[store.TaskKind]store.Task
+	var makes map[store.TaskKind]store.Task
+	var local *catalog.TemplatesLocal
+	if err == nil {
+		statuses, err = s.cat.TargetStatuses(r.Context(), rows) // once for the page, not per item
+	}
+	if err == nil {
+		tasks, err = s.st.TasksOfTargets(r.Context(), targetIDs(rows))
+	}
+	if err == nil {
+		makes, err = s.st.RunningMakes(r.Context())
+	}
+	if err == nil {
+		local, err = s.cat.TemplatesLocal(r.Context())
+	}
 	if err != nil {
 		slog.Error("publish targets page failed", "err", err)
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the publish targets")
@@ -143,20 +221,24 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 	items := make([]targetView, len(rows))
 	for i, t := range rows {
 		items[i] = targetView{ID: t.ID, Name: t.Name, Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, Prefix: t.Prefix,
-			Enabled: t.Enabled, Credentials: creds[i], PushedVersion: t.PushedVersion, LastError: t.LastError, Running: t.Running,
+			Credentials: creds[i], PushedVersion: t.PushedVersion, LastError: t.LastError, Running: t.Running,
 			IconsPushed: pushed[t.ID]}
 		if !t.PushedAt.IsZero() {
 			at := t.PushedAt.UTC()
 			items[i].PushedAt = &at
 		}
-		items[i].Nuclei = nucleiView{On: t.Nuclei, Revision: t.NucleiRevision, Error: t.NucleiError, Ahead: t.NucleiAhead,
+		items[i].Catalogue = kindViewOf(statuses[t.ID][store.CheckCatalogue], taskOf(tasks, t.ID, store.TaskPublishCatalogue))
+		items[i].CheckTask = optTaskView(taskOf(tasks, t.ID, store.TaskCheck))
+		items[i].Nuclei = nucleiView{kindView: kindViewOf(statuses[t.ID][store.CheckTemplates], taskOf(tasks, t.ID, store.TaskPublishTemplates)),
+			Revision: t.NucleiRevision, Error: t.NucleiError, Ahead: t.NucleiAhead,
 			CleanupFailed: t.NucleiCleanupFailed, Pending: pending[t.ID], Running: t.NucleiRunning}
 		if !t.NucleiPushedAt.IsZero() {
 			at := t.NucleiPushedAt.UTC()
 			items[i].Nuclei.PushedAt = &at
 		}
 		madeAt, parts, bytes := catalog.SecurityHeld(t.SecurityPointer)
-		items[i].Security = targetSecurityView{On: t.Security, PushedAt: timeOrNil(t.SecurityPushedAt), VerifiedAt: timeOrNil(t.SecurityVerifiedAt),
+		items[i].Security = targetSecurityView{kindView: kindViewOf(statuses[t.ID][store.CheckSecurity], taskOf(tasks, t.ID, store.TaskPublishSecurity)),
+			PushedAt: timeOrNil(t.SecurityPushedAt), VerifiedAt: timeOrNil(t.SecurityVerifiedAt),
 			MadeAt: timeOrNil(madeAt), Parts: parts, Bytes: bytes, Error: t.SecurityError, CleanupFailed: t.SecurityCleanupFailed,
 			Pending: secPending[t.ID], Running: t.SecurityRunning}
 	}
@@ -167,13 +249,20 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 	a["nuclei_revision"] = revision
 	a["security_set"] = securitySetView{MadeAt: timeOrNil(set.MadeAt), Parts: set.Parts, Bytes: set.Bytes, Rows: set.Rows, Waits: set.Waits,
 		Due: set.Due, Error: set.Error, LeftOutRecords: set.LeftOutRecords, LeftOutNVD: set.LeftOutNVD}
+	if set.Feeds[0].Feed != "" {
+		sv := a["security_set"].(securitySetView)
+		sv.Feeds = set.Feeds[:]
+		a["security_set"] = sv
+	}
+	a["templates_local"] = local // what a publish of the templates would write now; null when there is nothing to publish
+	a["makes"] = map[string]*taskView{"security": optTaskView(makeOf(makes, store.TaskMakeSecuritySet)),
+		"templates": optTaskView(makeOf(makes, store.TaskMakeTemplates))}
 	httpx.WriteJSON(w, http.StatusOK, a)
 }
 
 // targetInput reads the body of a save: {name, endpoint, region, bucket, prefix, access_key,
-// secret_key}; a key left empty on an edit keeps the stored one. A save never carries a switch:
-// the keys enabled, nuclei and security of a page made before are ignored (the switches are
-// changed by PUT /api/publish-targets/{id}/switches/{kind}).
+// secret_key}; a key left empty on an edit keeps the stored one. Other keys (the enabled, nuclei
+// and security of a page left open since before the switches went) are ignored.
 func targetInput(w http.ResponseWriter, r *http.Request) (catalog.TargetInput, bool) {
 	var b struct {
 		Name      string `json:"name"`
@@ -223,25 +312,8 @@ func refusedTarget(w http.ResponseWriter, err error) bool {
 	return true
 }
 
-// refusedSwitch answers a switch that failed and says whether it did. Without the machine's key
-// a switch on is a 409 whose text says so; the error names the target by its id only.
-func refusedSwitch(w http.ResponseWriter, id int32, err error) bool {
-	switch {
-	case err == nil:
-		return false
-	case errors.Is(err, catalog.ErrNoSecretKey):
-		httpx.WriteErr(w, http.StatusConflict, "conflict", "This machine has no secret key (PC_SECRET_KEY), so nothing can be pushed and no target can be switched on; the deploy makes it (deploy/README.md).")
-	case errors.Is(err, store.ErrNotFound):
-		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such publish target")
-	default:
-		slog.Error("switching a publish target failed", "id", id, "err", err)
-		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not switch the publish target")
-	}
-	return true
-}
-
-// addPublishTarget answers POST /api/publish-targets: 201 {"ok": true, "id": N}. A new location
-// has all three switches off and nothing is pushed to it.
+// addPublishTarget answers POST /api/publish-targets: 201 {"ok": true, "id": N}. A push of each
+// of the three kinds to the new location starts in the background.
 func (s *Server) addPublishTarget(w http.ResponseWriter, r *http.Request) {
 	in, ok := targetInput(w, r)
 	if !ok {
@@ -254,8 +326,8 @@ func (s *Server) addPublishTarget(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"ok": true, "id": id})
 }
 
-// savePublishTarget answers PUT /api/publish-targets/{id}: the location's place and keys. No
-// switch is changed; a push of each kind that is on starts in the background.
+// savePublishTarget answers PUT /api/publish-targets/{id}: the location's place and keys. A push
+// of each of the three kinds starts in the background.
 func (s *Server) savePublishTarget(w http.ResponseWriter, r *http.Request) {
 	id, _, ok := s.targetOf(w, r)
 	if !ok {
@@ -284,47 +356,30 @@ func (s *Server) removePublishTarget(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// switchTarget answers PUT /api/publish-targets/{id}/switches/{kind}, kind catalogue, nuclei or
-// security, with the body {"on": true|false}: {"ok": true}. Switching on starts that kind's push
-// in the background and needs the machine's key (409 as for a save); switching off deletes
-// nothing. An unknown kind or target is a 404.
-func (s *Server) switchTarget(w http.ResponseWriter, r *http.Request) {
-	id, ok := targetID(w, r)
+// checkPublishTarget answers POST /api/publish-targets/{id}/check: 202, a check of the location's
+// three kinds runs in the background (a task of kind check, started by the signed-in user), and
+// the page shows it. 409 when the machine has no secret key: no location can be read without it.
+func (s *Server) checkPublishTarget(w http.ResponseWriter, r *http.Request) {
+	id, _, ok := s.targetOf(w, r)
 	if !ok {
 		return
 	}
-	kind := store.TargetKind(r.PathValue("kind"))
-	if kind != store.KindCatalogue && kind != store.KindNuclei && kind != store.KindSecurity {
-		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such kind of publish target")
+	if !s.cat.HasKey() {
+		httpx.WriteErr(w, http.StatusConflict, "conflict", catalog.ErrNoSecretKey.Error())
 		return
 	}
-	var b struct {
-		On *bool `json:"on"`
-	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&b); err != nil || b.On == nil {
-		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "the body must be {on}")
-		return
-	}
-	if refusedSwitch(w, id, s.cat.SwitchTarget(r.Context(), id, kind, *b.On, Username(r.Context()))) {
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	s.cat.StartCheck(id, Username(r.Context()))
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }
 
 // pushPublishTarget answers POST /api/publish-targets/{id}/push: 202, the push runs in the
-// background and the page shows it. A target whose catalogue is switched off is a 409.
+// background and the page shows it.
 func (s *Server) pushPublishTarget(w http.ResponseWriter, r *http.Request) {
-	id, t, ok := s.targetOf(w, r)
+	id, _, ok := s.targetOf(w, r)
 	if !ok {
 		return
 	}
-	if !t.Enabled {
-		httpx.WriteErr(w, http.StatusConflict, "conflict", "The catalogue is switched off for this target: switch it on to push it.")
-		return
-	}
-	s.cat.StartPush(id)
+	s.cat.StartPush(id, Username(r.Context()))
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }
 
@@ -348,26 +403,21 @@ func (s *Server) targetOf(w http.ResponseWriter, r *http.Request) (int32, store.
 	return id, t, true
 }
 
-// pushNucleiTarget answers POST /api/publish-targets/{id}/nuclei/push ("Publish templates
-// now"): 202, what is pending is made and the templates are pushed in the background. A target
-// whose templates are switched off is a 409, whatever its catalogue's switch says.
+// pushNucleiTarget answers POST /api/publish-targets/{id}/nuclei/push ("Publish"): 202, what is
+// pending is made and the templates are pushed in the background.
 func (s *Server) pushNucleiTarget(w http.ResponseWriter, r *http.Request) {
-	id, t, ok := s.targetOf(w, r)
+	id, _, ok := s.targetOf(w, r)
 	if !ok {
 		return
 	}
-	if !t.Nuclei {
-		httpx.WriteErr(w, http.StatusConflict, "conflict", "The Nuclei templates are switched off for this target: switch them on to publish them.")
-		return
-	}
-	s.cat.StartNucleiPush(id)
+	s.cat.StartNucleiPush(id, Username(r.Context()))
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }
 
 // pushNucleiAll answers POST /api/publish-targets/nuclei/push: 202, what is pending is made and
-// the templates are pushed to every target that takes them, in the background.
+// the templates are pushed to every target, in the background.
 func (s *Server) pushNucleiAll(w http.ResponseWriter, r *http.Request) {
-	s.cat.StartNucleiPushAll()
+	s.cat.StartNucleiPushAll(Username(r.Context()))
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }
 
@@ -396,38 +446,28 @@ func (s *Server) publishNucleiAnyway(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// securityRefusal is the 409 of "Publish security data now" for a target whose security data is
-// switched off.
-const securityRefusal = "The security data is switched off for this target: switch it on to publish it."
-
-// pushSecurityTarget answers POST /api/publish-targets/{id}/security/push ("Publish security data
-// now"): 202, the stored set is pushed in the background and the target's parts are checked (a
-// missing one is put back). A target whose security data is switched off is a 409, whatever its
-// catalogue's switch says.
+// pushSecurityTarget answers POST /api/publish-targets/{id}/security/push ("Publish"): 202, the
+// stored set is pushed in the background and the target's parts are checked (a missing one is
+// put back).
 func (s *Server) pushSecurityTarget(w http.ResponseWriter, r *http.Request) {
-	id, t, ok := s.targetOf(w, r)
+	id, _, ok := s.targetOf(w, r)
 	if !ok {
 		return
 	}
-	if !t.Security {
-		httpx.WriteErr(w, http.StatusConflict, "conflict", securityRefusal)
-		return
-	}
-	s.cat.StartSecurityPush(id)
+	s.cat.StartSecurityPush(id, Username(r.Context()))
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }
 
 // pushSecurityAll answers POST /api/publish-targets/security/push: 202, in the background, what a
-// tick does for the security data: a make when one is needed, then a push of every target that
-// takes it.
+// tick does for the security data: a make when one is needed, then a push of every target.
 func (s *Server) pushSecurityAll(w http.ResponseWriter, r *http.Request) {
-	s.cat.StartSecuritySet()
+	s.cat.StartSecuritySet(Username(r.Context()))
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }
 
-// pushAllPublishTargets answers POST /api/publish-targets/push: 202, a push of every target
-// whose catalogue is on runs in the background.
+// pushAllPublishTargets answers POST /api/publish-targets/push: 202, a push of every target runs in the
+// background.
 func (s *Server) pushAllPublishTargets(w http.ResponseWriter, r *http.Request) {
-	s.cat.StartPushAll(false)
+	s.cat.StartPushAll(false, Username(r.Context()))
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }

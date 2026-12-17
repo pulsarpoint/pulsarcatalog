@@ -14,6 +14,7 @@ import PackageIcon from '@lucide/svelte/icons/package';
 import RadarIcon from '@lucide/svelte/icons/radar';
 import ServerIcon from '@lucide/svelte/icons/server';
 import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
+import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 import UploadIcon from '@lucide/svelte/icons/upload';
 
 /** One link in the dashboard sidebar. */
@@ -75,6 +76,7 @@ export const navGroups: NavGroup[] = [
 		entries: [
 			{ href: '/imports', label: 'Imports', icon: DownloadIcon },
 			{ href: '/publishing', label: 'Publishing', icon: UploadIcon },
+			{ href: '/tasks', label: 'Tasks', icon: ListChecksIcon },
 			{ href: '/backups', label: 'Backups', icon: ArchiveIcon },
 			{ href: '/keys', label: 'Keys', icon: KeyRoundIcon }
 		]

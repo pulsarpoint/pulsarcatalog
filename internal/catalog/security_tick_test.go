@@ -26,7 +26,7 @@ func background(t *testing.T, svc *catalog.Service) {
 
 // tickSecurity is the tick's security step, waited for.
 func tickSecurity(svc *catalog.Service) {
-	svc.StartSecuritySet()
+	svc.StartSecuritySet(catalog.BySchedule)
 	svc.Wait()
 }
 
@@ -38,7 +38,7 @@ func TestTheTickMakesThenPushes(t *testing.T) {
 	fillSecurity(t, e, securityAt)
 	now := securityMadeAt
 	svc := e.pushSvc(&now)
-	e.addSecurity(svc, "r2")
+	e.add(svc, "r2", "")
 	background(t, svc)
 	tickSecurity(svc) // no set is stored: the make stores one, then the push writes it
 	set := e.storedSecurity()
@@ -70,7 +70,7 @@ func TestTheTickPushesTheStoredSetWhenTheMakeFails(t *testing.T) {
 	var now time.Time
 	svc := securitySet(t, e, &now) // set A is stored: a push writes it
 	stored := e.storedSecurity()
-	e.addSecurity(svc, "r2")
+	e.add(svc, "r2", "")
 	background(t, svc)
 	if err := e.st.ReplaceEPSS(t.Context(), "2026-12-15", fixtureEPSS[:2], securityAt.Add(time.Hour)); err != nil { // a make is needed
 		t.Fatal(err)
@@ -117,7 +117,7 @@ func TestATickStoppedDuringTheMakePushesNothing(t *testing.T) {
 	e := newEnv(t)
 	var now time.Time
 	svc := securitySet(t, e, &now)
-	e.addSecurity(svc, "r2")
+	e.add(svc, "r2", "")
 	bg, stop := context.WithCancel(t.Context())
 	svc.Background(bg)
 	t.Cleanup(func() { stop(); svc.Wait() })
@@ -210,12 +210,10 @@ func TestDeliverySaysWhatWaits(t *testing.T) {
 	fillSecurity(t, e, securityAt)
 	makeSecurity(t, svc, true)
 	set := e.storedSecurity()
-	older := e.addSecurity(svc, "older")
-	same := e.addSecurity(svc, "same")
-	without := e.add(svc, "without", "")
-	off := e.addSecurity(svc, "off") // takes the set, its catalogue is off: the set is pushed to it, so it is pending
-	e.exec(`UPDATE publish_targets SET enabled = false WHERE id = $1`, off)
-	e.exec(`UPDATE publish_targets SET security_pointer = 'an older pointer' WHERE id IN ($1, $2, $3)`, older, without, off)
+	older := e.add(svc, "older", "")
+	same := e.add(svc, "same", "")
+	never := e.add(svc, "never", "") // holds no pointer yet: the set is pending for it
+	e.exec(`UPDATE publish_targets SET security_pointer = 'an older pointer' WHERE id = $1`, older)
 	e.exec(`UPDATE publish_targets SET security_pointer = $1 WHERE id = $2`, set.Raw, same)
 	// a part kept beside the set that the pointer does not name (as a failed make leaves): the
 	// sizes are the pointer's, never a sum over the kept parts
@@ -251,11 +249,20 @@ func TestDeliverySaysWhatWaits(t *testing.T) {
 		t.Fatalf("%+v %v", v, err)
 	}
 	v.MadeAt = want.MadeAt
+	// the eight lists the stored set was made from, in the order of the pointer
+	f := set.Pointer.Feeds
+	for i, feed := range []secset.Feed{f.CVEList, f.NVD, f.KEV, f.EPSS, f.ExploitDB, f.Metasploit, f.PoCGitHub, f.EOL} {
+		name := []string{"cvelist", "nvd", "kev", "epss", "exploitdb", "metasploit", "pocgithub", "eol"}[i]
+		if v.Feeds[i] != (catalog.SecurityFeed{Feed: name, Version: feed.Version, ImportedAt: feed.ImportedAt}) {
+			t.Fatalf("feed %d: %+v", i, v.Feeds[i])
+		}
+	}
+	want.Feeds = v.Feeds
 	if v != want {
 		t.Fatalf("got  %+v\nwant %+v", v, want)
 	}
-	if !pending[older] || pending[same] || pending[without] || !pending[off] {
-		t.Fatalf("pending %v (older %d, same %d, without %d, off %d)", pending, older, same, without, off)
+	if !pending[older] || pending[same] || !pending[never] {
+		t.Fatalf("pending %v (older %d, same %d, never %d)", pending, older, same, never)
 	}
 
 	// an import of the CVE list is open: the make waits, the stored set is still shown
@@ -287,7 +294,7 @@ func TestDeliveryOfAStoredSetThatCannotBeRead(t *testing.T) {
 	now := securityMadeAt
 	svc := e.pushSvc(&now)
 	makeSecurity(t, svc, true)
-	on := e.addSecurity(svc, "on")
+	on := e.add(svc, "on", "")
 	e.exec(`UPDATE sec_set SET pointer = replace(pointer, '"format":', '"format" :')`)
 	rows, _, err := e.st.PublishTargets(t.Context(), 1)
 	if err != nil {
@@ -314,70 +321,5 @@ func TestDeliveryOfAStoredSetThatCannotBeRead(t *testing.T) {
 	v, _, err = svc.SecurityDelivery(ctx, rows)
 	if err == nil || strings.Contains(v.Waits, "cannot be read") {
 		t.Fatalf("%+v %v", v, err)
-	}
-}
-
-// The switch is its own request (SwitchTarget), not the form's: a new location has it off, a save
-// keeps it as stored, on or off. Switching it from off to on starts a push of the set; a save of a
-// location whose switch is on starts one too, and one whose switch is off starts none.
-func TestTheSecuritySwitchIsNotTheFormsToChange(t *testing.T) {
-	e := newEnv(t)
-	var now time.Time
-	svc := securitySet(t, e, &now)
-	set := e.storedSecurity()
-	background(t, svc)
-	input := func(name string) catalog.TargetInput {
-		return catalog.TargetInput{Name: name, Endpoint: "https://s3.example", Region: "auto", Bucket: name,
-			AccessKey: "access-" + name, SecretKey: "secret-" + name}
-	}
-	switchOf := func(id int32) bool {
-		t.Helper()
-		g, err := e.st.PublishTarget(t.Context(), id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return g.Security
-	}
-	plain, err := svc.AddTarget(t.Context(), input("plain"), "owner")
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc.Wait()
-	if switchOf(plain) {
-		t.Fatal("a new location takes the set")
-	}
-	if raw, _ := e.securityIn("plain"); raw != "" {
-		t.Fatal("a target that does not take the set was written")
-	}
-	for _, step := range []struct {
-		do     string
-		want   bool
-		pushed bool
-	}{{"save", false, false}, {"on", true, true}, {"save", true, true}, {"off", false, false}, {"save", false, false}} {
-		if raw, _ := e.securityIn("plain"); raw != "" { // each step starts from a bucket without the pointer
-			if err := e.bucket("plain").Delete(t.Context(), publish.SecurityLatestKey); err != nil {
-				t.Fatal(err)
-			}
-		}
-		switch step.do {
-		case "save":
-			err = svc.EditTarget(t.Context(), plain, input("plain"), "owner")
-		default:
-			err = svc.SwitchTarget(t.Context(), plain, store.KindSecurity, step.do == "on", "owner")
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		svc.Wait()
-		if got := switchOf(plain); got != step.want {
-			t.Fatalf("after %s: %v, want %v", step.do, got, step.want)
-		}
-		raw, _ := e.securityIn("plain")
-		if (raw != "") != step.pushed {
-			t.Fatalf("after %s: the pointer is held: %v, want %v", step.do, raw != "", step.pushed)
-		}
-		if step.pushed {
-			e.holdsSet("plain", set.Pointer, set.Raw)
-		}
 	}
 }

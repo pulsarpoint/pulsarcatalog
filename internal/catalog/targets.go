@@ -13,8 +13,9 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
-// TargetInput is a location as an admin saves it: its place and its keys, no switch (the three
-// switches are changed by SwitchTarget only). On an edit, a key left empty keeps the stored one.
+// TargetInput is a location as an admin saves it: its place and its keys. A location takes the
+// catalogue, the Nuclei templates and the security data, always. On an edit, a key left empty
+// keeps the stored one.
 type TargetInput struct {
 	Name, Endpoint, Region, Bucket, Prefix string
 	AccessKey, SecretKey                   string
@@ -85,8 +86,8 @@ func (s *Service) clean(in TargetInput, newTarget bool) (store.PublishTarget, er
 	return t, nil
 }
 
-// AddTarget adds a location and returns its id. All three switches are off and no push starts:
-// each kind is switched on by SwitchTarget. Refused: no machine key (ErrNoSecretKey), a field as
+// AddTarget adds a location and returns its id; a push of each of the three kinds starts in the
+// background (as after a save). Refused: no machine key (ErrNoSecretKey), a field as
 // typed (*BadTargetError), the backup bucket (ErrBackupBucket), a name or a place another target
 // has.
 func (s *Service) AddTarget(ctx context.Context, in TargetInput, by string) (int32, error) {
@@ -102,15 +103,14 @@ func (s *Service) AddTarget(ctx context.Context, in TargetInput, by string) (int
 	if err != nil {
 		return 0, err
 	}
+	s.startAllKinds(id, by)
 	return id, nil
 }
 
 // EditTarget saves an edit of target id, refused as AddTarget is (store.ErrNotFound when
 // there is no such target); a key left empty keeps the stored one, but keys that do not open
-// with this machine's key are entered both again. The three switches are kept as stored. After
-// the save a push of each kind that is on starts in the background (a location moved to another
-// place gets its kinds again); with the catalogue off, the first make no longer waits for its
-// check.
+// with this machine's key are entered both again. After the save a push of each of the three
+// kinds starts in the background (a location moved to another place gets its kinds again).
 func (s *Service) EditTarget(ctx context.Context, id int32, in TargetInput, by string) error {
 	if s.key == nil {
 		return ErrNoSecretKey
@@ -130,48 +130,17 @@ func (s *Service) EditTarget(ctx context.Context, id int32, in TargetInput, by s
 	if err := s.st.UpdatePublishTarget(ctx, t); err != nil {
 		return err
 	}
-	if stored.Enabled {
-		s.StartPush(id)
-	} else {
-		s.checked(id) // the first make no longer waits for its check
-	}
-	if stored.Nuclei {
-		s.StartNucleiPush(id)
-	}
-	if stored.Security {
-		s.StartSecurityPush(id)
-	}
+	s.startAllKinds(id, by)
 	return nil
 }
 
-// SwitchTarget switches one kind of location id on or off (the catalogue, the templates or the
-// security data), by itself: the other two stay. Switching on needs the machine's key
-// (ErrNoSecretKey); switching off never does. From off to on the kind's push starts in the
-// background; the catalogue switched off no longer holds the first make (its check). Nothing in a
-// bucket is deleted and no state is cleared. store.ErrNotFound when there is no such target; an
-// error for a kind that is none of the three.
-func (s *Service) SwitchTarget(ctx context.Context, id int32, kind store.TargetKind, on bool, by string) error {
-	if on && s.key == nil {
-		return ErrNoSecretKey
-	}
-	was, err := s.st.SwitchPublishTarget(ctx, id, kind, on, by, s.clock())
-	if err != nil {
-		return err
-	}
-	switch {
-	case on && !was:
-		switch kind {
-		case store.KindCatalogue:
-			s.StartPush(id)
-		case store.KindNuclei:
-			s.StartNucleiPush(id)
-		case store.KindSecurity:
-			s.StartSecurityPush(id)
-		}
-	case !on && kind == store.KindCatalogue:
-		s.checked(id) // the first make no longer waits for its check
-	}
-	return nil
+// startAllKinds starts, in the background, a push of the catalogue, of the templates and of the
+// security data to target id, under the name of the user who saved it; nothing happens without
+// Background.
+func (s *Service) startAllKinds(id int32, by string) {
+	s.StartPush(id, by)
+	s.StartNucleiPush(id, by)
+	s.StartSecurityPush(id, by)
 }
 
 // RemoveTarget removes target id from the list; nothing in its bucket is deleted, and the first

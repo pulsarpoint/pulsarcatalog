@@ -417,3 +417,109 @@ func DeleteNucleiArchive(ctx context.Context, b *blob.Bucket, key string) error 
 	}
 	return fmt.Errorf("publish: deleting %s failed (%s)", key, gcerrors.Code(err))
 }
+
+// listError is the error of a listing of prefix, as the listers give it: no bucket name, no
+// endpoint, and a refusal says the key may lack the list permission.
+func listError(ctx context.Context, prefix string, err error) error {
+	switch {
+	case ctx.Err() != nil:
+		return fmt.Errorf("publish: listing %s: %w", prefix, ctx.Err())
+	case gcerrors.Code(err) == gcerrors.PermissionDenied:
+		return fmt.Errorf("publish: listing %s was refused (%s): the target's key may lack the list permission", prefix, gcerrors.Code(err))
+	}
+	return fmt.Errorf("publish: listing %s failed (%s)", prefix, gcerrors.Code(err))
+}
+
+// ListIconSizes lists the icon objects the bucket holds (their keys, under IconsPrefix) with
+// their sizes in bytes. It only lists. Errors as ListIcons gives them.
+func ListIconSizes(ctx context.Context, b *blob.Bucket) (map[string]int64, error) {
+	out := map[string]int64{}
+	it := b.List(&blob.ListOptions{Prefix: IconsPrefix})
+	for {
+		o, err := it.Next(ctx)
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, listError(ctx, IconsPrefix, err)
+		}
+		if !o.IsDir {
+			out[o.Key] = o.Size
+		}
+	}
+}
+
+// ListNucleiArchiveSizes lists the archives the bucket holds, only those of the form
+// NucleiArchiveKey makes, with their sizes in bytes. It only lists. Errors as
+// ListNucleiArchives gives them.
+func ListNucleiArchiveSizes(ctx context.Context, b *blob.Bucket) (map[string]int64, error) {
+	out := map[string]int64{}
+	it := b.List(&blob.ListOptions{Prefix: NucleiArchivesPrefix})
+	for {
+		o, err := it.Next(ctx)
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, listError(ctx, NucleiArchivesPrefix, err)
+		}
+		if !o.IsDir && nucleiArchiveKey.MatchString(o.Key) {
+			out[o.Key] = o.Size
+		}
+	}
+}
+
+// ListFirst reads the first result of a listing under prefix (nothing is written): a bucket that
+// does not exist, or a key that may not list, is an error here, which an absent object is not.
+// Errors as the listers give them.
+func ListFirst(ctx context.Context, b *blob.Bucket, prefix string) error {
+	_, err := b.List(&blob.ListOptions{Prefix: prefix}).Next(ctx)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return listError(ctx, prefix, err)
+	}
+	return nil
+}
+
+// VersionSize is the size in bytes of version v's file, and whether it is there, read from the
+// object's attributes (the file is not read). The error carries no bucket name or endpoint.
+func VersionSize(ctx context.Context, b *blob.Bucket, v int64) (bytes int64, there bool, err error) {
+	key := VersionKey(v)
+	a, err := b.Attributes(ctx, key)
+	switch {
+	case err == nil:
+		return a.Size, true, nil
+	case gcerrors.Code(err) == gcerrors.NotFound:
+		return 0, false, nil
+	case ctx.Err() != nil:
+		return 0, false, fmt.Errorf("publish: reading %s: %w", key, ctx.Err())
+	}
+	return 0, false, fmt.Errorf("publish: reading %s failed (%s)", key, gcerrors.Code(err))
+}
+
+// ReadText reads the object under key as text, at most max bytes of it, for a check that
+// shows what a bucket holds whatever it is: ok is false when there is none; over is true when
+// the object is larger than max (text is then its first max bytes). The error never carries the
+// bucket's name or its endpoint.
+func ReadText(ctx context.Context, b *blob.Bucket, key string, max int64) (text string, ok, over bool, err error) {
+	r, err := b.NewReader(ctx, key, nil)
+	switch {
+	case err == nil:
+	case gcerrors.Code(err) == gcerrors.NotFound:
+		return "", false, false, nil
+	case ctx.Err() != nil:
+		return "", false, false, fmt.Errorf("publish: reading %s: %w", key, ctx.Err())
+	default:
+		return "", false, false, fmt.Errorf("publish: reading %s failed (%s)", key, gcerrors.Code(err))
+	}
+	defer r.Close()
+	data, err := io.ReadAll(io.LimitReader(r, max+1))
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return "", false, false, fmt.Errorf("publish: reading %s: %w", key, ctx.Err())
+	case err != nil:
+		return "", false, false, fmt.Errorf("publish: reading %s failed (%s)", key, gcerrors.Code(err))
+	case int64(len(data)) > max:
+		return string(data[:max]), true, true, nil
+	}
+	return string(data), true, false, nil
+}

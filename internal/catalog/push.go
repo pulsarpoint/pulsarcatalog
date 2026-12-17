@@ -26,7 +26,6 @@ const (
 	Failed     Outcome = "failed"     // a read or a write failed; Err says which (no endpoint, bucket or key)
 	Busy       Outcome = "busy"       // a push of the target runs already
 	Unreadable Outcome = "unreadable" // its keys do not decrypt with this machine's key (or it has none)
-	Off        Outcome = "off"        // the kind is switched off for the target
 	NoVersion  Outcome = "no_version" // no version is made yet
 	Gone       Outcome = "gone"       // the target was removed
 	Checked    Outcome = "checked"    // a first check: the target is not ahead; nothing written
@@ -68,8 +67,6 @@ func (r PushResult) Line() string {
 		return fmt.Sprintf("%s: a push of it runs already", r.Name)
 	case Unreadable:
 		return fmt.Sprintf("%s: not pushed: %s", r.Name, errUnreadableKeys)
-	case Off:
-		return fmt.Sprintf("%s: its catalogue is switched off, not pushed", r.Name)
 	case NoVersion:
 		return fmt.Sprintf("%s: no version is made yet", r.Name)
 	case Checked:
@@ -110,17 +107,23 @@ func (s *Service) keys(t store.PublishTarget) (access, secretKey string, ok bool
 // it takes the target's push lock without waiting (Busy when a push of it runs). It is each
 // background push's work. The icon objects the target lacks are those its record (written as
 // each is uploaded) does not name.
-func (s *Service) Push(ctx context.Context, id int32) PushResult { return s.push(ctx, id, false) }
+func (s *Service) Push(ctx context.Context, id int32, by string) PushResult {
+	return s.push(ctx, id, false, by)
+}
 
-// PushNow is Push for the buttons ("Push now", "Push to all") and a save: it also lists the
+// PushNow is Push for the buttons ("Publish", "Publish all") and a save: it also lists the
 // target's v1/icons/ and uploads every icon object of the newest version that is not there,
 // also when the pointer already names the newest version (an object deleted in the store).
-func (s *Service) PushNow(ctx context.Context, id int32) PushResult { return s.push(ctx, id, true) }
+func (s *Service) PushNow(ctx context.Context, id int32, by string) PushResult {
+	return s.push(ctx, id, true, by)
+}
 
-func (s *Service) push(ctx context.Context, id int32, list bool) PushResult {
-	return s.locked(ctx, id, func(lock *store.SessionLock) PushResult {
+// push is one publish of the catalogue to location id, and one task: by is who started it.
+func (s *Service) push(ctx context.Context, id int32, list bool, by string) PushResult {
+	run := s.beginTarget(ctx, store.TaskPublishCatalogue, id, by)
+	res := s.locked(ctx, id, func(lock *store.SessionLock) PushResult {
 		for {
-			r := s.pushOnce(ctx, lock, id, list)
+			r := s.pushOnce(ctx, lock, id, list, run)
 			if r.Outcome == moved {
 				continue // pushed again to where the target is now
 			}
@@ -131,10 +134,13 @@ func (s *Service) push(ctx context.Context, id int32, list bool) PushResult {
 			// this target's lock held and left it
 			f, ok, err := s.st.PublishedFileInfo(ctx)
 			if err != nil || !ok || f.Version <= r.Version {
+				s.checkAfter(ctx, run, id, store.CheckCatalogue, r) // the publish's last step, inside its lock
 				return r
 			}
 		}
 	})
+	run.endPublish(res, res.Line())
+	return res
 }
 
 // locked runs work under target id's push lock, taken without waiting: Busy when another
@@ -163,10 +169,11 @@ type target struct {
 	t   store.PublishTarget
 	b   *blob.Bucket
 	r   PushResult
+	run *Run // the task of the publish this is the view of; nil: none
 }
 
 // open reads target id and opens its bucket. A result is returned instead (done true) when
-// the target is gone or off, when no version is made yet (needVersion), when its keys do not
+// the target is gone, when no version is made yet (needVersion), when its keys do not
 // open (noted once in last_error), or when the bucket cannot be opened.
 func (s *Service) openTarget(ctx context.Context, id int32) (tg *target, r PushResult, done bool) {
 	t, err := s.st.PublishTarget(ctx, id)
@@ -177,10 +184,6 @@ func (s *Service) openTarget(ctx context.Context, id int32) (tg *target, r PushR
 		return nil, PushResult{ID: id, Outcome: Failed, Err: err}, true
 	}
 	tg = &target{s: s, ctx: ctx, t: t, r: PushResult{ID: id, Name: t.Name}}
-	if !t.Enabled {
-		tg.r.Outcome = Off
-		return nil, tg.r, true
-	}
 	b, ok, err := s.openBucket(t)
 	if !ok {
 		tg.r.Outcome = Unreadable
@@ -250,7 +253,8 @@ func (tg *target) fileThere(v int64, sha string) (there, same bool, err error) {
 // ahead case; missing, it is written (conditionally as well); then latest.json, only while the
 // push lock is held; then the version is recorded, only when the target is still where the
 // push read it (moved: the push starts again).
-func (s *Service) pushOnce(ctx context.Context, lock *store.SessionLock, id int32, list bool) PushResult {
+func (s *Service) pushOnce(ctx context.Context, lock *store.SessionLock, id int32, list bool, run *Run) PushResult {
+	run.Look("Reading what the target holds", 0, 0)
 	f, icons, ok, err := s.st.PublishedFileWithIcons(ctx)
 	if err != nil {
 		return PushResult{ID: id, Outcome: Failed, Err: err}
@@ -260,6 +264,7 @@ func (s *Service) pushOnce(ctx context.Context, lock *store.SessionLock, id int3
 		return r
 	}
 	defer tg.b.Close()
+	tg.run = run
 	if !ok {
 		tg.r.Outcome = NoVersion
 		return tg.r
@@ -291,6 +296,7 @@ func (s *Service) pushOnce(ctx context.Context, lock *store.SessionLock, id int3
 	case there && !same:
 		return tg.ahead(f.Version)
 	case !there:
+		tg.run.Step("Version file", 0, 0)
 		switch err := publish.PutVersion(ctx, tg.b, f.Version, f.File); {
 		case errors.Is(err, publish.ErrVersionExists):
 			// written meanwhile by someone else: it must be there now, with our bytes
@@ -318,6 +324,7 @@ func (s *Service) pushOnce(ctx context.Context, lock *store.SessionLock, id int3
 		if err := lock.Held(ctx); err != nil {
 			return tg.fail(fmt.Errorf("version %d written, latest.json not: the push lock was lost", f.Version))
 		}
+		tg.run.Step("Pointer", 0, 0)
 		p := publish.Pointer{Version: f.Version, SHA256: f.SHA256, Bytes: f.Bytes, CreatedAt: f.CreatedAt.UTC().Format(publish.TimeFormat)}
 		if err := publish.WritePointer(ctx, tg.b, p); err != nil {
 			return tg.fail(err)
@@ -386,7 +393,9 @@ func (tg *target) pushIcons(v int64, icons []store.IconObject, list bool) (uploa
 		}
 		return PushResult{}, false
 	}
-	for _, ic := range icons {
+	total := int64(len(icons))
+	for i, ic := range icons {
+		tg.run.Look("Icons", int64(i), total)
 		key := publish.IconKey(ic.SHA256, ic.ContentType)
 		if list && listed[key] {
 			if !held[ic.SHA256] {
@@ -411,6 +420,7 @@ func (tg *target) pushIcons(v int64, icons []store.IconObject, list bool) (uploa
 			}
 			return uploaded, tg.fail(fmt.Errorf("publish: the database holds no file for %s", key)), true
 		}
+		tg.run.Step("Icons", int64(i), total)
 		if err := publish.PutIcon(ctx, tg.b, key, ic.ContentType, data); err != nil {
 			return uploaded, tg.fail(err), true
 		}
@@ -419,6 +429,7 @@ func (tg *target) pushIcons(v int64, icons []store.IconObject, list bool) (uploa
 			return uploaded, r, true
 		}
 	}
+	tg.run.Look("Icons", total, total)
 	return uploaded, PushResult{}, false
 }
 
@@ -464,10 +475,10 @@ func (s *Service) check(ctx context.Context, id int32) PushResult {
 	}()
 }
 
-// CheckTargets runs the first check of every target that is on, each on its own, and waits
+// CheckTargets runs the first check of every target, each on its own, and waits
 // for all of them (the commands run it before their make). The results are by name.
 func (s *Service) CheckTargets(ctx context.Context) ([]PushResult, error) {
-	targets, err := s.st.EnabledPublishTargets(ctx)
+	targets, err := s.st.PublishTargetRefs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -481,15 +492,15 @@ func (s *Service) CheckTargets(ctx context.Context) ([]PushResult, error) {
 }
 
 // ErrChecksPending is Make's error while the first make after the start waits for the first
-// check of every target that is on (CheckFirst); pending stays set, and the make runs when the
+// check of every target (CheckFirst); pending stays set, and the make runs when the
 // last check has returned.
-var ErrChecksPending = errors.New("the first make after the start waits for the first check of every publish target whose catalogue is on")
+var ErrChecksPending = errors.New("the first make after the start waits for the first check of every publish target")
 
-// CheckFirst starts the first check of every target that is on, in the background, and holds
+// CheckFirst starts the first check of every target, in the background, and holds
 // every make until each has returned (ok, ahead or failed): a target ahead of the database (a
 // restore of an older dump) raises the floor before any number is taken. A request's make
 // answers busy meanwhile. A check that never returns holds the first make: there is no timeout
-// (no measurement); WaitingFor names it, and switching it off or removing it releases it. A
+// (no measurement); WaitingFor names it, and removing it releases it. A
 // check waits for a push of its target that runs. When the last check has returned, the make
 // runs and the targets behind are pushed. The hold is on when it is called, before the targets
 // are read: serve calls it once, at start, before it serves and before its jobs run.
@@ -500,7 +511,7 @@ func (s *Service) CheckFirst(ctx context.Context) {
 	if beforeTargetsRead != nil {
 		beforeTargetsRead()
 	}
-	targets, err := s.st.EnabledPublishTargets(ctx)
+	targets, err := s.st.PublishTargetRefs(ctx)
 	if err != nil {
 		s.logf("the first check of the publish targets could not read them; making without it: %v", err)
 		s.gateMu.Lock()
@@ -530,7 +541,7 @@ func (s *Service) CheckFirst(ctx context.Context) {
 	}
 }
 
-// checked marks target id's first check as returned (or released: the target is off or
+// checked marks target id's first check as returned (or released: the target is
 // removed); after the last one the gate opens and the make runs.
 func (s *Service) checked(id int32) {
 	s.gateMu.Lock()
@@ -560,7 +571,7 @@ func (s *Service) afterChecks(ctx context.Context) {
 	case v != 0:
 		s.logf("made version %d", v)
 	}
-	s.pushInBackground(true, false)
+	s.pushInBackground(true, false, BySchedule)
 }
 
 // checking says whether the first make still waits for a first check.
@@ -583,25 +594,25 @@ func (s *Service) WaitingFor() []string {
 	return names
 }
 
-// PushAll pushes to every target that is on, each on its own and at the same time, and waits
+// PushAll pushes to every target, each on its own and at the same time, and waits
 // for all of them (the commands, the tests). behindOnly leaves out the targets that hold the
 // newest version already. When a target was ahead of the database, a version above it is
 // made after the whole batch has returned and pushed once more (its result replaces the
 // first). The results are by name.
-func (s *Service) PushAll(ctx context.Context, behindOnly bool) ([]PushResult, error) {
-	res, _, err := s.pushAllRetry(ctx, behindOnly)
+func (s *Service) PushAll(ctx context.Context, behindOnly bool, by string) ([]PushResult, error) {
+	res, _, err := s.pushAllRetry(ctx, behindOnly, by)
 	return res, err
 }
 
-// PushEverywhere is PushAll of every target that is on (the commands); made is the version made
+// PushEverywhere is PushAll of every target (the commands); made is the version made
 // above a target that was ahead (0: none).
-func (s *Service) PushEverywhere(ctx context.Context) (res []PushResult, made int64, err error) {
-	return s.pushAllRetry(ctx, false)
+func (s *Service) PushEverywhere(ctx context.Context, by string) (res []PushResult, made int64, err error) {
+	return s.pushAllRetry(ctx, false, by)
 }
 
 // pushAllRetry is PushAll; made is the version made above a target that was ahead (0: none).
-func (s *Service) pushAllRetry(ctx context.Context, behindOnly bool) ([]PushResult, int64, error) {
-	res, err := s.pushAll(ctx, behindOnly)
+func (s *Service) pushAllRetry(ctx context.Context, behindOnly bool, by string) ([]PushResult, int64, error) {
+	res, err := s.pushAll(ctx, behindOnly, by)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -612,7 +623,7 @@ func (s *Service) pushAllRetry(ctx context.Context, behindOnly bool) ([]PushResu
 	if err != nil {
 		return res, 0, err
 	}
-	again, err := s.pushAll(ctx, true)
+	again, err := s.pushAll(ctx, true, by)
 	if err != nil {
 		return res, made, err
 	}
@@ -624,7 +635,7 @@ func (s *Service) pushAllRetry(ctx context.Context, behindOnly bool) ([]PushResu
 	return res, made, nil
 }
 
-func (s *Service) pushAll(ctx context.Context, behindOnly bool) ([]PushResult, error) {
+func (s *Service) pushAll(ctx context.Context, behindOnly bool, by string) ([]PushResult, error) {
 	ids, err := s.toPush(ctx, behindOnly)
 	if err != nil {
 		return nil, err
@@ -632,16 +643,16 @@ func (s *Service) pushAll(ctx context.Context, behindOnly bool) ([]PushResult, e
 	res := make([]PushResult, len(ids))
 	var wg sync.WaitGroup
 	for i, id := range ids {
-		wg.Go(func() { res[i] = s.Push(ctx, id) })
+		wg.Go(func() { res[i] = s.Push(ctx, id, by) })
 	}
 	wg.Wait()
 	return res, nil
 }
 
-// toPush lists the targets that are on (by name), without those that hold the newest
+// toPush lists the targets (by name), without those that hold the newest
 // version already when behindOnly.
 func (s *Service) toPush(ctx context.Context, behindOnly bool) ([]int32, error) {
-	targets, err := s.st.EnabledPublishTargets(ctx)
+	targets, err := s.st.PublishTargetRefs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -665,10 +676,10 @@ func (s *Service) toPush(ctx context.Context, behindOnly bool) ([]int32, error) 
 	return ids, nil
 }
 
-// pushInBackground starts one batch: a push of every target that is on (behind only, or all)
+// pushInBackground starts one batch: a push of every target (behind only, or all)
 // when Background is set, each on its own; list makes each a PushNow. It returns at once. While
 // the first make waits for the first checks nothing is started: the end of the checks pushes.
-func (s *Service) pushInBackground(behindOnly, list bool) {
+func (s *Service) pushInBackground(behindOnly, list bool, by string) {
 	ctx := s.background()
 	if ctx == nil || ctx.Err() != nil || s.checking() {
 		return
@@ -678,23 +689,23 @@ func (s *Service) pushInBackground(behindOnly, list bool) {
 		s.logf("pushing: reading the targets failed, the next tick tries again: %v", err)
 		return
 	}
-	s.startBatch(ctx, ids, list)
+	s.startBatch(ctx, ids, list, by)
 }
 
 // StartPush starts a push of target id in the background (a button, a save) and returns at
 // once; nothing happens without Background.
-func (s *Service) StartPush(id int32) {
+func (s *Service) StartPush(id int32, by string) {
 	ctx := s.background()
 	if ctx == nil || ctx.Err() != nil { // none, or serve is stopping
 		return
 	}
-	s.startBatch(ctx, []int32{id}, true)
+	s.startBatch(ctx, []int32{id}, true, by)
 }
 
 // startBatch pushes ids, each on its own. A target found ahead does not make a version by
 // itself: when the whole batch has returned (so every target of it has raised the floor), a
 // version above them is made (when the publish lock is free), which is pushed in its turn.
-func (s *Service) startBatch(ctx context.Context, ids []int32, list bool) {
+func (s *Service) startBatch(ctx context.Context, ids []int32, list bool, by string) {
 	if len(ids) == 0 {
 		return
 	}
@@ -704,7 +715,7 @@ func (s *Service) startBatch(ctx context.Context, ids []int32, list bool) {
 		var wg sync.WaitGroup
 		for _, id := range ids {
 			wg.Go(func() {
-				r := s.push(ctx, id, list)
+				r := s.push(ctx, id, list, by)
 				switch {
 				case r.Outcome == Pushed, r.Outcome == Failed, r.Outcome == Ahead, r.Outcome == Unreadable && !r.quiet:
 					s.logf("publish target %s", r.Line())
@@ -725,16 +736,18 @@ func (s *Service) startBatch(ctx context.Context, ids []int32, list bool) {
 	})
 }
 
-// StartPushAll starts a push of every target that is on (behindOnly: only those that do not
+// StartPushAll starts a push of every target (behindOnly: only those that do not
 // hold the newest version) in the background and returns at once. All of them (the button) is
 // a PushNow of each.
-func (s *Service) StartPushAll(behindOnly bool) { s.pushInBackground(behindOnly, !behindOnly) }
+func (s *Service) StartPushAll(behindOnly bool, by string) {
+	s.pushInBackground(behindOnly, !behindOnly, by)
+}
 
-// MakeAndPush is the commands' publish: check every target that is on, make the version
-// (waiting for the publish lock), then push to every target that is on and wait for the
+// MakeAndPush is the commands' publish: check every target, make the version
+// (waiting for the publish lock), then push to every target and wait for the
 // pushes. A push that fails is in its result, not in the error: the error is the make's. The
 // version is the newest made by this call (0: none).
-func (s *Service) MakeAndPush(ctx context.Context) (int64, []PushResult, error) {
+func (s *Service) MakeAndPush(ctx context.Context, by string) (int64, []PushResult, error) {
 	if _, err := s.CheckTargets(ctx); err != nil {
 		return 0, nil, err
 	}
@@ -742,7 +755,7 @@ func (s *Service) MakeAndPush(ctx context.Context) (int64, []PushResult, error) 
 	if err != nil {
 		return 0, nil, err
 	}
-	res, made, err := s.pushAllRetry(ctx, false)
+	res, made, err := s.pushAllRetry(ctx, false, by)
 	if made != 0 {
 		v = made
 	}

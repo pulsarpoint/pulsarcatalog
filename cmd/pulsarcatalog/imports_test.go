@@ -373,7 +373,7 @@ func TestAMergeSkipsARecordItCannotRead(t *testing.T) {
 	}
 }
 
-// The commands make the version, push it to every target that is on and print each target's
+// The commands make the version, push it to every target and print each target's
 // result; a push that fails does not fail the command. Nothing printed names an endpoint, a
 // bucket or a key.
 func TestTheCommandsPrintEachTargetsResult(t *testing.T) {
@@ -400,12 +400,9 @@ func TestTheCommandsPrintEachTargetsResult(t *testing.T) {
 	}
 	svc := catalog.New(store.New(c.db()), time.Now, catalog.WithKey(key))
 	for name, bucket := range map[string]string{"good": "good-bucket-value", "dead": "dead-bucket-value"} {
-		id, err := svc.AddTarget(t.Context(), catalog.TargetInput{Name: name, Endpoint: "https://" + name + "-endpoint-value.example",
+		_, err := svc.AddTarget(t.Context(), catalog.TargetInput{Name: name, Endpoint: "https://" + name + "-endpoint-value.example",
 			Bucket: bucket, AccessKey: "access-key-value", SecretKey: "secret-key-value"}, "owner")
 		if err != nil {
-			t.Fatal(err)
-		}
-		if err := svc.SwitchTarget(t.Context(), id, store.KindCatalogue, true, "owner"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -479,12 +476,9 @@ func TestTheCommandsCheckTheTargetsBeforeTheMake(t *testing.T) {
 		t.Fatal(err)
 	}
 	added := catalog.New(store.New(c.db()), time.Now, catalog.WithKey(key))
-	id, err := added.AddTarget(t.Context(), catalog.TargetInput{Name: "r2",
+	_, err = added.AddTarget(t.Context(), catalog.TargetInput{Name: "r2",
 		Endpoint: "https://s3.example", Bucket: "b", AccessKey: "a", SecretKey: "s"}, "owner")
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := added.SwitchTarget(t.Context(), id, store.KindCatalogue, true, "owner"); err != nil {
 		t.Fatal(err)
 	}
 	code, o, errb := c.run("import", "custom", "-dir", testdata.Path("custom"))

@@ -43,6 +43,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	defer closeDB()
 	logf := func(format string, args ...any) { fmt.Fprintf(stderr, "pulsarcatalog: "+format+"\n", args...) }
 	svc := openCatalog(cfg, st, catalog.WithLog(logf))
+	// no task runs yet, before anything can start a run: one left running is one a stop or a crash cut off
+	if err := svc.InterruptRunningTasks(ctx); err != nil {
+		logf("running tasks not cleared: %v", err)
+	}
 	// every version made is pushed at once in the background; a stop ends the pushes
 	svc.Background(ctx)
 	defer svc.Wait()
@@ -65,7 +69,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err != nil {
 		return fail(stderr, fmt.Errorf("cannot listen on %s: %w", cfg.Listen, err))
 	}
-	// the first check of every target that is on, before anything can make a version: the
+	// the first check of every target, before anything can make a version: the
 	// hold is on from here, before the server serves and the jobs run (a request's make answers
 	// busy, an import's make is held, pending stays); the first make runs when every check has returned
 	svc.CheckFirst(ctx)
@@ -78,7 +82,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "pulsarcatalog: warning: %s\n", nonLoopbackWarning)
 	}
 
-	// Making versions runs beside the server. At start every target that is on gets its first
+	// Making versions runs beside the server. At start every target gets its first
 	// check (a target ahead of the database, after a restore of an older dump, raises the floor)
 	// and no make runs until each check has returned; then one make runs whatever the flag says
 	// (a make cut off by a stop has taken it already) and the targets behind are pushed. Then on
@@ -331,24 +335,37 @@ func periodic(ctx context.Context, every time.Duration, jobs ...func(context.Con
 	}
 }
 
+// pruneEvery is the least time between two prunes of the old tasks.
+const pruneEvery = 24 * time.Hour
+
 // publishTick is the publish job of every tick: first the merge of every source's newest
 // import that is not merged (its merge failed, Service.MergeUnmerged), so its version is the
-// one the snapshot names, then the make while pending, then a push of every target that is on
+// one the snapshot names, then the make while pending, then a push of every target
 // and behind (in the background, each on its own: a target that failed is tried again here).
 // Then the security set (Service.StartSecuritySet, in the background: a make when one is needed,
-// then a push of every target that takes it), before the templates, so that their early return
+// then a push of every target), before the templates, so that their early return
 // never skips it. Then the Nuclei templates: their archives are made while a change waits, and
-// pushed to every target that takes them (in the background, each on its own; a push
+// pushed to every target (in the background, each on its own; a push
 // makes what is still pending first, and pushes nothing when that fails). While an import of
 // templates is being written (store.ErrNucleiWriting) neither is done in this round: one line
-// says so, nothing is recorded on a target, and the next tick does both.
+// says so, nothing is recorded on a target, and the next tick does both. Last, in every case,
+// the checks that are due (Service.StartChecksDue, in the background): a location with a kind never
+// checked, or last checked a day ago, is read from its bucket and its state recorded.
 func publishTick(svc *catalog.Service, logf func(string, ...any)) func(context.Context) {
+	var lastPrune time.Time // of this process: the old tasks are pruned at the first tick and then once a day
 	return func(ctx context.Context) {
+		if lastPrune.IsZero() || time.Since(lastPrune) > pruneEvery {
+			lastPrune = time.Now()
+			if err := svc.PruneTasks(ctx); err != nil {
+				logf("old tasks not pruned: %v", err)
+			}
+		}
 		mergeUnmergedLogged(ctx, svc, logf)
 		makeLogged(ctx, svc.MakeIfPending, logf)
-		svc.StartPushAll(true)
-		svc.StartSecuritySet()
-		_, err := svc.MakeNucleiIfPending(ctx)
+		defer svc.StartChecksDue() // last: after every path below, and the early return
+		svc.StartPushAll(true, catalog.BySchedule)
+		svc.StartSecuritySet(catalog.BySchedule)
+		_, err := svc.MakeNucleiIfPending(ctx, catalog.BySchedule)
 		switch {
 		case errors.Is(err, store.ErrNucleiWriting):
 			logf("the Nuclei templates are made and pushed at the next tick: an import is being written")
@@ -356,7 +373,7 @@ func publishTick(svc *catalog.Service, logf func(string, ...any)) func(context.C
 		case err != nil:
 			logf("making the Nuclei template archives failed, retried every %s while a change waits: %v", periodicEvery, err)
 		}
-		svc.StartNucleiPushAll()
+		svc.StartNucleiPushAll(catalog.BySchedule)
 	}
 }
 

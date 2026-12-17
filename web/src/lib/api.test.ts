@@ -89,22 +89,12 @@ describe('api client', () => {
 		expect(calls.map((c) => c[0])).toEqual(['/api/publish-targets/3/security/push']);
 		expect(calls[0][1]).toMatchObject({ method: 'POST' });
 	});
-	it('switches a kind of a target with a PUT, and publishes the security data to all with a POST', async () => {
-		const f = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+	it('publishes the security data to all with a POST', async () => {
+		const f = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 202 }));
 		vi.stubGlobal('fetch', f);
-		await api.switchPublishTarget(3, 'security', true);
 		await api.pushSecurityAll();
 		const calls = f.mock.calls as unknown as [string, RequestInit][];
-		expect(calls[0][0]).toBe('/api/publish-targets/3/switches/security');
-		expect(calls[0][1]).toMatchObject({ method: 'PUT', body: '{"on":true}' });
-		expect(calls[1][0]).toBe('/api/publish-targets/security/push');
-		expect(calls[1][1]).toMatchObject({ method: 'POST' });
-	});
-	it('says the refusal of a target that does not take the security data', async () => {
-		const msg = 'This target does not take the security data: switch it on, with its Security data, to publish it there.';
-		vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: msg, code: 'conflict' }), { status: 409 })));
-		const err = await api.pushSecurityTarget(3).catch((e) => e);
-		expect(err).toBeInstanceOf(ApiError);
-		expect(err).toMatchObject({ status: 409, code: 'conflict', message: msg });
+		expect(calls.map((c) => c[0])).toEqual(['/api/publish-targets/security/push']);
+		expect(calls[0][1]).toMatchObject({ method: 'POST' });
 	});
 });

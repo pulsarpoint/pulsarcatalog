@@ -5,7 +5,7 @@
 // (429), conflict (409, an import of the source or a merge is running, the registry bucket is
 // not set up or its check is running, a security list's import is running or the lists are off, the names for search are building, a backup or a restore is running,
 // the backup is not set up, a publish target's name or place is taken, a key's name is taken, the machine has no
-// secret key, or the target is off), internal (500) and unavailable (503, the sign-in limit's store failed).
+// secret key), internal (500) and unavailable (503, the sign-in limit's store failed).
 package api
 
 import (
@@ -137,12 +137,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/backups", s.authed(s.backUpNow))
 	mux.Handle("POST /api/backups/restore", s.authed(s.restore))
 	mux.Handle("DELETE /api/backups/old-databases/{name}", s.authed(s.deleteOldDatabase))
+	mux.Handle("GET /api/tasks", s.authed(s.tasks))
 	mux.Handle("GET /api/publish-targets", s.authed(s.publishTargets))
 	mux.Handle("POST /api/publish-targets", s.authed(s.addPublishTarget))
 	mux.Handle("PUT /api/publish-targets/{id}", s.authed(s.savePublishTarget))
-	mux.Handle("PUT /api/publish-targets/{id}/switches/{kind}", s.authed(s.switchTarget))
 	mux.Handle("DELETE /api/publish-targets/{id}", s.authed(s.removePublishTarget))
 	mux.Handle("POST /api/publish-targets/{id}/push", s.authed(s.pushPublishTarget))
+	mux.Handle("POST /api/publish-targets/{id}/check", s.authed(s.checkPublishTarget))
 	mux.Handle("POST /api/publish-targets/push", s.authed(s.pushAllPublishTargets))
 	mux.Handle("POST /api/publish-targets/{id}/nuclei/push", s.authed(s.pushNucleiTarget))
 	mux.Handle("POST /api/publish-targets/nuclei/push", s.authed(s.pushNucleiAll))

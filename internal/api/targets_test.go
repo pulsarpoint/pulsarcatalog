@@ -14,6 +14,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
 type targetAnswer struct {
@@ -23,7 +24,6 @@ type targetAnswer struct {
 	Region        string     `json:"region"`
 	Bucket        string     `json:"bucket"`
 	Prefix        string     `json:"prefix"`
-	Enabled       bool       `json:"enabled"`
 	Credentials   string     `json:"credentials"`
 	PushedVersion int64      `json:"pushed_version"`
 	PushedAt      *time.Time `json:"pushed_at"`
@@ -89,7 +89,7 @@ func TestPublishTargetsAreManagedAndNeverShowAKey(t *testing.T) {
 	if !a.MachineKey || a.Newest != nil || a.Items == nil || len(a.Items) != 0 || a.Total != 0 {
 		t.Fatalf("before anything: %+v", a)
 	}
-	id := e.addOn(c, targetBody("r2", "catalog", "access-key-value", "secret-key-value"))
+	id := e.addTarget(c, targetBody("r2", "catalog", "access-key-value", "secret-key-value"))
 	if _, err := e.cat.Make(t.Context()); err != nil { // the version's pushes run in the background
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestPublishTargetsAreManagedAndNeverShowAKey(t *testing.T) {
 	got := a.Items[0]
 	if a.Newest == nil || a.Newest.Version != 1 || a.Newest.Bytes == 0 || len(a.Newest.SHA256) != 64 || a.Total != 1 ||
 		got.ID != id || got.Name != "r2" || got.Endpoint != "https://s3.example" || got.Region != "auto" || got.Bucket != "catalog" ||
-		!got.Enabled || got.Credentials != "set" || got.PushedAt == nil || got.LastError != "" {
+		got.Credentials != "set" || got.PushedAt == nil || got.LastError != "" {
 		t.Fatalf("%s", raw)
 	}
 	for _, s := range []string{"access-key-value", "secret-key-value", "access_key", "secret_key"} {
@@ -137,8 +137,8 @@ func TestPublishTargetsAreManagedAndNeverShowAKey(t *testing.T) {
 func TestPublishTargetRefusals(t *testing.T) {
 	e := newEnv(t)
 	c := e.owner()
-	e.addOn(c, targetBody("r2", "catalog", "a", "s"))
-	off := e.addTarget(c, targetBody("off", "off-bucket", "a", "s"))
+	e.addTarget(c, targetBody("r2", "catalog", "a", "s"))
+	e.addTarget(c, targetBody("second", "second-bucket", "a", "s"))
 	errCode(t, e.do("POST", "/api/publish-targets", targetBody("r2", "other", "a", "s"), "", c), 409, "conflict")
 	errCode(t, e.do("POST", "/api/publish-targets", targetBody("r2b", "catalog", "a", "s"), "", c), 409, "conflict")
 	backup, _ := json.Marshal(map[string]any{"name": "b", "endpoint": backupEndpoint + "/", "bucket": backupBucket,
@@ -151,8 +151,6 @@ func TestPublishTargetRefusals(t *testing.T) {
 	errCode(t, e.do("POST", "/api/publish-targets", targetBody("new", "new", "a", ""), "", c), 400, "bad_request")
 	errCode(t, e.do("POST", "/api/publish-targets", `not json`, "", c), 400, "bad_request")
 	errCode(t, e.do("POST", "/api/publish-targets", `{"name":"x"}`, "", c), 400, "bad_request")
-	// a push of a target whose catalogue is off
-	errCode(t, e.do("POST", fmt.Sprintf("/api/publish-targets/%d/push", off), "", "", c), 409, "conflict")
 	// without the machine's key: a plain text, and no save
 	h := api.New(e.st, catalog.New(e.st, e.clk.now), e.clk.now).Handler()
 	r := httptest.NewRequest("POST", "/api/publish-targets", strings.NewReader(targetBody("k", "k", "a", "s")))
@@ -179,12 +177,11 @@ func TestPublishTargetRoutesNeedASession(t *testing.T) {
 	e := newEnv(t)
 	e.unknownKeys()
 	c := e.owner()
-	id := e.addOn(c, targetBody("r2", "catalog", "a", "s"))
+	id := e.addTarget(c, targetBody("r2", "catalog", "a", "s"))
 	routes := []struct{ method, path, body string }{
 		{"GET", "/api/publish-targets", ""},
 		{"POST", "/api/publish-targets", targetBody("x", "x", "a", "s")},
 		{"PUT", fmt.Sprintf("/api/publish-targets/%d", id), targetBody("x", "x", "", "")},
-		{"PUT", fmt.Sprintf("/api/publish-targets/%d/switches/nuclei", id), `{"on":true}`},
 		{"DELETE", fmt.Sprintf("/api/publish-targets/%d", id), ""},
 		{"POST", fmt.Sprintf("/api/publish-targets/%d/push", id), ""},
 		{"POST", "/api/publish-targets/push", ""},
@@ -215,7 +212,7 @@ func TestAnAcceptReturnsWhileATargetHangs(t *testing.T) {
 	e.mu.Lock()
 	e.hang["slow"] = true
 	e.mu.Unlock()
-	e.addOn(c, targetBody("slow", "slow", "a", "s"))
+	e.addTarget(c, targetBody("slow", "slow", "a", "s"))
 	// the deadline is the test's: an accept that waited for the bucket would end with it
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -252,7 +249,7 @@ func TestThePageNamesTheTargetTheFirstMakeWaitsFor(t *testing.T) {
 	e.mu.Lock()
 	e.hang["slow"] = true
 	e.mu.Unlock()
-	e.addOn(c, targetBody("slow", "slow", "a", "s"))
+	e.addTarget(c, targetBody("slow", "slow", "a", "s"))
 	e.cat.CheckFirst(e.bg)
 	w := e.do("GET", "/api/publish-targets", "", "", c)
 	var a struct {
@@ -272,7 +269,7 @@ func TestThePageNamesTheTargetTheFirstMakeWaitsFor(t *testing.T) {
 func TestThePageShowsTheIconsPushedOfTheIconsTotal(t *testing.T) {
 	e := newEnv(t)
 	c := e.owner()
-	id := e.addOn(c, targetBody("r2", "catalog", "access-key-value", "secret-key-value"))
+	id := e.addTarget(c, targetBody("r2", "catalog", "access-key-value", "secret-key-value"))
 	b := source.Batch{Source: source.Wappalyzer, Version: "a", Records: []source.Record{
 		{Kind: "technology", Key: "A", Document: json.RawMessage(`{"icon":"A.svg"}`)},
 		{Kind: "technology", Key: "B", Document: json.RawMessage(`{"icon":"B.svg"}`)},
@@ -297,5 +294,52 @@ func TestThePageShowsTheIconsPushedOfTheIconsTotal(t *testing.T) {
 	a, raw = e.targets(c)
 	if a.Items[0].IconsPushed == nil || *a.Items[0].IconsPushed != 0 || *a.Newest.Icons != 2 {
 		t.Fatalf("%s", raw)
+	}
+}
+
+// Every button that publishes records who pressed it: the three of a location and the three "to
+// all".
+func TestThePublishButtonsRecordWhoPressed(t *testing.T) {
+	e := newEnv(t)
+	c := e.owner()
+	e.storeSecuritySet()
+	id := e.addTarget(c, locationBody("r2"))
+	e.cat.Wait()
+	routes := []struct{ path, kind string }{
+		{fmt.Sprintf("/api/publish-targets/%d/push", id), "publish-catalogue"},
+		{fmt.Sprintf("/api/publish-targets/%d/nuclei/push", id), "publish-templates"},
+		{fmt.Sprintf("/api/publish-targets/%d/security/push", id), "publish-security"},
+		{"/api/publish-targets/push", "publish-catalogue"},
+		{"/api/publish-targets/nuclei/push", "publish-templates"},
+		{"/api/publish-targets/security/push", "publish-security"},
+	}
+	for _, rt := range routes {
+		var before int64
+		if rows, _, err := e.st.Tasks(t.Context(), store.TaskFilter{}, 1); err == nil && len(rows) > 0 {
+			before = rows[0].ID
+			for _, r := range rows {
+				before = max(before, r.ID)
+			}
+		}
+		if w := e.do("POST", rt.path, "", "", c); w.Code != http.StatusAccepted {
+			t.Fatalf("%s: %d %s", rt.path, w.Code, w.Body)
+		}
+		e.cat.Wait()
+		rows, _, err := e.st.Tasks(t.Context(), store.TaskFilter{Kind: store.TaskKind(rt.kind)}, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, r := range rows {
+			if r.ID > before {
+				found = true
+				if r.StartedBy != "owner" || r.TargetID != id {
+					t.Errorf("%s: %+v", rt.path, r)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s recorded no %s task", rt.path, rt.kind)
+		}
 	}
 }

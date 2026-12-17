@@ -303,9 +303,10 @@ func (r *restoreRun) check(ctx context.Context, workDSN string) error {
 // leaves the lists' rows out, so each is imported at the next tick) and none of a Nuclei source (each
 // waits with its saved commit and is read again at the next tick); the live newest published version
 // (or the live floor, when higher) as the restored database's version floor, with pending set,
-// so no number at or below the live newest is made again, whatever a target that is off or down
+// so no number at or below the live newest is made again, whatever a target that is down
 // holds; the restored decisions' revision as the Nuclei floor of every target (a pointer above it
-// is ahead until a push or "Publish anyway"); and signs everybody out (the dump's sessions are not the people's of now).
+// is ahead until a push or "Publish anyway"); no check of a target (each kind reads "not checked yet"
+// until the next tick checks it); and signs everybody out (the dump's sessions are not the people's of now).
 func (r *restoreRun) record(ctx context.Context, workDSN string) error {
 	s := r.s
 	liveBackup, hasBackup, err := s.c.Store.ScheduleRun(ctx, "backup")
@@ -351,6 +352,9 @@ func (r *restoreRun) record(ctx context.Context, workDSN string) error {
 		return err
 	}
 	if err := ws.SetNucleiFloors(ctx); err != nil { // a target's pointer above the restored decisions is ahead
+		return err
+	}
+	if err := ws.DeleteAllTargetChecks(ctx); err != nil { // what a bucket held is not known of the restored database: checked again at the next tick
 		return err
 	}
 	if err := ws.DeleteScheduleRun(ctx, securityNamesName); err != nil { // nor the names: built once the lists are back

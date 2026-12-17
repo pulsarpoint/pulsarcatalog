@@ -156,6 +156,7 @@ func (s *Store) prune(ctx context.Context) {
 // IconObject is one object of a version's icons: v1/icons/<SHA256>.<ext of ContentType>.
 type IconObject struct {
 	SHA256, ContentType string
+	Bytes               int64 // the object's size, as the version's icon list names it
 }
 
 // PublishedFileWithIcons reads the file of the newest version and the objects of its icon list
@@ -180,7 +181,7 @@ func (s *Store) PublishedFileWithIcons(ctx context.Context) (PublishedFile, []Ic
 	}
 	objs := make([]IconObject, len(rows))
 	for i, o := range rows {
-		objs[i] = IconObject{SHA256: o.Sha256, ContentType: o.ContentType}
+		objs[i] = IconObject{SHA256: o.Sha256, ContentType: o.ContentType, Bytes: o.Bytes}
 	}
 	return PublishedFile{Version: r.Version, File: r.File, SHA256: r.Sha256, Bytes: r.Bytes, CreatedAt: r.CreatedAt}, objs, true, nil
 }

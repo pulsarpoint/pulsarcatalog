@@ -251,13 +251,13 @@ func (s *Service) PreviewNucleiSource(ctx context.Context, id int32, in NucleiSo
 // pointer carries its entry). A source whose archive cannot be made
 // does not hold back the others; the errors are joined. When another make holds the lock,
 // nothing is done and made is false.
-func (s *Service) MakeNuclei(ctx context.Context) (made bool, err error) {
+func (s *Service) MakeNuclei(ctx context.Context, by string) (made bool, err error) {
 	l, taken, err := s.st.TryLockNucleiMake(ctx)
 	if err != nil || !taken {
 		return false, err
 	}
 	defer l.Release()
-	return s.makeAll(ctx, false)
+	return s.makeAll(ctx, false, by)
 }
 
 // MakeNucleiIfPending is MakeNuclei when a change waits (an import, a decision, a change of a
@@ -265,18 +265,18 @@ func (s *Service) MakeNuclei(ctx context.Context) (made bool, err error) {
 // for a make meanwhile (makeAll): a change that commits while the make runs is made next time,
 // and a make that fails, or is cut off at any point, leaves the flag as it was. When another make
 // holds the lock, the flag is left as it is.
-func (s *Service) MakeNucleiIfPending(ctx context.Context) (made bool, err error) {
+func (s *Service) MakeNucleiIfPending(ctx context.Context, by string) (made bool, err error) {
 	l, taken, err := s.st.TryLockNucleiMake(ctx)
 	if err != nil || !taken {
 		return false, err
 	}
 	defer l.Release()
-	return s.makeIfPending(ctx)
+	return s.makeIfPending(ctx, by)
 }
 
 // makeIfPending is MakeNucleiIfPending's work, under the make lock.
-func (s *Service) makeIfPending(ctx context.Context) (made bool, err error) {
-	return s.makeAll(ctx, true)
+func (s *Service) makeIfPending(ctx context.Context, by string) (made bool, err error) {
+	return s.makeAll(ctx, true, by)
 }
 
 // makeAll is a make, under the make lock: the counters and the flag are read first
@@ -284,16 +284,47 @@ func (s *Service) makeIfPending(ctx context.Context) (made bool, err error) {
 // was made without an error and the flag was set, it is cleared under the counters read first
 // (ClearNucleiPending): a change since then moved them and stays to be made. Nothing puts the
 // flag back after a failure: it was never cleared.
-func (s *Service) makeAll(ctx context.Context, onlyPending bool) (made bool, err error) {
+//
+// A make that makes is a task (make-templates), started by by: it begins when the make is to be
+// done. A scheduled make records itself from the first archive it stores, or when it fails.
+func (s *Service) makeAll(ctx context.Context, onlyPending bool, by string) (made bool, err error) {
 	revision, imports, pending, err := s.st.NucleiMakeState(ctx)
 	if err != nil || (onlyPending && !pending) {
 		return false, err
 	}
-	if made, err = s.makeNuclei(ctx); err != nil || !pending {
-		return made, err
+	run := s.begin(ctx, store.TaskMakeTemplates, 0, "", by)
+	made, err = s.makeNuclei(ctx, run)
+	if err == nil && pending {
+		_, err = s.st.ClearNucleiPending(ctx, revision, imports)
 	}
-	_, err = s.st.ClearNucleiPending(ctx, revision, imports)
+	s.endNucleiMake(ctx, run, made, err)
 	return made, err
+}
+
+// endNucleiMake ends a make's task: a failure, an import being written (nothing: the templates
+// are made after it), or what it made.
+func (s *Service) endNucleiMake(ctx context.Context, run *Run, made bool, err error) {
+	switch {
+	case errors.Is(err, store.ErrNucleiWriting):
+		run.End(store.TaskNothing, "An import is being written; the templates are made after it", nil)
+	case err != nil && ctx.Err() != nil:
+		run.End(store.TaskInterrupted, "", nil)
+	case err != nil:
+		run.End(store.TaskFailed, "", err)
+	case !made:
+		run.End(store.TaskNothing, "The archives are current", nil)
+	default:
+		archives, err := s.st.NucleiArchives(ctx)
+		if err != nil {
+			run.End(store.TaskDone, "Made", nil)
+			return
+		}
+		var templates int64
+		for _, a := range archives {
+			templates += int64(a.Templates)
+		}
+		run.End(store.TaskDone, fmt.Sprintf("%d archives, %d templates", len(archives), templates), nil)
+	}
 }
 
 // joinFailures joins errs (nil ones left out) so that the result is store.ErrNucleiWriting only
@@ -332,7 +363,7 @@ var nucleiBeforePack func(sourceID int32) error
 // nucleiMakeTries is how often a make does one source again after a save was refused.
 const nucleiMakeTries = 3
 
-func (s *Service) makeNuclei(ctx context.Context) (made bool, err error) {
+func (s *Service) makeNuclei(ctx context.Context, run *Run) (made bool, err error) {
 	sources, err := s.st.NucleiSources(ctx)
 	if err != nil {
 		return false, err
@@ -340,8 +371,12 @@ func (s *Service) makeNuclei(ctx context.Context) (made bool, err error) {
 	// An import being written is the round's error only when nothing failed for a real reason
 	// (joinFailures).
 	var errs []error
-	for _, listed := range sources {
+	for i, listed := range sources {
+		run.Look("Sources", int64(i), int64(len(sources)))
 		did, err := s.makeNucleiSource(ctx, listed.ID)
+		if did {
+			run.Step("Sources", int64(i+1), int64(len(sources)))
+		}
 		made = made || did
 		if err != nil {
 			errs = append(errs, fmt.Errorf("nuclei source %s: %w", listed.Slug, err))

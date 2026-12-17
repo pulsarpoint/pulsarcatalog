@@ -421,7 +421,7 @@ func TestTheUpgradeSwitchesOffWhatWasNotPushed(t *testing.T) {
 		('c', 'https://s3.example', 'k', 'auto', 'c', '', '\x00', '\x00', false, false, false, 'o', now())`); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Migrate(t.Context(), dsn); err != nil {
+	if err := db.MigrateTo(t.Context(), dsn, 33); err != nil {
 		t.Fatal(err)
 	}
 	var got string
@@ -431,5 +431,152 @@ func TestTheUpgradeSwitchesOffWhatWasNotPushed(t *testing.T) {
 	}
 	if want := "a:false,false,false b:true,true,false c:false,false,false"; got != want {
 		t.Errorf("switches %q, want %q", got, want)
+	}
+}
+
+// 0034: a location always takes all three, so the three switch columns go; going down brings
+// them back as true (every location then takes all three, as it did when it was removed).
+func TestTheUpgradeDropsTheSwitches(t *testing.T) {
+	dsn := dbtest.NewEmpty(t)
+	if err := db.MigrateTo(t.Context(), dsn, 33); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	columns := func() string {
+		t.Helper()
+		var got string
+		if err := d.QueryRowContext(t.Context(), `SELECT coalesce(string_agg(column_name, ' ' ORDER BY column_name), '') FROM information_schema.columns
+			WHERE table_name = 'publish_targets' AND column_name IN ('enabled', 'nuclei', 'security')`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := columns(); got != "enabled nuclei security" {
+		t.Fatalf("at 33: %q", got)
+	}
+	if _, err := d.ExecContext(t.Context(), `INSERT INTO publish_targets (name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key,
+			enabled, nuclei, security, updated_by, updated_at) VALUES
+		('a', 'https://s3.example', 'k', 'auto', 'a', '', '\x00', '\x00', false, false, false, 'o', now())`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	if got := columns(); got != "" {
+		t.Errorf("after up: %q", got)
+	}
+	var n int
+	if err := d.QueryRowContext(t.Context(), `SELECT count(*) FROM publish_targets`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("the location is kept: %d %v", n, err)
+	}
+	if err := db.MigrateTo(t.Context(), dsn, 33); err != nil {
+		t.Fatal(err)
+	}
+	if got := columns(); got != "enabled nuclei security" {
+		t.Errorf("after down: %q", got)
+	}
+	var on string
+	if err := d.QueryRowContext(t.Context(), `SELECT enabled || ',' || nuclei || ',' || security FROM publish_targets`).Scan(&on); err != nil || on != "true,true,true" {
+		t.Errorf("after down the location takes all three: %q %v", on, err)
+	}
+}
+
+// 0035: the tasks table is there after up, refuses a kind or a status it does not know, and
+// goes with a down.
+func TestTheTasksMigrationGoesDownAndUp(t *testing.T) {
+	dsn := dbtest.NewEmpty(t)
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	tables := func() int {
+		t.Helper()
+		var n int
+		if err := d.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_tables WHERE tablename = 'tasks'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if err := db.MigrateTo(t.Context(), dsn, 34); err != nil {
+		t.Fatal(err)
+	}
+	if n := tables(); n != 0 {
+		t.Fatalf("after down: %d tables tasks", n)
+	}
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	if n := tables(); n != 1 {
+		t.Fatalf("after up: %d tables tasks", n)
+	}
+	insert := func(kind, status string) error {
+		_, err := d.ExecContext(t.Context(), `INSERT INTO tasks (kind, started_by, status, started_at) VALUES ($1, 'o', $2, now())`, kind, status)
+		return err
+	}
+	if err := insert("check", "running"); err != nil {
+		t.Fatalf("a good row: %v", err)
+	}
+	if err := insert("x", "running"); err == nil {
+		t.Error("kind x was accepted")
+	}
+	if err := insert("check", "x"); err == nil {
+		t.Error("status x was accepted")
+	}
+}
+
+// 0036 goes down and up again; the table keeps one row per location and kind and goes with its
+// location.
+func TestTheTargetChecksMigrationGoesDownAndUp(t *testing.T) {
+	dsn := dbtest.NewEmpty(t)
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.ExecContext(t.Context(), `INSERT INTO publish_targets (name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key, updated_by, updated_at)
+		VALUES ('a', 'https://s3.example', 'k', 'auto', 'a', '', '\x00', '\x00', 'o', now())`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ExecContext(t.Context(), `INSERT INTO target_checks (target_id, kind, checked_at, found) SELECT id, 'catalogue', now(), 'none' FROM publish_targets`); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO target_checks (target_id, kind, checked_at, found) SELECT id, 'catalogue', now(), 'none' FROM publish_targets`,
+		`INSERT INTO target_checks (target_id, kind, checked_at, found) SELECT id, 'other', now(), 'none' FROM publish_targets`,
+		`INSERT INTO target_checks (target_id, kind, checked_at, found) SELECT id, 'security', now(), 'maybe' FROM publish_targets`,
+	} {
+		if _, err := d.ExecContext(t.Context(), q); err == nil {
+			t.Errorf("%s: accepted", q)
+		}
+	}
+	if _, err := d.ExecContext(t.Context(), `DELETE FROM publish_targets`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := d.QueryRowContext(t.Context(), `SELECT count(*) FROM target_checks`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("checks after the location went: %d, %v", n, err)
+	}
+	if err := db.MigrateTo(t.Context(), dsn, 34); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_tables WHERE tablename = 'target_checks'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("table after down: %d, %v", n, err)
+	}
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRowContext(t.Context(), `SELECT count(*) FROM target_checks`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("after up: %d, %v", n, err)
 	}
 }

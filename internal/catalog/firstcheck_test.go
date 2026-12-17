@@ -11,7 +11,6 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
-	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
 // pointerAt puts latest.json naming v (with the file of v holding file) into bucket name.
@@ -50,7 +49,7 @@ func TestTheStartChecksEveryTargetBeforeTheFirstMake(t *testing.T) {
 	e.add(svc, "rustfs", "")
 	for i, b := range [][]string{{"Nginx"}, {"Nginx", "Caddy"}, {"Nginx", "Caddy", "Lighttpd"}, {"Nginx", "Lighttpd"}} {
 		e.storeImport(batch(string(rune('a'+i)), b...))
-		if v, res, err := svc.MakeAndPush(t.Context()); err != nil || v != int64(i+1) || outcomes(res) != "r2=pushed rustfs=pushed" {
+		if v, res, err := svc.MakeAndPush(t.Context(), "test"); err != nil || v != int64(i+1) || outcomes(res) != "r2=pushed rustfs=pushed" {
 			t.Fatalf("%d %+v %v", v, res, err)
 		}
 	}
@@ -126,7 +125,7 @@ func TestTargetsAheadByDifferentAmountsGetAVersionAboveBoth(t *testing.T) {
 			if start {
 				s.CheckFirst(bg)
 			} else {
-				s.StartPushAll(false)
+				s.StartPushAll(false, catalog.BySchedule)
 			}
 			v := e.settled(1, "eight", "ten")
 			if v <= 10 {
@@ -142,56 +141,45 @@ func TestTargetsAheadByDifferentAmountsGetAVersionAboveBoth(t *testing.T) {
 }
 
 // A first check that hangs holds the first make: a request's make answers busy, the waiting
-// make says so, the page names the target; switching its catalogue off (or removing it) releases it.
-func TestAFirstCheckThatHangsHoldsTheFirstMakeUntilTheTargetIsOff(t *testing.T) {
-	for _, how := range []string{"off", "removed"} {
-		t.Run(how, func(t *testing.T) {
-			e := newEnv(t)
-			svc := e.svc()
-			hangs := e.add(svc, "hangs", "")
-			e.add(svc, "fine", "")
-			e.hook("hangs").set(nil, func(ctx context.Context, _ string) error { <-ctx.Done(); return ctx.Err() })
-			s := e.svc()
-			bg, stop := context.WithCancel(t.Context())
-			s.Background(bg)
-			t.Cleanup(func() { stop(); s.Wait() })
-			s.CheckFirst(bg)
-			e.storeImport(batch("a", "Nginx"))
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
-			waitFor(t, "the fine target's check", func() bool { return slices.Equal(s.WaitingFor(), []string{"hangs"}) })
-			if v, err := s.MakeNow(ctx); !errors.Is(err, catalog.ErrPublishBusy) || v != 0 {
-				t.Fatalf("a request's make: %d %v", v, err)
-			}
-			if v, err := s.MakeIfPending(ctx); err != nil || v != 0 {
-				t.Fatalf("the tick's make: %d %v", v, err)
-			}
-			if v, err := s.Make(ctx); !errors.Is(err, catalog.ErrChecksPending) || v != 0 || !strings.Contains(err.Error(), "first check") {
-				t.Fatalf("a waiting make: %d %v", v, err)
-			}
-			if p, _ := e.state(); !p {
-				t.Fatal("pending was taken")
-			}
-			if n := e.count(`SELECT count(*) FROM published_versions`); n != 0 {
-				t.Fatalf("%d versions made", n)
-			}
-			switch how {
-			case "off":
-				if err := s.SwitchTarget(ctx, hangs, store.KindCatalogue, false, "owner"); err != nil {
-					t.Fatal(err)
-				}
-			case "removed":
-				if err := s.RemoveTarget(ctx, hangs); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if w := s.WaitingFor(); len(w) != 0 {
-				t.Fatalf("still waiting for %v", w)
-			}
-			if v := e.settled(0, "fine"); v != 1 {
-				t.Fatalf("version %d", v)
-			}
-		})
+// make says so, the page names the target; removing it releases it.
+func TestAFirstCheckThatHangsHoldsTheFirstMakeUntilTheTargetIsRemoved(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	hangs := e.add(svc, "hangs", "")
+	e.add(svc, "fine", "")
+	e.hook("hangs").set(nil, func(ctx context.Context, _ string) error { <-ctx.Done(); return ctx.Err() })
+	s := e.svc()
+	bg, stop := context.WithCancel(t.Context())
+	s.Background(bg)
+	t.Cleanup(func() { stop(); s.Wait() })
+	s.CheckFirst(bg)
+	e.storeImport(batch("a", "Nginx"))
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	waitFor(t, "the fine target's check", func() bool { return slices.Equal(s.WaitingFor(), []string{"hangs"}) })
+	if v, err := s.MakeNow(ctx); !errors.Is(err, catalog.ErrPublishBusy) || v != 0 {
+		t.Fatalf("a request's make: %d %v", v, err)
+	}
+	if v, err := s.MakeIfPending(ctx); err != nil || v != 0 {
+		t.Fatalf("the tick's make: %d %v", v, err)
+	}
+	if v, err := s.Make(ctx); !errors.Is(err, catalog.ErrChecksPending) || v != 0 || !strings.Contains(err.Error(), "first check") {
+		t.Fatalf("a waiting make: %d %v", v, err)
+	}
+	if p, _ := e.state(); !p {
+		t.Fatal("pending was taken")
+	}
+	if n := e.count(`SELECT count(*) FROM published_versions`); n != 0 {
+		t.Fatalf("%d versions made", n)
+	}
+	if err := s.RemoveTarget(ctx, hangs); err != nil {
+		t.Fatal(err)
+	}
+	if w := s.WaitingFor(); len(w) != 0 {
+		t.Fatalf("still waiting for %v", w)
+	}
+	if v := e.settled(0, "fine"); v != 1 {
+		t.Fatalf("version %d", v)
 	}
 }
 

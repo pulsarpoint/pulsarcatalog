@@ -353,13 +353,11 @@ type PublishTarget struct {
 	Prefix                string
 	AccessKey             []byte
 	SecretKey             []byte
-	Enabled               bool
 	PushedVersion         int64
 	PushedAt              sql.NullTime
 	LastError             string
 	UpdatedBy             string
 	UpdatedAt             time.Time
-	Nuclei                bool
 	NucleiRevision        int64
 	NucleiPointer         string
 	NucleiPushedAt        sql.NullTime
@@ -367,7 +365,6 @@ type PublishTarget struct {
 	NucleiAhead           int64
 	NucleiCleanupFailed   int32
 	NucleiFloor           sql.NullInt64
-	Security              bool
 	SecurityPointer       string
 	SecurityPushedAt      sql.NullTime
 	SecurityError         string
@@ -806,6 +803,34 @@ type SourceRecord struct {
 	Document    json.RawMessage
 	ContentHash string
 	ImportID    int64
+}
+
+type TargetCheck struct {
+	TargetID  int32
+	Kind      string
+	CheckedAt time.Time
+	Found     string
+	Pointer   string
+	Files     int32
+	Missing   int32
+	Error     string
+}
+
+type Task struct {
+	ID         int64
+	Kind       string
+	TargetID   sql.NullInt32
+	TargetName string
+	StartedBy  string
+	Status     string
+	Step       string
+	Done       int64
+	Total      int64
+	Result     string
+	Error      string
+	Repeats    int32
+	StartedAt  time.Time
+	FinishedAt sql.NullTime
 }
 
 type UnknownName struct {

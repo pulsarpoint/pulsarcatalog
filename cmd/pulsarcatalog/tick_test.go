@@ -50,9 +50,6 @@ func TestATickMergesAnImportWhoseMergeFailed(t *testing.T) {
 	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 	svc := catalog.New(st, func() time.Time { return now }, catalog.WithKey(key),
 		catalog.WithOpener(func(publish.S3) (*blob.Bucket, error) { return open(), nil }))
-	bg, stop := context.WithCancel(ctx)
-	svc.Background(bg)
-	t.Cleanup(func() { stop(); svc.Wait() })
 
 	b, err := registry.ReadFile(testdata.Path("registry", "small.json"))
 	if err != nil {
@@ -62,14 +59,14 @@ func TestATickMergesAnImportWhoseMergeFailed(t *testing.T) {
 	if _, _, _, err := svc.Import(ctx, b, nil, "test"); err != nil {
 		t.Fatal(err)
 	}
-	// the target is added after version 1: only the tick pushes to it
+	// the target is added after version 1, before the background starts: only the tick pushes to it
 	if _, err := svc.AddTarget(ctx, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "catalog",
 		AccessKey: "a", SecretKey: "s"}, "owner"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.ExecContext(ctx, `UPDATE publish_targets SET enabled = true, nuclei = true`); err != nil {
-		t.Fatal(err)
-	}
+	bg, stop := context.WithCancel(ctx)
+	svc.Background(bg)
+	t.Cleanup(func() { stop(); svc.Wait() })
 	b.Version = "run-2"
 	res, err := st.Import(ctx, b, nil, "schedule", now)
 	if err != nil {
@@ -177,16 +174,14 @@ func TestATickWhileAnImportIsWrittenWaitsForTheNext(t *testing.T) {
 	}
 	svc := catalog.New(st, func() time.Time { return now }, catalog.WithKey(key), catalog.WithLog(logf),
 		catalog.WithOpener(func(publish.S3) (*blob.Bucket, error) { return open(), nil }))
-	bg, stop := context.WithCancel(ctx)
-	svc.Background(bg)
-	t.Cleanup(func() { stop(); svc.Wait() })
+	// added before the background starts: the add pushes nothing, only the ticks do
 	if _, err := svc.AddTarget(ctx, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "catalog",
 		AccessKey: "a", SecretKey: "s"}, "owner"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.ExecContext(ctx, `UPDATE publish_targets SET enabled = true, nuclei = true`); err != nil {
-		t.Fatal(err)
-	}
+	bg, stop := context.WithCancel(ctx)
+	svc.Background(bg)
+	t.Cleanup(func() { stop(); svc.Wait() })
 	if _, err := d.ExecContext(ctx, `UPDATE nuclei_state SET pending = true`); err != nil { // a change waits
 		t.Fatal(err)
 	}
@@ -220,5 +215,42 @@ func TestATickWhileAnImportIsWrittenWaitsForTheNext(t *testing.T) {
 	svc.Wait()
 	if ok, _ := bk.Exists(ctx, publish.NucleiLatestKey); !ok {
 		t.Errorf("the next tick pushed no templates; log %q", logged())
+	}
+}
+
+// The old tasks are pruned at the first tick of a process and then once a day, not at every tick.
+func TestTheTickPrunesOldTasksOnceADay(t *testing.T) {
+	ctx := t.Context()
+	d, err := db.Open(ctx, dbtest.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	svc := catalog.New(store.New(d), func() time.Time { return now })
+	old := func() {
+		t.Helper()
+		if _, err := d.ExecContext(ctx, `INSERT INTO tasks (kind, started_by, status, started_at, finished_at)
+			VALUES ('check', 'owner', 'done', '2026-09-01T10:00:00Z', '2026-09-01T10:01:00Z')`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func() (n int) {
+		t.Helper()
+		if err := d.QueryRowContext(ctx, `SELECT count(*) FROM tasks`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	tickOnce := publishTick(svc, func(string, ...any) {})
+	old()
+	tickOnce(ctx)
+	if n := count(); n != 0 {
+		t.Fatalf("%d tasks after the first tick, the old one is pruned", n)
+	}
+	old()
+	tickOnce(ctx)
+	if n := count(); n != 1 {
+		t.Fatalf("%d tasks after the second tick, the prune was due only once a day", n)
 	}
 }
