@@ -176,6 +176,8 @@ the target was on and the box was ticked. Migration 0033 switches off the templa
 security data of every location that was off, as it pushed nothing whatever its boxes said, so
 nothing starts being pushed because of the upgrade. A location that was on keeps what it had.
 Switch on, on the Publishing page, what a location that was off should take.
+Reload a Publishing page left open from before the upgrade: its form's boxes no longer switch
+anything.
 
 ## First deploy, in this order
 
@@ -615,8 +617,8 @@ Restore on a dump's row, and type its name. In the background the service:
 4. closes its own connections, ends the other sessions of `pc`, and renames `pc` to
    `pc_before_<stamp>` and the restored database to `pc`, both in one transaction;
 5. exits with status 75; compose's `restart: unless-stopped` starts it again on the restored
-   database, which applies `definitions/`, merges, makes a version and checks every location whose
-   catalogue is on on every start.
+   database, which applies `definitions/`, merges, makes a version and, as on every start, checks every location whose
+   catalogue is on.
 
 A failure before the swap drops the restore's database and leaves `pc` as it was; the page shows
 the error. The replaced database stays as `pc_before_<stamp>` (listed on the page) until a person
