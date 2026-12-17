@@ -293,9 +293,9 @@ var securityBeforeDeliveryRead func()
 const securityUnreadable = "the stored security set cannot be read; it is made again at the next make"
 
 // SecurityDelivery reads the stored security set and what a make would be made from, and says,
-// for each target given, whether it is pending: it is on and takes the set (its switch is on), and
-// the pointer it was last left holding is not the stored one; a target that is off is pushed
-// nothing, so nothing is pending for it. Error is the last make's error that StartSecuritySet
+// for each target given, whether it is pending: it takes the set (its security switch is on, whatever
+// its catalogue's switch says), and the pointer it was last left holding is not the stored one; a
+// target that does not take it is pushed nothing, so nothing is pending for it. Error is the last make's error that StartSecuritySet
 // keeps. No bucket is read and nothing is made.
 // A stored set that cannot be read is said in Waits (with the reason a make waits after it, when
 // one does), with no MadeAt and nothing pending; it is no error, an error of the database is.
@@ -327,7 +327,7 @@ func (s *Service) SecurityDelivery(ctx context.Context, targets []store.PublishT
 	v.Due = in.NotReady == "" && (unreadable || !ok || securityNeeded(set, in))
 	pending := map[int32]bool{}
 	for _, t := range targets {
-		if t.Security && t.Enabled {
+		if t.Security {
 			pending[t.ID] = ok && t.SecurityPointer != set.Raw
 		}
 	}

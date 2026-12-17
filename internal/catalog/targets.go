@@ -13,14 +13,11 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
-// TargetInput is a target as an admin saves it. On an edit, a key left empty keeps the stored
-// one, and so does Security left nil.
+// TargetInput is a location as an admin saves it: its place and its keys, no switch (the three
+// switches are changed by SwitchTarget only). On an edit, a key left empty keeps the stored one.
 type TargetInput struct {
 	Name, Endpoint, Region, Bucket, Prefix string
 	AccessKey, SecretKey                   string
-	Enabled                                bool
-	Nuclei                                 bool  // the target takes the Nuclei templates
-	Security                               *bool // the target takes the security set; nil: off for a new target, the stored value on an edit
 }
 
 // The refusals of a save. Their texts are shown as they are: none repeats an endpoint, a
@@ -47,8 +44,7 @@ func hasControl(s string) bool { return strings.ContainsFunc(s, unicode.IsContro
 // trailing slash, the prefix as publish.CleanPrefix gives it. newTarget asks for both keys.
 func (s *Service) clean(in TargetInput, newTarget bool) (store.PublishTarget, error) {
 	t := store.PublishTarget{Name: strings.TrimSpace(in.Name), Endpoint: strings.TrimRight(strings.TrimSpace(in.Endpoint), "/"),
-		Region: strings.TrimSpace(in.Region), Bucket: strings.TrimSpace(in.Bucket), Enabled: in.Enabled, Nuclei: in.Nuclei,
-		Security: in.Security != nil && *in.Security}
+		Region: strings.TrimSpace(in.Region), Bucket: strings.TrimSpace(in.Bucket)}
 	if t.Name == "" || hasControl(t.Name) {
 		return t, bad("Give the target a name (one line of text).")
 	}
@@ -89,9 +85,10 @@ func (s *Service) clean(in TargetInput, newTarget bool) (store.PublishTarget, er
 	return t, nil
 }
 
-// AddTarget adds a target and returns its id; when it is on, its first push (and, when it takes
-// them, its first template push and its first security push) starts in the background. Refused: no machine key (ErrNoSecretKey), a field as typed (*BadTargetError),
-// the backup bucket (ErrBackupBucket), a name or a place another target has.
+// AddTarget adds a location and returns its id. All three switches are off and no push starts:
+// each kind is switched on by SwitchTarget. Refused: no machine key (ErrNoSecretKey), a field as
+// typed (*BadTargetError), the backup bucket (ErrBackupBucket), a name or a place another target
+// has.
 func (s *Service) AddTarget(ctx context.Context, in TargetInput, by string) (int32, error) {
 	if s.key == nil {
 		return 0, ErrNoSecretKey
@@ -105,25 +102,15 @@ func (s *Service) AddTarget(ctx context.Context, in TargetInput, by string) (int
 	if err != nil {
 		return 0, err
 	}
-	if t.Enabled {
-		s.StartPush(id)
-		if t.Nuclei {
-			s.StartNucleiPush(id)
-		}
-		if t.Security {
-			s.StartSecurityPush(id)
-		}
-	}
 	return id, nil
 }
 
 // EditTarget saves an edit of target id, refused as AddTarget is (store.ErrNotFound when
 // there is no such target); a key left empty keeps the stored one, but keys that do not open
-// with this machine's key are entered both again; in.Security nil keeps the stored switch. When
-// the target is on, a push (and a template push, when it takes them) starts in the background (a
-// target switched on gets the newest version), and a security push when it now takes the security
-// set and did not before (switched on, or its Security switched on); switched off, the first make
-// no longer waits for its check.
+// with this machine's key are entered both again. The three switches are kept as stored. After
+// the save a push of each kind that is on starts in the background (a location moved to another
+// place gets its kinds again); with the catalogue off, the first make no longer waits for its
+// check.
 func (s *Service) EditTarget(ctx context.Context, id int32, in TargetInput, by string) error {
 	if s.key == nil {
 		return ErrNoSecretKey
@@ -140,21 +127,48 @@ func (s *Service) EditTarget(ctx context.Context, id int32, in TargetInput, by s
 		return err
 	}
 	t.ID, t.UpdatedBy, t.UpdatedAt = id, by, s.clock()
-	if err := s.st.EditPublishTarget(ctx, t, in.Security); err != nil {
+	if err := s.st.UpdatePublishTarget(ctx, t); err != nil {
 		return err
 	}
-	if in.Security == nil {
-		t.Security = stored.Security
-	}
-	if t.Enabled {
+	if stored.Enabled {
 		s.StartPush(id)
-		if t.Nuclei {
+	} else {
+		s.checked(id) // the first make no longer waits for its check
+	}
+	if stored.Nuclei {
+		s.StartNucleiPush(id)
+	}
+	if stored.Security {
+		s.StartSecurityPush(id)
+	}
+	return nil
+}
+
+// SwitchTarget switches one kind of location id on or off (the catalogue, the templates or the
+// security data), by itself: the other two stay. Switching on needs the machine's key
+// (ErrNoSecretKey); switching off never does. From off to on the kind's push starts in the
+// background; the catalogue switched off no longer holds the first make (its check). Nothing in a
+// bucket is deleted and no state is cleared. store.ErrNotFound when there is no such target; an
+// error for a kind that is none of the three.
+func (s *Service) SwitchTarget(ctx context.Context, id int32, kind store.TargetKind, on bool, by string) error {
+	if on && s.key == nil {
+		return ErrNoSecretKey
+	}
+	was, err := s.st.SwitchPublishTarget(ctx, id, kind, on, by, s.clock())
+	if err != nil {
+		return err
+	}
+	switch {
+	case on && !was:
+		switch kind {
+		case store.KindCatalogue:
+			s.StartPush(id)
+		case store.KindNuclei:
 			s.StartNucleiPush(id)
-		}
-		if t.Security && !(stored.Enabled && stored.Security) {
+		case store.KindSecurity:
 			s.StartSecurityPush(id)
 		}
-	} else {
+	case !on && kind == store.KindCatalogue:
 		s.checked(id) // the first make no longer waits for its check
 	}
 	return nil

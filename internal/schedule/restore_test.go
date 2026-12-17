@@ -977,9 +977,14 @@ func TestARestoreDoesNotUndoADisallow(t *testing.T) {
 	n.decide("http/d.yaml", "allow")
 	n.failedImport()
 	target, err := n.svc.AddTarget(ctx, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Region: "auto", Bucket: "r2",
-		AccessKey: "access", SecretKey: "secret", Enabled: true, Nuclei: true}, "owner")
+		AccessKey: "access", SecretKey: "secret"}, "owner")
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, kind := range []store.TargetKind{store.KindCatalogue, store.KindNuclei} {
+		if err := n.svc.SwitchTarget(ctx, target, kind, true, "owner"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if r := n.makeAndPush(target); r.Outcome != catalog.Pushed {
 		t.Fatalf("%+v", r)
@@ -1060,9 +1065,14 @@ func TestARestoreFloorKeepsLaterDecisionsFromWritingOverANewerTarget(t *testing.
 	n.decide("http/d.yaml", "allow")
 	n.failedImport()
 	target, err := n.svc.AddTarget(ctx, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Region: "auto", Bucket: "r2",
-		AccessKey: "access", SecretKey: "secret", Enabled: true, Nuclei: true}, "owner")
+		AccessKey: "access", SecretKey: "secret"}, "owner")
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, kind := range []store.TargetKind{store.KindCatalogue, store.KindNuclei} {
+		if err := n.svc.SwitchTarget(ctx, target, kind, true, "owner"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := n.svc.AddTarget(ctx, catalog.TargetInput{Name: "off", Endpoint: "https://s3.example", Region: "auto", Bucket: "off",
 		AccessKey: "access", SecretKey: "secret"}, "owner"); err != nil {

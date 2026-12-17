@@ -12,6 +12,7 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
 // outcomes is each result's target and outcome, by name.
@@ -158,14 +159,13 @@ func TestAHangingTargetHoldsBackNothing(t *testing.T) {
 	}
 }
 
-// A target added later, or switched on, gets the newest version; one switched off gets
-// nothing.
+// A target added later, or whose catalogue is switched on, gets the newest version; one whose
+// catalogue is switched off gets nothing.
 func TestATargetAddedLaterOrSwitchedOnGetsTheNewest(t *testing.T) {
 	e := newEnv(t)
 	svc := e.svc()
 	off := e.add(svc, "off", "")
-	in := catalog.TargetInput{Name: "off", Endpoint: "https://s3.example", Bucket: "off", Enabled: false}
-	if err := svc.EditTarget(t.Context(), off, in, "owner"); err != nil {
+	if err := svc.SwitchTarget(t.Context(), off, store.KindCatalogue, false, "owner"); err != nil {
 		t.Fatal(err)
 	}
 	for i, b := range [][]string{{"Nginx"}, {"Nginx", "Caddy"}} {
@@ -189,8 +189,7 @@ func TestATargetAddedLaterOrSwitchedOnGetsTheNewest(t *testing.T) {
 	if ks := keys(t, e.bucket("later")); strings.Join(ks, " ") != "v1/latest.json v1/versions/2.json.gz" {
 		t.Fatalf("the target added later holds %v", ks)
 	}
-	in.Enabled = true
-	if err := svc.EditTarget(t.Context(), off, in, "owner"); err != nil {
+	if err := svc.SwitchTarget(t.Context(), off, store.KindCatalogue, true, "owner"); err != nil {
 		t.Fatal(err)
 	}
 	if res, err := svc.PushAll(t.Context(), true); err != nil || outcomes(res) != "off=pushed" || res[0].Version != 2 {
@@ -380,10 +379,8 @@ func TestPushNowChecksATargetAndWritesWhatIsMissing(t *testing.T) {
 func TestATargetWithAPrefixHoldsTheLayoutUnderIt(t *testing.T) {
 	e := newEnv(t)
 	svc := e.svc()
-	if _, err := svc.AddTarget(t.Context(), catalog.TargetInput{Name: "shared", Endpoint: "https://s3.example", Bucket: "shared",
-		Prefix: "/catalog/prod/", AccessKey: "a", SecretKey: "s", Enabled: true}, "owner"); err != nil {
-		t.Fatal(err)
-	}
+	e.addInput(svc, catalog.TargetInput{Name: "shared", Endpoint: "https://s3.example", Bucket: "shared",
+		Prefix: "/catalog/prod/", AccessKey: "a", SecretKey: "s"}, store.KindCatalogue)
 	if _, _, _, err := svc.Import(t.Context(), batch("a", "Nginx"), nil, "test"); err != nil {
 		t.Fatal(err)
 	}
@@ -408,15 +405,12 @@ func TestTheKeysAreSealedAndNeverShown(t *testing.T) {
 	svc.Background(bg)
 	t.Cleanup(func() { stop(); svc.Wait() })
 	in := catalog.TargetInput{Name: "r2", Endpoint: "https://s3-endpoint-value.example", Region: "auto", Bucket: "bucket-name-value",
-		AccessKey: "access-key-value", SecretKey: "secret-key-value", Enabled: true}
+		AccessKey: "access-key-value", SecretKey: "secret-key-value"}
 	secrets := []string{"s3-endpoint-value", "bucket-name-value", "access-key-value", "secret-key-value"}
 	// every write and read fails with a text that quotes the address and a key
 	leak := &url.Error{Op: "Put", URL: "https://access-key-value:secret-key-value@s3-endpoint-value.example/bucket-name-value/v1", Err: errors.New("connection refused")}
 	e.hook("bucket-name-value").set(func(string) error { return leak }, func(context.Context, string) error { return leak })
-	id, err := svc.AddTarget(t.Context(), in, "owner") // its first push starts in the background
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := e.addInput(svc, in, store.KindCatalogue) // the switch starts its pushes in the background
 	var access, secretKey []byte
 	if err := e.d.QueryRowContext(t.Context(), `SELECT access_key, secret_key FROM publish_targets WHERE id = $1`, id).Scan(&access, &secretKey); err != nil {
 		t.Fatal(err)
@@ -489,11 +483,8 @@ func TestTheKeysAreSealedAndNeverShown(t *testing.T) {
 func TestAnS3BucketThatDoesNotAnswerIsNamedByTheTargetOnly(t *testing.T) {
 	e := newEnv(t)
 	svc := catalog.New(e.st, clock, catalog.WithKey(machineKey(t, testKey)), catalog.WithLog(e.logf)) // publish.OpenBucket
-	id, err := svc.AddTarget(t.Context(), catalog.TargetInput{Name: "dead", Endpoint: "http://127.0.0.1:9", Bucket: "bucket-name-value",
-		AccessKey: "access-key-value", SecretKey: "secret-key-value", Enabled: true}, "owner")
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := e.addInput(svc, catalog.TargetInput{Name: "dead", Endpoint: "http://127.0.0.1:9", Bucket: "bucket-name-value",
+		AccessKey: "access-key-value", SecretKey: "secret-key-value"}, store.KindCatalogue)
 	if _, err := svc.Make(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -512,10 +503,8 @@ func TestAnS3BucketThatDoesNotAnswerIsNamedByTheTargetOnly(t *testing.T) {
 func TestATargetIsRefusedWhenItCannotBeSaved(t *testing.T) {
 	e := newEnv(t)
 	svc := e.svc(catalog.WithBackupBucket("https://backup.example", "pc-dumps-bucket"))
-	ok := catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "catalog", AccessKey: "a", SecretKey: "s", Enabled: true}
-	if _, err := svc.AddTarget(t.Context(), ok, "owner"); err != nil {
-		t.Fatal(err)
-	}
+	ok := catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "catalog", AccessKey: "a", SecretKey: "s"}
+	e.addInput(svc, ok, store.KindCatalogue)
 	for name, c := range map[string]struct {
 		change func(*catalog.TargetInput)
 		want   error
@@ -673,8 +662,7 @@ func TestATargetMovedDuringItsPushIsNotRecordedAsPushed(t *testing.T) {
 	e.hook("r2").set(func(key string) error {
 		if key == publish.VersionKey(1) && !once {
 			once = true
-			if err := svc.EditTarget(t.Context(), id, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "r2-new",
-				Enabled: true}, "owner"); err != nil {
+			if err := svc.EditTarget(t.Context(), id, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "r2-new"}, "owner"); err != nil {
 				t.Error(err)
 			}
 		}
@@ -708,7 +696,7 @@ func TestUnreadableKeysAreEnteredBothAgainAndLoggedOnce(t *testing.T) {
 	if n := strings.Count(e.logged(), "enter them both again"); n != 1 {
 		t.Fatalf("logged %d times: %q", n, e.logged())
 	}
-	in := catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "r2", Enabled: true}
+	in := catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "r2"}
 	var bad *catalog.BadTargetError
 	for _, keys := range [][2]string{{"", ""}, {"a", ""}, {"", "s"}} {
 		in.AccessKey, in.SecretKey = keys[0], keys[1]

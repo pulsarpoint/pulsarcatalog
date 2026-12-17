@@ -15,6 +15,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/secset"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
 // pushSvc is the service with the tests' machine key, buckets and log, and a clock the test moves.
@@ -23,8 +24,8 @@ func (e *env) pushSvc(at *time.Time) *catalog.Service {
 		catalog.WithLog(e.logf))
 }
 
-// addSecurity adds an enabled target named name on the bucket of the same name that takes the
-// security set (and neither the templates).
+// addSecurity adds a target named name on the bucket of the same name whose catalogue is on and
+// that takes the security set (and not the templates).
 func (e *env) addSecurity(svc *catalog.Service, name string) int32 {
 	e.t.Helper()
 	id := e.add(svc, name, "")
@@ -662,7 +663,9 @@ func TestATargetThatDoesNotTakeSecurityDataIsOff(t *testing.T) {
 	svc := securitySet(t, e, &now)
 	plain := e.add(svc, "plain", "")
 	off := e.addSecurity(svc, "off")
-	e.exec(`UPDATE publish_targets SET enabled = false WHERE id = $1`, off)
+	if err := svc.SwitchTarget(t.Context(), off, store.KindSecurity, false, "owner"); err != nil { // its own switch, not the catalogue's
+		t.Fatal(err)
+	}
 	for _, id := range []int32{plain, off} {
 		for _, verify := range []bool{false, true} {
 			e.pushSecurity(svc, id, verify, catalog.Off)
@@ -722,7 +725,7 @@ func TestPushAllPushesEveryTargetThatTakesIt(t *testing.T) {
 	set := e.storedSecurity()
 	e.addSecurity(svc, "on-with")
 	e.add(svc, "on-without", "")
-	off := e.addSecurity(svc, "off-with")
+	off := e.addSecurity(svc, "off-with") // takes the set, its catalogue is off: the set is pushed to it all the same
 	e.exec(`UPDATE publish_targets SET enabled = false WHERE id = $1`, off)
 	bg, stop := context.WithCancel(t.Context())
 	svc.Background(bg)
@@ -730,10 +733,9 @@ func TestPushAllPushesEveryTargetThatTakesIt(t *testing.T) {
 	svc.StartSecurityPushAll()
 	svc.Wait()
 	e.holdsSet("on-with", set.Pointer, set.Raw)
-	for _, name := range []string{"on-without", "off-with"} {
-		if raw, parts := e.securityIn(name); raw != "" || len(parts) != 0 {
-			t.Errorf("%s: %q %v", name, raw, parts)
-		}
+	e.holdsSet("off-with", set.Pointer, set.Raw)
+	if raw, parts := e.securityIn("on-without"); raw != "" || len(parts) != 0 {
+		t.Errorf("on-without: %q %v", raw, parts)
 	}
 	if !strings.Contains(e.logged(), "on-with: ") {
 		t.Errorf("the log: %s", e.logged())
@@ -758,12 +760,8 @@ func TestAFailureNamesNoPlace(t *testing.T) {
 	var now time.Time
 	svc := securitySet(t, e, &now)
 	const bucket = "secret-bucket-7"
-	id, err := svc.AddTarget(t.Context(), catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Region: "auto", Bucket: bucket,
-		AccessKey: "access-r2", SecretKey: "secret-r2", Enabled: true}, "owner")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.exec(`UPDATE publish_targets SET security = true WHERE id = $1`, id)
+	id := e.addInput(svc, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Region: "auto", Bucket: bucket,
+		AccessKey: "access-r2", SecretKey: "secret-r2"}, store.KindSecurity)
 	bg, stop := context.WithCancel(t.Context())
 	svc.Background(bg)
 	t.Cleanup(func() { stop(); svc.Wait() })
@@ -981,8 +979,7 @@ func TestATargetMovedDuringItsSecurityPushIsPushedWhereItIsNow(t *testing.T) {
 	defer catalog.SetSecurityBeforeRecheck(func() {
 		if !moved {
 			moved = true
-			if err := svc.EditTarget(t.Context(), id, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "elsewhere",
-				Enabled: true}, "owner"); err != nil {
+			if err := svc.EditTarget(t.Context(), id, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "elsewhere"}, "owner"); err != nil {
 				t.Error(err)
 			}
 		}

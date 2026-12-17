@@ -48,16 +48,6 @@ func (e *env) storeSecuritySet() (secset.Pointer, string) {
 	return p, string(raw)
 }
 
-func secTargetBody(name string, enabled bool, security any) string {
-	m := map[string]any{"name": name, "endpoint": "https://s3.example", "region": "auto", "bucket": name, "prefix": "",
-		"enabled": enabled, "access_key": "a", "secret_key": "s"}
-	if security != nil {
-		m["security"] = security
-	}
-	b, _ := json.Marshal(m)
-	return string(b)
-}
-
 // secTargets reads GET /api/publish-targets: each target's "security" by name, and "security_set",
 // both as the answer writes them.
 func (e *env) secTargets(c *http.Cookie) (map[string]string, string) {
@@ -103,9 +93,9 @@ func TestTheTargetsListCarriesSecurity(t *testing.T) {
 	e := newEnv(t)
 	c := e.owner()
 	for _, name := range []string{"never", "pushed", "failed", "unreadable"} {
-		e.addTarget(c, secTargetBody(name, true, true))
+		e.addWith(c, locationBody(name), "catalogue", "security")
 	}
-	e.addTarget(c, secTargetBody("plain", true, nil))
+	e.addOn(c, locationBody("plain"))
 	e.cat.Wait()
 	by, set := e.secTargets(c)
 	if want := `{"parts":0,"bytes":0,"rows":0,"waits":"the list cvelist was never imported","due":false,"error":"","left_out_records":0,"left_out_nvd":0}`; set != want {
@@ -156,40 +146,52 @@ func TestTheTargetsListCarriesSecurity(t *testing.T) {
 	}
 }
 
+// The security data's switch is its own request, and a save keeps it as stored, on or off.
 func TestATargetSavesItsSecuritySwitch(t *testing.T) {
 	e := newEnv(t)
 	c := e.owner()
-	on := e.addTarget(c, secTargetBody("on", false, true))
-	off := e.addTarget(c, secTargetBody("off", false, nil))
+	on := e.addWith(c, locationBody("on"), "security")
+	off := e.addTarget(c, locationBody("off"))
+	e.cat.Wait()
 	switches := func() (bool, bool) {
 		t.Helper()
 		by, _ := e.secTargets(c)
 		return strings.Contains(by["on"], `"on":true`), strings.Contains(by["off"], `"on":true`)
 	}
 	if a, b := switches(); !a || b {
-		t.Fatalf("after the posts: %v %v", a, b)
+		t.Fatalf("after the posts and the switch: %v %v", a, b)
 	}
-	// a PUT without the field keeps the stored value, on and off
+	// a PUT keeps the stored value, on and off, whatever an older page's body says
 	for _, id := range []int32{on, off} {
 		name := map[int32]string{on: "on", off: "off"}[id]
-		if w := e.do("PUT", fmt.Sprintf("/api/publish-targets/%d", id), secTargetBody(name, false, nil), "", c); w.Code != 200 {
-			t.Fatalf("%d %s", w.Code, w.Body)
+		for _, body := range []string{locationBody(name), strings.Replace(locationBody(name), `{`, `{"security":true,"enabled":true,`, 1),
+			strings.Replace(locationBody(name), `{`, `{"security":false,`, 1)} {
+			if w := e.do("PUT", fmt.Sprintf("/api/publish-targets/%d", id), body, "", c); w.Code != 200 {
+				t.Fatalf("%d %s", w.Code, w.Body)
+			}
 		}
 	}
+	e.cat.Wait()
 	if a, b := switches(); !a || b {
-		t.Fatalf("after the puts without the field: %v %v", a, b)
+		t.Fatalf("after the puts: %v %v", a, b)
 	}
-	if w := e.do("PUT", fmt.Sprintf("/api/publish-targets/%d", on), secTargetBody("on", false, false), "", c); w.Code != 200 {
+	if w := e.switchKind(c, on, "security", false); w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	if a, _ := switches(); a {
-		t.Fatal("a put with security false left it on")
+		t.Fatal("the switch off left it on")
 	}
-	// not a bool: the body's shape
+	if w := e.do("PUT", fmt.Sprintf("/api/publish-targets/%d", on), locationBody("on"), "", c); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if a, _ := switches(); a {
+		t.Fatal("a save switched it on")
+	}
+	// not JSON: the body's shape
 	for _, req := range []struct{ method, path string }{{"POST", "/api/publish-targets"}, {"PUT", fmt.Sprintf("/api/publish-targets/%d", on)}} {
-		w := e.do(req.method, req.path, secTargetBody("x", false, "yes"), "", c)
+		w := e.do(req.method, req.path, `{"name":`, "", c)
 		errCode(t, w, 400, "bad_request")
-		if !strings.Contains(w.Body.String(), "{name, endpoint, region, bucket, prefix, enabled, nuclei, security, access_key, secret_key}") {
+		if !strings.Contains(w.Body.String(), "{name, endpoint, region, bucket, prefix, access_key, secret_key}") {
 			t.Errorf("%s %s: %s", req.method, req.path, w.Body)
 		}
 	}
@@ -199,12 +201,12 @@ func TestPublishSecurityNow(t *testing.T) {
 	e := newEnv(t)
 	c := e.owner()
 	_, raw := e.storeSecuritySet()
-	takes := e.addTarget(c, secTargetBody("takes", true, nil)) // switched on below, without the save's push
-	plain := e.addTarget(c, secTargetBody("plain", true, nil))
-	off := e.addTarget(c, secTargetBody("off", false, true))
-	other := e.addTarget(c, secTargetBody("other", true, nil))
+	takes := e.addOn(c, locationBody("takes")) // switched on below, by the database: no push starts
+	plain := e.addOn(c, locationBody("plain"))
+	catalogueOff := e.addTarget(c, locationBody("catalogue-off"))
+	other := e.addOn(c, locationBody("other"))
 	e.cat.Wait()
-	if _, err := e.d.ExecContext(t.Context(), `UPDATE publish_targets SET security = true WHERE id IN ($1, $2)`, takes, other); err != nil {
+	if _, err := e.d.ExecContext(t.Context(), `UPDATE publish_targets SET security = true WHERE id IN ($1, $2, $3)`, takes, other, catalogueOff); err != nil {
 		t.Fatal(err)
 	}
 	if w := e.do("POST", fmt.Sprintf("/api/publish-targets/%d/security/push", takes), "", "", c); w.Code != http.StatusAccepted ||
@@ -215,14 +217,20 @@ func TestPublishSecurityNow(t *testing.T) {
 	if !e.holdsSecurity("takes", raw) || e.holdsSecurity("other", raw) {
 		t.Fatal("the button pushed another target, or not this one")
 	}
-	const refusal = "This target does not take the security data: switch it on, with its Security data, to publish it there."
-	for _, id := range []int32{plain, off} {
-		w := e.do("POST", fmt.Sprintf("/api/publish-targets/%d/security/push", id), "", "", c)
-		errCode(t, w, 409, "conflict")
-		var b struct{ Error string }
-		if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil || b.Error != refusal {
-			t.Errorf("%q, want %q", b.Error, refusal)
-		}
+	const refusal = "The security data is switched off for this target: switch it on to publish it."
+	w := e.do("POST", fmt.Sprintf("/api/publish-targets/%d/security/push", plain), "", "", c)
+	errCode(t, w, 409, "conflict")
+	var b struct{ Error string }
+	if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil || b.Error != refusal {
+		t.Errorf("%q, want %q", b.Error, refusal)
+	}
+	// the catalogue's switch is not asked
+	if w := e.do("POST", fmt.Sprintf("/api/publish-targets/%d/security/push", catalogueOff), "", "", c); w.Code != http.StatusAccepted {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	e.cat.Wait()
+	if !e.holdsSecurity("catalogue-off", raw) {
+		t.Fatal("a location whose catalogue is off was not pushed")
 	}
 	errCode(t, e.do("POST", "/api/publish-targets/999/security/push", "", "", c), 404, "not_found")
 	errCode(t, e.do("POST", "/api/publish-targets/x/security/push", "", "", c), 404, "not_found")
@@ -230,7 +238,7 @@ func TestPublishSecurityNow(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	e.cat.Wait()
-	if !e.holdsSecurity("other", raw) || e.holdsSecurity("plain", raw) || e.holdsSecurity("off", raw) {
+	if !e.holdsSecurity("other", raw) || e.holdsSecurity("plain", raw) {
 		t.Fatal("the push of all wrote the wrong targets")
 	}
 }
@@ -239,33 +247,40 @@ func TestSwitchingSecurityOnStartsAPush(t *testing.T) {
 	e := newEnv(t)
 	c := e.owner()
 	_, raw := e.storeSecuritySet()
-	e.addTarget(c, secTargetBody("added-on", true, true))
-	id := e.addTarget(c, secTargetBody("later", true, false))
+	e.addWith(c, locationBody("added-on"), "security")
+	id := e.addOn(c, locationBody("later"))
 	e.cat.Wait()
 	if !e.holdsSecurity("added-on", raw) {
-		t.Fatal("a target added with the switch on was not pushed")
+		t.Fatal("a location switched on was not pushed")
 	}
 	if e.holdsSecurity("later", raw) {
-		t.Fatal("a target that does not take the set was pushed")
+		t.Fatal("a location that does not take the set was pushed")
 	}
-	if w := e.do("PUT", fmt.Sprintf("/api/publish-targets/%d", id), secTargetBody("later", true, true), "", c); w.Code != 200 {
+	// a save of a location whose switch is off starts no push of the set
+	if w := e.do("PUT", fmt.Sprintf("/api/publish-targets/%d", id), locationBody("later"), "", c); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	e.cat.Wait()
+	if e.holdsSecurity("later", raw) {
+		t.Fatal("a save pushed a set the location does not take")
+	}
+	e.turnOn(c, id, "security")
+	if !e.holdsSecurity("later", raw) {
+		t.Fatal("a location switched on was not pushed")
+	}
+	// switched on to on again: no push; a save of a location that takes it: a push
+	if err := e.bucket("later").Delete(t.Context(), publish.SecurityLatestKey); err != nil {
+		t.Fatal(err)
+	}
+	e.turnOn(c, id, "security")
+	if e.holdsSecurity("later", raw) {
+		t.Fatal("a switch that was on already pushed")
+	}
+	if w := e.do("PUT", fmt.Sprintf("/api/publish-targets/%d", id), locationBody("later"), "", c); w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	e.cat.Wait()
 	if !e.holdsSecurity("later", raw) {
-		t.Fatal("a target switched on was not pushed")
-	}
-	// a target saved off with its switch on, then switched on by a PUT that leaves the field out
-	enabled := e.addTarget(c, secTargetBody("enabled-later", false, true))
-	e.cat.Wait()
-	if e.holdsSecurity("enabled-later", raw) {
-		t.Fatal("a target that is off was pushed")
-	}
-	if w := e.do("PUT", fmt.Sprintf("/api/publish-targets/%d", enabled), secTargetBody("enabled-later", true, nil), "", c); w.Code != 200 {
-		t.Fatalf("%d %s", w.Code, w.Body)
-	}
-	e.cat.Wait()
-	if !e.holdsSecurity("enabled-later", raw) {
-		t.Fatal("a target switched on, with its switch on, was not pushed")
+		t.Fatal("a save of a location that takes the set did not push it")
 	}
 }

@@ -401,3 +401,35 @@ func TestTheNucleiMigrationGoesDownAndUp(t *testing.T) {
 		t.Errorf("staging tables %q", got)
 	}
 }
+
+// 0033: a target that was off pushed nothing, so its templates and its security data go off with
+// it; what was on stays on, and nothing starts being pushed because of the upgrade.
+func TestTheUpgradeSwitchesOffWhatWasNotPushed(t *testing.T) {
+	dsn := dbtest.NewEmpty(t)
+	if err := db.MigrateTo(t.Context(), dsn, 32); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.ExecContext(t.Context(), `INSERT INTO publish_targets (name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key,
+			enabled, nuclei, security, updated_by, updated_at) VALUES
+		('a', 'https://s3.example', 'k', 'auto', 'a', '', '\x00', '\x00', false, true, true, 'o', now()),
+		('b', 'https://s3.example', 'k', 'auto', 'b', '', '\x00', '\x00', true, true, false, 'o', now()),
+		('c', 'https://s3.example', 'k', 'auto', 'c', '', '\x00', '\x00', false, false, false, 'o', now())`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := d.QueryRowContext(t.Context(), `SELECT string_agg(name || ':' || enabled || ',' || nuclei || ',' || security, ' ' ORDER BY name)
+		FROM publish_targets`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "a:false,false,false b:true,true,false c:false,false,false"; got != want {
+		t.Errorf("switches %q, want %q", got, want)
+	}
+}
