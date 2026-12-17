@@ -31,6 +31,9 @@ type Store struct {
 	db *sql.DB
 	q  *dbq.Queries
 
+	// feeds holds the facet counts of the big security lists (security_feed_lists.go); nil in a view.
+	feeds *feedCache
+
 	// beforeDetections, when set (only by tests), is called inside a merge's transaction
 	// before the detections are written; its error fails the merge.
 	beforeDetections func() error
@@ -58,7 +61,7 @@ type Store struct {
 }
 
 // New returns a Store on the pool.
-func New(d *sql.DB) *Store { return &Store{db: d, q: dbq.New(d)} }
+func New(d *sql.DB) *Store { return &Store{db: d, q: dbq.New(d), feeds: &feedCache{}} }
 
 // Page turns a requested page number into one that is safe to use: below 1 or so large that
 // its offset would not fit an int32 it is the first page. The comparison does not multiply,

@@ -114,6 +114,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/vulnerabilities", s.authed(s.vulnerabilities))
 	mux.Handle("GET /api/vulnerabilities/names", s.authed(s.securityNameSuggestions))
 	mux.Handle("GET /api/vulnerabilities/{id}", s.authed(s.vulnerability))
+	mux.Handle("GET /api/security-lists", s.authed(s.securityLists))
+	mux.Handle("GET /api/security-lists/{key}", s.authed(s.securityList))
 	mux.Handle("GET /api/end-of-life", s.authed(s.endOfLife))
 	mux.Handle("GET /api/end-of-life/{name}", s.authed(s.endOfLifeProduct))
 	mux.Handle("POST /api/imports/merge", s.authed(s.startMerge))
