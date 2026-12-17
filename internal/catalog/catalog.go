@@ -272,7 +272,7 @@ func (s *Service) MakeNow(ctx context.Context) (int64, error) {
 func (s *Service) hold(ctx context.Context, lock *store.PublishLock) (int64, error) {
 	newest, err := s.rounds(ctx, lock)
 	if newest != 0 {
-		s.pushInBackground(true, false)
+		s.pushInBackground(true, false, BySchedule)
 	}
 	return newest, err
 }

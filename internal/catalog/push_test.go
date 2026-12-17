@@ -44,7 +44,7 @@ func TestTwoTargetsGetTheSameVersionAndAFailingOneIsPushedByTheNextTick(t *testi
 	if _, _, v, err := svc.Import(t.Context(), batch("a", "Nginx"), nil, "test"); err != nil || v != 1 {
 		t.Fatalf("made %d: %v", v, err)
 	}
-	res, err := svc.PushAll(t.Context(), true)
+	res, err := svc.PushAll(t.Context(), true, "test")
 	if err != nil || outcomes(res) != "r2=pushed rustfs=failed" || res[1].Err == nil {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -56,7 +56,7 @@ func TestTwoTargetsGetTheSameVersionAndAFailingOneIsPushedByTheNextTick(t *testi
 	}
 	// the next tick pushes only the one behind
 	e.hook("rustfs").set(nil, nil)
-	res, err = svc.PushAll(t.Context(), true)
+	res, err = svc.PushAll(t.Context(), true, "test")
 	if err != nil || outcomes(res) != "rustfs=pushed" {
 		t.Fatalf("the next tick: %+v %v", res, err)
 	}
@@ -80,7 +80,7 @@ func TestAFailedPointerWriteLeavesTheTargetsOldVersion(t *testing.T) {
 	if _, _, _, err := svc.Import(t.Context(), batch("a", "Nginx"), nil, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := svc.PushAll(t.Context(), true); err != nil || outcomes(res) != "r2=pushed" {
+	if res, err := svc.PushAll(t.Context(), true, "test"); err != nil || outcomes(res) != "r2=pushed" {
 		t.Fatalf("%+v %v", res, err)
 	}
 	e.hook("r2").set(func(key string) error {
@@ -92,7 +92,7 @@ func TestAFailedPointerWriteLeavesTheTargetsOldVersion(t *testing.T) {
 	if _, _, v, err := svc.Import(t.Context(), batch("b", "Nginx", "Caddy"), nil, "test"); err != nil || v != 2 {
 		t.Fatalf("made %d: %v", v, err)
 	}
-	if res, err := svc.PushAll(t.Context(), true); err != nil || outcomes(res) != "r2=failed" {
+	if res, err := svc.PushAll(t.Context(), true, "test"); err != nil || outcomes(res) != "r2=failed" {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if p := pointer(t, e.bucket("r2"), ""); p.Version != 1 {
@@ -106,7 +106,7 @@ func TestAFailedPointerWriteLeavesTheTargetsOldVersion(t *testing.T) {
 	}
 	// the retry finds version 2's file there (the same bytes) and writes latest.json
 	e.hook("r2").set(nil, nil)
-	if res, err := svc.PushAll(t.Context(), true); err != nil || outcomes(res) != "r2=pushed" {
+	if res, err := svc.PushAll(t.Context(), true, "test"); err != nil || outcomes(res) != "r2=pushed" {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if p := pointer(t, e.bucket("r2"), ""); p.Version != 2 {
@@ -150,7 +150,7 @@ func TestAHangingTargetHoldsBackNothing(t *testing.T) {
 	if err != nil || len(rows) != 2 || rows[1].Name != "hangs" || !rows[1].Running || rows[0].Running {
 		t.Fatalf("%+v %v", rows, err)
 	}
-	if r := svc.Push(ctx, rows[1].ID); r.Outcome != catalog.Busy {
+	if r := svc.Push(ctx, rows[1].ID, "test"); r.Outcome != catalog.Busy {
 		t.Fatalf("a second push of the hanging target: %+v", r)
 	}
 	if v, _ := e.pushed("hangs"); v != 0 {
@@ -167,11 +167,11 @@ func TestATargetAddedLaterGetsTheNewest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if res, err := svc.PushAll(t.Context(), false); err != nil || len(res) != 0 {
+	if res, err := svc.PushAll(t.Context(), false, "test"); err != nil || len(res) != 0 {
 		t.Fatalf("with no target: %+v %v", res, err)
 	}
 	e.add(svc, "later", "")
-	if res, err := svc.PushAll(t.Context(), true); err != nil || outcomes(res) != "later=pushed" || res[0].Version != 2 {
+	if res, err := svc.PushAll(t.Context(), true, "test"); err != nil || outcomes(res) != "later=pushed" || res[0].Version != 2 {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if ks := keys(t, e.bucket("later")); strings.Join(ks, " ") != "v1/latest.json v1/versions/2.json.gz" {
@@ -214,7 +214,7 @@ func TestATargetAheadOfTheDatabaseIsNeverWrittenBack(t *testing.T) {
 			before := keys(t, e.bucket("ahead"))
 			beforePtr, _ := e.bucket("ahead").ReadAll(t.Context(), publish.LatestKey)
 			e.hook("ahead").wrote = nil
-			r := svc.Push(t.Context(), 1)
+			r := svc.Push(t.Context(), 1, "test")
 			if r.Outcome != catalog.Ahead || r.Version != floor {
 				t.Fatalf("%+v", r)
 			}
@@ -235,7 +235,7 @@ func TestATargetAheadOfTheDatabaseIsNeverWrittenBack(t *testing.T) {
 			if err != nil || v <= floor {
 				t.Fatalf("made %d above %d: %v", v, floor, err)
 			}
-			res, err := svc.PushAll(t.Context(), true)
+			res, err := svc.PushAll(t.Context(), true, "test")
 			if err != nil || outcomes(res) != "ahead=pushed fine=pushed" {
 				t.Fatalf("%+v %v", res, err)
 			}
@@ -280,7 +280,7 @@ func TestARestoredDatabaseNeverReusesAVersionOrMovesAPointerBack(t *testing.T) {
 	e.add(svc, "rustfs", "")
 	for i, b := range [][]string{{"Nginx"}, {"Nginx", "Caddy"}, {"Nginx", "Caddy", "Lighttpd"}} {
 		e.storeImport(batch(string(rune('a'+i)), b...))
-		if v, res, err := svc.MakeAndPush(t.Context()); err != nil || v != int64(i+1) || outcomes(res) != "r2=pushed rustfs=pushed" {
+		if v, res, err := svc.MakeAndPush(t.Context(), "test"); err != nil || v != int64(i+1) || outcomes(res) != "r2=pushed rustfs=pushed" {
 			t.Fatalf("version %d: %+v %v", v, res, err)
 		}
 	}
@@ -294,7 +294,7 @@ func TestARestoredDatabaseNeverReusesAVersionOrMovesAPointerBack(t *testing.T) {
 		SELECT setval('published_version_seq', 1);
 		UPDATE publish_targets SET pushed_version = 1`)
 	e.exec(`INSERT INTO published_file (version, file, sha256, bytes) VALUES (1, $1, $2, $3)`, files[1], sum(files[1]), len(files[1]))
-	v, res, err := svc.MakeAndPush(t.Context())
+	v, res, err := svc.MakeAndPush(t.Context(), "test")
 	if err != nil || v != 4 || outcomes(res) != "r2=pushed rustfs=pushed" {
 		t.Fatalf("after the restore: %d %+v %v", v, res, err)
 	}
@@ -313,7 +313,7 @@ func TestARestoredDatabaseNeverReusesAVersionOrMovesAPointerBack(t *testing.T) {
 	}
 }
 
-// "Push now" on a target that holds the newest version checks it and writes nothing; on one
+// "Publish" on a target that holds the newest version checks it and writes nothing; on one
 // whose latest.json or whose version file is missing, it writes them.
 func TestPushNowChecksATargetAndWritesWhatIsMissing(t *testing.T) {
 	e := newEnv(t)
@@ -322,7 +322,7 @@ func TestPushNowChecksATargetAndWritesWhatIsMissing(t *testing.T) {
 	if _, _, _, err := svc.Import(t.Context(), batch("a", "Nginx"), nil, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if r := svc.Push(t.Context(), id); r.Outcome != catalog.Pushed {
+	if r := svc.Push(t.Context(), id, "test"); r.Outcome != catalog.Pushed {
 		t.Fatalf("%+v", r)
 	}
 	var at time.Time
@@ -330,7 +330,7 @@ func TestPushNowChecksATargetAndWritesWhatIsMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.hook("r2").wrote = nil
-	if r := svc.Push(t.Context(), id); r.Outcome != catalog.UpToDate || r.Version != 1 {
+	if r := svc.Push(t.Context(), id, "test"); r.Outcome != catalog.UpToDate || r.Version != 1 {
 		t.Fatalf("up to date: %+v", r)
 	}
 	if w := e.hook("r2").written(); len(w) != 0 {
@@ -345,7 +345,7 @@ func TestPushNowChecksATargetAndWritesWhatIsMissing(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.hook("r2").wrote = nil
-		if r := svc.Push(t.Context(), id); r.Outcome != catalog.Pushed {
+		if r := svc.Push(t.Context(), id, "test"); r.Outcome != catalog.Pushed {
 			t.Fatalf("%s missing: %+v", missing, r)
 		}
 		if w := e.hook("r2").written(); !slices.Contains(w, missing) {
@@ -366,7 +366,7 @@ func TestATargetWithAPrefixHoldsTheLayoutUnderIt(t *testing.T) {
 	if _, _, _, err := svc.Import(t.Context(), batch("a", "Nginx"), nil, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := svc.PushAll(t.Context(), false); err != nil || outcomes(res) != "shared=pushed" {
+	if res, err := svc.PushAll(t.Context(), false, "test"); err != nil || outcomes(res) != "shared=pushed" {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if ks := keys(t, e.bucket("shared")); strings.Join(ks, " ") != "catalog/prod/v1/latest.json catalog/prod/v1/versions/1.json.gz" {
@@ -407,7 +407,7 @@ func TestTheKeysAreSealedAndNeverShown(t *testing.T) {
 	waitFor(t, "the background push to fail", func() bool { _, last := e.pushed("r2"); return last != "" && strings.Contains(e.logged(), "r2") })
 	stop()
 	svc.Wait()
-	r := svc.Push(t.Context(), id)
+	r := svc.Push(t.Context(), id, "test")
 	if r.Outcome != catalog.Failed {
 		t.Fatalf("%+v", r)
 	}
@@ -428,7 +428,7 @@ func TestTheKeysAreSealedAndNeverShown(t *testing.T) {
 	if err := svc.EditTarget(t.Context(), id, in, "owner"); err != nil {
 		t.Fatal(err)
 	}
-	if r := svc.Push(t.Context(), id); r.Outcome != catalog.Pushed {
+	if r := svc.Push(t.Context(), id, "test"); r.Outcome != catalog.Pushed {
 		t.Fatalf("after an edit without keys: %+v", r)
 	}
 	rows, creds, _, err := svc.Targets(t.Context(), 1)
@@ -441,7 +441,7 @@ func TestTheKeysAreSealedAndNeverShown(t *testing.T) {
 		t.Fatalf("credentials %v", creds)
 	}
 	e.hook("bucket-name-value").wrote = nil
-	if r := other.Push(t.Context(), id); r.Outcome != catalog.Unreadable || !strings.Contains(r.Line(), "enter them both again") {
+	if r := other.Push(t.Context(), id, "test"); r.Outcome != catalog.Unreadable || !strings.Contains(r.Line(), "enter them both again") {
 		t.Fatalf("%+v", r)
 	}
 	if w := e.hook("bucket-name-value").written(); len(w) != 0 {
@@ -470,7 +470,7 @@ func TestAnS3BucketThatDoesNotAnswerIsNamedByTheTargetOnly(t *testing.T) {
 	if _, err := svc.Make(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	r := svc.Push(t.Context(), id)
+	r := svc.Push(t.Context(), id, "test")
 	_, last := e.pushed("dead")
 	if r.Outcome != catalog.Failed || last == "" {
 		t.Fatalf("%+v %q", r, last)
@@ -525,7 +525,7 @@ func TestATargetIsRefusedWhenItCannotBeSaved(t *testing.T) {
 	if _, err := svc.Make(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := svc.PushAll(t.Context(), false); err != nil || outcomes(res) != "r2=pushed" {
+	if res, err := svc.PushAll(t.Context(), false, "test"); err != nil || outcomes(res) != "r2=pushed" {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if err := svc.RemoveTarget(t.Context(), 1); err != nil {
@@ -572,7 +572,7 @@ func TestAStoreThatIgnoresTheConditionalWriteIsNotWrittenOver(t *testing.T) {
 	if err := e.bucket("rustfs").WriteAll(t.Context(), publish.VersionKey(1), []byte("other"), nil); err != nil {
 		t.Fatal(err)
 	}
-	if r := svc.Push(t.Context(), id); r.Outcome != catalog.Ahead || r.Version != 1 {
+	if r := svc.Push(t.Context(), id, "test"); r.Outcome != catalog.Ahead || r.Version != 1 {
 		t.Fatalf("%+v", r)
 	}
 	if got := file(t, e.bucket("rustfs"), "", 1); string(got) != "other" {
@@ -595,7 +595,7 @@ func TestAVersionFileThatExistsButCannotBeReadFailsThePush(t *testing.T) {
 		}
 		return nil
 	}, nil)
-	if r := svc.Push(t.Context(), id); r.Outcome != catalog.Failed {
+	if r := svc.Push(t.Context(), id, "test"); r.Outcome != catalog.Failed {
 		t.Fatalf("%+v", r)
 	}
 	if ok, _ := e.bucket("r2").Exists(t.Context(), publish.LatestKey); ok {
@@ -620,7 +620,7 @@ func TestALostPushLockWritesNoPointer(t *testing.T) {
 		}
 		return nil
 	}, nil)
-	if r := svc.Push(t.Context(), id); r.Outcome != catalog.Failed {
+	if r := svc.Push(t.Context(), id, "test"); r.Outcome != catalog.Failed {
 		t.Fatalf("%+v", r)
 	}
 	if ok, _ := e.bucket("r2").Exists(t.Context(), publish.LatestKey); ok {
@@ -650,7 +650,7 @@ func TestATargetMovedDuringItsPushIsNotRecordedAsPushed(t *testing.T) {
 		}
 		return nil
 	}, nil)
-	svc.Push(t.Context(), id)
+	svc.Push(t.Context(), id, "test")
 	if v, _ := e.pushed("r2"); v == 1 {
 		if ok, _ := e.bucket("r2-new").Exists(t.Context(), publish.LatestKey); !ok {
 			t.Fatal("recorded as holding version 1 at its new place, which holds nothing")
@@ -672,7 +672,7 @@ func TestUnreadableKeysAreEnteredBothAgainAndLoggedOnce(t *testing.T) {
 	other.Background(bg)
 	t.Cleanup(func() { stop(); other.Wait() })
 	for range 3 {
-		other.StartPush(id)
+		other.StartPush(id, "test")
 		other.Wait()
 	}
 	if n := strings.Count(e.logged(), "enter them both again"); n != 1 {

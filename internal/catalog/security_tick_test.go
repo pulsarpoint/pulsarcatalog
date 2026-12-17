@@ -26,7 +26,7 @@ func background(t *testing.T, svc *catalog.Service) {
 
 // tickSecurity is the tick's security step, waited for.
 func tickSecurity(svc *catalog.Service) {
-	svc.StartSecuritySet()
+	svc.StartSecuritySet(catalog.BySchedule)
 	svc.Wait()
 }
 

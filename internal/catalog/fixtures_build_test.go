@@ -181,7 +181,7 @@ func (f *fixture) publish(name string) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	v, res, err := svc.MakeAndPush(ctx)
+	v, res, err := svc.MakeAndPush(ctx, "test")
 	if err != nil || v != 1 || len(res) != 1 || res[0].Outcome != catalog.Pushed {
 		f.t.Fatalf("made %d, pushed %+v: %v", v, res, err)
 	}

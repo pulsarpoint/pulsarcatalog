@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/nuclei"
 )
 
@@ -57,7 +58,7 @@ func (e *env) tick() {
 	if _, err := e.cat.MakeNucleiIfPending(e.t.Context()); err != nil {
 		e.t.Fatal(err)
 	}
-	e.cat.StartNucleiPushAll()
+	e.cat.StartNucleiPushAll(catalog.BySchedule)
 	e.cat.Wait()
 }
 

@@ -270,7 +270,7 @@ func (s *Server) pushPublishTarget(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.cat.StartPush(id)
+	s.cat.StartPush(id, Username(r.Context()))
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }
 
@@ -301,14 +301,14 @@ func (s *Server) pushNucleiTarget(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.cat.StartNucleiPush(id)
+	s.cat.StartNucleiPush(id, Username(r.Context()))
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }
 
 // pushNucleiAll answers POST /api/publish-targets/nuclei/push: 202, what is pending is made and
 // the templates are pushed to every target, in the background.
 func (s *Server) pushNucleiAll(w http.ResponseWriter, r *http.Request) {
-	s.cat.StartNucleiPushAll()
+	s.cat.StartNucleiPushAll(Username(r.Context()))
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }
 
@@ -345,20 +345,20 @@ func (s *Server) pushSecurityTarget(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.cat.StartSecurityPush(id)
+	s.cat.StartSecurityPush(id, Username(r.Context()))
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }
 
 // pushSecurityAll answers POST /api/publish-targets/security/push: 202, in the background, what a
 // tick does for the security data: a make when one is needed, then a push of every target.
 func (s *Server) pushSecurityAll(w http.ResponseWriter, r *http.Request) {
-	s.cat.StartSecuritySet()
+	s.cat.StartSecuritySet(Username(r.Context()))
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }
 
 // pushAllPublishTargets answers POST /api/publish-targets/push: 202, a push of every target runs in the
 // background.
 func (s *Server) pushAllPublishTargets(w http.ResponseWriter, r *http.Request) {
-	s.cat.StartPushAll(false)
+	s.cat.StartPushAll(false, Username(r.Context()))
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }

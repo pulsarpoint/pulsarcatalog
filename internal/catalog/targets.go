@@ -103,7 +103,7 @@ func (s *Service) AddTarget(ctx context.Context, in TargetInput, by string) (int
 	if err != nil {
 		return 0, err
 	}
-	s.startAllKinds(id)
+	s.startAllKinds(id, by)
 	return id, nil
 }
 
@@ -130,16 +130,17 @@ func (s *Service) EditTarget(ctx context.Context, id int32, in TargetInput, by s
 	if err := s.st.UpdatePublishTarget(ctx, t); err != nil {
 		return err
 	}
-	s.startAllKinds(id)
+	s.startAllKinds(id, by)
 	return nil
 }
 
 // startAllKinds starts, in the background, a push of the catalogue, of the templates and of the
-// security data to target id; nothing happens without Background.
-func (s *Service) startAllKinds(id int32) {
-	s.StartPush(id)
-	s.StartNucleiPush(id)
-	s.StartSecurityPush(id)
+// security data to target id, under the name of the user who saved it; nothing happens without
+// Background.
+func (s *Service) startAllKinds(id int32, by string) {
+	s.StartPush(id, by)
+	s.StartNucleiPush(id, by)
+	s.StartSecurityPush(id, by)
 }
 
 // RemoveTarget removes target id from the list; nothing in its bucket is deleted, and the first

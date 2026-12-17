@@ -886,7 +886,7 @@ func (n *nucRestore) makeAndPush(target int32) catalog.PushResult {
 	if _, err := n.svc.MakeNucleiIfPending(n.t.Context()); err != nil {
 		n.t.Fatal(err)
 	}
-	return n.svc.PushNuclei(n.t.Context(), target)
+	return n.svc.PushNuclei(n.t.Context(), target, "test")
 }
 
 // restore restores name and moves the rig onto the restored database.

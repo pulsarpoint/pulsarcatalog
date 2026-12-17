@@ -68,7 +68,14 @@ func storedSetErr(err error) error {
 //
 // A failure is recorded on the target (its security error, never the catalogue's or the
 // templates') and holds back nothing else. Its text names no endpoint, bucket or key.
-func (s *Service) PushSecurity(ctx context.Context, id int32, verify bool) PushResult {
+func (s *Service) PushSecurity(ctx context.Context, id int32, verify bool, by string) PushResult {
+	run := s.beginTarget(ctx, store.TaskPublishSecurity, id, by)
+	r := s.pushSecurity(ctx, id, verify, run)
+	run.endPublish(r, securityLine(r))
+	return r
+}
+
+func (s *Service) pushSecurity(ctx context.Context, id int32, verify bool, run *Run) PushResult {
 	lock, taken, err := s.st.TryLockSecurityPush(ctx, id)
 	if err != nil {
 		return PushResult{ID: id, Outcome: Failed, Err: fmt.Errorf("taking its security push lock: %w", err)}
@@ -83,7 +90,7 @@ func (s *Service) PushSecurity(ctx context.Context, id int32, verify bool) PushR
 	defer lock.Release()
 	var r PushResult
 	for range securityPushTries {
-		if r = s.pushSecurityOnce(ctx, lock, id, verify); r.Outcome != moved {
+		if r = s.pushSecurityOnce(ctx, lock, id, verify, run); r.Outcome != moved {
 			return r
 		}
 	}
@@ -97,6 +104,7 @@ type securityPush struct {
 	ctx context.Context
 	t   store.PublishTarget
 	r   PushResult
+	run *Run // the task of the publish; nil: none
 }
 
 // fail records the push's failure as the target's security error (when the target is still
@@ -123,7 +131,7 @@ func (p *securityPush) record(raw string, cleanupFailed int, verified bool) Push
 	return p.r
 }
 
-func (s *Service) pushSecurityOnce(ctx context.Context, lock *store.SessionLock, id int32, verify bool) PushResult {
+func (s *Service) pushSecurityOnce(ctx context.Context, lock *store.SessionLock, id int32, verify bool, run *Run) PushResult {
 	t, err := s.st.PublishTarget(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return PushResult{ID: id, Outcome: Gone}
@@ -131,7 +139,7 @@ func (s *Service) pushSecurityOnce(ctx context.Context, lock *store.SessionLock,
 	if err != nil {
 		return PushResult{ID: id, Outcome: Failed, Err: err}
 	}
-	p := &securityPush{s: s, ctx: ctx, t: t, r: PushResult{ID: id, Name: t.Name}}
+	p := &securityPush{s: s, ctx: ctx, t: t, r: PushResult{ID: id, Name: t.Name}, run: run}
 	set, ok, err := s.st.SecuritySet(ctx)
 	if err != nil {
 		p.r.Outcome, p.r.Err = Failed, storedSetErr(err)
@@ -154,6 +162,7 @@ func (s *Service) pushSecurityOnce(ctx context.Context, lock *store.SessionLock,
 		return p.fail(err)
 	}
 	defer b.Close()
+	run.Look("Reading what the target holds", 0, 0)
 	held, heldRaw, has, err := publish.ReadSecurityPointer(ctx, b) // 1
 	if err != nil {
 		return p.fail(err) // one that cannot be understood is not written over
@@ -194,6 +203,7 @@ func (s *Service) pushSecurityOnce(ctx context.Context, lock *store.SessionLock,
 		p.r.Outcome = moved // made again since it was read: the newer set is pushed
 		return p.r
 	}
+	run.Step("Pointer", 0, 0)
 	if err := publish.WriteSecurityPointer(ctx, b, set.Raw); err != nil {
 		return p.fail(err)
 	}
@@ -214,7 +224,9 @@ func (s *Service) pushSecurityOnce(ctx context.Context, lock *store.SessionLock,
 // when the store no longer holds a part, or holds other bytes under its name (moved: the set was
 // made again, the push starts again).
 func (p *securityPush) upload(b *blob.Bucket, ptr secset.Pointer, listed map[string]int64) (uploaded int, r PushResult, done bool) {
-	for _, ref := range ptr.Parts {
+	total := int64(len(ptr.Parts))
+	for i, ref := range ptr.Parts {
+		p.run.Look("Parts", int64(i), total)
 		if size, ok := listed[publish.SecurityPartKey(ref.SHA256)]; ok && size == ref.Bytes {
 			continue
 		}
@@ -229,11 +241,13 @@ func (p *securityPush) upload(b *blob.Bucket, ptr secset.Pointer, listed map[str
 			p.r.Outcome = moved
 			return uploaded, p.r, true
 		}
+		p.run.Step("Parts", int64(i), total)
 		if err := publish.PutSecurityPart(p.ctx, b, ref.SHA256, data); err != nil {
 			return uploaded, p.fail(err), true
 		}
 		uploaded++
 	}
+	p.run.Look("Parts", total, total)
 	return uploaded, PushResult{}, false
 }
 
@@ -261,7 +275,8 @@ func (p *securityPush) cleanUp(lock *store.SessionLock, b *blob.Bucket, ptr, old
 	if err := lock.Held(p.ctx); err != nil {
 		return 0, true
 	}
-	for _, k := range gone {
+	for i, k := range gone {
+		p.run.Step("Removing old parts", int64(i), int64(len(gone)))
 		if err := publish.DeleteSecurityPart(p.ctx, b, k); err != nil {
 			failed++
 		}
@@ -322,27 +337,27 @@ func (s *Service) logSecurity(r PushResult) {
 // StartSecurityPush starts a security push of target id in the background ("Publish") and
 // returns at once; nothing happens without Background. It checks the target's parts (verify)
 // whatever the last check.
-func (s *Service) StartSecurityPush(id int32) {
+func (s *Service) StartSecurityPush(id int32, by string) {
 	ctx := s.background()
 	if ctx == nil || ctx.Err() != nil { // none, or serve is stopping
 		return
 	}
-	s.wg.Go(func() { s.logSecurity(s.PushSecurity(ctx, id, true)) })
+	s.wg.Go(func() { s.logSecurity(s.PushSecurity(ctx, id, true, by)) })
 }
 
 // StartSecurityPushAll starts, in the background, a security push of every target, each on its
 // own, and returns at once (the tick, after its make). A target that holds the stored pointer is
 // read and nothing more, unless its parts' last check is older than securityVerifyEvery.
-func (s *Service) StartSecurityPushAll() {
+func (s *Service) StartSecurityPushAll(by string) {
 	ctx := s.background()
 	if ctx == nil || ctx.Err() != nil {
 		return
 	}
-	s.wg.Go(func() { s.pushSecurityAll(ctx) })
+	s.wg.Go(func() { s.pushSecurityAll(ctx, by) })
 }
 
 // pushSecurityAll pushes the security set to every target, each on its own, and returns when all have ended.
-func (s *Service) pushSecurityAll(ctx context.Context) {
+func (s *Service) pushSecurityAll(ctx context.Context, by string) {
 	targets, err := s.st.PublishTargetRefs(ctx)
 	if err != nil {
 		s.logf("pushing the security set: reading the targets failed, the next tick tries again: %v", err)
@@ -350,7 +365,7 @@ func (s *Service) pushSecurityAll(ctx context.Context) {
 	}
 	var wg sync.WaitGroup
 	for _, ref := range targets {
-		wg.Go(func() { s.logSecurity(s.PushSecurity(ctx, ref.ID, false)) })
+		wg.Go(func() { s.logSecurity(s.PushSecurity(ctx, ref.ID, false, by)) })
 	}
 	wg.Wait()
 }

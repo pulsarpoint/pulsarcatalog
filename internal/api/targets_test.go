@@ -14,6 +14,7 @@ import (
 	"github.com/pulsarpoint/pulsarcatalog/internal/catalog"
 	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
+	"github.com/pulsarpoint/pulsarcatalog/internal/store"
 )
 
 type targetAnswer struct {
@@ -293,5 +294,52 @@ func TestThePageShowsTheIconsPushedOfTheIconsTotal(t *testing.T) {
 	a, raw = e.targets(c)
 	if a.Items[0].IconsPushed == nil || *a.Items[0].IconsPushed != 0 || *a.Newest.Icons != 2 {
 		t.Fatalf("%s", raw)
+	}
+}
+
+// Every button that publishes records who pressed it: the three of a location and the three "to
+// all".
+func TestThePublishButtonsRecordWhoPressed(t *testing.T) {
+	e := newEnv(t)
+	c := e.owner()
+	e.storeSecuritySet()
+	id := e.addTarget(c, locationBody("r2"))
+	e.cat.Wait()
+	routes := []struct{ path, kind string }{
+		{fmt.Sprintf("/api/publish-targets/%d/push", id), "publish-catalogue"},
+		{fmt.Sprintf("/api/publish-targets/%d/nuclei/push", id), "publish-templates"},
+		{fmt.Sprintf("/api/publish-targets/%d/security/push", id), "publish-security"},
+		{"/api/publish-targets/push", "publish-catalogue"},
+		{"/api/publish-targets/nuclei/push", "publish-templates"},
+		{"/api/publish-targets/security/push", "publish-security"},
+	}
+	for _, rt := range routes {
+		var before int64
+		if rows, _, err := e.st.Tasks(t.Context(), store.TaskFilter{}, 1); err == nil && len(rows) > 0 {
+			before = rows[0].ID
+			for _, r := range rows {
+				before = max(before, r.ID)
+			}
+		}
+		if w := e.do("POST", rt.path, "", "", c); w.Code != http.StatusAccepted {
+			t.Fatalf("%s: %d %s", rt.path, w.Code, w.Body)
+		}
+		e.cat.Wait()
+		rows, _, err := e.st.Tasks(t.Context(), store.TaskFilter{Kind: store.TaskKind(rt.kind)}, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, r := range rows {
+			if r.ID > before {
+				found = true
+				if r.StartedBy != "owner" || r.TargetID != id {
+					t.Errorf("%s: %+v", rt.path, r)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s recorded no %s task", rt.path, rt.kind)
+		}
 	}
 }

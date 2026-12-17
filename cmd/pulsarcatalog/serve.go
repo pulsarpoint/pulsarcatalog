@@ -353,8 +353,8 @@ func publishTick(svc *catalog.Service, logf func(string, ...any)) func(context.C
 		}
 		mergeUnmergedLogged(ctx, svc, logf)
 		makeLogged(ctx, svc.MakeIfPending, logf)
-		svc.StartPushAll(true)
-		svc.StartSecuritySet()
+		svc.StartPushAll(true, catalog.BySchedule)
+		svc.StartSecuritySet(catalog.BySchedule)
 		_, err := svc.MakeNucleiIfPending(ctx)
 		switch {
 		case errors.Is(err, store.ErrNucleiWriting):
@@ -363,7 +363,7 @@ func publishTick(svc *catalog.Service, logf func(string, ...any)) func(context.C
 		case err != nil:
 			logf("making the Nuclei template archives failed, retried every %s while a change waits: %v", periodicEvery, err)
 		}
-		svc.StartNucleiPushAll()
+		svc.StartNucleiPushAll(catalog.BySchedule)
 	}
 }
 

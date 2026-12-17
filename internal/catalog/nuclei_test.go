@@ -492,7 +492,7 @@ func (e *env) revision() int64 {
 // pushNuclei pushes the templates to target id and wants outcome.
 func (e *env) pushNuclei(svc *catalog.Service, id int32, want catalog.Outcome) catalog.PushResult {
 	e.t.Helper()
-	r := svc.PushNuclei(e.t.Context(), id)
+	r := svc.PushNuclei(e.t.Context(), id, "test")
 	if r.Outcome != want {
 		e.t.Fatalf("push of %d: %+v, want %s", id, r, want)
 	}
@@ -616,7 +616,7 @@ func TestAFailingTargetHoldsBackNothing(t *testing.T) {
 	}
 	e.pushNuclei(svc, good, catalog.Pushed)
 	// the catalogue's push of the failing target is not held back, and neither records on the other
-	if r := svc.Push(t.Context(), bad); r.Outcome != catalog.Pushed {
+	if r := svc.Push(t.Context(), bad, "test"); r.Outcome != catalog.Pushed {
 		t.Fatalf("the catalogue's push: %+v", r)
 	}
 	if v, last := e.pushed("rustfs"); v != 1 || last != "" {
@@ -650,9 +650,9 @@ func TestOnePushOfATargetAtATime(t *testing.T) {
 		return nil
 	})
 	first := make(chan catalog.PushResult, 1)
-	go func() { first <- svc.PushNuclei(t.Context(), id) }()
+	go func() { first <- svc.PushNuclei(t.Context(), id, "test") }()
 	<-reached
-	if r := svc.PushNuclei(t.Context(), id); r.Outcome != catalog.Busy || r.Name != "r2" {
+	if r := svc.PushNuclei(t.Context(), id, "test"); r.Outcome != catalog.Busy || r.Name != "r2" {
 		t.Errorf("a second push: %+v", r)
 	}
 	close(release)
@@ -1016,7 +1016,7 @@ func TestAFailedMakePushesNothing(t *testing.T) {
 	t.Cleanup(func() { stop(); svc.Wait() })
 	e.seedArchive()
 	a, b := e.add(svc, "r2", ""), e.add(svc, "rustfs", "")
-	svc.StartNucleiPushAll()
+	svc.StartNucleiPushAll(catalog.BySchedule)
 	svc.Wait()
 	held, raw := e.nucleiPointerIn("r2")
 	// the make of the source fails (the reader keeps no path Pack refuses: a seam)
@@ -1032,7 +1032,7 @@ func TestAFailedMakePushesNothing(t *testing.T) {
 		nucleiTemplate("cves/c.yaml", "id: c\n")}, []nuclei.File{nucleiHelper("helpers/a.txt", "A")})
 	e.decideNuclei("cves/c.yaml", "allow")
 	e.decideNuclei("cves/a.yaml", "disallow")
-	svc.StartNucleiPushAll()
+	svc.StartNucleiPushAll(catalog.BySchedule)
 	svc.Wait()
 	for _, name := range []string{"r2", "rustfs"} {
 		if n := e.nucleiTarget(name); !strings.Contains(n.err, "could not be made") || n.revision != held.DecisionsRevision {
@@ -1042,20 +1042,20 @@ func TestAFailedMakePushesNothing(t *testing.T) {
 	if _, again := e.nucleiPointerIn("r2"); again != raw {
 		t.Fatal("a pointer was written")
 	}
-	if r := svc.PushNuclei(t.Context(), a); r.Outcome != catalog.Failed {
+	if r := svc.PushNuclei(t.Context(), a, "test"); r.Outcome != catalog.Failed {
 		t.Fatalf("%+v", r)
 	}
 	// the next make that works, and its push, clear it
 	failing.Store(false)
 	e.decideNuclei("cves/c.yaml", "disallow")
-	svc.StartNucleiPushAll()
+	svc.StartNucleiPushAll(catalog.BySchedule)
 	svc.Wait()
 	for _, name := range []string{"r2", "rustfs"} {
 		if n := e.nucleiTarget(name); n.err != "" || n.revision != e.revision() {
 			t.Errorf("%s: %+v", name, n)
 		}
 	}
-	if r := svc.PushNuclei(t.Context(), b); r.Outcome != catalog.UpToDate {
+	if r := svc.PushNuclei(t.Context(), b, "test"); r.Outcome != catalog.UpToDate {
 		t.Fatalf("%+v", r)
 	}
 }
@@ -1156,7 +1156,7 @@ func TestAFailedMakeOfOnePushIsRecordedOnEveryTarget(t *testing.T) {
 		[]nuclei.File{nucleiHelper("helpers/a.txt", "A")})
 	e.decideNuclei("cves/c.yaml", "allow")
 	defer catalog.SetNucleiBeforePack(func(int32) error { return errors.New("the archive cannot be packed") })()
-	if r := svc.PushNuclei(t.Context(), a); r.Outcome != catalog.Failed {
+	if r := svc.PushNuclei(t.Context(), a, "test"); r.Outcome != catalog.Failed {
 		t.Fatalf("%+v", r)
 	}
 	for _, name := range []string{"r2", "rustfs"} {
@@ -1195,7 +1195,7 @@ func TestOneSourcesFailedMakeWritesNoPointerAnywhere(t *testing.T) {
 		}
 		return nil
 	})()
-	svc.StartNucleiPushAll()
+	svc.StartNucleiPushAll(catalog.BySchedule)
 	svc.Wait()
 	for name, raw := range map[string]string{"r2": rawR2, "rustfs": rawRustfs} {
 		if _, now := e.nucleiPointerIn(name); now != raw {
@@ -1268,7 +1268,7 @@ func TestARealFailureIsNotHiddenByAnImportBeingWritten(t *testing.T) {
 		t.Errorf("the make: %v", err)
 	}
 	held.Wait()
-	svc.StartNucleiPushAll()
+	svc.StartNucleiPushAll(catalog.BySchedule)
 	svc.Wait()
 	held.Wait() // the push's make met an import too: nothing waits for it to end now (F1), so the test does
 	if n := e.nucleiTarget("r2"); !strings.Contains(n.err, "nuclei source official") {
@@ -1402,11 +1402,11 @@ func TestAnImportBeingWrittenIsNotAFailure(t *testing.T) {
 	if _, err := svc.MakeNucleiIfPending(t.Context()); !errors.Is(err, store.ErrNucleiWriting) {
 		t.Errorf("the make: %v", err)
 	}
-	if r := svc.PushNuclei(t.Context(), a); r.Outcome != catalog.Failed || !errors.Is(r.Err, store.ErrNucleiWriting) {
+	if r := svc.PushNuclei(t.Context(), a, "test"); r.Outcome != catalog.Failed || !errors.Is(r.Err, store.ErrNucleiWriting) {
 		t.Errorf("a push: %+v", r)
 	}
 	before := e.logged()
-	svc.StartNucleiPushAll()
+	svc.StartNucleiPushAll(catalog.BySchedule)
 	svc.Wait()
 	if round := strings.TrimPrefix(e.logged(), before); strings.Count(round, "\n") != 1 || !strings.Contains(round, "an import is being written") {
 		t.Errorf("the round of pushes logged: %q", round)

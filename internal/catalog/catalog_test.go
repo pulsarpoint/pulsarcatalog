@@ -504,7 +504,7 @@ func TestAVersionIsMadeWithoutATargetAndTheTargetGetsTheKeptBytes(t *testing.T) 
 	}
 	// the target added now receives the kept bytes, not a new build
 	e.add(svc, "r2", "")
-	res, err := svc.PushAll(t.Context(), false)
+	res, err := svc.PushAll(t.Context(), false, "test")
 	if err != nil || len(res) != 1 || res[0].Outcome != catalog.Pushed || res[0].Version != 1 {
 		t.Fatalf("%+v %v", res, err)
 	}

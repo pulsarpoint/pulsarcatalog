@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -133,6 +134,43 @@ func (r *Run) flush(now time.Time) {
 	defer cancel()
 	if err := r.s.st.TaskStep(ctx, r.id, p.text, p.done, p.total); err != nil {
 		r.warn(err)
+	}
+}
+
+// Look is a step of a read that is not yet work: a person's run shows it, a scheduled run does not
+// (it records itself only once it has something to write, with its first Step).
+func (r *Run) Look(text string, done, total int64) {
+	if r == nil || r.by == BySchedule {
+		return
+	}
+	r.Step(text, done, total)
+}
+
+// beginTarget starts the record of a run of kind for location id, under the name the location has
+// now ("" when it is gone).
+func (s *Service) beginTarget(ctx context.Context, kind store.TaskKind, id int32, by string) *Run {
+	name := ""
+	if t, err := s.st.PublishTarget(ctx, id); err == nil {
+		name = t.Name
+	}
+	return s.begin(ctx, kind, id, name, by)
+}
+
+// endPublish ends the record of a publish with the outcome of its result; line is the result's
+// line, worded "publish" for "push".
+func (r *Run) endPublish(res PushResult, line string) {
+	line = strings.ReplaceAll(line, "push", "publish")
+	switch res.Outcome {
+	case Pushed:
+		r.End(store.TaskDone, line, nil)
+	case Busy:
+		r.End(store.TaskNothing, "A publish of it runs already", nil)
+	case Gone:
+		r.End(store.TaskNothing, "removed", nil)
+	case Failed, Unreadable, Ahead:
+		r.End(store.TaskFailed, line, nil)
+	default: // UpToDate, Checked, NoVersion, NoSet
+		r.End(store.TaskNothing, line, nil)
 	}
 }
 

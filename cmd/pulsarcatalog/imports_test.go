@@ -373,7 +373,7 @@ func TestAMergeSkipsARecordItCannotRead(t *testing.T) {
 	}
 }
 
-// The commands make the version, push it to every target that is on and print each target's
+// The commands make the version, push it to every target and print each target's
 // result; a push that fails does not fail the command. Nothing printed names an endpoint, a
 // bucket or a key.
 func TestTheCommandsPrintEachTargetsResult(t *testing.T) {

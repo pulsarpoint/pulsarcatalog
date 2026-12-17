@@ -215,7 +215,7 @@ func rowCVE(r secset.Row) string {
 // writes the pointer starts again with the newer one. A call whose make finds the make lock taken
 // also forgets the kept error of the last make, so the page can miss that error for one tick; the
 // make that holds the lock keeps its error again if it fails.
-func (s *Service) StartSecuritySet() {
+func (s *Service) StartSecuritySet(by string) {
 	ctx := s.background()
 	if ctx == nil || ctx.Err() != nil { // none, or serve is stopping
 		return
@@ -232,7 +232,7 @@ func (s *Service) StartSecuritySet() {
 		} else if s.securityWaitSaidOnce(waits) {
 			s.logf("security set: not made now, as %s; the set stored before, if any, is still pushed", waits)
 		}
-		s.pushSecurityAll(ctx)
+		s.pushSecurityAll(ctx, by)
 	})
 }
 

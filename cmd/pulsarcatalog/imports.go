@@ -155,7 +155,7 @@ func checkTargets(ctx context.Context, svc *catalog.Service) error {
 // push that fails is printed and does not fail the command.
 func pushAndPrint(ctx context.Context, stdout, stderr io.Writer, svc *catalog.Service, v int64) int {
 	printVersion(stdout, v)
-	res, made, err := svc.PushEverywhere(ctx)
+	res, made, err := svc.PushEverywhere(ctx, catalog.ByCLI)
 	if made != 0 {
 		fmt.Fprintf(stdout, "made version %d above a target that was ahead\n", made)
 	}

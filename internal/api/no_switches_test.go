@@ -85,9 +85,7 @@ func TestThePushRoutesTakeAnyLocation(t *testing.T) {
 	e.cat.Wait()
 	for _, path := range []string{"push", "nuclei/push", "security/push"} {
 		w := e.do("POST", fmt.Sprintf("/api/publish-targets/%d/%s", id, path), "", "", c)
-		if w.Code == http.StatusConflict && strings.Contains(w.Body.String(), "switch") {
-			t.Errorf("%s is refused by a switch: %s", path, w.Body)
-		} else if w.Code != http.StatusAccepted && w.Code != http.StatusConflict {
+		if w.Code != http.StatusAccepted {
 			t.Errorf("%s: %d %s", path, w.Code, w.Body)
 		}
 	}

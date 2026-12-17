@@ -81,7 +81,7 @@ func TestEachTickPushesToEveryLocation(t *testing.T) {
 	e.addTarget(svc, "a")
 	e.addTarget(svc, "b")
 	background(t, svc) // after the adds: nothing was pushed by them
-	if res, err := svc.PushAll(t.Context(), false); err != nil || len(res) != 2 {
+	if res, err := svc.PushAll(t.Context(), false, "test"); err != nil || len(res) != 2 {
 		t.Fatalf("the catalogue's push to all: %+v %v", res, err)
 	}
 	for _, name := range []string{"a", "b"} {
@@ -89,9 +89,9 @@ func TestEachTickPushesToEveryLocation(t *testing.T) {
 			t.Fatalf("%s holds %v after the catalogue's push", name, ks)
 		}
 	}
-	svc.StartNucleiPushAll()
+	svc.StartNucleiPushAll(catalog.BySchedule)
 	svc.Wait()
-	svc.StartSecurityPushAll()
+	svc.StartSecurityPushAll(catalog.BySchedule)
 	svc.Wait()
 	for _, name := range []string{"a", "b"} {
 		if !e.holdsThree(name) {

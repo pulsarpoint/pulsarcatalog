@@ -39,7 +39,7 @@ func (e *env) remakeSecurity(svc *catalog.Service, n int) {
 // pushSecurity pushes the security set to target id and wants outcome.
 func (e *env) pushSecurity(svc *catalog.Service, id int32, verify bool, want catalog.Outcome) catalog.PushResult {
 	e.t.Helper()
-	r := svc.PushSecurity(e.t.Context(), id, verify)
+	r := svc.PushSecurity(e.t.Context(), id, verify, "test")
 	if r.Outcome != want {
 		e.t.Fatalf("security push of %d (verify %v): %+v, want %s", id, verify, r, want)
 	}
@@ -587,8 +587,8 @@ func TestNothingIsPushedWhileNoSetIsStored(t *testing.T) {
 	bg, stop := context.WithCancel(t.Context())
 	svc.Background(bg)
 	t.Cleanup(func() { stop(); svc.Wait() })
-	svc.StartSecurityPush(id)
-	svc.StartSecurityPushAll()
+	svc.StartSecurityPush(id, "test")
+	svc.StartSecurityPushAll(catalog.BySchedule)
 	svc.Wait()
 	if l := e.logged(); l != "" {
 		t.Errorf("logged %q", l)
@@ -684,7 +684,7 @@ func TestPushAllPushesEveryTarget(t *testing.T) {
 	bg, stop := context.WithCancel(t.Context())
 	svc.Background(bg)
 	t.Cleanup(func() { stop(); svc.Wait() })
-	svc.StartSecurityPushAll()
+	svc.StartSecurityPushAll(catalog.BySchedule)
 	svc.Wait()
 	e.holdsSet("on-with", set.Pointer, set.Raw)
 	e.holdsSet("on-too", set.Pointer, set.Raw)
@@ -696,7 +696,7 @@ func TestPushAllPushesEveryTarget(t *testing.T) {
 	before := e.logged()
 	rec := e.record("on-with")
 	now = now.Add(time.Hour)
-	svc.StartSecurityPushAll()
+	svc.StartSecurityPushAll(catalog.BySchedule)
 	svc.Wait()
 	if after := e.logged(); after != before {
 		t.Errorf("logged %q", strings.TrimPrefix(after, before))
@@ -726,7 +726,7 @@ func TestAFailureNamesNoPlace(t *testing.T) {
 			return nil
 		})
 		before := e.logged()
-		svc.StartSecurityPush(id)
+		svc.StartSecurityPush(id, "test")
 		svc.Wait()
 		line := strings.TrimPrefix(e.logged(), before)
 		s := e.securityTarget("r2")
@@ -875,7 +875,7 @@ func TestTheButtonChecksTheParts(t *testing.T) {
 	bg, stop := context.WithCancel(t.Context())
 	svc.Background(bg)
 	t.Cleanup(func() { stop(); svc.Wait() })
-	svc.StartSecurityPush(id)
+	svc.StartSecurityPush(id, "test")
 	svc.Wait()
 	e.holdsSet("r2", set.Pointer, set.Raw)
 	if l := e.logged(); !strings.Contains(l, "r2: ") || !strings.Contains(l, "1 part was put back") {

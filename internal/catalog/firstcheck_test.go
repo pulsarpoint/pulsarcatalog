@@ -49,7 +49,7 @@ func TestTheStartChecksEveryTargetBeforeTheFirstMake(t *testing.T) {
 	e.add(svc, "rustfs", "")
 	for i, b := range [][]string{{"Nginx"}, {"Nginx", "Caddy"}, {"Nginx", "Caddy", "Lighttpd"}, {"Nginx", "Lighttpd"}} {
 		e.storeImport(batch(string(rune('a'+i)), b...))
-		if v, res, err := svc.MakeAndPush(t.Context()); err != nil || v != int64(i+1) || outcomes(res) != "r2=pushed rustfs=pushed" {
+		if v, res, err := svc.MakeAndPush(t.Context(), "test"); err != nil || v != int64(i+1) || outcomes(res) != "r2=pushed rustfs=pushed" {
 			t.Fatalf("%d %+v %v", v, res, err)
 		}
 	}
@@ -125,7 +125,7 @@ func TestTargetsAheadByDifferentAmountsGetAVersionAboveBoth(t *testing.T) {
 			if start {
 				s.CheckFirst(bg)
 			} else {
-				s.StartPushAll(false)
+				s.StartPushAll(false, catalog.BySchedule)
 			}
 			v := e.settled(1, "eight", "ten")
 			if v <= 10 {
