@@ -2,19 +2,19 @@
 import type { AffectedName, BackupRun, Condition, ConditionGroup, ConditionName, CpeMatch, CpeRefused, EolRelease, FilterNames, ImportList, SecurityFeedName } from './types';
 
 /** The sentence beside the section's title when the service imports the lists by itself. */
-export const SECURITY_SCHEDULE = 'The service imports each list once a day.';
+export const SECURITY_SCHEDULE = 'The service checks the CVE list and NVD every hour, and imports the other lists once a day.';
 
-/** The sentence beside the section's title: the daily import, or that it is off on this machine (PC_SECURITY_SCHEDULE=off). */
+/** The sentence beside the section's title: the automatic import schedule, or that it is off on this machine (PC_SECURITY_SCHEDULE=off). */
 export function securityScheduleLine(list: ImportList): string {
-	return list.security_scheduled ? SECURITY_SCHEDULE : 'The daily import is off on this machine. Use Import now.';
+	return list.security_scheduled ? SECURITY_SCHEDULE : 'The automatic import is off on this machine. Use Import now.';
 }
 
 /** A card: one list, where it comes from, its last run in one line, whether that run failed, and why "Import now" cannot be pressed ("" when it can). */
 export type FeedCard = { feed: SecurityFeedName; title: string; from: string; line: string; failed: boolean; disabled: string };
 
 const names: Record<SecurityFeedName, { title: string; from: string }> = {
-	cvelist: { title: 'CVE list', from: 'cve.org, the archive of midnight UTC' },
-	nvd: { title: 'NVD', from: 'nvd.nist.gov, the yearly files' },
+	cvelist: { title: 'CVE list', from: 'cve.org, midnight archive and hourly deltas' },
+	nvd: { title: 'NVD', from: 'nvd.nist.gov, yearly files and modified feed' },
 	kev: { title: 'CISA KEV', from: 'Known exploited vulnerabilities' },
 	epss: { title: 'EPSS', from: 'Probability of exploitation, FIRST' },
 	eol: { title: 'End of life', from: 'endoflife.date' },

@@ -189,7 +189,7 @@ func openSchedules(ctx context.Context, cfg *config.Config, st *store.Store, svc
 		Security: securitySources(), SecurityScheduleOff: !cfg.SecuritySchedule,
 		NucleiRemote: svc.ResolveNucleiRemote}
 	if sc.SecurityScheduleOff {
-		logf("the security lists' daily import is off (PC_SECURITY_SCHEDULE=off); Import now still imports one")
+		logf("the security lists' automatic import is off (PC_SECURITY_SCHEDULE=off); Import now still imports one")
 	}
 	var closers []func()
 	if cfg.RegistryS3.Set() {

@@ -60,7 +60,23 @@ func ReadArchive(ctx context.Context, path string, known map[string]string, fn f
 		return st, fmt.Errorf("%w: %v", ErrBadArchive, err)
 	}
 	defer inner.Close()
-	for _, f := range inner.File {
+	return walkZip(ctx, &inner.Reader, known, fn)
+}
+
+// ReadDelta opens a single-layer delta archive (*_delta_CVEs_at_*.zip) and reads its CVE-*.json
+// entries with the same hashing, parsing and error rules as ReadArchive. An empty archive (such as
+// the 0000Z release's 22-byte zip) succeeds with zero records.
+func ReadDelta(ctx context.Context, path string, known map[string]string, fn func(security.CVE) error) (st Stats, err error) {
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return st, fmt.Errorf("%w: %v", ErrBadArchive, err)
+	}
+	defer zr.Close()
+	return walkZip(ctx, &zr.Reader, known, fn)
+}
+
+func walkZip(ctx context.Context, zr *zip.Reader, known map[string]string, fn func(security.CVE) error) (st Stats, err error) {
+	for _, f := range zr.File {
 		base := pathpkg.Base(f.Name)
 		if f.FileInfo().IsDir() || !strings.HasPrefix(base, "CVE-") || !strings.HasSuffix(base, ".json") {
 			continue

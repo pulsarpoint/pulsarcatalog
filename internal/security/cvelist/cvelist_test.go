@@ -369,11 +369,11 @@ func buildArchiveInOrder(t *testing.T, dir string, entries [][2]string) string {
 	return path
 }
 
-func TestLatestFindsTheMidnightAsset(t *testing.T) {
+func TestLatestFindsTheMidnightAndDeltaAssets(t *testing.T) {
 	var path, accept, ua string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path, accept, ua = r.URL.Path, r.Header.Get("Accept"), r.Header.Get("User-Agent")
-		fmt.Fprint(w, `{"assets":[{"name":"2026-12-10_delta_CVEs_at_midnight.zip","browser_download_url":"http://x/1","size":1},
+		fmt.Fprint(w, `{"assets":[{"name":"2026-12-10_delta_CVEs_at_2100Z.zip","browser_download_url":"http://x/1","size":7341772},
 		{"name":"2026-12-10_all_CVEs_at_midnight.zip.zip","browser_download_url":"http://x/2","size":694939266},
 		{"name":"notes.txt","browser_download_url":"http://x/3","size":3}]}`)
 	}))
@@ -382,18 +382,134 @@ func TestLatestFindsTheMidnightAsset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rel != (Release{Name: "2026-12-10_all_CVEs_at_midnight.zip.zip", URL: "http://x/2", Size: 694939266}) {
-		t.Fatalf("release %+v", rel)
+	want := Release{
+		Name:  "2026-12-10_all_CVEs_at_midnight.zip.zip",
+		URL:   "http://x/2",
+		Size:  694939266,
+		Delta: &Asset{Name: "2026-12-10_delta_CVEs_at_2100Z.zip", URL: "http://x/1", Size: 7341772},
+	}
+	if !reflect.DeepEqual(rel, want) {
+		t.Fatalf("release %+v, want %+v", rel, want)
+	}
+	if got := rel.Version(); got != "2026-12-10_all_CVEs_at_midnight.zip.zip+2026-12-10_delta_CVEs_at_2100Z.zip" {
+		t.Fatalf("version %q", got)
+	}
+	if got := BaselineOf(rel.Version()); got != rel.Name {
+		t.Fatalf("baseline %q", got)
 	}
 	if path != "/repos/CVEProject/cvelistV5/releases/latest" || accept != "application/vnd.github+json" || ua != "pulsarcatalog" {
 		t.Fatalf("%q %q %q", path, accept, ua)
 	}
+
+	// A release without a delta asset still works and leaves Delta nil.
+	srvNoDelta := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"assets":[{"name":"2026-12-10_all_CVEs_at_midnight.zip.zip","browser_download_url":"http://x/2","size":10}]}`)
+	}))
+	defer srvNoDelta.Close()
+	rel2, err := Latest(t.Context(), srvNoDelta.Client(), srvNoDelta.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel2.Delta != nil || rel2.Version() != rel2.Name || BaselineOf(rel2.Version()) != rel2.Name {
+		t.Fatalf("no-delta release %+v", rel2)
+	}
+
 	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"assets":[{"name":"a.zip","browser_download_url":"u","size":1}]}`)
 	}))
 	defer srv2.Close()
 	if _, err := Latest(t.Context(), srv2.Client(), srv2.URL); err == nil {
 		t.Fatal("no asset: no error")
+	}
+}
+
+func buildDeltaZip(t *testing.T, dir, name string, files map[string]string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	for entry, body := range files {
+		w, err := zw.Create(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(zw.Close(), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestReadDelta(t *testing.T) {
+	dir := t.TempDir()
+	rec := fixture(t, "CVE-2024-6387")
+	other := fixture(t, "CVE-2025-1000")
+	path := buildDeltaZip(t, dir, "2026-12-17_delta_CVEs_at_2100Z.zip", map[string]string{
+		"deltaCves/CVE-2024-6387.json": string(rec),
+		"deltaCves/CVE-2025-1000.json": string(other),
+		"deltaCves/delta.json":         `{}`,
+	})
+	known := map[string]string{"CVE-2024-6387": hashOf(rec)}
+	got := map[string]security.CVE{}
+	st, err := ReadDelta(t.Context(), path, known, func(c security.CVE) error { got[c.ID] = c; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Stats{Records: 2, Unchanged: 1}); st != want {
+		t.Fatalf("stats %+v, want %+v", st, want)
+	}
+	if len(got) != 1 || got["CVE-2025-1000"].ID != "CVE-2025-1000" {
+		t.Fatalf("got %+v", got)
+	}
+
+	// Empty delta zip (like 0000Z) succeeds with zero records.
+	emptyPath := buildDeltaZip(t, dir, "2026-12-17_delta_CVEs_at_0000Z.zip", nil)
+	st, err = ReadDelta(t.Context(), emptyPath, nil, func(security.CVE) error { t.Error("unexpected record"); return nil })
+	if err != nil || st != (Stats{}) {
+		t.Fatalf("empty delta: %+v %v", st, err)
+	}
+
+	// Corrupt delta zip wraps ErrBadArchive.
+	badPath := filepath.Join(dir, "bad.zip")
+	if err := os.WriteFile(badPath, []byte("not a zip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadDelta(t.Context(), badPath, nil, func(security.CVE) error { return nil }); !errors.Is(err, ErrBadArchive) {
+		t.Fatalf("corrupt delta: %v", err)
+	}
+}
+
+func TestDownloadDeltaUsesSeparateFolder(t *testing.T) {
+	var hits atomic.Int32
+	srv := downloadServer(t, []byte("hello"), &hits)
+	dir := t.TempDir()
+	basePath, err := Download(t.Context(), srv.Client(), srv.URL, Release{Name: relName, URL: srv.URL, Size: 5}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delta := Asset{Name: "2026-12-10_delta_CVEs_at_2100Z.zip", URL: srv.URL, Size: 5}
+	deltaPath, err := DownloadDelta(t.Context(), srv.Client(), srv.URL, delta, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(basePath) == filepath.Dir(deltaPath) {
+		t.Fatalf("baseline and delta share folder: %s vs %s", basePath, deltaPath)
+	}
+	if _, err := os.Stat(basePath); err != nil {
+		t.Fatalf("baseline removed by delta download: %v", err)
+	}
+	if _, err := os.Stat(deltaPath); err != nil {
+		t.Fatalf("delta missing: %v", err)
+	}
+	// Downloading the same delta again reuses it without hitting the server.
+	if _, err := DownloadDelta(t.Context(), srv.Client(), srv.URL, delta, dir); err != nil || hits.Load() != 2 {
+		t.Fatalf("reuse: err=%v hits=%d", err, hits.Load())
 	}
 }
 

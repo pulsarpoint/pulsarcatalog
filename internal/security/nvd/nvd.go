@@ -12,20 +12,31 @@ import (
 	"hash"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/security"
 )
 
-// Base is the address of the yearly files.
+// Base is the address of the yearly and rolling modified files.
 const Base = "https://nvd.nist.gov/feeds/json/cve/2.0"
 
 // FirstYear is the first yearly file; it also holds the CVEs published before 2002.
 const FirstYear = 2002
 
-// ErrNotFound is returned when a yearly file returns 404 (e.g. the current year on Jan 1).
+// ModifiedFeed is the name of the rolling 8-day modified feed (nvdcve-2.0-modified.meta and
+// nvdcve-2.0-modified.json.gz), updated roughly every two hours.
+const ModifiedFeed = "modified"
+
+// ErrNotFound is returned when a feed file returns 404 (e.g. the current year on Jan 1).
 var ErrNotFound = errors.New("nvd year not found")
+
+// FileMeta holds the metadata read from an nvdcve-2.0-<feed>.meta file.
+type FileMeta struct {
+	SHA256       string
+	LastModified time.Time // zero when absent or unreadable
+}
 
 // maxUnpacked caps the unpacked bytes of one year: four times the 651,808,388 bytes the 2026
 // file unpacks to, the largest year, per its .meta of 2026-12-10 (the full import of Task 14;
@@ -36,8 +47,8 @@ var maxUnpacked int64 = 4 * 651_808_388
 // measured on 2026-12-10 (the full import of Task 14). A variable so a test can lower it.
 var maxMeta int64 = 4 * 168
 
-func get(ctx context.Context, client *http.Client, base string, year int, name string) (*http.Response, error) {
-	url := fmt.Sprintf("%s/nvdcve-2.0-%d.%s", base, year, name)
+func get(ctx context.Context, client *http.Client, base, feed, ext string) (*http.Response, error) {
+	url := fmt.Sprintf("%s/nvdcve-2.0-%s.%s", base, feed, ext)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -45,39 +56,55 @@ func get(ctx context.Context, client *http.Client, base string, year int, name s
 	req.Header.Set("User-Agent", "pulsarcatalog")
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("nvd %d: %w", year, err)
+		return nil, fmt.Errorf("nvd %s: %w", feed, err)
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		resp.Body.Close()
-		return nil, fmt.Errorf("nvd %d: %w", year, ErrNotFound)
+		return nil, fmt.Errorf("nvd %s: %w", feed, ErrNotFound)
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, fmt.Errorf("nvd %d: %s", year, resp.Status)
+		return nil, fmt.Errorf("nvd %s: %s", feed, resp.Status)
 	}
 	return resp, nil
 }
 
-// Meta reads nvdcve-2.0-<year>.meta and returns its sha256 line (upper-case hex as served).
-func Meta(ctx context.Context, client *http.Client, base string, year int) (string, error) {
-	resp, err := get(ctx, client, base, year, "meta")
+// MetaInfo reads nvdcve-2.0-<feed>.meta and returns its sha256 (upper-case hex as served) and
+// optional lastModifiedDate.
+func MetaInfo(ctx context.Context, client *http.Client, base, feed string) (FileMeta, error) {
+	resp, err := get(ctx, client, base, feed, "meta")
 	if err != nil {
-		return "", err
+		return FileMeta{}, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxMeta+1))
 	if err != nil {
-		return "", fmt.Errorf("nvd %d: %w", year, err)
+		return FileMeta{}, fmt.Errorf("nvd %s: %w", feed, err)
 	}
 	if int64(len(body)) > maxMeta {
-		return "", fmt.Errorf("nvd %d: the .meta is over the cap of %d bytes", year, maxMeta)
+		return FileMeta{}, fmt.Errorf("nvd %s: the .meta is over the cap of %d bytes", feed, maxMeta)
 	}
+	var m FileMeta
 	for _, line := range strings.Split(string(body), "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "sha256:"); ok && v != "" {
-			return strings.TrimSpace(v), nil
+		line = strings.TrimSpace(line)
+		if v, ok := strings.CutPrefix(line, "sha256:"); ok && v != "" {
+			m.SHA256 = strings.TrimSpace(v)
+		} else if v, ok := strings.CutPrefix(line, "lastModifiedDate:"); ok && v != "" {
+			if t, err := time.Parse(time.RFC3339, strings.TrimSpace(v)); err == nil {
+				m.LastModified = t.UTC()
+			}
 		}
 	}
-	return "", fmt.Errorf("nvd %d: the .meta has no sha256 line", year)
+	if m.SHA256 == "" {
+		return FileMeta{}, fmt.Errorf("nvd %s: the .meta has no sha256 line", feed)
+	}
+	return m, nil
+}
+
+// Meta reads nvdcve-2.0-<year>.meta and returns its sha256 line (upper-case hex as served).
+func Meta(ctx context.Context, client *http.Client, base string, year int) (string, error) {
+	m, err := MetaInfo(ctx, client, base, strconv.Itoa(year))
+	return m.SHA256, err
 }
 
 type unpacked struct {
@@ -98,35 +125,39 @@ type sumReader struct {
 	r    io.Reader
 	h    hash.Hash
 	want string
-	year int
+	feed string
 }
 
 func (s *sumReader) Read(p []byte) (int, error) {
 	n, err := s.r.Read(p)
 	s.h.Write(p[:n])
 	if err == io.EOF && !strings.EqualFold(hex.EncodeToString(s.h.Sum(nil)), s.want) {
-		return n, fmt.Errorf("nvd %d: the file's sha256 is not the one its .meta gives (%s): it changed between the two", s.year, s.want)
+		return n, fmt.Errorf("nvd %s: the file's sha256 is not the one its .meta gives (%s): it changed between the two", s.feed, s.want)
 	}
 	return n, err
 }
 
-// Open downloads nvdcve-2.0-<year>.json.gz and returns the unpacked JSON as a stream. The cap is
-// on the unpacked bytes; reading past it is an error naming the cap. sum is the year's .meta
-// sha256, which is the hash of the unpacked JSON (measured on the 2003 file, 2026-12-11): the
-// stream is hashed as it is read, and its end is an error when the hash is not sum (Read reads
-// the stream to its end).
-func Open(ctx context.Context, client *http.Client, base string, year int, sum string) (io.ReadCloser, error) {
-	resp, err := get(ctx, client, base, year, "json.gz")
+// OpenFeed downloads nvdcve-2.0-<feed>.json.gz (a year or ModifiedFeed) and returns the unpacked
+// JSON as a stream. The cap is on the unpacked bytes; reading past it is an error naming the cap.
+// sum is the file's .meta sha256, which is the hash of the unpacked JSON: the stream is hashed as
+// it is read, and its end is an error when the hash is not sum (Read reads the stream to its end).
+func OpenFeed(ctx context.Context, client *http.Client, base, feed, sum string) (io.ReadCloser, error) {
+	resp, err := get(ctx, client, base, feed, "json.gz")
 	if err != nil {
 		return nil, err
 	}
 	zr, err := gzip.NewReader(resp.Body)
 	if err != nil {
 		resp.Body.Close()
-		return nil, fmt.Errorf("nvd %d: not a gzip file: %w", year, err)
+		return nil, fmt.Errorf("nvd %s: not a gzip file: %w", feed, err)
 	}
 	capped := security.NewCapReader(zr, maxUnpacked, fmt.Errorf("nvd: the unpacked file is over the cap of %d bytes", maxUnpacked))
-	return &unpacked{Reader: &sumReader{r: capped, h: sha256.New(), want: sum, year: year}, closers: []io.Closer{zr, resp.Body}}, nil
+	return &unpacked{Reader: &sumReader{r: capped, h: sha256.New(), want: sum, feed: feed}, closers: []io.Closer{zr, resp.Body}}, nil
+}
+
+// Open downloads nvdcve-2.0-<year>.json.gz and returns the unpacked JSON as a stream.
+func Open(ctx context.Context, client *http.Client, base string, year int, sum string) (io.ReadCloser, error) {
+	return OpenFeed(ctx, client, base, strconv.Itoa(year), sum)
 }
 
 type metric struct {

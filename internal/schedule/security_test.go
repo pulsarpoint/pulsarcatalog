@@ -50,16 +50,21 @@ type feedServer struct {
 	t   *testing.T
 	srv *httptest.Server
 
-	mu          sync.Mutex
-	hits        map[string]int
-	status      map[string]int
-	hook        func(w http.ResponseWriter, r *http.Request) bool
-	kev, eol    []byte
-	epss        []byte            // gzipped
-	exploits    map[string][]byte // the exploit lists' files, by path
-	nvd         map[int][]byte
-	archiveName string
-	archive     []byte
+	mu              sync.Mutex
+	hits            map[string]int
+	status          map[string]int
+	hook            func(w http.ResponseWriter, r *http.Request) bool
+	kev, eol        []byte
+	epss            []byte            // gzipped
+	exploits        map[string][]byte // the exploit lists' files, by path
+	nvd             map[int][]byte
+	nvdYearDate     map[int]string
+	nvdModified     []byte
+	nvdModifiedDate string
+	archiveName     string
+	archive         []byte
+	deltaName       string
+	delta           []byte
 }
 
 func fixture(t *testing.T, name string) []byte {
@@ -174,8 +179,9 @@ func (f *feedServer) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.hits[p]++
 	status, hook := f.status[p], f.hook
-	kev, eol, epss, name, archive := f.kev, f.eol, f.epss, f.archiveName, f.archive
-	years := f.nvd
+	kev, eol, epss, name, archive, deltaName, delta := f.kev, f.eol, f.epss, f.archiveName, f.archive, f.deltaName, f.delta
+	years, yearDates := f.nvd, f.nvdYearDate
+	nvdMod, nvdModDate := f.nvdModified, f.nvdModifiedDate
 	exploits, isExploits := f.exploits[p]
 	f.mu.Unlock()
 	if hook != nil && hook(w, r) {
@@ -195,22 +201,40 @@ func (f *feedServer) serve(w http.ResponseWriter, r *http.Request) {
 	case isExploits:
 		_, _ = w.Write(exploits)
 	case p == latestPath:
-		_ = json.NewEncoder(w).Encode(map[string]any{"assets": []map[string]any{
+		assets := []map[string]any{
 			{"name": "other.zip", "browser_download_url": f.srv.URL + "/other", "size": 1},
 			{"name": name, "browser_download_url": f.srv.URL + "/archive/" + name, "size": len(archive)},
-		}})
+		}
+		if deltaName != "" {
+			assets = append(assets, map[string]any{"name": deltaName, "browser_download_url": f.srv.URL + "/archive/" + deltaName, "size": len(delta)})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"assets": assets})
 	case p == "/archive/"+name:
 		_, _ = w.Write(archive)
+	case deltaName != "" && p == "/archive/"+deltaName:
+		_, _ = w.Write(delta)
 	case strings.HasPrefix(p, "/nvd/nvdcve-2.0-"):
-		yearText, ext, _ := strings.Cut(strings.TrimPrefix(p, "/nvd/nvdcve-2.0-"), ".")
-		year, _ := strconv.Atoi(yearText)
-		body, ok := years[year]
+		feedText, ext, _ := strings.Cut(strings.TrimPrefix(p, "/nvd/nvdcve-2.0-"), ".")
+		var body []byte
+		var ok bool
+		lastMod := "2026-12-10T03:00:01-05:00"
+		if feedText == nvd.ModifiedFeed {
+			body, ok = nvdMod, nvdMod != nil
+			if nvdModDate != "" {
+				lastMod = nvdModDate
+			}
+		} else if year, err := strconv.Atoi(feedText); err == nil {
+			body, ok = years[year]
+			if d := yearDates[year]; d != "" {
+				lastMod = d
+			}
+		}
 		switch {
 		case !ok:
 			http.NotFound(w, r)
 		case ext == "meta":
 			sum := sha256.Sum256(body)
-			fmt.Fprintf(w, "lastModifiedDate:2026-12-10T03:00:01-05:00\nsize:%d\nsha256:%s\n", len(body), strings.ToUpper(hex.EncodeToString(sum[:])))
+			fmt.Fprintf(w, "lastModifiedDate:%s\nsize:%d\nsha256:%s\n", lastMod, len(body), strings.ToUpper(hex.EncodeToString(sum[:])))
 		case ext == "json.gz":
 			_, _ = w.Write(gzipped(f.t, body))
 		default:
@@ -372,7 +396,7 @@ func TestEveryFeedImportsOnTheFirstTick(t *testing.T) {
 	}
 }
 
-func TestAFeedIsNotAskedAgainBeforeADayHasPassed(t *testing.T) {
+func TestAFeedIsNotAskedAgainBeforeItsIntervalHasPassed(t *testing.T) {
 	sr := newSecRig(t)
 	sr.s.Security(t.Context())
 	before := sr.f.total()
@@ -381,11 +405,30 @@ func TestAFeedIsNotAskedAgainBeforeADayHasPassed(t *testing.T) {
 	if n := sr.f.total(); n != before {
 		t.Fatalf("%d requests 5 minutes later", n-before)
 	}
-	sr.clk.add(24*time.Hour - 5*time.Minute)
+	// After 1 hour, only cvelist and nvd are polled again; the six daily lists wait 24 hours.
+	sr.clk.add(55 * time.Minute)
 	sr.s.Security(t.Context())
-	for _, p := range []string{latestPath, nvdPath(nvd.FirstYear, "meta"), "/kev", "/epss", "/eol", "/exploitdb", "/metasploit", "/pocgithub"} {
+	for _, p := range []string{latestPath, nvdPath(nvd.FirstYear, "meta")} {
 		if sr.f.hit(p) != 2 {
-			t.Errorf("%s asked %d times, want 2", p, sr.f.hit(p))
+			t.Errorf("%s asked %d times after 1h, want 2", p, sr.f.hit(p))
+		}
+	}
+	for _, p := range []string{"/kev", "/epss", "/eol", "/exploitdb", "/metasploit", "/pocgithub"} {
+		if sr.f.hit(p) != 1 {
+			t.Errorf("%s asked %d times after 1h, want 1", p, sr.f.hit(p))
+		}
+	}
+	// After 24 hours, the six daily lists are polled again too (and cvelist/nvd a third time).
+	sr.clk.add(23 * time.Hour)
+	sr.s.Security(t.Context())
+	for _, p := range []string{latestPath, nvdPath(nvd.FirstYear, "meta")} {
+		if sr.f.hit(p) != 3 {
+			t.Errorf("%s asked %d times after 24h, want 3", p, sr.f.hit(p))
+		}
+	}
+	for _, p := range []string{"/kev", "/epss", "/eol", "/exploitdb", "/metasploit", "/pocgithub"} {
+		if sr.f.hit(p) != 2 {
+			t.Errorf("%s asked %d times after 24h, want 2", p, sr.f.hit(p))
 		}
 	}
 	runs := sr.runs()
@@ -2295,4 +2338,239 @@ func TestARunThatLostItsLockRecordsNoVersion(t *testing.T) {
 			t.Errorf("open %q, want nvd", o)
 		}
 	})
+}
+
+// TestCVEListImportsHourlyDeltaWithoutRedownloadingBaseline covers:
+//  1. Upgrading from an already-imported baseline-only version fetches only the delta.
+//  2. Subsequent hourly deltas on the same day fetch only the new delta, never the baseline.
+//  3. Re-running the same release does nothing ("no change").
+//  4. A new midnight baseline on the next day downloads both the new baseline and its delta.
+func TestCVEListImportsHourlyDeltaWithoutRedownloadingBaseline(t *testing.T) {
+	sr := newSecRig(t)
+	// First import: baseline only (as an existing database before delta support).
+	if r := sr.importNow(security.CVEList); r.Run.Error != "" || r.Version != archiveName {
+		t.Fatalf("initial baseline import: %+v", r)
+	}
+	if sr.f.hit("/archive/"+archiveName) != 1 {
+		t.Fatalf("baseline downloads %d, want 1", sr.f.hit("/archive/"+archiveName))
+	}
+
+	// Same day, 1900Z delta adds a brand-new 6-digit CVE published after midnight.
+	delta1Name := "2026-12-10_delta_CVEs_at_1900Z.zip"
+	cveNew := `{"cveMetadata":{"cveId":"CVE-2026-143945","state":"PUBLISHED","datePublished":"2026-12-10T18:44:42.236Z","dateUpdated":"2026-12-10T18:54:09.018Z"},"containers":{"cna":{"title":"Node.js JSON.parse UAF","descriptions":[{"lang":"en","value":"Use-after-free in V8 JSON parser."}]}}}`
+	sr.f.set(func() {
+		sr.f.deltaName = delta1Name
+		sr.f.delta = zipOf(t, map[string][]byte{"deltaCves/CVE-2026-143945.json": []byte(cveNew)})
+	})
+	r1 := sr.importNow(security.CVEList)
+	if r1.Run.Error != "" || r1.Version != archiveName+"+"+delta1Name {
+		t.Fatalf("delta 1: %+v", r1)
+	}
+	if !strings.HasPrefix(r1.Run.Result, "delta: 1 record, 1 changed, 0 not read ("+delta1Name+")") {
+		t.Errorf("delta 1 result: %q", r1.Run.Result)
+	}
+	if sr.f.hit("/archive/"+archiveName) != 1 || sr.f.hit("/archive/"+delta1Name) != 1 {
+		t.Fatalf("downloads after delta 1: baseline=%d delta=%d", sr.f.hit("/archive/"+archiveName), sr.f.hit("/archive/"+delta1Name))
+	}
+	if n := sr.count(`SELECT count(*) FROM sec_cves WHERE id = 'CVE-2026-143945' AND title = 'Node.js JSON.parse UAF'`); n != 1 {
+		t.Fatalf("CVE-2026-143945 missing after delta 1: %d", n)
+	}
+	if counted(t, r1, "published") != 3 {
+		t.Errorf("published count = %d, want 3", counted(t, r1, "published"))
+	}
+
+	// Same release again -> no change, no downloads.
+	rSame := sr.importNow(security.CVEList)
+	if rSame.Run.Error != "" || rSame.Run.Result != "no change ("+delta1Name+")"+wait("0") {
+		t.Fatalf("same release: %+v", rSame)
+	}
+	if sr.f.hit("/archive/"+archiveName) != 1 || sr.f.hit("/archive/"+delta1Name) != 1 {
+		t.Fatalf("unexpected download on unchanged release")
+	}
+
+	// Next hour (2000Z): cumulative delta still has CVE-2026-143945 (unchanged) + updated title on CVE-2025-1000.
+	delta2Name := "2026-12-10_delta_CVEs_at_2000Z.zip"
+	updated1000 := bytes.Replace(fixture(t, "cve/CVE-2025-1000.json"), []byte(`"A flaw in Widget."`), []byte(`"Updated flaw in Widget."`), 1)
+	sr.f.set(func() {
+		sr.f.deltaName = delta2Name
+		sr.f.delta = zipOf(t, map[string][]byte{
+			"deltaCves/CVE-2026-143945.json": []byte(cveNew),
+			"deltaCves/CVE-2025-1000.json":   updated1000,
+		})
+	})
+	r2 := sr.importNow(security.CVEList)
+	if r2.Run.Error != "" || r2.Version != archiveName+"+"+delta2Name {
+		t.Fatalf("delta 2: %+v", r2)
+	}
+	if !strings.HasPrefix(r2.Run.Result, "delta: 2 records, 1 changed, 0 not read ("+delta2Name+")") {
+		t.Errorf("delta 2 result: %q", r2.Run.Result)
+	}
+	if sr.f.hit("/archive/"+archiveName) != 1 || sr.f.hit("/archive/"+delta2Name) != 1 {
+		t.Fatalf("downloads after delta 2: baseline=%d delta2=%d", sr.f.hit("/archive/"+archiveName), sr.f.hit("/archive/"+delta2Name))
+	}
+
+	// Next day: new midnight baseline + new delta -> both are downloaded.
+	day2Base := "2026-12-11_all_CVEs_at_midnight.zip.zip"
+	day2Delta := "2026-12-11_delta_CVEs_at_0100Z.zip"
+	sr.f.set(func() {
+		sr.f.archiveName = day2Base
+		sr.f.deltaName = day2Delta
+		sr.f.delta = zipOf(t, nil) // empty delta
+	})
+	r3 := sr.importNow(security.CVEList)
+	if r3.Run.Error != "" || r3.Version != day2Base+"+"+day2Delta {
+		t.Fatalf("day 2: %+v", r3)
+	}
+	if sr.f.hit("/archive/"+day2Base) != 1 || sr.f.hit("/archive/"+day2Delta) != 1 {
+		t.Fatalf("day 2 downloads: base=%d delta=%d", sr.f.hit("/archive/"+day2Base), sr.f.hit("/archive/"+day2Delta))
+	}
+}
+
+// TestNVDImportsModifiedFeedAndPreservesFreshness covers:
+//  1. Initial import reads yearly files and the rolling modified feed.
+//  2. When only the modified feed changes, yearly .json.gz files are not downloaded again.
+//  3. When a yearly file changes with an older lastModifiedDate than the modified feed, the
+//     modified feed is re-read afterwards so fresher items are not overwritten by older yearly data.
+func TestNVDImportsModifiedFeedAndPreservesFreshness(t *testing.T) {
+	sr := newSecRig(t)
+	modV1 := `{"vulnerabilities":[{"cve":{"id":"CVE-2026-143945","lastModified":"2026-12-10T19:18:16.647","vulnStatus":"Received","metrics":{"cvssMetricV30":[{"type":"Secondary","cvssData":{"version":"3.0","vectorString":"CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H","baseScore":9.8,"baseSeverity":"CRITICAL"}}]}}}]}`
+	sr.f.set(func() {
+		sr.f.nvdModified = []byte(modV1)
+		sr.f.nvdModifiedDate = "2026-12-10T16:00:06-05:00"
+	})
+	r1 := sr.importNow(security.NVD)
+	if r1.Run.Error != "" || !strings.HasPrefix(r1.Run.Result, "2 of 2 years read + modified feed, 4 CVEs changed") {
+		t.Fatalf("initial nvd + modified: %+v", r1)
+	}
+	if n := sr.count(`SELECT count(*) FROM sec_nvd WHERE cve_id = 'CVE-2026-143945' AND cvss_score = 9.8 AND status = 'Received'`); n != 1 {
+		t.Fatalf("CVE-2026-143945 missing from sec_nvd: %d", n)
+	}
+
+	// Only modified feed updates -> yearly .json.gz files stay at 1 hit.
+	modV2 := `{"vulnerabilities":[{"cve":{"id":"CVE-2026-143945","lastModified":"2026-12-10T21:00:00.000","vulnStatus":"Analyzed","metrics":{"cvssMetricV30":[{"type":"Primary","cvssData":{"version":"3.0","vectorString":"CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H","baseScore":9.8,"baseSeverity":"CRITICAL"}}]}}}]}`
+	sr.f.set(func() {
+		sr.f.nvdModified = []byte(modV2)
+		sr.f.nvdModifiedDate = "2026-12-10T18:00:06-05:00"
+	})
+	r2 := sr.importNow(security.NVD)
+	if r2.Run.Error != "" || !strings.HasPrefix(r2.Run.Result, "modified feed read, 1 CVE changed") {
+		t.Fatalf("modified-only update: %+v", r2)
+	}
+	if sr.f.hit(nvdPath(nvd.FirstYear, "json.gz")) != 1 || sr.f.hit(nvdPath(lastYear, "json.gz")) != 1 || sr.f.hit("/nvd/nvdcve-2.0-modified.json.gz") != 2 {
+		t.Fatalf("downloads: y1=%d y2=%d mod=%d", sr.f.hit(nvdPath(nvd.FirstYear, "json.gz")), sr.f.hit(nvdPath(lastYear, "json.gz")), sr.f.hit("/nvd/nvdcve-2.0-modified.json.gz"))
+	}
+	if n := sr.count(`SELECT count(*) FROM sec_nvd WHERE cve_id = 'CVE-2026-143945' AND status = 'Analyzed'`); n != 1 {
+		t.Fatalf("CVE-2026-143945 not updated to Analyzed: %d", n)
+	}
+
+	// Yearly file updates with an older snapshot (status=Received, earlier lastModifiedDate than modified feed).
+	// The modified feed must be re-applied after it so status stays Analyzed.
+	sr.f.set(func() {
+		sr.f.nvd[lastYear] = []byte(modV1)
+		sr.f.nvdYearDate = map[int]string{lastYear: "2026-12-10T15:00:00-05:00"}
+	})
+	r3 := sr.importNow(security.NVD)
+	if r3.Run.Error != "" {
+		t.Fatalf("yearly + modified replay: %+v", r3)
+	}
+	if sr.f.hit("/nvd/nvdcve-2.0-modified.json.gz") != 3 {
+		t.Fatalf("modified feed not re-read after older yearly file: hits=%d", sr.f.hit("/nvd/nvdcve-2.0-modified.json.gz"))
+	}
+	if n := sr.count(`SELECT count(*) FROM sec_nvd WHERE cve_id = 'CVE-2026-143945' AND status = 'Analyzed'`); n != 1 {
+		t.Fatalf("older yearly file overwrote newer modified record: %d", n)
+	}
+
+	// Nothing changed -> no change, no json.gz download.
+	r4 := sr.importNow(security.NVD)
+	if r4.Run.Error != "" || r4.Run.Result != "no change"+wait("0") {
+		t.Fatalf("unchanged: %+v", r4)
+	}
+	if sr.f.hit("/nvd/nvdcve-2.0-modified.json.gz") != 3 {
+		t.Fatalf("unexpected modified download on no change: hits=%d", sr.f.hit("/nvd/nvdcve-2.0-modified.json.gz"))
+	}
+
+	// Regression: when a yearly file is strictly NEWER than a changed modified feed, the newer
+	// yearly file must win over the older modified feed.
+	modOlder := `{"vulnerabilities":[{"cve":{"id":"CVE-2026-143945","lastModified":"2026-12-11T07:50:00.000","vulnStatus":"Modified","metrics":{"cvssMetricV30":[{"type":"Primary","cvssData":{"version":"3.0","vectorString":"CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H","baseScore":9.8,"baseSeverity":"CRITICAL"}}]}}}]}`
+	yearNewer := `{"vulnerabilities":[{"cve":{"id":"CVE-2026-143945","lastModified":"2026-12-11T08:04:00.000","vulnStatus":"Analyzed","metrics":{"cvssMetricV30":[{"type":"Primary","cvssData":{"version":"3.0","vectorString":"CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H","baseScore":9.9,"baseSeverity":"CRITICAL"}}]}}}]}`
+	sr.f.set(func() {
+		sr.f.nvdModified = []byte(modOlder)
+		sr.f.nvdModifiedDate = "2026-12-11T08:00:00Z"
+		sr.f.nvd[lastYear] = []byte(yearNewer)
+		sr.f.nvdYearDate = map[int]string{lastYear: "2026-12-11T08:05:00Z"}
+	})
+	r5 := sr.importNow(security.NVD)
+	if r5.Run.Error != "" {
+		t.Fatalf("newer yearly + older modified: %+v", r5)
+	}
+	if n := sr.count(`SELECT count(*) FROM sec_nvd WHERE cve_id = 'CVE-2026-143945' AND cvss_score = 9.9 AND status = 'Analyzed'`); n != 1 {
+		t.Fatalf("older modified feed overwrote newer yearly file: %d", n)
+	}
+
+	// Regression: a transient 404 on nvdcve-2.0-modified.meta after it was previously imported
+	// must keep sec_feeds.version stable and return "no change".
+	versionBefore404 := r5.Version
+	sr.f.set(func() { sr.f.nvdModified = nil })
+	r6 := sr.importNow(security.NVD)
+	if r6.Run.Error != "" || r6.Run.Result != "no change"+wait("0") || r6.Version != versionBefore404 {
+		t.Fatalf("transient modified 404: result=%q version=%q (want %q) err=%q", r6.Run.Result, r6.Version, versionBefore404, r6.Run.Error)
+	}
+}
+
+// TestCVEListDeltaEdgeCases covers:
+//  1. Baseline + delta in the same run where delta updates a CVE just written by baseline.
+//  2. Corrupt delta zip removes the corrupt delta file without updating sec_feeds.version.
+//  3. An open import (sec_imports_open) with a delta release re-reads both baseline and delta.
+func TestCVEListDeltaEdgeCases(t *testing.T) {
+	sr := newSecRig(t)
+	deltaName := "2026-12-10_delta_CVEs_at_1200Z.zip"
+	updated1000 := bytes.Replace(fixture(t, "cve/CVE-2025-1000.json"), []byte(`"A flaw in Widget."`), []byte(`"Delta-updated flaw in Widget."`), 1)
+	sr.f.set(func() {
+		sr.f.deltaName = deltaName
+		sr.f.delta = zipOf(t, map[string][]byte{
+			"deltaCves/CVE-2025-1000.json": updated1000,
+			// Unchanged copy of CVE-2024-6387 already in baseline must be skipped by updated known map.
+			"deltaCves/CVE-2024-6387.json": fixture(t, "cve/CVE-2024-6387.json"),
+		})
+	})
+	r1 := sr.importNow(security.CVEList)
+	if r1.Run.Error != "" || r1.Version != archiveName+"+"+deltaName {
+		t.Fatalf("baseline + delta in one run: %+v", r1)
+	}
+	if n := sr.count(`SELECT count(*) FROM sec_cves WHERE id = 'CVE-2025-1000' AND summary = 'Delta-updated flaw in Widget.'`); n != 1 {
+		t.Fatalf("delta did not overwrite baseline record in same run: %d", n)
+	}
+	if counted(t, r1, "changed") != 4 || counted(t, r1, "unchanged") != 1 {
+		t.Errorf("counts = %s, want changed=4 unchanged=1", r1.Counts)
+	}
+
+	// Corrupt delta zip fails, removes the bad file from cvelist-delta/, and keeps the old version.
+	badDelta := "2026-12-10_delta_CVEs_at_1300Z.zip"
+	sr.f.set(func() {
+		sr.f.deltaName = badDelta
+		sr.f.delta = []byte("not a zip")
+	})
+	rBad := sr.importNow(security.CVEList)
+	if !strings.Contains(rBad.Run.Error, "unreadable archive") || rBad.Version != archiveName+"+"+deltaName {
+		t.Fatalf("corrupt delta: %+v", rBad)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(sr.cfg.TempDir, "cvelist-delta")); len(entries) != 0 {
+		t.Fatalf("corrupt delta not removed: %v", entries)
+	}
+
+	// Open import on the same baseline+delta release re-reads both baseline and delta.
+	sr.f.set(func() {
+		sr.f.deltaName = deltaName
+		sr.f.delta = zipOf(t, map[string][]byte{"deltaCves/CVE-2025-1000.json": updated1000})
+	})
+	if err := sr.st.OpenSecImport(t.Context(), string(security.CVEList), sr.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	rRecover := sr.importNow(security.CVEList)
+	if rRecover.Run.Error != "" || rRecover.Version != archiveName+"+"+deltaName {
+		t.Fatalf("open recovery: %+v", rRecover)
+	}
+	if sr.f.hit("/archive/"+archiveName) != 2 || sr.f.hit("/archive/"+deltaName) != 2 {
+		t.Fatalf("open recovery downloads: baseline=%d delta=%d, want 2 each", sr.f.hit("/archive/"+archiveName), sr.f.hit("/archive/"+deltaName))
+	}
 }
