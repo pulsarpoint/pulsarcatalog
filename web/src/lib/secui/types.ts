@@ -188,8 +188,10 @@ export type EolProduct = {
 	category: string;
 	link: string;
 	releases: number;
-	/** The releases that are not end of life today (UTC); a backend that does not count them leaves it out, and the view its columns and status. */
+	/** The releases that are supported today (UTC): not end of life, and a date ahead or no date and marked maintained; a backend that does not count them leaves it out, and the view its columns and status. */
 	supported?: number;
+	/** The releases whose support is not known: not end of life, no date, not marked maintained. Left out: none. */
+	unknown?: number;
 	/** The soonest end date after today among those, "YYYY-MM-DD"; null when none has one; left out with supported. */
 	next_eol?: string | null;
 	cpes: string[];

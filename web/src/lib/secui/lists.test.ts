@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	LISTS, LIST_KEYS, defaultListSort, emptyListState, facetOptions, isFiltered, listDef, listHeadState, listHref, listReset, listMenuItems, listQuery, listSortWords, listStateFromURL,
+	LISTS, LIST_KEYS, defaultListSort, emptyListState, facetOptions, isFiltered, listDef, listHeadState, listHref, listReset, sortNote, EMPTY_LAST, listMenuItems, listQuery, listSortWords, listStateFromURL,
 	listTitle, naturalDir, normalListSort, rowsText, sortLabel, sortNames
 } from './lists';
 import type { ListState } from './lists';
@@ -170,5 +170,14 @@ describe('Reset', () => {
 		const s: ListState = { q: 'x', facets: { level: ['2'] }, sort: { sort: 'published', dir: 'asc', then: 'id', thendir: 'desc' }, page: 4 };
 		expect(listReset(s)).toEqual({ q: '', facets: {}, sort: s.sort, page: 1 });
 		expect(listHref(LISTS.exploitdb, listReset(s), '/b')).toBe('/b?sort=published&dir=asc&then=id&thendir=desc');
+	});
+});
+
+describe('the sort note', () => {
+	it('is said for a sortable column that can be empty, not for the id or a column that does not sort', () => {
+		const col = (key: string) => LISTS.kev.columns.find((c) => c.key === key)!;
+		expect(sortNote(col('id'))).toBe('');
+		expect(sortNote(col('date_added'))).toBe(EMPTY_LAST);
+		expect(sortNote(col('name'))).toBe('');
 	});
 });

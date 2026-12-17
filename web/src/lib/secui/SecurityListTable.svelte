@@ -16,7 +16,7 @@
 	import { Card } from '$ui/card';
 	import * as Table from '$ui/table';
 	import { exploitLink } from './exploits';
-	import { facetOptions, isFiltered, listHeadState, listHref, listMenuItems, listReset, listSortWords, rowsText, type ListColumn, type ListDef, type ListSort, type ListState } from './lists';
+	import { facetOptions, isFiltered, listHeadState, listHref, listMenuItems, listReset, listSortWords, rowsText, sortNote, type ListColumn, type ListDef, type ListSort, type ListState } from './lists';
 	import type { ListPage, ListRow, SecuiHost } from './types';
 	import { epssPercent, severityLabel } from './vulns';
 
@@ -54,7 +54,9 @@
 
 	const view = $derived<ListState>({ ...address, q: text });
 	const filtered = $derived(isFiltered(view));
-	const empty = $derived(data.total === 0 && !filtered);
+	// nothing is imported: the LOADED answer (the address's own search and facets, never the typed text) has no
+	// filter and no row, so clearing the field after a search with no row keeps the toolbar and its focus
+	const empty = $derived(data.total === 0 && !isFiltered(address));
 
 	function nav(href: string, replace = false) {
 		own = href;
@@ -97,9 +99,11 @@
 </script>
 
 {#snippet head(col: ListColumn)}
+	{@const note = sortNote(col)}
 	{#if col.sort}
 		<SortMenuHead
 			label={col.label}
+			{note}
 			state={listHeadState(def, view.sort, col.sort)}
 			items={listMenuItems(def, view.sort, col.sort)}
 			words={listSortWords(def, view.sort)}
@@ -149,7 +153,7 @@
 		<Card class="p-0">
 			<div class="p-6 text-sm">
 				<p class="text-muted-foreground">
-					Nothing is imported for this list yet. <a class="text-primary underline underline-offset-2" href={host.paths.lists}>Go to {host.paths.listsLabel}</a>
+					{host.notLoaded || 'Nothing is imported for this list yet.'} <a class="text-primary underline underline-offset-2" href={host.paths.lists}>Go to {host.paths.listsLabel}</a>
 				</p>
 			</div>
 		</Card>
@@ -161,36 +165,35 @@
 		</TableToolbar>
 
 		<Card class="p-0">
-			{#if data.items.length === 0}
-				<div class="p-6 text-sm">
-					<p class="text-muted-foreground">
-						{#if data.total === 0}
-							No row matches these filters. <button type="button" class="text-primary underline underline-offset-2" onclick={reset}>Reset</button>
-						{:else}
-							This page is past the last one. <a class="text-primary underline underline-offset-2" href={listHref(def, { ...view, page: 1 }, base)}>Go to the first page</a>
-						{/if}
-					</p>
-				</div>
-			{:else}
-				<Table.Root>
-					<Table.Header>
+			<Table.Root>
+				<Table.Header>
+					<Table.Row>
+						{#each def.columns as col (col.key)}
+							{@render head(col)}
+						{/each}
+					</Table.Row>
+				</Table.Header>
+				<Table.Body>
+					{#if data.items.length === 0}
+						<Table.Row>
+							<Table.Cell colspan={def.columns.length} class="p-6 whitespace-normal text-muted-foreground">
+								{#if data.total === 0}
+									No row matches these filters. <button type="button" class="text-primary underline underline-offset-2" onclick={reset}>Reset</button>
+								{:else}
+									This page is past the last one. <a class="text-primary underline underline-offset-2" href={listHref(def, { ...view, page: 1 }, base)}>Go to the first page</a>
+								{/if}
+							</Table.Cell>
+						</Table.Row>
+					{/if}
+					{#each data.items as row (row.id + '/' + (row.source_id ?? ''))}
 						<Table.Row>
 							{#each def.columns as col (col.key)}
-								{@render head(col)}
+								<Table.Cell class="align-top">{@render cell(col, row)}</Table.Cell>
 							{/each}
 						</Table.Row>
-					</Table.Header>
-					<Table.Body>
-						{#each data.items as row (row.id + '/' + (row.source_id ?? ''))}
-							<Table.Row>
-								{#each def.columns as col (col.key)}
-									<Table.Cell class="align-top">{@render cell(col, row)}</Table.Cell>
-								{/each}
-							</Table.Row>
-						{/each}
-					</Table.Body>
-				</Table.Root>
-			{/if}
+					{/each}
+				</Table.Body>
+			</Table.Root>
 		</Card>
 
 		<div class="flex items-center justify-between text-sm">

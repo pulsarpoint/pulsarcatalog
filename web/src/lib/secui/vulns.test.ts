@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-	chooseFirst, headLabel, headState, isPinned, menuItems, normalSort, sameSort, searchKind, searchQuery, shownSort, withSort, affectedFrom, affectedPendingNote, affectedRange, cpePendingNote, nvdScoreMissingText, readPinnedSort, conditionText, matchVersions, nameQualifiers, platformsText, refusedParts, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, epssPercent, focusReopens, nameChips, nameHrefs, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, sortWords, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	asking, navigateFrom, newestFilters, settled, chooseFirst, headLabel, headState, isPinned, menuItems, normalSort, sameSort, searchKind, searchQuery, shownSort, withSort, affectedFrom, affectedPendingNote, affectedRange, cpePendingNote, nvdScoreMissingText, readPinnedSort, conditionText, matchVersions, nameQualifiers, platformsText, refusedParts, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, epssPercent, focusReopens, nameChips, nameHrefs, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, sortWords, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './vulns';
+import type { VulnFilters } from './vulns';
+import { vulnsReset } from './toolbar';
 import type { VulnSort } from './types';
 import type { AffectedName, Condition, ConditionName, CpeMatch, CpeRefused, FilterNames } from './types';
 
@@ -644,6 +646,8 @@ describe('the column header menu', () => {
 		expect(headLabel('Published', { level: 1, dir: 'asc' })).toBe('Published: sorted ascending — sort options');
 		expect(headLabel('Severity', { level: 2, dir: 'desc' })).toBe('Severity: second level, descending — sort options');
 		expect(headLabel('EPSS', { level: 0, dir: '' })).toBe('EPSS: not sorted — sort options');
+		expect(headLabel('Published', { level: 1, dir: 'desc' }, true)).toBe('Published: sorted descending — pinned as your default — sort options');
+		expect(headLabel('Severity', { level: 2, dir: 'desc' }, true)).toBe('Severity: second level, descending — sort options'); // only the first level is the pinned one
 	});
 	it('first level column: directions keep the second level, remove hands over to it', () => {
 		const m = menuItems(two, 'published');
@@ -717,6 +721,11 @@ describe('applicability data that is pending or unreadable (never read as unrest
 		expect(versionRange({ ...row, version: '' })).toBe('All versions');
 		expect(versionRange({ ...row, version: '-' })).toBe('No version');
 	});
+	it('says so even when the row also has a bound', () => {
+		expect(versionRange({ ...row, start_including: '1.0' })).toBe('Version not readable');
+		expect(versionRange({ ...row, end_excluding: '2.0' })).toBe('Version not readable');
+		expect(versionRange({ ...row, version: '*', end_excluding: '2.0' })).toBe('up to (not including) 2.0');
+	});
 	it('reads so in a match row too', () => {
 		expect(matchVersions({ ...row, pending: false, affected_entry: null } as unknown as CpeMatch)).toBe('Version not readable');
 	});
@@ -752,5 +761,47 @@ describe('applicability data that is pending or unreadable (never read as unrest
 		});
 		expect(emptyNote('eol', 0, false, '/e', '/e', '/security-data', 'Security data', 'No security data is loaded yet.').text).toBe('No security data is loaded yet.');
 		expect(emptyNote('eol', 0, true, '/e?q=zz', '/e', '/security-data', 'Security data', 'No security data is loaded yet.').text).toBe('No product matches.');
+	});
+});
+
+describe('one pending state of the Vulnerabilities list', () => {
+	const loaded = { ...emptyVulnFilters };
+	const href = (f: VulnFilters) => vulnsHref(f, 1);
+	it('builds an action from the loaded filters when nothing is pending, with the typed id', () => {
+		const next = navigateFrom(loaded, null, '2024-12', (f) => ({ ...f, severity: 'high' }));
+		expect(next).toEqual({ ...loaded, q: 'CVE-2024-12', severity: 'high' });
+	});
+	it('a facet pressed first, then the id: the id keeps the facet', () => {
+		const facet = navigateFrom(loaded, null, '', (f) => ({ ...f, severity: 'high' }));
+		const pending = asking(null, facet, href(facet));
+		expect(newestFilters(loaded, pending)).toBe(facet);
+		const id = navigateFrom(loaded, pending, 'CVE-2024-1');
+		expect(id).toEqual({ ...loaded, severity: 'high', q: 'CVE-2024-1' });
+	});
+	it('the id first, then a facet or a sort: they keep the id', () => {
+		const id = navigateFrom(loaded, null, 'CVE-2024-1');
+		const pending = asking(null, id, href(id));
+		const facet = navigateFrom(loaded, pending, 'CVE-2024-1', (f) => ({ ...f, kev: true }));
+		expect(facet).toEqual({ ...loaded, q: 'CVE-2024-1', kev: true });
+		const sorted = navigateFrom(loaded, asking(pending, facet, href(facet)), 'CVE-2024-1', (f) => withSort(f, { sort: 'epss', dir: 'asc', then: '', thendir: '' }));
+		expect(sorted).toEqual({ ...loaded, q: 'CVE-2024-1', kev: true, sort: 'epss', dir: 'asc' });
+	});
+	it('Reset clears the id and the field but keeps the sort', () => {
+		const f = { ...loaded, severity: 'low', sort: 'epss', dir: 'asc' };
+		const next = navigateFrom(f, null, 'CVE-2024-1', (x) => vulnsReset(x));
+		expect(next).toEqual({ ...emptyVulnFilters, sort: 'epss', dir: 'asc' });
+	});
+	it('a name in the field leaves q as it is, an empty field clears it', () => {
+		const f = { ...loaded, q: 'CVE-2020-1' };
+		expect(navigateFrom(f, null, 'fortinet').q).toBe('CVE-2020-1');
+		expect(navigateFrom(f, null, '  ').q).toBe('');
+	});
+	it('stays pending while an older request of ours loads, settles on the newest and on a foreign address', () => {
+		const a = asking(null, { ...loaded, kev: true }, '/a');
+		const b = asking(a, { ...loaded, kev: true, severity: 'low' }, '/b');
+		expect(settled(b, '/a', '/b')).toBe(b);
+		expect(settled(b, '/b', '/b')).toBeNull();
+		expect(settled(b, '/elsewhere', '/b')).toBeNull();
+		expect(settled(null, '/a', '/a')).toBeNull();
 	});
 });

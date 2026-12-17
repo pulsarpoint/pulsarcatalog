@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addressChange, countText, facetChoice, vulnsFiltered, vulnsReset } from './toolbar';
+import { addressChange, countText, facetChoice, vulnsFiltered, vulnsReset, withSelected } from './toolbar';
 import { emptyVulnFilters } from './vulns';
 
 const opts = [{ value: 'a' }, { value: 'b' }, { value: 'c' }];
@@ -48,5 +48,20 @@ describe('addressChange', () => {
 	it('cancels pending typing when the address changes for any other reason, and shows its q', () => {
 		expect(addressChange('/l?page=2', undefined, '', '', true)).toEqual({ own: undefined, cancel: true, text: '' });
 		expect(addressChange('/m?q=z', '/l?q=a', 'z', 'abc', true)).toEqual({ own: undefined, cancel: true, text: 'z' });
+	});
+});
+
+describe('withSelected', () => {
+	const counted = [{ value: 'a', label: 'A', count: 3 }];
+	it('adds a chosen value the options lack, with its raw text and a count of 0', () => {
+		expect(withSelected(counted, ['a', 'Deferred'])).toEqual([...counted, { value: 'Deferred', label: 'Deferred', count: 0 }]);
+	});
+	it('adds no count where the options have none, and nothing twice', () => {
+		expect(withSelected([{ value: 'a', label: 'A' }], ['x', 'x'])).toEqual([{ value: 'a', label: 'A' }, { value: 'x', label: 'x' }]);
+		expect(withSelected(counted, ['a'])).toEqual(counted);
+	});
+	it('lets the value be unticked', () => {
+		const o = withSelected(counted, ['a', 'Deferred']);
+		expect(facetChoice(o, ['a', 'Deferred'], 'Deferred', false)).toEqual(['a']);
 	});
 });

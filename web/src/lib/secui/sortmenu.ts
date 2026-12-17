@@ -7,10 +7,10 @@ export type HeadState = { level: 0 | 1 | 2; dir: 'asc' | 'desc' | '' };
 /** The sort each item of a column's menu leads to; null leaves the item out. */
 export type SortItems<S> = { asc: S; desc: S; thenBy: S | null; remove: S | null };
 
-/** The aria-label of a column's menu button: its label, its state in words, "sort options". */
-export function headLabel(label: string, state: HeadState): string {
+/** The aria-label of a column's menu button: its label, its state in words, "pinned as your default" for the pinned first level, "sort options". */
+export function headLabel(label: string, state: HeadState, pinned = false): string {
 	const way = state.dir === 'asc' ? 'ascending' : 'descending';
-	if (state.level === 1) return label + ': sorted ' + way + ' — sort options';
+	if (state.level === 1) return label + ': sorted ' + way + (pinned ? ' — pinned as your default' : '') + ' — sort options';
 	if (state.level === 2) return label + ': second level, ' + way + ' — sort options';
 	return label + ': not sorted — sort options';
 }

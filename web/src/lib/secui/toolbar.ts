@@ -1,4 +1,5 @@
 // What the toolbar's parts decide, kept out of the components so they can be tested.
+import type { Facet } from './types';
 import { emptyVulnFilters, type VulnFilters } from './vulns';
 
 /**
@@ -38,4 +39,15 @@ export function vulnsReset(f: VulnFilters): VulnFilters {
 export function addressChange(href: string, own: string | undefined, q: string, written: string, pending: boolean): { own: string | undefined; cancel: boolean; text: string | null } {
 	if (href === own) return { own: undefined, cancel: false, text: !pending && q !== written ? q : null };
 	return { own: undefined, cancel: pending, text: q };
+}
+
+/**
+ * A facet's options with the chosen values the options do not have (an old link, `status=Deferred` on a
+ * set that has none) added after them: the raw value as its label, a count of 0 when the other options
+ * are counted, so that it shows why no row matches and can be unticked.
+ */
+export function withSelected(options: Facet[], selected: string[]): Facet[] {
+	const counted = options.some((o) => o.count !== undefined);
+	const extra = selected.filter((v, i) => !options.some((o) => o.value === v) && selected.indexOf(v) === i);
+	return [...options, ...extra.map((v) => ({ value: v, label: v === '' ? '(none)' : v, ...(counted ? { count: 0 } : {}) }))];
 }

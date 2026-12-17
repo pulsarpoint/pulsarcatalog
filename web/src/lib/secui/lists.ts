@@ -214,6 +214,12 @@ export function listReset(state: ListState): ListState {
 	return { q: '', facets: {}, sort: state.sort, page: 1 };
 }
 
+/** The words under a sort menu about where rows without a value go ("" for the id, which every row has). */
+export const EMPTY_LAST = 'Rows without a value come last, in either direction.';
+export function sortNote(col: ListColumn): string {
+	return col.sort && col.kind !== 'cve' ? EMPTY_LAST : '';
+}
+
 /** A facet's menu: the counts the server gave (the whole list's), each with its words. */
 export function facetOptions(f: FacetDef, counts: ListFacetCount[] | undefined): Facet[] {
 	return (counts ?? []).map((c) => ({ value: c.value, label: f.label(c.value), count: c.count }));

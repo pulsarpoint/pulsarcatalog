@@ -145,6 +145,39 @@ export function searchQuery(text: string): string {
 	return /^\d/.test(t) ? 'CVE-' + t : t;
 }
 
+/** The list's navigation state between a press and the page that answers it: the last filters the list asked for, and every address it asked for since the loaded one. */
+export type PendingNav = { filters: VulnFilters; asked: string[] };
+
+/** The newest requested state: what the list last asked for, or the loaded filters when nothing is pending. */
+export function newestFilters(loaded: VulnFilters, pending: PendingNav | null): VulnFilters {
+	return pending ? pending.filters : loaded;
+}
+
+/**
+ * The filters an action leads to, built from the newest requested state plus the text in the field (an
+ * id types its q, an empty field clears it, a name leaves it): so a facet pressed while an id is still
+ * typed keeps the id, and the id's own navigation keeps the facet. The action may override (Reset).
+ */
+export function navigateFrom(loaded: VulnFilters, pending: PendingNav | null, text: string, act: (f: VulnFilters) => VulnFilters = (f) => f): VulnFilters {
+	const base = newestFilters(loaded, pending);
+	const kind = searchKind(text);
+	return act({ ...base, q: kind === 'name' ? base.q : searchQuery(text) });
+}
+
+/** Records an address the list asked for. */
+export function asking(pending: PendingNav | null, next: VulnFilters, href: string): PendingNav {
+	return { filters: next, asked: [...(pending?.asked ?? []), href] };
+}
+
+/**
+ * What stays pending when a page loads: nothing when it is the newest address asked for, or one not asked
+ * for at all (a link, Back); still the newest request when it is an older one of ours.
+ */
+export function settled(pending: PendingNav | null, loadedHref: string, newestHref: string): PendingNav | null {
+	if (!pending || loadedHref === newestHref) return null;
+	return pending.asked.includes(loadedHref) ? pending : null;
+}
+
 /** A picked vendor: added once; in the place of a product filter when one is set. */
 export function pickVendor(f: VulnFilters, key: string): VulnFilters {
 	if (f.vproduct) return { ...f, vendors: [key], vproduct: '' };
@@ -324,9 +357,9 @@ const UNREADABLE_VERSION = '?';
 
 /** A CPE match's versions in words; version and update are in escaped CPE form. */
 export function versionRange(m: Pick<CpeMatch, 'version' | 'update' | 'start_including' | 'start_excluding' | 'end_including' | 'end_excluding'>): string {
+	if (m.version === UNREADABLE_VERSION) return 'Version not readable'; // never "All versions", and it wins over a bound
 	const r = bounds(m.start_including, m.start_excluding, m.end_including, m.end_excluding);
 	if (r) return r;
-	if (m.version === UNREADABLE_VERSION) return 'Version not readable'; // never "All versions"
 	if (m.version === '-') return 'No version';
 	if (m.version === '' || m.version === '*') return 'All versions';
 	const v = unescapeCpe(m.version);

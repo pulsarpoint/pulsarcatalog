@@ -16,7 +16,7 @@ export const host: SecuiHost = {
 		securityList: (key) => '/security-lists/' + encodeURIComponent(key)
 	},
 	api: {
-		vulnNames: (text) => api.vulnerabilityNames(text),
+		vulnNames: (text, signal) => api.vulnerabilityNames(text, signal),
 		pinVulnSort: (sort) => api.pinVulnSort(sort),
 		unpinVulnSort: () => api.unpinVulnSort()
 	},

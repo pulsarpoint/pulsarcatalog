@@ -20,14 +20,15 @@ export class ApiError extends Error {
 	}
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
 	let res: Response;
 	try {
 		res = await fetch(path, {
 			method,
 			credentials: 'same-origin',
 			headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-			body: body === undefined ? undefined : JSON.stringify(body)
+			body: body === undefined ? undefined : JSON.stringify(body),
+			signal
 		});
 	} catch {
 		throw new ApiError(0, 'network', 'The service cannot be reached.');
@@ -87,7 +88,7 @@ export const api = {
 		return request<CveList>('GET', '/api/vulnerabilities' + (q ? '?' + q : ''));
 	},
 	/** Up to 10 vendors and 10 products for the typed text of the "Vendor or product" field. */
-	vulnerabilityNames: (q: string) => request<NameSuggestions>('GET', '/api/vulnerabilities/names?q=' + encodeURIComponent(q)),
+	vulnerabilityNames: (q: string, signal?: AbortSignal) => request<NameSuggestions>('GET', '/api/vulnerabilities/names?q=' + encodeURIComponent(q), undefined, signal),
 	vulnerability: (id: string, params: URLSearchParams) => {
 		const q = params.toString();
 		return request<CveDetailNuclei>('GET', '/api/vulnerabilities/' + encodeURIComponent(id) + (q ? '?' + q : ''));

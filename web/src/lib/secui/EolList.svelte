@@ -13,6 +13,7 @@
 	import { Card } from '$ui/card';
 	import * as Table from '$ui/table';
 	import { eolHasSupport, eolHeadState, eolHref, eolMenuItems, eolReset, eolSortWords, eolViewFromURL, facetCounts, filterItems, pageOf, sortItems, type EolSort, type EolView } from './eol';
+	import { EMPTY_LAST } from './lists';
 	import { emptyNote } from './vulns';
 	import type { EolProduct, SecuiHost } from './types';
 
@@ -91,8 +92,8 @@
 	const none = $derived(emptyNote('eol', 0, false, base, base, host.paths.lists, host.paths.listsLabel, host.notLoaded));
 </script>
 
-{#snippet head(label: string, col: string)}
-	<SortMenuHead {label} state={eolHeadState(view.sort, col)} items={eolMenuItems(view.sort, col)} words={eolSortWords(view.sort)} canPin={false} onchange={sortTo} />
+{#snippet head(label: string, col: string, note = '')}
+	<SortMenuHead {label} {note} state={eolHeadState(view.sort, col)} items={eolMenuItems(view.sort, col)} words={eolSortWords(view.sort)} canPin={false} onchange={sortTo} />
 {/snippet}
 
 <div class="space-y-4">
@@ -116,13 +117,6 @@
 		</TableToolbar>
 
 		<Card class="p-0">
-			{#if sorted.length === 0}
-				<div class="p-6 text-sm">
-					<p class="text-muted-foreground">
-						No product matches these filters. <button type="button" class="text-primary underline underline-offset-2" onclick={reset}>Reset</button>
-					</p>
-				</div>
-			{:else}
 				<Table.Root>
 					<Table.Header>
 						<Table.Row>
@@ -131,20 +125,27 @@
 							{@render head('Releases', 'releases')}
 							{#if counted}
 								{@render head('Supported', 'supported')}
-								{@render head('Next end of life', 'next_eol')}
+								{@render head('Next end of life', 'next_eol', EMPTY_LAST)}
 							{/if}
 							<Table.Head>CPE names</Table.Head>
 							<Table.Head>Catalogue product</Table.Head>
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
+						{#if sorted.length === 0}
+							<Table.Row>
+								<Table.Cell colspan={counted ? 7 : 5} class="p-6 whitespace-normal text-muted-foreground">
+									No product matches these filters. <button type="button" class="text-primary underline underline-offset-2" onclick={reset}>Reset</button>
+								</Table.Cell>
+							</Table.Row>
+						{/if}
 						{#each shown.rows as p (p.name)}
 							<Table.Row>
 								<Table.Cell class="align-top"><a class="font-medium text-primary hover:underline" href={host.paths.eolProduct(p.name)}>{p.label}</a></Table.Cell>
 								<Table.Cell class="align-top">{p.category || '—'}</Table.Cell>
 								<Table.Cell class="align-top tabular">{p.releases}</Table.Cell>
 								{#if counted}
-									<Table.Cell class="align-top tabular">{p.supported ?? '—'}</Table.Cell>
+									<Table.Cell class="align-top tabular">{p.supported ?? '—'}{#if p.unknown}<span class="ml-1 text-xs text-muted-foreground">+{p.unknown} unknown</span>{/if}</Table.Cell>
 									<Table.Cell class="align-top tabular">{p.next_eol ?? '—'}</Table.Cell>
 								{/if}
 								<Table.Cell class="align-top whitespace-normal">
@@ -161,7 +162,6 @@
 						{/each}
 					</Table.Body>
 				</Table.Root>
-			{/if}
 		</Card>
 
 		<div class="flex items-center justify-between text-sm">

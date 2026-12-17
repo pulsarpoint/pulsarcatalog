@@ -12,9 +12,9 @@ export function eolLink(url: string): string {
 	}
 }
 
-/** A product's state: no releases listed, a release that is not end of life today, or every release end of life. */
-export type EolStatus = 'supported' | 'eol' | 'none';
-const STATUSES: EolStatus[] = ['supported', 'eol', 'none'];
+/** A product's state: no releases listed, a supported release, support not known (no supported release, some release neither flagged, dated nor marked maintained), or every release end of life. */
+export type EolStatus = 'supported' | 'eol' | 'unknown' | 'none';
+const STATUSES: EolStatus[] = ['supported', 'eol', 'unknown', 'none'];
 
 /** The list's columns that sort, as the address names them. */
 export const EOL_COLUMNS: Record<string, string> = { product: 'Product', category: 'Category', releases: 'Releases', supported: 'Supported', next_eol: 'Next end of life' };
@@ -89,25 +89,26 @@ export function eolHasSupport(items: EolProduct[]): boolean {
 	return items.some((p) => p.supported !== undefined);
 }
 
-/** A product's status; 'unknown' for one with releases whose support the backend did not count (never "all releases end of life"). */
-export function eolStatus(p: EolProduct): EolStatus | 'unknown' {
+/** A product's status; null for one with releases whose support the backend did not count (never "all releases end of life"). */
+export function eolStatus(p: EolProduct): EolStatus | null {
 	if (p.releases === 0) return 'none';
-	if (p.supported === undefined) return 'unknown';
-	return p.supported > 0 ? 'supported' : 'eol';
+	if (p.supported === undefined) return null;
+	if (p.supported > 0) return 'supported';
+	return (p.unknown ?? 0) > 0 ? 'unknown' : 'eol';
 }
 
-export const STATUS_LABELS: Record<EolStatus, string> = { supported: 'Has a supported release', eol: 'All releases end of life', none: 'No releases listed' };
+export const STATUS_LABELS: Record<EolStatus, string> = { supported: 'Has a supported release', eol: 'All releases end of life', unknown: 'Support not known', none: 'No releases listed' };
 export const NO_CATEGORY = 'No category';
 
 /** What each facet offers, counted over the whole list: the categories present by name (No category last), the three states, linked or not. */
 export function facetCounts(items: EolProduct[]): { category: Facet[]; status: Facet[]; linked: Facet[] } {
 	const cats = new Map<string, number>();
-	const st: Record<EolStatus, number> = { supported: 0, eol: 0, none: 0 };
+	const st: Record<EolStatus, number> = { supported: 0, eol: 0, unknown: 0, none: 0 };
 	let linked = 0;
 	for (const p of items) {
 		cats.set(p.category, (cats.get(p.category) ?? 0) + 1);
 		const s = eolStatus(p);
-		if (s !== 'unknown') st[s]++;
+		if (s !== null) st[s]++;
 		if (p.products?.length) linked++;
 	}
 	const named = [...cats.keys()].filter((c) => c !== '').sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : a < b ? -1 : a > b ? 1 : 0));
@@ -129,7 +130,7 @@ export function filterItems(items: EolProduct[], f: { q: string; category: reado
 		(p) =>
 			matchesText(p, f.q) &&
 			(f.category.length === 0 || f.category.includes(p.category)) &&
-			(f.status.length === 0 || (f.status as readonly string[]).includes(eolStatus(p))) &&
+			(f.status.length === 0 || (f.status as readonly string[]).includes(eolStatus(p) ?? '')) &&
 			(f.linked === '' || (f.linked === 'yes') === ((p.products?.length ?? 0) > 0))
 	);
 }
@@ -210,10 +211,10 @@ const DAY_MS = 86_400_000;
 
 const dayNumber = (d: string) => Date.parse(d + 'T00:00:00Z') / DAY_MS;
 
-/** A release's state on a day; today is "YYYY-MM-DD" and the function never reads the clock. */
+/** A release's state on a day: End of life (flagged, or its date has come), Supported (a date ahead, or no date and marked maintained; Ends soon when the date is within 90 days), else Unknown; today is "YYYY-MM-DD" and the function never reads the clock. */
 export function releaseState(r: EolRelease, today: string): 'Supported' | 'End of life' | 'Ends soon' | 'Unknown' {
 	if (r.is_eol || (r.eol_from && r.eol_from <= today)) return 'End of life';
-	if (r.eol_from && dayNumber(r.eol_from) - dayNumber(today) <= ENDS_SOON_DAYS) return 'Ends soon';
-	if (r.is_maintained) return 'Supported';
-	return 'Unknown';
+	// a date still ahead is support (whatever the mark); without a date only the mark says so
+	if (r.eol_from) return dayNumber(r.eol_from) - dayNumber(today) <= ENDS_SOON_DAYS ? 'Ends soon' : 'Supported';
+	return r.is_maintained ? 'Supported' : 'Unknown';
 }

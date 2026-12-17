@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { untrack } from 'svelte';
 	import X from '@lucide/svelte/icons/x';
 	import CveCells from './CveCells.svelte';
 	import FacetFilter from './FacetFilter.svelte';
@@ -12,7 +13,7 @@
 	import * as Table from '$ui/table';
 	import { EXPLOIT_CHOICES } from './exploits';
 	import { countText, vulnsFiltered, vulnsReset } from './toolbar';
-	import { NAMES_NOT_BUILT, emptyNote, emptyVulnFilters, headState, isPinned, menuItems, nameChips, namesNotBuilt, shownSort, sortWords, vulnsHref, withSort, type VulnFilters } from './vulns';
+	import { NAMES_NOT_BUILT, asking, emptyNote, emptyVulnFilters, headState, isPinned, menuItems, nameChips, namesNotBuilt, navigateFrom, newestFilters, settled, shownSort, sortWords, vulnsHref, withSort, type PendingNav, type VulnFilters } from './vulns';
 	import type { CveList, SecuiHost, VulnSort } from './types';
 
 	let { list, filters, pinned, host }: { list: CveList; filters: VulnFilters; pinned: VulnSort | null; host: SecuiHost } = $props();
@@ -35,12 +36,35 @@
 		{ value: 'unscored', label: 'Not scored' }
 	];
 	let toolbar = $state<HTMLElement | null>(null);
-	function go(next: Partial<VulnFilters>, page = 1) {
-		void goto(href({ ...f, ...next }, page));
+
+	// One pending state: every navigation of the list is built from the newest state asked for (the last
+	// address this list asked for, or the loaded one when nothing is pending) plus what the field holds, so
+	// a facet pressed while an id is typed keeps the id, and the id's navigation keeps the facet. Any
+	// navigation cancels the typing delay of the field (it carries the field's id itself).
+	let text = $state(untrack(() => filters.q));
+	let field = $state<{ navigated: () => void; clear: () => void } | null>(null);
+	let pending = $state<PendingNav | null>(null);
+	const newest = $derived(newestFilters(f, pending));
+	const loadedHref = $derived(href(f, 1));
+	$effect(() => {
+		const loaded = loadedHref;
+		untrack(() => {
+			pending = settled(pending, loaded, pending ? href(pending.filters, 1) : '');
+		});
+	});
+	function nav(act: (x: VulnFilters) => VulnFilters, options: { replace?: boolean; reset?: boolean } = {}) {
+		const next = navigateFrom(f, pending, text, act);
+		const to = href(next, 1);
+		field?.navigated();
+		pending = asking(pending, next, to);
+		void goto(to, options);
+	}
+	function go(next: Partial<VulnFilters>) {
+		nav((x) => ({ ...x, ...next }));
 	}
 	// a sort press writes the sort into the address (also the built-in one); the focus stays on the control
 	function sortTo(next: VulnSort) {
-		void goto(href(withSort(f, next), 1), { reset: false });
+		nav((x) => withSort(x, next), { reset: false });
 	}
 
 	// the pin: pins the sort shown, or unpins it when it is the pinned one; then the signed-in user
@@ -65,14 +89,16 @@
 	// the order is no filter
 	const filtered = $derived(vulnsFiltered(f));
 	function reset() {
-		void goto(href(vulnsReset(f), 1));
+		field?.clear();
+		text = '';
+		nav((x) => vulnsReset(x));
 	}
 	const chips = $derived(nameChips(f, list.names));
 	const pinnedNow = $derived(isPinned(shown, pinned));
 </script>
 
-{#snippet head(label: string, col: string)}
-	<SortMenuHead {label} state={headState(shown, col)} items={menuItems(shown, col)} words={sortWords(shown)} pinned={pinnedNow} busy={pinBusy} onchange={sortTo} onpin={togglePin} />
+{#snippet head(label: string, col: string, note = '')}
+	<SortMenuHead {label} {note} state={headState(shown, col)} items={menuItems(shown, col)} words={sortWords(shown)} pinned={pinnedNow} busy={pinBusy} onchange={sortTo} onpin={togglePin} />
 {/snippet}
 
 <div class="space-y-4">
@@ -106,7 +132,7 @@
 	<!-- the same toolbar as the other tables; the names search keeps its suggestions panel below its field -->
 	<div bind:this={toolbar} class="space-y-3">
 		<TableToolbar {filtered} count={countText(list.total, list.total, 'CVE', 'CVEs', false)} onreset={reset}>
-			{#snippet search()}<VulnSearch filters={f} {host} within={toolbar} />{/snippet}
+			{#snippet search()}<VulnSearch bind:this={field} bind:text filters={f} current={newest} {host} within={toolbar} onnavigate={(replace) => nav((x) => x, { replace, reset: false })} />{/snippet}
 			<FacetFilter title="Severity" single options={severities} selected={f.severity ? [f.severity] : []} onchange={(v) => go({ severity: v[0] ?? '' })} />
 			<FacetFilter title="Exploit evidence" single options={EXPLOIT_CHOICES.filter((c) => c.value !== '')} selected={f.exploit ? [f.exploit] : []} onchange={(v) => go({ exploit: v[0] ?? '' })} />
 			<FacetFilter title="KEV" single options={[{ value: '1', label: 'In CISA KEV' }]} selected={f.kev ? ['1'] : []} onchange={(v) => go({ kev: v.length > 0 })} />
@@ -140,44 +166,43 @@
 	{#if pinError}<p class="text-sm text-destructive" role="alert">{pinError}</p>{/if}
 
 	<Card class="p-0">
-		{#if list.items.length === 0}
-			{@const note = emptyNote('cve', list.total, filtered, href(f, 1), href(emptyVulnFilters, 1), host.paths.lists, host.paths.listsLabel, host.notLoaded)}
-			<div class="p-6 text-sm">
-				<p class="text-muted-foreground">
-					{note.text} <a class="text-primary underline underline-offset-2" href={note.href}>{note.label}</a>
-				</p>
-			</div>
-		{:else}
-			<Table.Root>
-				<Table.Header>
+		<Table.Root>
+			<Table.Header>
+				<Table.Row>
+					{@render head('CVE', 'cve')}
+					{@render head('Published', 'published')}
+					{@render head('Severity', 'severity', 'CVEs without a score come last, in either direction.')}
+					<Table.Head>KEV</Table.Head>
+					<Table.Head>Exploit</Table.Head>
+					{@render head('EPSS', 'epss', 'CVEs without an EPSS score come last, in either direction.')}
+					<Table.Head>Products</Table.Head>
+					<Table.Head>Title</Table.Head>
+				</Table.Row>
+			</Table.Header>
+			<Table.Body>
+				{#if list.items.length === 0}
+					{@const note = emptyNote('cve', list.total, filtered, href(f, 1), href(emptyVulnFilters, 1), host.paths.lists, host.paths.listsLabel, host.notLoaded)}
 					<Table.Row>
-						{@render head('CVE', 'cve')}
-						{@render head('Published', 'published')}
-						{@render head('Severity', 'severity')}
-						<Table.Head>KEV</Table.Head>
-						<Table.Head>Exploit</Table.Head>
-						{@render head('EPSS', 'epss')}
-						<Table.Head>Products</Table.Head>
-						<Table.Head>Title</Table.Head>
+						<Table.Cell colspan={8} class="p-6 whitespace-normal text-muted-foreground">
+							{note.text} <a class="text-primary underline underline-offset-2" href={note.href}>{note.label}</a>
+						</Table.Cell>
 					</Table.Row>
-				</Table.Header>
-				<Table.Body>
-					{#each list.items as c (c.id)}
-						<Table.Row>
-							<CveCells {c} {host} />
-							<Table.Cell class="align-top whitespace-normal">
-								<div class="flex flex-wrap gap-x-2">
-									{#each c.products ?? [] as p (p.key)}{#if host.paths.product}<a class="text-primary hover:underline" href={host.paths.product(p.key)}>{p.name}</a>{:else}<span>{p.name}</span>{/if}{/each}
-								</div>
-							</Table.Cell>
-							<Table.Cell class="min-w-96 whitespace-normal align-top">
-								<span class="line-clamp-2" title={c.title || c.summary}>{c.title || c.summary}</span>
-							</Table.Cell>
-						</Table.Row>
-					{/each}
-				</Table.Body>
-			</Table.Root>
-		{/if}
+				{/if}
+				{#each list.items as c (c.id)}
+					<Table.Row>
+						<CveCells {c} {host} />
+						<Table.Cell class="align-top whitespace-normal">
+							<div class="flex flex-wrap gap-x-2">
+								{#each c.products ?? [] as p (p.key)}{#if host.paths.product}<a class="text-primary hover:underline" href={host.paths.product(p.key)}>{p.name}</a>{:else}<span>{p.name}</span>{/if}{/each}
+							</div>
+						</Table.Cell>
+						<Table.Cell class="min-w-96 whitespace-normal align-top">
+							<span class="line-clamp-2" title={c.title || c.summary}>{c.title || c.summary}</span>
+						</Table.Cell>
+					</Table.Row>
+				{/each}
+			</Table.Body>
+		</Table.Root>
 	</Card>
 
 	<div class="flex items-center justify-between text-sm">

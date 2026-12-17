@@ -3,7 +3,7 @@
 	// column's label and where it stands in the sort; the menu sets its direction, adds it as the
 	// second level or removes it, and (canPin) pins the sort. It holds no state of its own and knows
 	// no list: the caller gives the column's state, the sort each item leads to (items, S is the
-	// caller's sort) and the sort in words; props in, callbacks out.
+	// caller's sort) and the sort in words, and optionally a note under it (where rows without a value go); props in, callbacks out.
 	// Shift+click does "Then by this column" at once.
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
@@ -24,9 +24,10 @@
 		pinned = false,
 		canPin = true,
 		busy = false,
+		note = '',
 		onchange,
 		onpin
-	}: { label: string; state: HeadState; items: SortItems<S>; words: string; pinned?: boolean; canPin?: boolean; busy?: boolean; onchange: (next: S) => void; onpin?: () => void } = $props();
+	}: { label: string; state: HeadState; items: SortItems<S>; words: string; pinned?: boolean; canPin?: boolean; busy?: boolean; note?: string; onchange: (next: S) => void; onpin?: () => void } = $props();
 </script>
 
 <Table.Head aria-sort={state.level === 1 ? (state.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
@@ -42,7 +43,7 @@
 					variant="ghost"
 					size="sm"
 					class="-ml-2.5 h-8 gap-1 px-2.5 data-[state=open]:bg-accent"
-					aria-label={headLabel(label, state)}
+					aria-label={headLabel(label, state, canPin && pinned)}
 					onclick={(e: MouseEvent) => {
 						if (e.shiftKey && items.thenBy) {
 							e.preventDefault();
@@ -65,6 +66,7 @@
 		</DropdownMenu.Trigger>
 		<DropdownMenu.Content align="start" class="min-w-64">
 			<DropdownMenu.Label class="font-normal text-muted-foreground">{words}</DropdownMenu.Label>
+			{#if note}<DropdownMenu.Label class="pt-0 text-xs font-normal text-muted-foreground">{note}</DropdownMenu.Label>{/if}
 			<DropdownMenu.Separator />
 			<DropdownMenu.Item onSelect={() => onchange(items.asc)}>
 				<ArrowUp aria-hidden="true" /> Ascending

@@ -24,7 +24,9 @@ describe('a release’s state', () => {
 	it('is Supported when maintained, Unknown otherwise', () => {
 		expect(releaseState(rel({ is_maintained: true }), today)).toBe('Supported');
 		expect(releaseState(rel({}), today)).toBe('Unknown');
-		expect(releaseState(rel({ eol_from: '2027-06-01' }), today)).toBe('Unknown');
+		// a date still ahead is support, marked maintained or not (it was Unknown before the rule of unknown support)
+		expect(releaseState(rel({ eol_from: '2027-06-01' }), today)).toBe('Supported');
+		expect(releaseState(rel({ eol_from: '2026-12-20' }), today)).toBe('Ends soon');
 	});
 });
 
@@ -83,6 +85,11 @@ describe('a product’s status', () => {
 		expect(eolStatus(nginx)).toBe('supported');
 		expect(eolStatus(alma)).toBe('eol');
 	});
+	it('is unknown with no supported release and some release of unknown support, supported over unknown', () => {
+		expect(eolStatus(item({ releases: 3, supported: 0, unknown: 2 }))).toBe('unknown');
+		expect(eolStatus(item({ releases: 3, supported: 1, unknown: 2 }))).toBe('supported');
+		expect(eolStatus(item({ releases: 3, supported: 0, unknown: 0 }))).toBe('eol');
+	});
 });
 
 describe('the facets', () => {
@@ -92,6 +99,7 @@ describe('the facets', () => {
 		expect(f.status).toEqual([
 			{ value: 'supported', label: 'Has a supported release', count: 2 },
 			{ value: 'eol', label: 'All releases end of life', count: 1 },
+			{ value: 'unknown', label: 'Support not known', count: 0 },
 			{ value: 'none', label: 'No releases listed', count: 1 }
 		]);
 		expect(f.linked).toEqual([
@@ -207,7 +215,7 @@ describe('a product list whose backend does not count supported releases', () =>
 		expect(eolHasSupport([])).toBe(false);
 	});
 	it('has no status for releases whose support is not known, never "eol"', () => {
-		expect(eolStatus(a)).toBe('unknown');
+		expect(eolStatus(a)).toBeNull(); // (it was the text 'unknown'; that is a status now: Support not known)
 		expect(eolStatus(b)).toBe('none');
 	});
 	it('offers no status facet and finds nothing by a status the data cannot tell', () => {
@@ -218,6 +226,15 @@ describe('a product list whose backend does not count supported releases', () =>
 	it('sorts without a value for the counts, those last', () => {
 		expect(sortItems([a, nginx], { sort: 'supported', dir: 'asc', then: '', thendir: '' }).map((p) => p.name)).toEqual(['nginx', 'a']);
 		expect(sortItems([a, nginx], { sort: 'next_eol', dir: 'desc', then: '', thendir: '' }).map((p) => p.name)).toEqual(['nginx', 'a']);
+	});
+});
+
+describe('the status unknown', () => {
+	const u = item({ name: 'u', label: 'U', releases: 2, supported: 0, unknown: 2 });
+	it('is in the address and filters', () => {
+		expect(eolViewFromURL(new URL('http://x/e?status=unknown')).status).toEqual(['unknown']);
+		expect(names(filterItems([...all, u], { ...none, status: ['unknown'] }))).toEqual(['u']);
+		expect(facetCounts([...all, u]).status.find((s) => s.value === 'unknown')).toEqual({ value: 'unknown', label: 'Support not known', count: 1 });
 	});
 });
 
