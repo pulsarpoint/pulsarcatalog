@@ -353,13 +353,11 @@ type PublishTarget struct {
 	Prefix                string
 	AccessKey             []byte
 	SecretKey             []byte
-	Enabled               bool
 	PushedVersion         int64
 	PushedAt              sql.NullTime
 	LastError             string
 	UpdatedBy             string
 	UpdatedAt             time.Time
-	Nuclei                bool
 	NucleiRevision        int64
 	NucleiPointer         string
 	NucleiPushedAt        sql.NullTime
@@ -367,7 +365,6 @@ type PublishTarget struct {
 	NucleiAhead           int64
 	NucleiCleanupFailed   int32
 	NucleiFloor           sql.NullInt64
-	Security              bool
 	SecurityPointer       string
 	SecurityPushedAt      sql.NullTime
 	SecurityError         string

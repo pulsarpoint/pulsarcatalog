@@ -125,26 +125,21 @@ func (e *env) svc(opts ...catalog.Option) *catalog.Service {
 		catalog.WithLog(e.logf)}, opts...)...)
 }
 
-// add adds a target named name on the bucket of the same name, with prefix, whose catalogue is
-// switched on (the templates and the security data stay off).
+// add adds a target named name on the bucket of the same name, with prefix. A location takes the
+// catalogue, the templates and the security data; the pushes AddTarget starts run only in a
+// service with a background (see background).
 func (e *env) add(svc *catalog.Service, name, prefix string) int32 {
 	e.t.Helper()
 	return e.addInput(svc, catalog.TargetInput{Name: name, Endpoint: "https://s3.example", Region: "auto", Bucket: name,
-		Prefix: prefix, AccessKey: "access-" + name, SecretKey: "secret-" + name}, store.KindCatalogue)
+		Prefix: prefix, AccessKey: "access-" + name, SecretKey: "secret-" + name})
 }
 
-// addInput adds the location in and switches the kinds on, in that order (each switch starts its
-// push, as a page's would).
-func (e *env) addInput(svc *catalog.Service, in catalog.TargetInput, kinds ...store.TargetKind) int32 {
+// addInput adds the location in.
+func (e *env) addInput(svc *catalog.Service, in catalog.TargetInput) int32 {
 	e.t.Helper()
 	id, err := svc.AddTarget(e.t.Context(), in, "owner")
 	if err != nil {
 		e.t.Fatal(err)
-	}
-	for _, k := range kinds {
-		if err := svc.SwitchTarget(e.t.Context(), id, k, true, "owner"); err != nil {
-			e.t.Fatal(err)
-		}
 	}
 	return id
 }

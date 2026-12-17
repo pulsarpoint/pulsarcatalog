@@ -26,7 +26,6 @@ const (
 	Failed     Outcome = "failed"     // a read or a write failed; Err says which (no endpoint, bucket or key)
 	Busy       Outcome = "busy"       // a push of the target runs already
 	Unreadable Outcome = "unreadable" // its keys do not decrypt with this machine's key (or it has none)
-	Off        Outcome = "off"        // the kind is switched off for the target
 	NoVersion  Outcome = "no_version" // no version is made yet
 	Gone       Outcome = "gone"       // the target was removed
 	Checked    Outcome = "checked"    // a first check: the target is not ahead; nothing written
@@ -68,8 +67,6 @@ func (r PushResult) Line() string {
 		return fmt.Sprintf("%s: a push of it runs already", r.Name)
 	case Unreadable:
 		return fmt.Sprintf("%s: not pushed: %s", r.Name, errUnreadableKeys)
-	case Off:
-		return fmt.Sprintf("%s: its catalogue is switched off, not pushed", r.Name)
 	case NoVersion:
 		return fmt.Sprintf("%s: no version is made yet", r.Name)
 	case Checked:
@@ -166,7 +163,7 @@ type target struct {
 }
 
 // open reads target id and opens its bucket. A result is returned instead (done true) when
-// the target is gone or off, when no version is made yet (needVersion), when its keys do not
+// the target is gone, when no version is made yet (needVersion), when its keys do not
 // open (noted once in last_error), or when the bucket cannot be opened.
 func (s *Service) openTarget(ctx context.Context, id int32) (tg *target, r PushResult, done bool) {
 	t, err := s.st.PublishTarget(ctx, id)
@@ -177,10 +174,6 @@ func (s *Service) openTarget(ctx context.Context, id int32) (tg *target, r PushR
 		return nil, PushResult{ID: id, Outcome: Failed, Err: err}, true
 	}
 	tg = &target{s: s, ctx: ctx, t: t, r: PushResult{ID: id, Name: t.Name}}
-	if !t.Enabled {
-		tg.r.Outcome = Off
-		return nil, tg.r, true
-	}
 	b, ok, err := s.openBucket(t)
 	if !ok {
 		tg.r.Outcome = Unreadable
@@ -464,10 +457,10 @@ func (s *Service) check(ctx context.Context, id int32) PushResult {
 	}()
 }
 
-// CheckTargets runs the first check of every target that is on, each on its own, and waits
+// CheckTargets runs the first check of every target, each on its own, and waits
 // for all of them (the commands run it before their make). The results are by name.
 func (s *Service) CheckTargets(ctx context.Context) ([]PushResult, error) {
-	targets, err := s.st.EnabledPublishTargets(ctx)
+	targets, err := s.st.PublishTargetRefs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -481,15 +474,15 @@ func (s *Service) CheckTargets(ctx context.Context) ([]PushResult, error) {
 }
 
 // ErrChecksPending is Make's error while the first make after the start waits for the first
-// check of every target that is on (CheckFirst); pending stays set, and the make runs when the
+// check of every target (CheckFirst); pending stays set, and the make runs when the
 // last check has returned.
-var ErrChecksPending = errors.New("the first make after the start waits for the first check of every publish target whose catalogue is on")
+var ErrChecksPending = errors.New("the first make after the start waits for the first check of every publish target")
 
-// CheckFirst starts the first check of every target that is on, in the background, and holds
+// CheckFirst starts the first check of every target, in the background, and holds
 // every make until each has returned (ok, ahead or failed): a target ahead of the database (a
 // restore of an older dump) raises the floor before any number is taken. A request's make
 // answers busy meanwhile. A check that never returns holds the first make: there is no timeout
-// (no measurement); WaitingFor names it, and switching it off or removing it releases it. A
+// (no measurement); WaitingFor names it, and removing it releases it. A
 // check waits for a push of its target that runs. When the last check has returned, the make
 // runs and the targets behind are pushed. The hold is on when it is called, before the targets
 // are read: serve calls it once, at start, before it serves and before its jobs run.
@@ -500,7 +493,7 @@ func (s *Service) CheckFirst(ctx context.Context) {
 	if beforeTargetsRead != nil {
 		beforeTargetsRead()
 	}
-	targets, err := s.st.EnabledPublishTargets(ctx)
+	targets, err := s.st.PublishTargetRefs(ctx)
 	if err != nil {
 		s.logf("the first check of the publish targets could not read them; making without it: %v", err)
 		s.gateMu.Lock()
@@ -530,7 +523,7 @@ func (s *Service) CheckFirst(ctx context.Context) {
 	}
 }
 
-// checked marks target id's first check as returned (or released: the target is off or
+// checked marks target id's first check as returned (or released: the target is
 // removed); after the last one the gate opens and the make runs.
 func (s *Service) checked(id int32) {
 	s.gateMu.Lock()
@@ -583,7 +576,7 @@ func (s *Service) WaitingFor() []string {
 	return names
 }
 
-// PushAll pushes to every target that is on, each on its own and at the same time, and waits
+// PushAll pushes to every target, each on its own and at the same time, and waits
 // for all of them (the commands, the tests). behindOnly leaves out the targets that hold the
 // newest version already. When a target was ahead of the database, a version above it is
 // made after the whole batch has returned and pushed once more (its result replaces the
@@ -593,7 +586,7 @@ func (s *Service) PushAll(ctx context.Context, behindOnly bool) ([]PushResult, e
 	return res, err
 }
 
-// PushEverywhere is PushAll of every target that is on (the commands); made is the version made
+// PushEverywhere is PushAll of every target (the commands); made is the version made
 // above a target that was ahead (0: none).
 func (s *Service) PushEverywhere(ctx context.Context) (res []PushResult, made int64, err error) {
 	return s.pushAllRetry(ctx, false)
@@ -638,10 +631,10 @@ func (s *Service) pushAll(ctx context.Context, behindOnly bool) ([]PushResult, e
 	return res, nil
 }
 
-// toPush lists the targets that are on (by name), without those that hold the newest
+// toPush lists the targets (by name), without those that hold the newest
 // version already when behindOnly.
 func (s *Service) toPush(ctx context.Context, behindOnly bool) ([]int32, error) {
-	targets, err := s.st.EnabledPublishTargets(ctx)
+	targets, err := s.st.PublishTargetRefs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -665,7 +658,7 @@ func (s *Service) toPush(ctx context.Context, behindOnly bool) ([]int32, error) 
 	return ids, nil
 }
 
-// pushInBackground starts one batch: a push of every target that is on (behind only, or all)
+// pushInBackground starts one batch: a push of every target (behind only, or all)
 // when Background is set, each on its own; list makes each a PushNow. It returns at once. While
 // the first make waits for the first checks nothing is started: the end of the checks pushes.
 func (s *Service) pushInBackground(behindOnly, list bool) {
@@ -725,13 +718,13 @@ func (s *Service) startBatch(ctx context.Context, ids []int32, list bool) {
 	})
 }
 
-// StartPushAll starts a push of every target that is on (behindOnly: only those that do not
+// StartPushAll starts a push of every target (behindOnly: only those that do not
 // hold the newest version) in the background and returns at once. All of them (the button) is
 // a PushNow of each.
 func (s *Service) StartPushAll(behindOnly bool) { s.pushInBackground(behindOnly, !behindOnly) }
 
-// MakeAndPush is the commands' publish: check every target that is on, make the version
-// (waiting for the publish lock), then push to every target that is on and wait for the
+// MakeAndPush is the commands' publish: check every target, make the version
+// (waiting for the publish lock), then push to every target and wait for the
 // pushes. A push that fails is in its result, not in the error: the error is the make's. The
 // version is the newest made by this call (0: none).
 func (s *Service) MakeAndPush(ctx context.Context) (int64, []PushResult, error) {

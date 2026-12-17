@@ -26,16 +26,14 @@ func lockPushTarget(id int32) int64 { return lockPushTargets<<32 | int64(uint32(
 const lockSecurityPushes = 7050247
 
 // PublishTarget is a row of publish_targets. AccessKey and SecretKey are the sealed values
-// (internal/secret); on an edit, nil keeps the stored one. Enabled, Nuclei and Security are the
-// location's three switches (SwitchPublishTarget): the catalogue is pushed where Enabled, the
-// templates where Nuclei, the security data where Security, each by itself. Running, NucleiRunning and
-// SecurityRunning are set by PublishTargets only: the target's push lock, its template push lock
-// or its security push lock is held.
+// (internal/secret); on an edit, nil keeps the stored one. A location takes the catalogue, the
+// templates and the security data, always. Running, NucleiRunning and SecurityRunning are set
+// by PublishTargets only: the target's push lock, its template push lock or its security push
+// lock is held.
 type PublishTarget struct {
 	ID                                     int32
 	Name, Endpoint, Region, Bucket, Prefix string
 	AccessKey, SecretKey                   []byte
-	Enabled                                bool
 	PushedVersion                          int64     // 0: none
 	PushedAt                               time.Time // zero: never
 	LastError                              string
@@ -43,7 +41,7 @@ type PublishTarget struct {
 	UpdatedAt                              time.Time
 	Running                                bool
 
-	// The Nuclei templates: Nuclei says the target takes them. NucleiRevision and NucleiPointer
+	// The Nuclei templates: NucleiRevision and NucleiPointer
 	// are the decisions' revision and the pointer's text it was last found or left holding,
 	// NucleiPushedAt when that pointer was written. NucleiAhead is the revision of a pointer
 	// found above the database's (0: none): nothing is pushed until "Publish anyway".
@@ -51,7 +49,6 @@ type PublishTarget struct {
 	// NucleiFloor, when HasNucleiFloor, is the decisions' revision a restore left the database
 	// at: a pointer above it is handled as ahead until a push writes the pointer or "Publish
 	// anyway" clears it (SetNucleiFloors).
-	Nuclei              bool
 	NucleiRevision      int64
 	NucleiPointer       string
 	NucleiPushedAt      time.Time // zero: never
@@ -62,12 +59,11 @@ type PublishTarget struct {
 	NucleiFloor         int64
 	HasNucleiFloor      bool
 
-	// The security set: Security says the target takes it. SecurityPointer is the pointer's text
+	// The security set: SecurityPointer is the pointer's text
 	// it was last left holding, SecurityPushedAt when that text was written to it,
 	// SecurityVerifiedAt when a listing last showed every part of it there (zero: never).
-	// SecurityCleanupFailed counts the old parts the last cleanup could not delete. All but the
-	// switch are cleared when the target moves to another place.
-	Security              bool
+	// SecurityCleanupFailed counts the old parts the last cleanup could not delete. All are cleared
+	// when the target moves to another place.
 	SecurityPointer       string
 	SecurityPushedAt      time.Time // zero: never
 	SecurityError         string
@@ -96,8 +92,7 @@ func targetSaveError(err error) error {
 	return db.CleanError(err)
 }
 
-// InsertPublishTarget adds a target and returns its id, with all three switches off (t's are not
-// read); ErrTargetNameUsed or ErrTargetPlaceUsed when another has its name or its place.
+// InsertPublishTarget adds a target and returns its id; ErrTargetNameUsed or ErrTargetPlaceUsed when another has its name or its place.
 func (s *Store) InsertPublishTarget(ctx context.Context, t PublishTarget) (int32, error) {
 	id, err := s.q.InsertPublishTarget(ctx, dbq.InsertPublishTargetParams{Name: t.Name, Endpoint: t.Endpoint,
 		EndpointKey: config.EndpointKey(t.Endpoint), Region: t.Region,
@@ -112,8 +107,7 @@ func (s *Store) InsertPublishTarget(ctx context.Context, t PublishTarget) (int32
 // UpdatePublishTarget saves an edit of target t.ID: a nil key keeps the stored one, and a
 // target moved to another place (endpoint, bucket or prefix) starts with no version pushed, no
 // icon object recorded and nothing of the templates or the security set recorded (no pointer,
-// time, error, ahead mark or count): the new place holds nothing. No switch is changed (t's are
-// not read; SwitchPublishTarget changes them). ErrNotFound when there is no such target;
+// time, error, ahead mark or count): the new place holds nothing. ErrNotFound when there is no such target;
 // ErrTargetNameUsed or ErrTargetPlaceUsed as for an insert.
 //
 // The target's row is locked first: a push's record of an icon (TargetIconPushed, which reads
@@ -152,42 +146,6 @@ func (s *Store) UpdatePublishTarget(ctx context.Context, t PublishTarget) error 
 	return targetSaveError(tx.Commit())
 }
 
-// TargetKind is one of the three things a location is pushed: its switch is a column of the row.
-type TargetKind string
-
-// The kinds' names, as the API and the pages say them.
-const (
-	KindCatalogue TargetKind = "catalogue" // the catalogue: the column enabled
-	KindNuclei    TargetKind = "nuclei"    // the Nuclei templates: the column nuclei
-	KindSecurity  TargetKind = "security"  // the security data: the column security
-)
-
-// SwitchPublishTarget switches one kind of target id on or off, in one statement that changes
-// that kind's column (and updated_by and updated_at) and no other, and returns the value it had
-// (was). Switches of two kinds of one target do not overwrite each other. Nothing in a bucket and
-// no state column is touched. ErrNotFound when there is no such target; an error for a kind that
-// is none of the three.
-func (s *Store) SwitchPublishTarget(ctx context.Context, id int32, kind TargetKind, on bool, by string, now time.Time) (was bool, err error) {
-	at := now.UTC().Truncate(time.Millisecond)
-	switch kind {
-	case KindCatalogue:
-		was, err = s.q.SwitchTargetCatalogue(ctx, dbq.SwitchTargetCatalogueParams{ID: id, Switched: on, UpdatedBy: by, UpdatedAt: at})
-	case KindNuclei:
-		was, err = s.q.SwitchTargetNuclei(ctx, dbq.SwitchTargetNucleiParams{ID: id, Switched: on, UpdatedBy: by, UpdatedAt: at})
-	case KindSecurity:
-		was, err = s.q.SwitchTargetSecurity(ctx, dbq.SwitchTargetSecurityParams{ID: id, Switched: on, UpdatedBy: by, UpdatedAt: at})
-	default:
-		return false, errors.New("not a kind of target: " + string(kind))
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, ErrNotFound
-	}
-	if err != nil {
-		return false, db.CleanError(err)
-	}
-	return was, nil
-}
-
 // DeletePublishTarget removes a target from the list (nothing in its bucket is touched);
 // ErrNotFound when there is none.
 func (s *Store) DeletePublishTarget(ctx context.Context, id int32) error {
@@ -203,12 +161,12 @@ func (s *Store) DeletePublishTarget(ctx context.Context, id int32) error {
 
 func targetFrom(r dbq.PublishTarget) PublishTarget {
 	return PublishTarget{ID: r.ID, Name: r.Name, Endpoint: r.Endpoint, Region: r.Region, Bucket: r.Bucket, Prefix: r.Prefix,
-		AccessKey: r.AccessKey, SecretKey: r.SecretKey, Enabled: r.Enabled, PushedVersion: r.PushedVersion, PushedAt: r.PushedAt.Time,
+		AccessKey: r.AccessKey, SecretKey: r.SecretKey, PushedVersion: r.PushedVersion, PushedAt: r.PushedAt.Time,
 		LastError: r.LastError, UpdatedBy: r.UpdatedBy, UpdatedAt: r.UpdatedAt,
-		Nuclei: r.Nuclei, NucleiRevision: r.NucleiRevision, NucleiPointer: r.NucleiPointer, NucleiPushedAt: r.NucleiPushedAt.Time,
+		NucleiRevision: r.NucleiRevision, NucleiPointer: r.NucleiPointer, NucleiPushedAt: r.NucleiPushedAt.Time,
 		NucleiError: r.NucleiError, NucleiAhead: r.NucleiAhead, NucleiCleanupFailed: int(r.NucleiCleanupFailed),
 		NucleiFloor: r.NucleiFloor.Int64, HasNucleiFloor: r.NucleiFloor.Valid,
-		Security: r.Security, SecurityPointer: r.SecurityPointer, SecurityPushedAt: r.SecurityPushedAt.Time, SecurityError: r.SecurityError,
+		SecurityPointer: r.SecurityPointer, SecurityPushedAt: r.SecurityPushedAt.Time, SecurityError: r.SecurityError,
 		SecurityCleanupFailed: int(r.SecurityCleanupFailed), SecurityVerifiedAt: r.SecurityVerifiedAt.Time}
 }
 
@@ -291,10 +249,11 @@ type TargetRef struct {
 	PushedVersion int64
 }
 
-// EnabledPublishTargets reads every target whose catalogue is on, by name. The pushes run one per
-// target, so the whole list is read (it is the list of buckets set up in the admin).
-func (s *Store) EnabledPublishTargets(ctx context.Context) ([]TargetRef, error) {
-	rows, err := s.q.EnabledPublishTargets(ctx)
+// PublishTargetRefs reads every target, by name: the list each of the three pushes goes through.
+// The pushes run one per target, so the whole list is read (it is the list of buckets set up in
+// the admin).
+func (s *Store) PublishTargetRefs(ctx context.Context) ([]TargetRef, error) {
+	rows, err := s.q.PublishTargetRefs(ctx)
 	if err != nil {
 		return nil, db.CleanError(err)
 	}
@@ -349,28 +308,13 @@ func (s *Store) TryLockNucleiPush(ctx context.Context, id int32) (l *SessionLock
 	return s.lockSession(ctx, lockNucleiPushes<<32|int64(uint32(id)), true)
 }
 
-// SetNucleiFloors sets the decisions' revision of now as the floor of every target, on or off,
-// taking the templates or not. A restore calls it on the restored database before it is swapped
+// SetNucleiFloors sets the decisions' revision of now as the floor of every target. A restore calls it on the restored database before it is swapped
 // in (nothing else writes to it then): a target may hold a pointer of decisions made after the
 // backup, which the restored database does not have, and a push of a revision raised past that
 // pointer by later decisions would write over them. While a target's floor is set, a pointer
 // above it is handled as ahead.
 func (s *Store) SetNucleiFloors(ctx context.Context) error {
 	return db.CleanError(s.q.SetNucleiFloors(ctx))
-}
-
-// NucleiTargets reads every target that takes the templates (its Nuclei switch is on), by name,
-// whatever its catalogue's switch says.
-func (s *Store) NucleiTargets(ctx context.Context) ([]TargetRef, error) {
-	rows, err := s.q.NucleiTargets(ctx)
-	if err != nil {
-		return nil, db.CleanError(err)
-	}
-	out := make([]TargetRef, len(rows))
-	for i, r := range rows {
-		out[i] = TargetRef{ID: r.ID, Name: r.Name}
-	}
-	return out, nil
 }
 
 // NucleiTargetPushed records that target t holds pointer (its text as written) at the
@@ -435,20 +379,6 @@ func (s *Store) PublishNucleiAnyway(ctx context.Context, id int32) (ahead, revis
 // push lock nor its template push lock: the three pushes never wait for each other.
 func (s *Store) TryLockSecurityPush(ctx context.Context, id int32) (l *SessionLock, taken bool, err error) {
 	return s.lockSession(ctx, lockSecurityPushes<<32|int64(uint32(id)), true)
-}
-
-// SecurityTargets reads every target that takes the security set (its Security switch is on), by
-// name, whatever its catalogue's switch says.
-func (s *Store) SecurityTargets(ctx context.Context) ([]TargetRef, error) {
-	rows, err := s.q.SecurityTargets(ctx)
-	if err != nil {
-		return nil, db.CleanError(err)
-	}
-	out := make([]TargetRef, len(rows))
-	for i, r := range rows {
-		out[i] = TargetRef{ID: r.ID, Name: r.Name}
-	}
-	return out, nil
 }
 
 // SecurityTargetPushed records that target t holds the security pointer (its text), with the

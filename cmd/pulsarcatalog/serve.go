@@ -65,7 +65,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err != nil {
 		return fail(stderr, fmt.Errorf("cannot listen on %s: %w", cfg.Listen, err))
 	}
-	// the first check of every target that is on, before anything can make a version: the
+	// the first check of every target, before anything can make a version: the
 	// hold is on from here, before the server serves and the jobs run (a request's make answers
 	// busy, an import's make is held, pending stays); the first make runs when every check has returned
 	svc.CheckFirst(ctx)
@@ -78,7 +78,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "pulsarcatalog: warning: %s\n", nonLoopbackWarning)
 	}
 
-	// Making versions runs beside the server. At start every target that is on gets its first
+	// Making versions runs beside the server. At start every target gets its first
 	// check (a target ahead of the database, after a restore of an older dump, raises the floor)
 	// and no make runs until each check has returned; then one make runs whatever the flag says
 	// (a make cut off by a stop has taken it already) and the targets behind are pushed. Then on
@@ -333,12 +333,12 @@ func periodic(ctx context.Context, every time.Duration, jobs ...func(context.Con
 
 // publishTick is the publish job of every tick: first the merge of every source's newest
 // import that is not merged (its merge failed, Service.MergeUnmerged), so its version is the
-// one the snapshot names, then the make while pending, then a push of every target that is on
+// one the snapshot names, then the make while pending, then a push of every target
 // and behind (in the background, each on its own: a target that failed is tried again here).
 // Then the security set (Service.StartSecuritySet, in the background: a make when one is needed,
-// then a push of every target that takes it), before the templates, so that their early return
+// then a push of every target), before the templates, so that their early return
 // never skips it. Then the Nuclei templates: their archives are made while a change waits, and
-// pushed to every target that takes them (in the background, each on its own; a push
+// pushed to every target (in the background, each on its own; a push
 // makes what is still pending first, and pushes nothing when that fails). While an import of
 // templates is being written (store.ErrNucleiWriting) neither is done in this round: one line
 // says so, nothing is recorded on a target, and the next tick does both.

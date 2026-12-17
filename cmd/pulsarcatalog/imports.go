@@ -51,7 +51,7 @@ func (u usageError) Error() string { return string(u) }
 type reader func(ctx context.Context, cfg *config.Config, svc *catalog.Service) (source.Batch, []string, error)
 
 // runImport is `import <source> [flags]`: read the source, store its records, merge, make the
-// version, push it to every target that is on and print each target's result.
+// version, push it to every target and print each target's result.
 func runImport(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	read, err := importReader(args)
 	if err != nil {
@@ -140,7 +140,7 @@ func openCatalog(cfg *config.Config, st *store.Store, opts ...catalog.Option) *c
 	}, opts...)...)
 }
 
-// checkTargets is the first check of every target that is on, before the command makes a
+// checkTargets is the first check of every target, before the command makes a
 // version: a target ahead of the database (a restore of an older dump) raises the floor first,
 // so no number at or below the one it names is made. A check that fails does not stop the
 // command (its push will say so).
@@ -151,7 +151,7 @@ func checkTargets(ctx context.Context, svc *catalog.Service) error {
 
 // pushAndPrint prints the version the command made (before the pushes: a stop during them
 // leaves the import and the version committed, and serve's tick pushes), pushes the newest
-// version to every target that is on, waits for the pushes and prints each target's result. A
+// version to every target, waits for the pushes and prints each target's result. A
 // push that fails is printed and does not fail the command.
 func pushAndPrint(ctx context.Context, stdout, stderr io.Writer, svc *catalog.Service, v int64) int {
 	printVersion(stdout, v)

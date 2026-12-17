@@ -201,7 +201,7 @@ func rowCVE(r secset.Row) string {
 }
 
 // StartSecuritySet does, in the background, what a tick does for the security data: a make when
-// one is needed, then a push of every target that takes it. A make that fails does not hold the
+// one is needed, then a push of every target. A make that fails does not hold the
 // pushes back: it is logged, its error is kept for the page (SecuritySetView.Error) until a make
 // returns without one, and the set stored before, if any, is pushed (and its parts checked) as
 // in any round; the make is tried again at the next tick. A make that ends because the service
@@ -293,9 +293,8 @@ var securityBeforeDeliveryRead func()
 const securityUnreadable = "the stored security set cannot be read; it is made again at the next make"
 
 // SecurityDelivery reads the stored security set and what a make would be made from, and says,
-// for each target given, whether it is pending: it takes the set (its security switch is on, whatever
-// its catalogue's switch says), and the pointer it was last left holding is not the stored one; a
-// target that does not take it is pushed nothing, so nothing is pending for it. Error is the last make's error that StartSecuritySet
+// for each target given, whether it is pending: a set is stored, and the pointer the target was
+// last left holding is not the stored one. Error is the last make's error that StartSecuritySet
 // keeps. No bucket is read and nothing is made.
 // A stored set that cannot be read is said in Waits (with the reason a make waits after it, when
 // one does), with no MadeAt and nothing pending; it is no error, an error of the database is.
@@ -327,9 +326,7 @@ func (s *Service) SecurityDelivery(ctx context.Context, targets []store.PublishT
 	v.Due = in.NotReady == "" && (unreadable || !ok || securityNeeded(set, in))
 	pending := map[int32]bool{}
 	for _, t := range targets {
-		if t.Security {
-			pending[t.ID] = ok && t.SecurityPointer != set.Raw
-		}
+		pending[t.ID] = ok && t.SecurityPointer != set.Raw
 	}
 	return v, pending, nil
 }

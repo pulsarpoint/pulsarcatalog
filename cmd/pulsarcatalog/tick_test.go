@@ -50,9 +50,6 @@ func TestATickMergesAnImportWhoseMergeFailed(t *testing.T) {
 	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 	svc := catalog.New(st, func() time.Time { return now }, catalog.WithKey(key),
 		catalog.WithOpener(func(publish.S3) (*blob.Bucket, error) { return open(), nil }))
-	bg, stop := context.WithCancel(ctx)
-	svc.Background(bg)
-	t.Cleanup(func() { stop(); svc.Wait() })
 
 	b, err := registry.ReadFile(testdata.Path("registry", "small.json"))
 	if err != nil {
@@ -62,14 +59,14 @@ func TestATickMergesAnImportWhoseMergeFailed(t *testing.T) {
 	if _, _, _, err := svc.Import(ctx, b, nil, "test"); err != nil {
 		t.Fatal(err)
 	}
-	// the target is added after version 1: only the tick pushes to it
+	// the target is added after version 1, before the background starts: only the tick pushes to it
 	if _, err := svc.AddTarget(ctx, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "catalog",
 		AccessKey: "a", SecretKey: "s"}, "owner"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.ExecContext(ctx, `UPDATE publish_targets SET enabled = true, nuclei = true`); err != nil {
-		t.Fatal(err)
-	}
+	bg, stop := context.WithCancel(ctx)
+	svc.Background(bg)
+	t.Cleanup(func() { stop(); svc.Wait() })
 	b.Version = "run-2"
 	res, err := st.Import(ctx, b, nil, "schedule", now)
 	if err != nil {
@@ -177,16 +174,14 @@ func TestATickWhileAnImportIsWrittenWaitsForTheNext(t *testing.T) {
 	}
 	svc := catalog.New(st, func() time.Time { return now }, catalog.WithKey(key), catalog.WithLog(logf),
 		catalog.WithOpener(func(publish.S3) (*blob.Bucket, error) { return open(), nil }))
-	bg, stop := context.WithCancel(ctx)
-	svc.Background(bg)
-	t.Cleanup(func() { stop(); svc.Wait() })
+	// added before the background starts: the add pushes nothing, only the ticks do
 	if _, err := svc.AddTarget(ctx, catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Bucket: "catalog",
 		AccessKey: "a", SecretKey: "s"}, "owner"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.ExecContext(ctx, `UPDATE publish_targets SET enabled = true, nuclei = true`); err != nil {
-		t.Fatal(err)
-	}
+	bg, stop := context.WithCancel(ctx)
+	svc.Background(bg)
+	t.Cleanup(func() { stop(); svc.Wait() })
 	if _, err := d.ExecContext(ctx, `UPDATE nuclei_state SET pending = true`); err != nil { // a change waits
 		t.Fatal(err)
 	}

@@ -12,7 +12,6 @@ import (
 )
 
 type nucDelivery struct {
-	On            bool       `json:"on"`
 	Revision      int64      `json:"revision"`
 	PushedAt      *time.Time `json:"pushed_at"`
 	Error         string     `json:"error"`
@@ -47,12 +46,11 @@ func (e *env) nucTargets(c *http.Cookie) (nucTargetsAnswer, map[string]nucDelive
 	return a, by
 }
 
-// nucTargetBody is the body of a save of the location name (on the bucket of the same name); a
-// save carries no switch.
+// nucTargetBody is the body of a save of the location name (on the bucket of the same name).
 func nucTargetBody(name string) string { return locationBody(name) }
 
 // tick is the templates' part of the five-minute tick: make what is pending, push to every
-// target that takes them, and wait for the pushes.
+// target, and wait for the pushes.
 func (e *env) tick() {
 	e.t.Helper()
 	e.cat.Wait() // the pushes a save started
@@ -66,42 +64,31 @@ func (e *env) tick() {
 func TestTheTargetsAnswerHasTemplates(t *testing.T) {
 	e := newEnv(t)
 	c := e.withNuclei()
-	e.addWith(c, nucTargetBody("takes"), "catalogue", "nuclei")
-	plain := e.addOn(c, nucTargetBody("plain"))
+	e.addTarget(c, nucTargetBody("takes"))
 	e.tick()
 	a, by := e.nucTargets(c)
 	rev, err := e.st.NucleiRevision(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *a.NucleiRevision != rev || !by["takes"].On || by["takes"].Revision != rev || by["takes"].PushedAt == nil || by["takes"].Pending ||
+	if *a.NucleiRevision != rev || by["takes"].Revision != rev || by["takes"].PushedAt == nil || by["takes"].Pending ||
 		by["takes"].Error != "" || by["takes"].Ahead != 0 || by["takes"].CleanupFailed != 0 || by["takes"].Running {
 		t.Fatalf("%+v %+v", *a.NucleiRevision, by)
 	}
-	if by["plain"] != (nucDelivery{}) {
-		t.Fatalf("%+v", by["plain"])
-	}
-	if ok, _ := e.bucket("plain").Exists(t.Context(), "v1/nuclei/latest.json"); ok {
-		t.Fatal("a target that does not take the templates holds a pointer")
-	}
-	// its switch switches it on
-	if w := e.switchKind(c, plain, "nuclei", true); w.Code != 200 {
-		t.Fatalf("%d %s", w.Code, w.Body)
-	}
-	if _, by = e.nucTargets(c); !by["plain"].On || !by["plain"].Pending && by["plain"].Revision == 0 {
-		t.Fatalf("%+v", by["plain"])
-	}
+	// a location added after the tick holds nothing of the templates yet and has them pending
+	e.addTarget(c, nucTargetBody("later"))
+	e.cat.Wait()
 	e.tick()
-	if _, by = e.nucTargets(c); by["plain"].Revision != rev || by["plain"].Pending {
-		t.Fatalf("%+v", by["plain"])
+	if _, by = e.nucTargets(c); by["later"].Revision != rev || by["later"].Pending || by["later"].PushedAt == nil {
+		t.Fatalf("%+v", by["later"])
 	}
 }
 
 func TestDeliveryIsShownPerTarget(t *testing.T) {
 	e := newEnv(t)
 	c := e.withNuclei()
-	e.addWith(c, nucTargetBody("first"), "catalogue", "nuclei")
-	e.addWith(c, nucTargetBody("second"), "catalogue", "nuclei")
+	e.addTarget(c, nucTargetBody("first"))
+	e.addTarget(c, nucTargetBody("second"))
 	e.tick()
 	_, by := e.nucTargets(c)
 	older := by["first"].Revision
@@ -140,61 +127,18 @@ func TestDeliveryIsShownPerTarget(t *testing.T) {
 	}
 }
 
-// A save never changes the templates' switch, whatever the body says (a page made before sends
-// "nuclei"); a new location takes none.
-func TestTheFormKeepsTheTemplatesSwitch(t *testing.T) {
-	e := newEnv(t)
-	c := e.owner()
-	old := func(name string, nuclei bool) string {
-		b, _ := json.Marshal(map[string]any{"name": name, "endpoint": "https://s3.example", "region": "auto", "bucket": name, "prefix": "",
-			"enabled": true, "nuclei": nuclei, "access_key": "a", "secret_key": "s"})
-		return string(b)
-	}
-	id := e.addTarget(c, old("r2", true))
-	if _, by := e.nucTargets(c); by["r2"].On {
-		t.Fatalf("a new location takes templates: %+v", by["r2"])
-	}
-	path := fmt.Sprintf("/api/publish-targets/%d", id)
-	for _, step := range []struct {
-		body string
-		on   bool
-	}{{nucTargetBody("r2"), false}, {old("r2", true), false}, {"", true}, {nucTargetBody("r2"), true}, {old("r2", false), true}} {
-		if step.body == "" { // the switch
-			if w := e.switchKind(c, id, "nuclei", true); w.Code != 200 {
-				t.Fatalf("%d %s", w.Code, w.Body)
-			}
-			e.cat.Wait()
-		} else if w := e.do("PUT", path, step.body, "", c); w.Code != 200 {
-			t.Fatalf("%d %s", w.Code, w.Body)
-		}
-		if _, by := e.nucTargets(c); by["r2"].On != step.on {
-			t.Fatalf("after %s: %+v", step.body, by["r2"])
-		}
-	}
-}
-
 func TestNucleiPushRoutes(t *testing.T) {
 	e := newEnv(t)
 	e.unknownKeys()
 	c := e.withNuclei()
-	takes := e.addWith(c, nucTargetBody("takes"), "catalogue", "nuclei")
-	plain := e.addOn(c, nucTargetBody("plain"))
-	catalogueOff := e.addWith(c, nucTargetBody("catalogue-off"), "nuclei") // takes the templates, whatever its catalogue says
+	takes := e.addTarget(c, nucTargetBody("takes"))
 	e.cat.Wait()
 	for _, path := range []string{fmt.Sprintf("/api/publish-targets/%d/nuclei/push", takes), "/api/publish-targets/nuclei/push"} {
 		if w := e.do("POST", path, "", "", c); w.Code != http.StatusAccepted {
 			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
 		}
 	}
-	if w := e.do("POST", fmt.Sprintf("/api/publish-targets/%d/nuclei/push", catalogueOff), "", "", c); w.Code != http.StatusAccepted {
-		t.Fatalf("a target whose catalogue is off: %d %s", w.Code, w.Body)
-	}
 	e.cat.Wait()
-	w := e.do("POST", fmt.Sprintf("/api/publish-targets/%d/nuclei/push", plain), "", "", c)
-	errCode(t, w, 409, "conflict")
-	if !strings.Contains(w.Body.String(), "The Nuclei templates are switched off for this target") {
-		t.Fatalf("%s", w.Body)
-	}
 	errCode(t, e.do("POST", "/api/publish-targets/999/nuclei/push", "", "", c), 404, "not_found")
 	e.cat.Wait()
 	// Publish anyway: only for a target marked ahead

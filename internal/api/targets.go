@@ -23,7 +23,6 @@ type targetView struct {
 	Region        string             `json:"region"`
 	Bucket        string             `json:"bucket"`
 	Prefix        string             `json:"prefix"`
-	Enabled       bool               `json:"enabled"`
 	Credentials   string             `json:"credentials"`
 	PushedVersion int64              `json:"pushed_version"`
 	PushedAt      *time.Time         `json:"pushed_at"`
@@ -34,13 +33,12 @@ type targetView struct {
 	Security      targetSecurityView `json:"security"`
 }
 
-// nucleiView is what a target holds of the Nuclei templates: on (it takes them), the decisions'
+// nucleiView is what a target holds of the Nuclei templates: the decisions'
 // revision and when its pointer was written, its template error, the revision of a pointer found
 // above the database's (ahead, 0: none), the old archives its last cleanup could not delete,
 // whether the pointer a push would build now differs from the one it was left holding
 // (pending), and whether a template push of it runs.
 type nucleiView struct {
-	On            bool       `json:"on"`
 	Revision      int64      `json:"revision"`
 	PushedAt      *time.Time `json:"pushed_at"`
 	Error         string     `json:"error"`
@@ -50,14 +48,13 @@ type nucleiView struct {
 	Running       bool       `json:"running"`
 }
 
-// targetSecurityView is what a target holds of the security set: on (it takes it), when the
+// targetSecurityView is what a target holds of the security set: when the
 // pointer it was last left holding was written to it and when its parts were last checked there
 // (both left out when never), when that pointer's set was made and its parts and their bytes
 // (read from the pointer's text: made_at left out, and zeros, when there is none or it does not
 // parse), its security error, the old parts its last cleanup could not delete, whether the stored
 // set is not the one it holds (pending), and whether a security push of it runs.
 type targetSecurityView struct {
-	On            bool       `json:"on"`
 	PushedAt      *time.Time `json:"pushed_at,omitempty"`
 	VerifiedAt    *time.Time `json:"verified_at,omitempty"`
 	MadeAt        *time.Time `json:"made_at,omitempty"`
@@ -99,7 +96,7 @@ func timeOrNil(t time.Time) *time.Time {
 // first; icons its icon names by kind and its files, null when they were not counted;
 // icon_objects how many icon objects a target must hold for it), whether the machine has its secret key (machine_key: without it no target can be
 // saved), the targets whose first check after the start the first make waits for
-// (waiting_for: switching one off or removing it releases the make), and one page of the
+// (waiting_for: removing one releases the make), and one page of the
 // targets by name. nuclei_revision is the decisions' revision of the Nuclei templates;
 // security_set is the stored security set (securitySetView).
 func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
@@ -143,20 +140,20 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 	items := make([]targetView, len(rows))
 	for i, t := range rows {
 		items[i] = targetView{ID: t.ID, Name: t.Name, Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, Prefix: t.Prefix,
-			Enabled: t.Enabled, Credentials: creds[i], PushedVersion: t.PushedVersion, LastError: t.LastError, Running: t.Running,
+			Credentials: creds[i], PushedVersion: t.PushedVersion, LastError: t.LastError, Running: t.Running,
 			IconsPushed: pushed[t.ID]}
 		if !t.PushedAt.IsZero() {
 			at := t.PushedAt.UTC()
 			items[i].PushedAt = &at
 		}
-		items[i].Nuclei = nucleiView{On: t.Nuclei, Revision: t.NucleiRevision, Error: t.NucleiError, Ahead: t.NucleiAhead,
+		items[i].Nuclei = nucleiView{Revision: t.NucleiRevision, Error: t.NucleiError, Ahead: t.NucleiAhead,
 			CleanupFailed: t.NucleiCleanupFailed, Pending: pending[t.ID], Running: t.NucleiRunning}
 		if !t.NucleiPushedAt.IsZero() {
 			at := t.NucleiPushedAt.UTC()
 			items[i].Nuclei.PushedAt = &at
 		}
 		madeAt, parts, bytes := catalog.SecurityHeld(t.SecurityPointer)
-		items[i].Security = targetSecurityView{On: t.Security, PushedAt: timeOrNil(t.SecurityPushedAt), VerifiedAt: timeOrNil(t.SecurityVerifiedAt),
+		items[i].Security = targetSecurityView{PushedAt: timeOrNil(t.SecurityPushedAt), VerifiedAt: timeOrNil(t.SecurityVerifiedAt),
 			MadeAt: timeOrNil(madeAt), Parts: parts, Bytes: bytes, Error: t.SecurityError, CleanupFailed: t.SecurityCleanupFailed,
 			Pending: secPending[t.ID], Running: t.SecurityRunning}
 	}
@@ -171,9 +168,8 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 }
 
 // targetInput reads the body of a save: {name, endpoint, region, bucket, prefix, access_key,
-// secret_key}; a key left empty on an edit keeps the stored one. A save never carries a switch:
-// the keys enabled, nuclei and security of a page made before are ignored (the switches are
-// changed by PUT /api/publish-targets/{id}/switches/{kind}).
+// secret_key}; a key left empty on an edit keeps the stored one. Other keys (the enabled, nuclei
+// and security of a page left open since before the switches went) are ignored.
 func targetInput(w http.ResponseWriter, r *http.Request) (catalog.TargetInput, bool) {
 	var b struct {
 		Name      string `json:"name"`
@@ -223,25 +219,8 @@ func refusedTarget(w http.ResponseWriter, err error) bool {
 	return true
 }
 
-// refusedSwitch answers a switch that failed and says whether it did. Without the machine's key
-// a switch on is a 409 whose text says so; the error names the target by its id only.
-func refusedSwitch(w http.ResponseWriter, id int32, err error) bool {
-	switch {
-	case err == nil:
-		return false
-	case errors.Is(err, catalog.ErrNoSecretKey):
-		httpx.WriteErr(w, http.StatusConflict, "conflict", "This machine has no secret key (PC_SECRET_KEY), so nothing can be pushed and no target can be switched on; the deploy makes it (deploy/README.md).")
-	case errors.Is(err, store.ErrNotFound):
-		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such publish target")
-	default:
-		slog.Error("switching a publish target failed", "id", id, "err", err)
-		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not switch the publish target")
-	}
-	return true
-}
-
-// addPublishTarget answers POST /api/publish-targets: 201 {"ok": true, "id": N}. A new location
-// has all three switches off and nothing is pushed to it.
+// addPublishTarget answers POST /api/publish-targets: 201 {"ok": true, "id": N}. A push of each
+// of the three kinds to the new location starts in the background.
 func (s *Server) addPublishTarget(w http.ResponseWriter, r *http.Request) {
 	in, ok := targetInput(w, r)
 	if !ok {
@@ -254,8 +233,8 @@ func (s *Server) addPublishTarget(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"ok": true, "id": id})
 }
 
-// savePublishTarget answers PUT /api/publish-targets/{id}: the location's place and keys. No
-// switch is changed; a push of each kind that is on starts in the background.
+// savePublishTarget answers PUT /api/publish-targets/{id}: the location's place and keys. A push
+// of each of the three kinds starts in the background.
 func (s *Server) savePublishTarget(w http.ResponseWriter, r *http.Request) {
 	id, _, ok := s.targetOf(w, r)
 	if !ok {
@@ -284,44 +263,11 @@ func (s *Server) removePublishTarget(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// switchTarget answers PUT /api/publish-targets/{id}/switches/{kind}, kind catalogue, nuclei or
-// security, with the body {"on": true|false}: {"ok": true}. Switching on starts that kind's push
-// in the background and needs the machine's key (409 as for a save); switching off deletes
-// nothing. An unknown kind or target is a 404.
-func (s *Server) switchTarget(w http.ResponseWriter, r *http.Request) {
-	id, ok := targetID(w, r)
-	if !ok {
-		return
-	}
-	kind := store.TargetKind(r.PathValue("kind"))
-	if kind != store.KindCatalogue && kind != store.KindNuclei && kind != store.KindSecurity {
-		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such kind of publish target")
-		return
-	}
-	var b struct {
-		On *bool `json:"on"`
-	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&b); err != nil || b.On == nil {
-		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "the body must be {on}")
-		return
-	}
-	if refusedSwitch(w, id, s.cat.SwitchTarget(r.Context(), id, kind, *b.On, Username(r.Context()))) {
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
 // pushPublishTarget answers POST /api/publish-targets/{id}/push: 202, the push runs in the
-// background and the page shows it. A target whose catalogue is switched off is a 409.
+// background and the page shows it.
 func (s *Server) pushPublishTarget(w http.ResponseWriter, r *http.Request) {
-	id, t, ok := s.targetOf(w, r)
+	id, _, ok := s.targetOf(w, r)
 	if !ok {
-		return
-	}
-	if !t.Enabled {
-		httpx.WriteErr(w, http.StatusConflict, "conflict", "The catalogue is switched off for this target: switch it on to push it.")
 		return
 	}
 	s.cat.StartPush(id)
@@ -348,16 +294,11 @@ func (s *Server) targetOf(w http.ResponseWriter, r *http.Request) (int32, store.
 	return id, t, true
 }
 
-// pushNucleiTarget answers POST /api/publish-targets/{id}/nuclei/push ("Publish templates
-// now"): 202, what is pending is made and the templates are pushed in the background. A target
-// whose templates are switched off is a 409, whatever its catalogue's switch says.
+// pushNucleiTarget answers POST /api/publish-targets/{id}/nuclei/push ("Publish"): 202, what is
+// pending is made and the templates are pushed in the background.
 func (s *Server) pushNucleiTarget(w http.ResponseWriter, r *http.Request) {
-	id, t, ok := s.targetOf(w, r)
+	id, _, ok := s.targetOf(w, r)
 	if !ok {
-		return
-	}
-	if !t.Nuclei {
-		httpx.WriteErr(w, http.StatusConflict, "conflict", "The Nuclei templates are switched off for this target: switch them on to publish them.")
 		return
 	}
 	s.cat.StartNucleiPush(id)
@@ -365,7 +306,7 @@ func (s *Server) pushNucleiTarget(w http.ResponseWriter, r *http.Request) {
 }
 
 // pushNucleiAll answers POST /api/publish-targets/nuclei/push: 202, what is pending is made and
-// the templates are pushed to every target that takes them, in the background.
+// the templates are pushed to every target, in the background.
 func (s *Server) pushNucleiAll(w http.ResponseWriter, r *http.Request) {
 	s.cat.StartNucleiPushAll()
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
@@ -396,21 +337,12 @@ func (s *Server) publishNucleiAnyway(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// securityRefusal is the 409 of "Publish security data now" for a target whose security data is
-// switched off.
-const securityRefusal = "The security data is switched off for this target: switch it on to publish it."
-
-// pushSecurityTarget answers POST /api/publish-targets/{id}/security/push ("Publish security data
-// now"): 202, the stored set is pushed in the background and the target's parts are checked (a
-// missing one is put back). A target whose security data is switched off is a 409, whatever its
-// catalogue's switch says.
+// pushSecurityTarget answers POST /api/publish-targets/{id}/security/push ("Publish"): 202, the
+// stored set is pushed in the background and the target's parts are checked (a missing one is
+// put back).
 func (s *Server) pushSecurityTarget(w http.ResponseWriter, r *http.Request) {
-	id, t, ok := s.targetOf(w, r)
+	id, _, ok := s.targetOf(w, r)
 	if !ok {
-		return
-	}
-	if !t.Security {
-		httpx.WriteErr(w, http.StatusConflict, "conflict", securityRefusal)
 		return
 	}
 	s.cat.StartSecurityPush(id)
@@ -418,15 +350,14 @@ func (s *Server) pushSecurityTarget(w http.ResponseWriter, r *http.Request) {
 }
 
 // pushSecurityAll answers POST /api/publish-targets/security/push: 202, in the background, what a
-// tick does for the security data: a make when one is needed, then a push of every target that
-// takes it.
+// tick does for the security data: a make when one is needed, then a push of every target.
 func (s *Server) pushSecurityAll(w http.ResponseWriter, r *http.Request) {
 	s.cat.StartSecuritySet()
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }
 
-// pushAllPublishTargets answers POST /api/publish-targets/push: 202, a push of every target
-// whose catalogue is on runs in the background.
+// pushAllPublishTargets answers POST /api/publish-targets/push: 202, a push of every target runs in the
+// background.
 func (s *Server) pushAllPublishTargets(w http.ResponseWriter, r *http.Request) {
 	s.cat.StartPushAll(false)
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})

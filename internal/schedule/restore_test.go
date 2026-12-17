@@ -319,6 +319,55 @@ func TestARestoreOfADumpNewerThanTheBuildIsRefused(t *testing.T) {
 	rr.untouched([]string{"kept"})
 }
 
+// A dump made before migration 0034 (the targets' three switch columns still there, some off)
+// restores: the restore migrates the restored database forward, which drops the columns, and the
+// location is kept.
+func TestARestoreOfADumpWithTheTargetSwitchesDropsThem(t *testing.T) {
+	rr := newRestoreRig(t)
+	rr.addUser("kept")
+	other := dbtest.NewEmpty(t) // a database of the build before 0034
+	if err := db.MigrateTo(t.Context(), other, 33); err != nil {
+		t.Fatal(err)
+	}
+	od, err := db.Open(t.Context(), other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { od.Close() })
+	if _, err := od.ExecContext(t.Context(), `INSERT INTO publish_targets (name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key,
+			enabled, nuclei, security, updated_by, updated_at) VALUES
+		('old', 'https://s3.example', 'k', 'auto', 'old', '', '\x00', '\x00', false, true, false, 'o', now())`); err != nil {
+		t.Fatal(err)
+	}
+	ocfg := rr.cfg
+	ocfg.Store, ocfg.DatabaseURL = store.New(od), other
+	name := rr.backup(schedule.New(ocfg))
+	rr.clk.add(time.Hour)
+	run, err := rr.s.StartRestore(t.Context(), name, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if rr.restarts != 1 {
+		t.Fatalf("%d restarts; log: %s", rr.restarts, rr.log.String())
+	}
+	d, err := db.Open(t.Context(), rr.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var version int64
+	var targets, switches int
+	if err := d.QueryRowContext(t.Context(), `SELECT (SELECT version FROM schema_migrations), (SELECT count(*) FROM publish_targets WHERE name = 'old'),
+		(SELECT count(*) FROM information_schema.columns WHERE table_name = 'publish_targets' AND column_name IN ('enabled', 'nuclei', 'security'))`).
+		Scan(&version, &targets, &switches); err != nil {
+		t.Fatal(err)
+	}
+	if version != int64(db.LatestVersion()) || targets != 1 || switches != 0 {
+		t.Errorf("version %d, %d locations, %d switch columns", version, targets, switches)
+	}
+}
+
 func TestARestoreThatFailsInPgRestoreLeavesTheLiveDatabase(t *testing.T) {
 	rr := newRestoreRig(t)
 	rr.addUser("kept")
@@ -445,7 +494,7 @@ func TestARestoreKeepsTheLiveBackupSettings(t *testing.T) {
 
 // A restore from the page carries the live database's newest published version (and its floor)
 // into the restored one as its floor, and sets pending: no number at or below the live newest is
-// made again, also for a target that is off or down at the next start.
+// made again, also for a target that is down at the next start.
 func TestARestoreCarriesTheLiveNewestVersionAsTheFloor(t *testing.T) {
 	for _, c := range []struct {
 		name                     string
@@ -981,11 +1030,6 @@ func TestARestoreDoesNotUndoADisallow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []store.TargetKind{store.KindCatalogue, store.KindNuclei} {
-		if err := n.svc.SwitchTarget(ctx, target, kind, true, "owner"); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if r := n.makeAndPush(target); r.Outcome != catalog.Pushed {
 		t.Fatalf("%+v", r)
 	}
@@ -1054,7 +1098,7 @@ func (n *nucRestore) floors() map[string]string {
 
 // F4 of the final review: after a restore, decisions made on the restored database raise its
 // revision past the pointer a target holds, which has a disallow made after the backup. The
-// restore set a floor on every target (one that is off and takes no templates as well): the
+// restore set a floor on every target (one that holds no pointer as well): the
 // pointer is above it, so the target is ahead and nothing is written; "Publish anyway" pushes
 // and clears the floor.
 func TestARestoreFloorKeepsLaterDecisionsFromWritingOverANewerTarget(t *testing.T) {
@@ -1069,12 +1113,7 @@ func TestARestoreFloorKeepsLaterDecisionsFromWritingOverANewerTarget(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []store.TargetKind{store.KindCatalogue, store.KindNuclei} {
-		if err := n.svc.SwitchTarget(ctx, target, kind, true, "owner"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := n.svc.AddTarget(ctx, catalog.TargetInput{Name: "off", Endpoint: "https://s3.example", Region: "auto", Bucket: "off",
+	if _, err := n.svc.AddTarget(ctx, catalog.TargetInput{Name: "other", Endpoint: "https://s3.example", Region: "auto", Bucket: "other",
 		AccessKey: "access", SecretKey: "secret"}, "owner"); err != nil {
 		t.Fatal(err)
 	}
@@ -1091,7 +1130,7 @@ func TestARestoreFloorKeepsLaterDecisionsFromWritingOverANewerTarget(t *testing.
 	held := n.bucket("r2")
 	n.restore(name)
 	want := strconv.FormatInt(backedUp, 10)
-	if f := n.floors(); f["r2"] != want || f["off"] != want {
+	if f := n.floors(); f["r2"] != want || f["other"] != want {
 		t.Fatalf("floors %v, want %s on both", f, want)
 	}
 	n.g.set(sha3c, map[string][]byte{sha3c: nucArchive(t, sha3c, map[string]string{"http/z.yaml": nucGood("z")})})
@@ -1112,7 +1151,7 @@ func TestARestoreFloorKeepsLaterDecisionsFromWritingOverANewerTarget(t *testing.
 	if r := n.makeAndPush(target); r.Outcome != catalog.Pushed || r.Version != n.revision() {
 		t.Fatalf("after Publish anyway: %+v at revision %d", r, n.revision())
 	}
-	if f := n.floors(); f["r2"] != "" || f["off"] != want {
+	if f := n.floors(); f["r2"] != "" || f["other"] != want {
 		t.Fatalf("floors %v: cleared on r2 only", f)
 	}
 }

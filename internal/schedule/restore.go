@@ -303,7 +303,7 @@ func (r *restoreRun) check(ctx context.Context, workDSN string) error {
 // leaves the lists' rows out, so each is imported at the next tick) and none of a Nuclei source (each
 // waits with its saved commit and is read again at the next tick); the live newest published version
 // (or the live floor, when higher) as the restored database's version floor, with pending set,
-// so no number at or below the live newest is made again, whatever a target that is off or down
+// so no number at or below the live newest is made again, whatever a target that is down
 // holds; the restored decisions' revision as the Nuclei floor of every target (a pointer above it
 // is ahead until a push or "Publish anyway"); and signs everybody out (the dump's sessions are not the people's of now).
 func (r *restoreRun) record(ctx context.Context, workDSN string) error {

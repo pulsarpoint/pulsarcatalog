@@ -66,9 +66,6 @@ func TestTheSecurityStepRunsWhileAnImportOfTemplatesIsWritten(t *testing.T) {
 		AccessKey: "a", SecretKey: "s"}, "owner"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.ExecContext(ctx, `UPDATE publish_targets SET enabled = true, nuclei = true, security = true`); err != nil {
-		t.Fatal(err)
-	}
 	// a set made by hand is stored; no list is recorded, so the make waits and the set stays
 	w := secset.NewPartWriter("cves-2024")
 	if err := w.Add(secset.CVE{ID: "CVE-2024-0001", State: "PUBLISHED", CWEs: []string{}}); err != nil {
