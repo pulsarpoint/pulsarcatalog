@@ -435,6 +435,15 @@ func TestAPinnedVulnSortIsMine(t *testing.T) {
 	errCode(t, e.do("DELETE", "/api/me/prefs/vuln-sort", "", "", nil), 401, "unauthorized")
 }
 
+func TestPinningForAUserThatIsGoneIs401(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	if _, err := e.d.ExecContext(t.Context(), `DELETE FROM users`); err != nil {
+		t.Fatal(err)
+	}
+	errCode(t, e.do("PUT", "/api/me/prefs/vuln-sort", `{"sort":"cve"}`, "", c), 401, "unauthorized")
+}
+
 func TestVulnerabilityAPI(t *testing.T) {
 	e := newEnv(t)
 	c := e.withVulnerabilities()

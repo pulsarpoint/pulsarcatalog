@@ -168,6 +168,9 @@ func (s *Server) pinVulnSort(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrBadFilter):
 		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "the sort is not valid")
 		return
+	case errors.Is(err, store.ErrNotFound): // the user's row is gone: the session is no longer one
+		httpx.WriteErr(w, http.StatusUnauthorized, "unauthorized", "sign in first")
+		return
 	case err != nil:
 		slog.Error("pinning the sort failed", "err", err)
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not pin the sort")
