@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { active, activeHref, breadcrumbFor, nav, navGroups } from './nav';
 
 describe('the navigation', () => {
-	it('lists every page once across five groups, Keys after Backups', () => {
+	it('lists every page once across five groups, Tasks after Publishing, Keys after Backups', () => {
 		expect(navGroups.map((g) => g.label)).toEqual(['Catalogue', 'Curation', 'Security', 'Nuclei', 'Operations']);
 		expect(nav.map((n) => n.href)).toEqual([
 			'/',
@@ -19,6 +19,7 @@ describe('the navigation', () => {
 			'/nuclei/sources',
 			'/imports',
 			'/publishing',
+			'/tasks',
 			'/backups',
 			'/keys'
 		]);
@@ -46,6 +47,7 @@ describe('the navigation', () => {
 	it('builds breadcrumbs for list and detail pages', () => {
 		expect(breadcrumbFor('/')).toEqual([{ label: 'Entries' }]);
 		expect(breadcrumbFor('/publishing')).toEqual([{ label: 'Publishing' }]);
+		expect(breadcrumbFor('/tasks')).toEqual([{ label: 'Tasks' }]);
 		expect(breadcrumbFor('/entries/nginx')).toEqual([
 			{ label: 'Entries', href: '/' },
 			{ label: 'nginx' }

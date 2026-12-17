@@ -23,6 +23,11 @@ const names: Record<SecurityFeedName, { title: string; from: string }> = {
 	pocgithub: { title: 'PoC-in-GitHub', from: 'Repositories that claim a proof of concept' }
 };
 
+/** A list's name as the cards have it. */
+export function feedTitle(feed: SecurityFeedName): string {
+	return names[feed]?.title ?? feed;
+}
+
 /** The words of a card's line: for a list's import, or for the names' build. */
 type RunWords = { never: string; doing: string; noun: string };
 const IMPORT_WORDS: RunWords = { never: 'Not imported yet.', doing: 'Importing', noun: 'import' };

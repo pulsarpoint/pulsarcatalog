@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
-	TARGET_KINDS, kindLabel, publishLabel,
-	EMPTY_TARGETS, INTRO_NOTE, NO_SECRET_KEY, NUCLEI_LAYOUT_NOTE, POLLS_AFTER_PUSH, REMOVE_TARGET_TEXT, SECURITY_NOTE, TARGET_KEY_NOTE, anyRunning, securityErrorLine, securityLeftOut, securitySetLine,
-	securityTargetLine, publishAnywayText, publishAnywayTitle, canAdd, keepLooking, credentialsLine, emptyForm, formError, iconsLine, keyLabel, nextPoll, nucleiTargetLine,
-	publishingHref, stateLine, targetBody, targetForm, waitingLine
+	TARGET_KINDS, kindLabel, publishLabel, stateLabel, stateTone, rowHeadline, onS3Line, hereLine, checkedLine, lastTaskLine, anyTaskRunning, feedLines, feedsSummary, reasonLine,
+	EMPTY_TARGETS, INTRO_NOTE, NO_SECRET_KEY, NUCLEI_LAYOUT_NOTE, POLLS_AFTER_PUSH, REMOVE_TARGET_TEXT, SECURITY_NOTE, TARGET_KEY_NOTE, anyRunning, securityLeftOut, securitySetLine,
+	publishAnywayText, publishAnywayTitle, canAdd, keepLooking, credentialsLine, emptyForm, formError, keyLabel, nextPoll,
+	publishingHref, targetBody, targetForm, waitingLine
 } from './publishing';
-import type { NucleiDelivery, PublishTarget, PublishTargetsView, SecurityDelivery, SecuritySet } from './types';
+import type { KindCheck, NucleiDelivery, PublishTarget, PublishTargetsView, SecurityDelivery, SecuritySet, SecurityRemote, SetFeed, TemplatesRemote } from './types';
+import type { Task } from './tasks';
 
-const delivery = (d: Partial<NucleiDelivery> = {}): NucleiDelivery => ({
+const delivery = (d: Partial<NucleiDelivery> = {}): NucleiDelivery & KindCheck<TemplatesRemote> => ({
 	revision: 12,
 	pushed_at: '2026-12-08T10:00:00Z',
 	error: '',
@@ -15,10 +16,11 @@ const delivery = (d: Partial<NucleiDelivery> = {}): NucleiDelivery => ({
 	cleanup_failed: 0,
 	pending: false,
 	running: false,
+	...kc(),
 	...d
 });
 
-const secDelivery = (d: Partial<SecurityDelivery> = {}): SecurityDelivery => ({
+const secDelivery = (d: Partial<SecurityDelivery> = {}): SecurityDelivery & KindCheck<SecurityRemote> => ({
 	pushed_at: '2026-12-06T10:00:00Z',
 	verified_at: '2026-12-06T11:00:00Z',
 	made_at: '2026-12-06T09:00:00Z',
@@ -28,6 +30,7 @@ const secDelivery = (d: Partial<SecurityDelivery> = {}): SecurityDelivery => ({
 	cleanup_failed: 0,
 	pending: false,
 	running: false,
+	...kc(),
 	...d
 });
 const secSet = (s: Partial<SecuritySet> = {}): SecuritySet => ({
@@ -43,6 +46,16 @@ const secSet = (s: Partial<SecuritySet> = {}): SecuritySet => ({
 	...s
 });
 
+const kc = <R,>(k: Partial<KindCheck<R>> = {}): KindCheck<R> => ({
+	state: 'in_sync', reason: '', checked_at: '2026-12-17T17:00:00Z', files: 10, missing: 0, remote: null, task: null, ...k
+});
+const task = (t: Partial<Task> = {}): Task => ({
+	id: 9, kind: 'publish-security', target_id: 1, target_name: 'r2', started_by: 'owner', status: 'running', step: 'Parts', done: 40, total: 149,
+	result: '', error: '', repeats: 0, started_at: '2026-12-17T17:30:00Z', finished_at: null, ...t
+});
+const FEEDS = ['cvelist', 'nvd', 'kev', 'epss', 'eol', 'exploitdb', 'metasploit', 'pocgithub'] as const;
+const feeds = (): SetFeed[] => FEEDS.map((feed) => ({ feed, version: 'v-' + feed, imported_at: '2026-12-17T08:00:00Z' }));
+
 const target = (t: Partial<PublishTarget> = {}): PublishTarget => ({
 	id: 1,
 	name: 'r2',
@@ -56,8 +69,10 @@ const target = (t: Partial<PublishTarget> = {}): PublishTarget => ({
 	last_error: '',
 	running: false,
 	icons_pushed: 7019,
-	nuclei: delivery({ revision: 0, pushed_at: null }),
-	security: { parts: 0, bytes: 0, error: '', cleanup_failed: 0, pending: false, running: false },
+	catalogue: kc(),
+	nuclei: { ...delivery({ revision: 0, pushed_at: null }), ...kc() },
+	security: { parts: 0, bytes: 0, error: '', cleanup_failed: 0, pending: false, running: false, ...kc() },
+	check_task: null,
 	...t
 });
 const view = (v: Partial<PublishTargetsView> = {}): PublishTargetsView => ({
@@ -70,6 +85,7 @@ const view = (v: Partial<PublishTargetsView> = {}): PublishTargetsView => ({
 	},
 	items: [target()],
 	security_set: secSet(),
+	makes: { security: null, templates: null },
 	page: 1,
 	page_size: 50,
 	has_more: false,
@@ -173,13 +189,6 @@ describe('the machine without its secret key', () => {
 });
 
 describe('a target state', () => {
-	it('says what the target holds against the newest version', () => {
-		expect(stateLine(target(), view().newest, at)).toBe('Holds version 3, the newest (pushed 2026-12-08 10:00).');
-		expect(stateLine(target({ pushed_version: 2 }), view().newest, at)).toBe('Holds version 2; version 3 is to be pushed.');
-		expect(stateLine(target({ pushed_version: 0, pushed_at: null }), view().newest, at)).toBe('Nothing pushed yet; version 3 is to be pushed.');
-		expect(stateLine(target({ pushed_version: 0, pushed_at: null }), null, at)).toBe('Nothing pushed yet; no version is made yet.');
-		expect(stateLine(target({ running: true }), view().newest, at)).toBe('Pushing now…');
-	});
 	it('keeps looking while a push runs or the first make waits for a check', () => {
 		expect(keepLooking(view())).toBe(false);
 		expect(keepLooking(view({ items: [target({ running: true })] }))).toBe(true);
@@ -213,49 +222,6 @@ describe('a target state', () => {
 	});
 });
 
-describe('the icons line', () => {
-	it('says how many of the newest version\'s icon files a target holds', () => {
-		expect(iconsLine(target(), view().newest)).toBe('Icon files: 7,019 of 7,151 pushed.');
-		expect(iconsLine(target({ icons_pushed: 7151 }), view().newest)).toBe('Icon files: all 7,151 pushed.');
-		expect(iconsLine(target({ icons_pushed: 0 }), view().newest)).toBe('Icon files: 0 of 7,151 pushed.');
-	});
-	it('says nothing without a version or without icons', () => {
-		expect(iconsLine(target(), null)).toBe('');
-		expect(iconsLine(target(), { ...view().newest!, icon_objects: 0 })).toBe('');
-	});
-});
-
-describe('the templates line', () => {
-	const t = (d: Partial<NucleiDelivery> = {}) => target({ nuclei: delivery(d) });
-	it('says the revision the target holds and when it was pushed', () => {
-		expect(nucleiTargetLine(t(), 12, at)).toBe('Templates: revision 12, pushed 2026-12-08 10:00');
-	});
-	it('says a newer revision waits', () => {
-		expect(nucleiTargetLine(t({ revision: 11, pending: true }), 12, at)).toBe('Templates: revision 11 on the target, revision 12 waiting');
-		expect(nucleiTargetLine(t({ revision: 0, pushed_at: null, pending: true }), 12, at)).toBe('Templates: nothing on the target yet, revision 12 waiting');
-		expect(nucleiTargetLine(t({ pending: true }), 12, at)).toBe('Templates: revision 12 on the target, a change of revision 12 waiting');
-	});
-	it('says the target holds newer decisions', () => {
-		expect(nucleiTargetLine(t({ ahead: 15, error: 'x' }), 12, at)).toBe(
-			'Templates: the target holds newer decisions (revision 15) than this database (12). Nothing is written until you confirm.'
-		);
-	});
-	it('says the error', () => {
-		expect(nucleiTargetLine(t({ revision: 11, pending: true, error: 'publish: writing failed' }), 12, at)).toBe(
-			'Templates: revision 11 on the target; the last push failed: publish: writing failed'
-		);
-		expect(nucleiTargetLine(t({ revision: 0, pushed_at: null, pending: true, error: 'boom' }), 12, at)).toBe(
-			'Templates: nothing on the target yet; the last push failed: boom'
-		);
-	});
-	it('counts the old archives that could not be deleted', () => {
-		expect(nucleiTargetLine(t({ cleanup_failed: 2 }), 12, at)).toBe(
-			'Templates: revision 12, pushed 2026-12-08 10:00, 2 old archives could not be deleted'
-		);
-		expect(nucleiTargetLine(t({ cleanup_failed: 1 }), 12, at)).toBe('Templates: revision 12, pushed 2026-12-08 10:00, 1 old archive could not be deleted');
-	});
-});
-
 describe('the templates texts', () => {
 	it('says in the confirmation what Publish anyway does', () => {
 		const text = publishAnywayText(target({ nuclei: delivery({ ahead: 15 }) }), 12).join(' ');
@@ -280,7 +246,7 @@ describe('the templates texts', () => {
 		expect(REMOVE_TARGET_TEXT).toContain('v1/nuclei/');
 		expect(REMOVE_TARGET_TEXT).toBe(
 			'The target leaves this list and is no longer published to. Its bucket keeps every file it holds, v1/latest.json, the templates under v1/nuclei/ and the security data under v1/security/ among them: ' +
-				'readers of that bucket keep reading the last version, the last templates and the last security data pushed there until the files are deleted in the store itself.'
+				'readers of that bucket keep reading the last version, the last templates and the last security data published there until the files are deleted in the store itself.'
 		);
 		expect(REMOVE_TARGET_TEXT).toContain('until the files are deleted in the store itself');
 	});
@@ -348,48 +314,6 @@ describe('the security left-out line', () => {
 	});
 });
 
-describe('a target\'s security line', () => {
-	const t = (d: Partial<SecurityDelivery> = {}) => target({ security: secDelivery(d) });
-	it('is never empty', () => {
-		expect(securityTargetLine(target(), at)).toBe('Security data: not pushed yet');
-		expect(securityTargetLine(t({ pushed_at: undefined, made_at: undefined, parts: 0, bytes: 0, error: 'boom' }), at)).toBe('Security data: not pushed yet');
-	});
-	it('says a push runs', () => {
-		expect(securityTargetLine(t({ running: true, pending: true, error: 'boom' }), at)).toBe('Security data: being pushed now');
-	});
-	it('says nothing is pushed yet', () => {
-		const never = { pushed_at: undefined, verified_at: undefined, made_at: undefined, parts: 0, bytes: 0 };
-		expect(securityTargetLine(t(never), at)).toBe('Security data: not pushed yet');
-		expect(securityTargetLine(t({ ...never, error: 'boom' }), at)).toBe('Security data: not pushed yet');
-	});
-	it('says the set it holds and when it was pushed', () => {
-		expect(securityTargetLine(t({ verified_at: undefined }), at)).toBe('Security data: set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00');
-		expect(securityTargetLine(t({ made_at: undefined, verified_at: undefined }), at)).toBe('Security data: pushed 2026-12-06 10:00');
-		expect(securityTargetLine(t({ verified_at: undefined, parts: 1, bytes: 900 }), at)).toBe(
-			'Security data: set of 2026-12-06 09:00 (1 part, 900 B), pushed 2026-12-06 10:00'
-		);
-	});
-	it('says a newer set waits, when the parts were checked, and the old parts not deleted', () => {
-		expect(securityTargetLine(t({ verified_at: undefined, pending: true }), at)).toBe(
-			'Security data: set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00 · a newer set waits to be pushed'
-		);
-		expect(securityTargetLine(t(), at)).toBe('Security data: set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00 · parts checked 2026-12-06 11:00');
-		expect(securityTargetLine(t({ verified_at: undefined, cleanup_failed: 1 }), at)).toBe(
-			'Security data: set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00 · 1 old part could not be deleted'
-		);
-		expect(securityTargetLine(t({ pending: true, cleanup_failed: 1234 }), at)).toBe(
-			'Security data: set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00 · a newer set waits to be pushed · parts checked 2026-12-06 11:00 · 1,234 old parts could not be deleted'
-		);
-	});
-	it('never puts the error in the line, and says it on its own', () => {
-		expect(securityTargetLine(t({ verified_at: undefined, error: 'push: writing failed' }), at)).toBe(
-			'Security data: set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00'
-		);
-		expect(securityErrorLine(t({ error: 'push: writing failed' }))).toBe('Security data: the last push failed: push: writing failed');
-		expect(securityErrorLine(t())).toBe('');
-	});
-});
-
 describe('the security note', () => {
 	it('says what is written and when the parts are checked, naming the button Publish', () => {
 		expect(SECURITY_NOTE).toBe(
@@ -407,5 +331,177 @@ describe('the page\'s own texts', () => {
 		expect(INTRO_NOTE).toContain('published to each target below');
 		expect(INTRO_NOTE).not.toContain('is on');
 		expect(INTRO_NOTE).not.toContain('Push now');
+	});
+});
+
+describe('the states', () => {
+	it('has the nine texts', () => {
+		expect(stateLabel('in_sync')).toBe('In sync');
+		expect(stateLabel('behind')).toBe('Behind');
+		expect(stateLabel('newer')).toBe('Newer on S3');
+		expect(stateLabel('incomplete')).toBe('Incomplete');
+		expect(stateLabel('differs')).toBe('Differs');
+		expect(stateLabel('never')).toBe('Never published');
+		expect(stateLabel('failed')).toBe('Failed');
+		expect(stateLabel('unchecked')).toBe('Not checked yet');
+		expect(stateLabel('check_failed')).toBe('Could not check');
+	});
+	it('has a tone for each', () => {
+		expect(stateTone('in_sync')).toBe('ok');
+		for (const s of ['behind', 'incomplete', 'newer', 'differs', 'never'] as const) expect(stateTone(s)).toBe('warn');
+		expect(stateTone('failed')).toBe('bad');
+		expect(stateTone('check_failed')).toBe('bad');
+		expect(stateTone('unchecked')).toBe('muted');
+	});
+	it('does not throw on a state the service has not sent', () => {
+		expect(stateLabel(undefined)).toBe('Not checked yet');
+		expect(stateTone(undefined)).toBe('muted');
+	});
+});
+
+describe('the headline of a row', () => {
+	it('is the state', () => {
+		expect(rowHeadline(kc({ state: 'behind' }), null)).toBe('Behind');
+		expect(rowHeadline(undefined, null)).toBe('Not checked yet');
+	});
+	it('says a publish runs, with its progress', () => {
+		expect(rowHeadline(kc({ task: task() }), null)).toBe('Publishing… Parts 40 of 149');
+		expect(rowHeadline(kc({ task: task({ total: 0, done: 0, step: '' }) }), null)).toBe('Publishing…');
+	});
+	it('says a make runs', () => {
+		expect(rowHeadline(kc(), task({ kind: 'make-security-set', step: 'Rows', done: 3, total: 8 }))).toBe('The security set is being made: Rows 3 of 8');
+		expect(rowHeadline(kc(), task({ kind: 'make-templates', step: 'Templates', done: 0, total: 0 }))).toBe('The templates are being made: Templates');
+	});
+	it('says a check runs', () => {
+		expect(rowHeadline(kc({ state: 'behind' }), null, true)).toBe('Checking…');
+	});
+	it('does not show a finished task over the state', () => {
+		expect(rowHeadline(kc({ state: 'behind', task: task({ status: 'done' }) }), null)).toBe('Behind');
+	});
+});
+
+describe('what S3 holds', () => {
+	it('is a line per kind', () => {
+		expect(onS3Line('catalogue', kc({ remote: { version: 4, sha256: 'x', bytes: 1, created_at: '2026-12-17T17:00:00Z' } }), at)).toBe('On S3: version 4 · made 2026-12-17 17:00');
+		expect(onS3Line('nuclei', kc({ remote: { revision: 3, made_at: 'x', archives: 12, templates: 412, bytes: 5242880 } }), at)).toBe(
+			'On S3: revision 3 · 12 archives · 412 templates · 5.0 MB'
+		);
+		expect(onS3Line('security', kc({ remote: { format: 2, made_at: '2026-12-17T17:31:00Z', parts: 149, bytes: 152043520, rows: 5, feeds: feeds() } }), at)).toBe(
+			'On S3: set of 2026-12-17 17:31 · 149 parts · 145.0 MB'
+		);
+	});
+	it('says nothing when none was ever published', () => {
+		expect(onS3Line('catalogue', kc({ state: 'never' }), at)).toBe('On S3: nothing');
+	});
+	it('leaves the line out when nothing was read', () => {
+		expect(onS3Line('catalogue', kc({ state: 'unchecked' }), at)).toBe('');
+		expect(onS3Line('security', kc({ state: 'check_failed' }), at)).toBe('');
+		expect(onS3Line('security', undefined, at)).toBe('');
+	});
+});
+
+describe('the lists of a set', () => {
+	it('has a line per list, in order', () => {
+		const lines = feedLines(feeds(), at);
+		expect(lines).toHaveLength(8);
+		expect(lines[0]).toBe('CVE list v-cvelist · imported 2026-12-17 08:00');
+		expect(lines[7]).toBe('PoC-in-GitHub v-pocgithub · imported 2026-12-17 08:00');
+	});
+	it('says a list is not in the set', () => {
+		const f = feeds();
+		f[1] = { feed: 'nvd', version: '', imported_at: null };
+		expect(feedLines(f, at)[1]).toBe('NVD: not in this set');
+	});
+	it('counts the lists in the set', () => {
+		expect(feedsSummary(feeds())).toBe('8 lists in this set');
+		expect(feedsSummary(feeds().slice(0, 1))).toBe('1 list in this set');
+		expect(feedsSummary([{ feed: 'nvd', version: '', imported_at: null }])).toBe('0 lists in this set');
+	});
+});
+
+describe('what is here', () => {
+	const v = view();
+	it('is empty when in sync', () => {
+		for (const kind of TARGET_KINDS) expect(hereLine(kind, kc(), v, at)).toBe('');
+	});
+	it('says what this database holds when it differs', () => {
+		expect(hereLine('catalogue', kc({ state: 'behind' }), v, at)).toBe('Here: version 3 · made 2026-12-08 09:59');
+		expect(hereLine('nuclei', kc({ state: 'behind' }), v, at)).toBe('Here: revision 12');
+		expect(hereLine('security', kc({ state: 'newer' }), v, at)).toBe('Here: set of 2026-12-06 09:00 · 150 parts · 50.0 MB');
+	});
+	it('is empty when nothing is held here', () => {
+		expect(hereLine('catalogue', kc({ state: 'never' }), view({ newest: null }), at)).toBe('');
+		expect(hereLine('nuclei', kc({ state: 'never' }), view({ nuclei_revision: 0 }), at)).toBe('');
+		expect(hereLine('security', kc({ state: 'never' }), view({ security_set: secSet({ made_at: undefined }) }), at)).toBe('');
+	});
+});
+
+describe('the reason of a row', () => {
+	it('is the service\'s text for differs, failed and could not check', () => {
+		expect(reasonLine(kc({ state: 'differs', reason: 'S3 holds another file as version 3' }))).toBe('S3 holds another file as version 3');
+		expect(reasonLine(kc({ state: 'failed', reason: 'denied' }))).toBe('denied');
+		expect(reasonLine(kc({ state: 'check_failed', reason: 'cannot list' }))).toBe('cannot list');
+	});
+	it('counts the missing files of an incomplete one', () => {
+		expect(reasonLine(kc({ state: 'incomplete', files: 7151, missing: 3 }))).toBe('3 of 7151 files are missing or of another size');
+	});
+	it('is empty otherwise', () => {
+		expect(reasonLine(kc({ state: 'behind', reason: 'x' }))).toBe('');
+		expect(reasonLine(undefined)).toBe('');
+	});
+});
+
+describe('the check line of a location', () => {
+	const t = (a: string | null, b: string | null, c: string | null, check_task: Task | null = null) =>
+		target({ catalogue: kc({ checked_at: a }), nuclei: { ...delivery(), ...kc({ checked_at: b }) }, security: { ...secDelivery(), ...kc({ checked_at: c }) }, check_task });
+	it('names the oldest check', () => {
+		expect(checkedLine(t('2026-12-17T17:00:00Z', '2026-12-17T16:00:00Z', '2026-12-17T18:00:00Z'), at)).toBe('Checked against S3 2026-12-17 16:00');
+	});
+	it('says none was made', () => {
+		expect(checkedLine(t(null, null, null), at)).toBe('Not checked against S3 yet');
+	});
+	it('does not claim a kind that was not checked', () => {
+		expect(checkedLine(t('2026-12-17T17:00:00Z', null, '2026-12-17T18:00:00Z'), at)).toBe('Not checked against S3 yet');
+	});
+	it('says a check runs', () => {
+		expect(checkedLine(t(null, null, null, task({ kind: 'check' })), at)).toBe('Checking…');
+	});
+});
+
+describe('the last task of a row', () => {
+	it('is empty unless it failed or was interrupted, or the state is failed', () => {
+		expect(lastTaskLine(kc({ task: task({ status: 'done', result: 'ok', finished_at: '2026-12-17T17:41:00Z' }) }), at)).toBe('');
+		expect(lastTaskLine(kc({ task: task() }), at)).toBe('');
+		expect(lastTaskLine(kc(), at)).toBe('');
+		expect(lastTaskLine(undefined, at)).toBe('');
+	});
+	it('says a failure', () => {
+		expect(lastTaskLine(kc({ task: task({ status: 'failed', error: 'denied', finished_at: '2026-12-17T17:40:00Z' }) }), at)).toBe('Failed 2026-12-17 17:40 — denied');
+	});
+	it('says an interruption', () => {
+		expect(lastTaskLine(kc({ task: task({ status: 'interrupted', finished_at: '2026-12-17T17:40:00Z' }) }), at)).toBe('Interrupted 2026-12-17 17:40');
+	});
+	it('says the last task when the state is failed', () => {
+		expect(lastTaskLine(kc({ state: 'failed', task: task({ status: 'done', result: 'ok', finished_at: '2026-12-17T17:41:00Z' }) }), at)).toBe('Done 2026-12-17 17:41 — ok');
+		expect(lastTaskLine(kc({ state: 'failed' }), at)).toBe('');
+	});
+});
+
+describe('whether a task runs', () => {
+	it('is false for nothing running', () => {
+		expect(anyTaskRunning(view())).toBe(false);
+		expect(anyTaskRunning(view({ items: [target({ catalogue: kc({ task: task({ status: 'done' }) }) })] }))).toBe(false);
+	});
+	it('is true for a publish of any kind, a check or a make', () => {
+		expect(anyTaskRunning(view({ items: [target({ catalogue: kc({ task: task() }) })] }))).toBe(true);
+		expect(anyTaskRunning(view({ items: [target({ nuclei: { ...delivery(), ...kc({ task: task() }) } })] }))).toBe(true);
+		expect(anyTaskRunning(view({ items: [target({ security: { ...secDelivery(), ...kc({ task: task() }) } })] }))).toBe(true);
+		expect(anyTaskRunning(view({ items: [target({ check_task: task({ kind: 'check' }) })] }))).toBe(true);
+		expect(anyTaskRunning(view({ makes: { security: task({ kind: 'make-security-set' }), templates: null } }))).toBe(true);
+		expect(anyTaskRunning(view({ makes: { security: null, templates: task({ kind: 'make-templates' }) } }))).toBe(true);
+	});
+	it('does not throw when the fields are missing', () => {
+		const bare = { items: [{ id: 1 }], waiting_for: [] } as unknown as PublishTargetsView;
+		expect(anyTaskRunning(bare)).toBe(false);
 	});
 });

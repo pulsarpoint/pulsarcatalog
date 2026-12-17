@@ -1,6 +1,8 @@
 /** The texts, checks and address of the Publishing page (the publish targets). */
 import { formatBytes } from './lists';
-import type { NewestVersion, PublishTarget, PublishTargetsView, SecuritySet } from './types';
+import { feedTitle } from './security';
+import { progressLine, taskOutcomeLine, type Task } from './tasks';
+import type { CatalogueRemote, KindCheck, PublishTarget, PublishTargetsView, SecurityRemote, SecuritySet, SetFeed, TargetState, TemplatesRemote } from './types';
 
 /** The three things a location publishes, always; in the order the page shows them. */
 export const TARGET_KINDS = ['catalogue', 'nuclei', 'security'] as const;
@@ -45,7 +47,7 @@ export const TARGET_KEY_NOTE =
 /** The removal's confirmation: what the target's bucket keeps. */
 export const REMOVE_TARGET_TEXT =
 	'The target leaves this list and is no longer published to. Its bucket keeps every file it holds, v1/latest.json, the templates under v1/nuclei/ and the security data under v1/security/ among them: ' +
-	'readers of that bucket keep reading the last version, the last templates and the last security data pushed there until the files are deleted in the store itself.';
+	'readers of that bucket keep reading the last version, the last templates and the last security data published there until the files are deleted in the store itself.';
 
 /** The title of the "Publish anyway" confirmation. */
 export function publishAnywayTitle(t: PublishTarget): string {
@@ -157,51 +159,17 @@ export function canAdd(v: Pick<PublishTargetsView, 'machine_key'>): boolean {
 export function credentialsLine(t: PublishTarget): string {
 	return t.credentials === 'set'
 		? 'Keys set.'
-		: 'Enter both keys again: they do not decrypt with this machine’s key (a database restored onto another machine). It is not pushed until then.';
+		: 'Enter both keys again: they do not decrypt with this machine’s key (a database restored onto another machine). It is not published until then.';
 }
 
-/** What the target holds against the newest version, in one line; at formats a time. */
-export function stateLine(t: PublishTarget, newest: NewestVersion | null, at: (s: string) => string): string {
-	if (t.running) return 'Pushing now…';
-	const toPush = newest ? `version ${newest.version} is to be pushed.` : 'no version is made yet.';
-	if (!t.pushed_version) return 'Nothing pushed yet; ' + toPush;
-	if (newest && t.pushed_version >= newest.version) {
-		return `Holds version ${t.pushed_version}, the newest` + (t.pushed_at ? ` (pushed ${at(t.pushed_at)}).` : '.');
-	}
-	return `Holds version ${t.pushed_version}; ` + toPush;
-}
-
-/** How many of the newest version's icon files the target holds, in one line ('' without a version or icons). */
-export function iconsLine(t: PublishTarget, newest: NewestVersion | null): string {
-	if (!newest || !newest.icon_objects) return '';
-	const n = (x: number) => x.toLocaleString('en-US');
-	if (t.icons_pushed >= newest.icon_objects) return `Icon files: all ${n(newest.icon_objects)} pushed.`;
-	return `Icon files: ${n(t.icons_pushed)} of ${n(newest.icon_objects)} pushed.`;
-}
-
-/** Whether the page keeps looking again: a push runs, or the first make waits for a check. */
-export function keepLooking(v: Pick<PublishTargetsView, 'items' | 'waiting_for'>): boolean {
-	return anyRunning(v) || v.waiting_for.length > 0;
+/** Whether the page keeps looking again: a publish, a check or a make runs, or the first make waits for a check. */
+export function keepLooking(v: Pick<PublishTargetsView, 'items' | 'waiting_for' | 'makes'>): boolean {
+	return anyRunning(v) || anyTaskRunning(v) || (v.waiting_for?.length ?? 0) > 0;
 }
 
 /** Whether a push (of the catalogue, of the templates or of the security data) runs: the page then looks again every few seconds. */
 export function anyRunning(v: Pick<PublishTargetsView, 'items'>): boolean {
 	return v.items.some((t) => t.running || t.nuclei.running || t.security.running);
-}
-
-/** What the target holds of the Nuclei templates, in one line; revision is this database's, at formats a time. */
-export function nucleiTargetLine(t: PublishTarget, revision: number, at: (s: string) => string): string {
-	const n = t.nuclei;
-	if (n.ahead) {
-		return `Templates: the target holds newer decisions (revision ${n.ahead}) than this database (${revision}). Nothing is written until you confirm.`;
-	}
-	const held = n.revision ? `revision ${n.revision} on the target` : 'nothing on the target yet';
-	let line: string;
-	if (n.error) line = `Templates: ${held}; the last push failed: ${n.error}`;
-	else if (n.pending) line = `Templates: ${held}, ` + (n.revision === revision ? `a change of revision ${revision} waiting` : `revision ${revision} waiting`);
-	else line = `Templates: revision ${n.revision}` + (n.pushed_at ? `, pushed ${at(n.pushed_at)}` : '');
-	if (n.cleanup_failed > 0) line += `, ${n.cleanup_failed} old archive${n.cleanup_failed === 1 ? '' : 's'} could not be deleted`;
-	return line;
 }
 
 const num = (x: number) => x.toLocaleString('en-US');
@@ -233,27 +201,6 @@ export function securityLeftOut(v: SecuritySet): string {
 	return `${parts.join(' and ')} ${one ? 'was' : 'were'} not read since the last upgrade; what they say about affected software is left out of the set.`;
 }
 
-/**
- * What the target holds of the security data, in one line; at formats a time. Its error is never in this line:
- * securityErrorLine says it on its own.
- */
-export function securityTargetLine(t: PublishTarget, at: (s: string) => string): string {
-	const s = t.security;
-	const held = s.made_at ? `set of ${at(s.made_at)} (${counted(s.parts, 'part', 'parts')}, ${formatBytes(s.bytes)})` : '';
-	if (s.running) return 'Security data: being pushed now';
-	if (!s.pushed_at) return 'Security data: not pushed yet';
-	let line = held ? `Security data: ${held}, pushed ${at(s.pushed_at)}` : `Security data: pushed ${at(s.pushed_at)}`;
-	if (s.pending) line += ' · a newer set waits to be pushed';
-	if (s.verified_at) line += ` · parts checked ${at(s.verified_at)}`;
-	if (s.cleanup_failed > 0) line += ` · ${counted(s.cleanup_failed, 'old part', 'old parts')} could not be deleted`;
-	return line;
-}
-
-/** The last security push's failure of a target, on its own line; '' when there is none. */
-export function securityErrorLine(t: PublishTarget): string {
-	return t.security.error ? `Security data: the last push failed: ${t.security.error}` : '';
-}
-
 /** The page's address with its page of targets. */
 export function publishingHref(page: number): string {
 	return page > 1 ? '/publishing?page=' + page : '/publishing';
@@ -273,4 +220,149 @@ export function nextPoll(running: boolean, left: number): { poll: boolean; left:
 	if (running) return { poll: true, left };
 	if (left > 0) return { poll: true, left: left - 1 };
 	return { poll: false, left: 0 };
+}
+
+const STATE_LABELS: Record<TargetState, string> = {
+	in_sync: 'In sync',
+	behind: 'Behind',
+	newer: 'Newer on S3',
+	incomplete: 'Incomplete',
+	differs: 'Differs',
+	never: 'Never published',
+	failed: 'Failed',
+	unchecked: 'Not checked yet',
+	check_failed: 'Could not check'
+};
+
+/** The text of a state; a state the service has not sent reads as not checked yet. */
+export function stateLabel(state: TargetState | undefined): string {
+	return (state && STATE_LABELS[state]) || STATE_LABELS.unchecked;
+}
+
+/** How a state is coloured: in sync is ok, a difference warns, a failure is bad, an unknown state is muted. */
+export function stateTone(state: TargetState | undefined): 'ok' | 'warn' | 'bad' | 'muted' {
+	switch (state) {
+		case 'in_sync':
+			return 'ok';
+		case 'behind':
+		case 'incomplete':
+		case 'newer':
+		case 'differs':
+		case 'never':
+			return 'warn';
+		case 'failed':
+		case 'check_failed':
+			return 'bad';
+		default:
+			return 'muted';
+	}
+}
+
+/** Whether a task, when there is one, runs. */
+export const taskRunning = (t: Task | null | undefined): boolean => t?.status === 'running';
+const running = taskRunning;
+
+/**
+ * The words in a row's badge: the kind's running publish with its progress, else the running make that feeds the kind
+ * (making), else a running check of the location, else the state.
+ */
+export function rowHeadline(k: KindCheck<unknown> | undefined, making: Task | null | undefined, checking = false): string {
+	if (running(k?.task)) return ['Publishing…', progressLine(k!.task!)].filter(Boolean).join(' ');
+	if (making && running(making)) {
+		const what = making.kind === 'make-templates' ? 'The templates are being made' : 'The security set is being made';
+		const progress = progressLine(making);
+		return progress ? `${what}: ${progress}` : what;
+	}
+	if (checking) return 'Checking…';
+	return stateLabel(k?.state);
+}
+
+/** The make a kind's row shows while it runs: the security set for the security data, the templates for the templates. */
+export function makeOf(kind: TargetKind, makes: PublishTargetsView['makes'] | undefined): Task | null {
+	if (kind === 'security') return makes?.security ?? null;
+	if (kind === 'nuclei') return makes?.templates ?? null;
+	return null;
+}
+
+function setLine(made: string | undefined, parts: number, bytes: number, at: (s: string) => string): string {
+	return `set of ${made ? at(made) : '—'} · ${num(parts)} ${parts === 1 ? 'part' : 'parts'} · ${formatBytes(bytes)}`;
+}
+
+/** What S3 holds, in one line; '' when nothing was read, `nothing` for a bucket that was read and holds none. */
+export function onS3Line(kind: TargetKind, k: KindCheck<unknown> | undefined, at: (s: string) => string): string {
+	if (!k) return '';
+	if (!k.remote) return k.state === 'never' ? 'On S3: nothing' : '';
+	if (kind === 'catalogue') {
+		const r = k.remote as CatalogueRemote;
+		return `On S3: version ${r.version} · made ${at(r.created_at)}`;
+	}
+	if (kind === 'nuclei') {
+		const r = k.remote as TemplatesRemote;
+		return `On S3: revision ${r.revision} · ${counted(r.archives, 'archive', 'archives')} · ${counted(r.templates, 'template', 'templates')} · ${formatBytes(r.bytes)}`;
+	}
+	const r = k.remote as SecurityRemote;
+	return 'On S3: ' + setLine(r.made_at, r.parts, r.bytes, at);
+}
+
+/** What this database would publish, in the same shape; '' when in sync (the same thing) or when it holds none. */
+export function hereLine(
+	kind: TargetKind,
+	k: KindCheck<unknown> | undefined,
+	view: Pick<PublishTargetsView, 'newest' | 'nuclei_revision' | 'security_set'>,
+	at: (s: string) => string
+): string {
+	if (k?.state === 'in_sync') return '';
+	if (kind === 'catalogue') return view.newest ? `Here: version ${view.newest.version} · made ${at(view.newest.created_at)}` : '';
+	if (kind === 'nuclei') return view.nuclei_revision > 0 ? `Here: revision ${view.nuclei_revision}` : '';
+	const s = view.security_set;
+	return s?.made_at ? 'Here: ' + setLine(s.made_at, s.parts, s.bytes, at) : '';
+}
+
+/** The lists of a security set, a line each in the set's order: its name, version and import time, or that it is not in the set. */
+export function feedLines(feeds: SetFeed[], at: (s: string) => string): string[] {
+	return feeds.map((f) => {
+		const name = feedTitle(f.feed);
+		if (!f.version) return `${name}: not in this set`;
+		return `${name} ${f.version}` + (f.imported_at ? ` · imported ${at(f.imported_at)}` : '');
+	});
+}
+
+/** The summary of the lists' details: how many of them the set holds. */
+export function feedsSummary(feeds: SetFeed[]): string {
+	const n = feeds.filter((f) => f.version).length;
+	return `${n} ${n === 1 ? 'list' : 'lists'} in this set`;
+}
+
+/** Why a row is not in sync, where the service or the count says so; '' when there is nothing to add to the state. */
+export function reasonLine(k: KindCheck<unknown> | undefined): string {
+	if (!k) return '';
+	if (k.state === 'incomplete') return `${k.missing} of ${k.files} files are missing or of another size`;
+	if (k.state === 'differs' || k.state === 'failed' || k.state === 'check_failed') return k.reason ?? '';
+	return '';
+}
+
+/** When the location was last checked: the oldest of its three kinds, or that one is not checked, or that a check runs. */
+export function checkedLine(t: PublishTarget, at: (s: string) => string): string {
+	if (running(t.check_task)) return 'Checking…';
+	const times = [t.catalogue?.checked_at, t.nuclei?.checked_at, t.security?.checked_at];
+	if (times.some((x) => !x)) return 'Not checked against S3 yet';
+	const oldest = (times as string[]).reduce((a, b) => (new Date(b).getTime() < new Date(a).getTime() ? b : a));
+	return `Checked against S3 ${at(oldest)}`;
+}
+
+/** The kind's last task, when it failed or was interrupted or the state is failed; '' otherwise. */
+export function lastTaskLine(k: KindCheck<unknown> | undefined, at: (s: string) => string): string {
+	const t = k?.task;
+	if (!t || t.status === 'running') return '';
+	if (t.status === 'failed' || t.status === 'interrupted' || k.state === 'failed') return taskOutcomeLine(t, at);
+	return '';
+}
+
+/** Whether any task runs: a publish of a kind, a check of a location or a make; the page then looks again every 2 s. */
+export function anyTaskRunning(v: Pick<PublishTargetsView, 'items' | 'makes'>): boolean {
+	return (
+		running(v.makes?.security) ||
+		running(v.makes?.templates) ||
+		(v.items ?? []).some((t) => running(t.catalogue?.task) || running(t.nuclei?.task) || running(t.security?.task) || running(t.check_task))
+	);
 }

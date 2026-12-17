@@ -5,6 +5,7 @@ import type { ProviderDetail, ProviderList, ProviderRangeList, ProviderServiceLi
 import type { NetworkServiceDetail, NetworkServiceForm, NetworkServiceList, NetworkServiceSaveResult } from './networkServices';
 import type { CreateProductFromNmapPayload, MapNmapPayload, NmapEntry, NmapEntryList, NmapMutationResult } from './nmapMappings';
 import type { TargetForm } from './publishing';
+import type { TaskList } from './tasks';
 import type { KeyForm } from './keys';
 
 /** An error answer of the API ({error, code}), or a failed connection (status 0, code "network"). */
@@ -174,6 +175,12 @@ export const api = {
 	pushSecurityTarget: (id: number) => request<{ ok: boolean }>('POST', '/api/publish-targets/' + id + '/security/push'),
 	/** Raises the decisions' revision above the one a target marked ahead holds; its templates are then pushed. */
 	publishNucleiAnyway: (id: number) => request<{ ok: boolean }>('POST', '/api/publish-targets/' + id + '/nuclei/publish-anyway'),
+	/** Reads what the target's bucket holds and compares it with this database, in the background (202); it writes nothing. */
+	checkPublishTarget: (id: number) => request<{ ok: boolean }>('POST', '/api/publish-targets/' + id + '/check'),
+	tasks: (params: URLSearchParams) => {
+		const q = params.toString();
+		return request<TaskList>('GET', '/api/tasks' + (q ? '?' + q : ''));
+	},
 	keys: () => request<KeysView>('GET', '/api/keys'),
 	/** The answer holds the key, once: it is never read back. */
 	addKey: (body: KeyForm) => request<NewKey>('POST', '/api/keys', body),
