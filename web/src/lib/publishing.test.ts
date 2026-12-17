@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	TARGET_KINDS, kindLabel, publishLabel, stateLabel, stateTone, rowHeadline, onS3Line, hereLine, checkedLine, lastTaskLine, anyTaskRunning, feedLines, feedsSummary, reasonLine,
+	TARGET_KINDS, anyCheckRunning, pushedAtOf, kindLabel, publishLabel, stateLabel, stateTone, rowHeadline, onS3Line, hereLine, checkedLine, lastTaskLine, anyTaskRunning, feedLines, feedsSummary, reasonLine,
 	EMPTY_TARGETS, INTRO_NOTE, NO_SECRET_KEY, NUCLEI_LAYOUT_NOTE, POLLS_AFTER_PUSH, REMOVE_TARGET_TEXT, SECURITY_NOTE, TARGET_KEY_NOTE, anyRunning, securityLeftOut, securitySetLine,
 	publishAnywayText, publishAnywayTitle, canAdd, keepLooking, credentialsLine, emptyForm, formError, keyLabel, nextPoll,
 	publishingHref, targetBody, targetForm, waitingLine
@@ -434,7 +434,7 @@ describe('what is here', () => {
 	it('is empty when nothing is held here', () => {
 		expect(hereLine('catalogue', kc({ state: 'never' }), view({ newest: null }), at)).toBe('');
 		expect(hereLine('nuclei', kc({ state: 'never' }), view({ nuclei_revision: 0, templates_local: null }), at)).toBe('');
-		expect(hereLine('security', kc({ state: 'never' }), view({ security_set: secSet({ made_at: undefined }) }), at)).toBe('');
+		expect(hereLine('security', kc({ state: 'in_sync' }), view({ security_set: secSet({ made_at: undefined }) }), at)).toBe('');
 	});
 });
 
@@ -445,7 +445,7 @@ describe('the reason of a row', () => {
 		expect(reasonLine(kc({ state: 'check_failed', reason: 'cannot list' }))).toBe('cannot list');
 	});
 	it('counts the missing files of an incomplete one', () => {
-		expect(reasonLine(kc({ state: 'incomplete', files: 7151, missing: 3 }))).toBe('3 of 7151 files are missing or of another size');
+		expect(reasonLine(kc({ state: 'incomplete', files: 7151, missing: 3 }))).toBe('3 of 7,151 files are missing or of another size');
 	});
 	it('is empty otherwise', () => {
 		expect(reasonLine(kc({ state: 'behind', reason: 'x' }))).toBe('');
@@ -462,8 +462,8 @@ describe('the check line of a location', () => {
 	it('says none was made', () => {
 		expect(checkedLine(t(null, null, null), at)).toBe('Not checked against S3 yet');
 	});
-	it('does not claim a kind that was not checked', () => {
-		expect(checkedLine(t('2026-12-17T17:00:00Z', null, '2026-12-17T18:00:00Z'), at)).toBe('Not checked against S3 yet');
+	it('names the oldest of the kinds that were checked; one not checked says so on its own row', () => {
+		expect(checkedLine(t('2026-12-17T17:00:00Z', null, '2026-12-17T18:00:00Z'), at)).toBe('Checked against S3 2026-12-17 17:00');
 	});
 	it('says a check runs', () => {
 		expect(checkedLine(t(null, null, null, task({ kind: 'check' })), at)).toBe('Checking…');
@@ -471,21 +471,61 @@ describe('the check line of a location', () => {
 });
 
 describe('the last task of a row', () => {
-	it('is empty unless it failed or was interrupted, or the state is failed', () => {
-		expect(lastTaskLine(kc({ task: task({ status: 'done', result: 'ok', finished_at: '2026-12-17T17:41:00Z' }) }), at)).toBe('');
+	it('is empty while it runs or when there is none', () => {
 		expect(lastTaskLine(kc({ task: task() }), at)).toBe('');
 		expect(lastTaskLine(kc(), at)).toBe('');
 		expect(lastTaskLine(undefined, at)).toBe('');
 	});
+	it('says a publish that was done, by whom, and drops the location\'s name from its result', () => {
+		const t = task({ status: 'done', started_by: 'look', result: 'r2: published version 20', finished_at: '2026-12-17T17:41:00Z' });
+		expect(lastTaskLine(kc({ task: t }), at)).toBe('Published 2026-12-17 17:41 by look — published version 20');
+	});
+	it('says a publish that had nothing to do, and a scheduled one', () => {
+		const t = task({ status: 'nothing', started_by: 'schedule', result: 'no security set is made yet; nothing published', finished_at: '2026-12-17T17:36:00Z' });
+		expect(lastTaskLine(kc({ task: t }), at)).toBe('Nothing to do 2026-12-17 17:36 by schedule — no security set is made yet; nothing published');
+	});
 	it('says a failure', () => {
 		expect(lastTaskLine(kc({ task: task({ status: 'failed', error: 'denied', finished_at: '2026-12-17T17:40:00Z' }) }), at)).toBe('Failed 2026-12-17 17:40 — denied');
+		expect(lastTaskLine(kc({ task: task({ status: 'failed', error: 'r2: denied', finished_at: '2026-12-17T17:40:00Z' }) }), at)).toBe('Failed 2026-12-17 17:40 — denied');
 	});
 	it('says an interruption', () => {
 		expect(lastTaskLine(kc({ task: task({ status: 'interrupted', finished_at: '2026-12-17T17:40:00Z' }) }), at)).toBe('Interrupted 2026-12-17 17:40');
 	});
-	it('says the last task when the state is failed', () => {
-		expect(lastTaskLine(kc({ state: 'failed', task: task({ status: 'done', result: 'ok', finished_at: '2026-12-17T17:41:00Z' }) }), at)).toBe('Done 2026-12-17 17:41 — ok');
-		expect(lastTaskLine(kc({ state: 'failed' }), at)).toBe('');
+});
+
+describe('when it was published, on the On S3 line', () => {
+	const cat = kc({ remote: { version: 4, sha256: 'x', bytes: 1, created_at: '2026-12-17T17:00:00Z' } });
+	it('is appended when the kind has a time', () => {
+		expect(onS3Line('catalogue', cat, at, '2026-12-17T17:05:00Z')).toBe('On S3: version 4 · made 2026-12-17 17:00 · published 2026-12-17 17:05');
+		expect(onS3Line('catalogue', cat, at, null)).toBe('On S3: version 4 · made 2026-12-17 17:00');
+	});
+	it('leaves out a time the pointer does not carry', () => {
+		const bad = kc({ remote: { version: 4, sha256: 'x', bytes: 1, created_at: '' } });
+		expect(onS3Line('catalogue', bad, at)).toBe('On S3: version 4');
+		const sec = kc({ remote: { format: 'f', made_at: 'nonsense', parts: 2, bytes: 1048576, rows: 5, feeds: feeds() } });
+		expect(onS3Line('security', sec, at)).toBe('On S3: 2 parts · 1.0 MB');
+	});
+	it('is read from where the list carries it', () => {
+		const t = target({ pushed_at: 'c', nuclei: { ...delivery({ pushed_at: 'n' }), ...kc() }, security: { ...secDelivery({ pushed_at: 's' }), ...kc() } });
+		expect([pushedAtOf('catalogue', t), pushedAtOf('nuclei', t), pushedAtOf('security', t)]).toEqual(['c', 'n', 's']);
+	});
+});
+
+describe('security data with no set here', () => {
+	it('says so, with the reason the header gives', () => {
+		const v = (s: Partial<SecuritySet>) => view({ security_set: secSet({ made_at: undefined, ...s }) });
+		expect(hereLine('security', kc({ state: 'never' }), v({ waits: 'the names for search were never built' }), at)).toBe(
+			'Here: no set made yet — the names for search were never built'
+		);
+		expect(hereLine('security', kc({ state: 'never' }), v({ error: 'the disk is full' }), at)).toBe('Here: no set made yet — the last make failed: the disk is full');
+		expect(hereLine('security', kc({ state: 'never' }), v({}), at)).toBe('Here: no set made yet');
+	});
+});
+
+describe('whether a check runs anywhere', () => {
+	it('is true while any location is checked', () => {
+		expect(anyCheckRunning(view({ items: [target(), target({ id: 2, check_task: task({ kind: 'check' }) })] }))).toBe(true);
+		expect(anyCheckRunning(view({ items: [target({ check_task: task({ kind: 'check', status: 'done' }) })] }))).toBe(false);
 	});
 });
 

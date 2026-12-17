@@ -89,3 +89,18 @@ export function tasksHref(f: { target?: number; kind?: string; status?: string; 
 	const s = q.toString();
 	return s ? '/tasks?' + s : '/tasks';
 }
+
+const KINDS = Object.keys(KIND_LABELS) as TaskKindName[];
+const STATUSES = Object.keys(STATUS_LABELS) as TaskStatus[];
+
+/** The filters of the Tasks page's address that are valid; a target that is no whole number above 0, or a kind or status that does not exist, is dropped. */
+export function tasksFilters(p: URLSearchParams): { target: number; kind: TaskKindName | ''; status: TaskStatus | '' } {
+	const t = p.get('target') ?? '';
+	const kind = p.get('kind') ?? '';
+	const status = p.get('status') ?? '';
+	return {
+		target: /^[1-9]\d{0,9}$/.test(t) ? Number(t) : 0,
+		kind: KINDS.includes(kind as TaskKindName) ? (kind as TaskKindName) : '',
+		status: STATUSES.includes(status as TaskStatus) ? (status as TaskStatus) : ''
+	};
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { duration, progressLine, taskKindLabel, taskOutcomeLine, taskStatusLabel, tasksHref, type Task } from './tasks';
+import { duration, progressLine, taskKindLabel, taskOutcomeLine, taskStatusLabel, tasksFilters, tasksHref, type Task } from './tasks';
 
 const task = (t: Partial<Task> = {}): Task => ({
 	id: 5,
@@ -93,5 +93,18 @@ describe('the address of the page', () => {
 	it('leaves out page 1 and empty values', () => {
 		expect(tasksHref({ page: 1 })).toBe('/tasks');
 		expect(tasksHref({ kind: '', status: '', page: 2 })).toBe('/tasks?page=2');
+	});
+});
+
+describe('the filters of the Tasks address', () => {
+	const f = (q: string) => tasksFilters(new URLSearchParams(q));
+	it('keeps the valid ones', () => {
+		expect(f('target=3&kind=check&status=failed')).toEqual({ target: 3, kind: 'check', status: 'failed' });
+	});
+	it('drops a target, kind or status that is not valid', () => {
+		expect(f('target=abc&kind=nope&status=lost')).toEqual({ target: 0, kind: '', status: '' });
+		expect(f('target=-2')).toEqual({ target: 0, kind: '', status: '' });
+		expect(f('target=1.5')).toEqual({ target: 0, kind: '', status: '' });
+		expect(f('')).toEqual({ target: 0, kind: '', status: '' });
 	});
 });

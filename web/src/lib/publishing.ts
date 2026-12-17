@@ -284,24 +284,38 @@ export function makeOf(kind: TargetKind, makes: PublishTargetsView['makes'] | un
 	return null;
 }
 
+/** Whether text is a time that can be shown: a pointer written by hand may carry none, and a bad one must not read "Invalid Date". */
+const timeOk = (s: string | null | undefined): s is string => !!s && !Number.isNaN(Date.parse(s));
+
 function setLine(made: string | undefined, parts: number, bytes: number, at: (s: string) => string): string {
-	return `set of ${made ? at(made) : '—'} · ${num(parts)} ${parts === 1 ? 'part' : 'parts'} · ${formatBytes(bytes)}`;
+	const rest = `${num(parts)} ${parts === 1 ? 'part' : 'parts'} · ${formatBytes(bytes)}`;
+	return timeOk(made) ? `set of ${at(made)} · ${rest}` : rest;
 }
 
-/** What S3 holds, in one line; '' when nothing was read, `nothing` for a bucket that was read and holds none. */
-export function onS3Line(kind: TargetKind, k: KindCheck<unknown> | undefined, at: (s: string) => string): string {
+/** When a location last wrote the kind's pointer, from where the list carries it; null when never. */
+export function pushedAtOf(kind: TargetKind, t: PublishTarget): string | null {
+	return (kind === 'catalogue' ? t.pushed_at : kind === 'nuclei' ? t.nuclei?.pushed_at : t.security?.pushed_at) ?? null;
+}
+
+/**
+ * What S3 holds, in one line; '' when nothing was read, `nothing` for a bucket that was read and holds none. pushedAt, when
+ * given, is when this service last published the kind there.
+ */
+export function onS3Line(kind: TargetKind, k: KindCheck<unknown> | undefined, at: (s: string) => string, pushedAt?: string | null): string {
 	if (!k) return '';
 	if (!k.remote) return k.state === 'never' ? 'On S3: nothing' : '';
+	let line: string;
 	if (kind === 'catalogue') {
 		const r = k.remote as CatalogueRemote;
-		return `On S3: version ${r.version} · made ${at(r.created_at)}`;
-	}
-	if (kind === 'nuclei') {
+		line = `On S3: version ${r.version}` + (timeOk(r.created_at) ? ` · made ${at(r.created_at)}` : '');
+	} else if (kind === 'nuclei') {
 		const r = k.remote as TemplatesRemote;
-		return `On S3: revision ${r.revision} · ${counted(r.archives, 'archive', 'archives')} · ${counted(r.templates, 'template', 'templates')} · ${formatBytes(r.bytes)}`;
+		line = `On S3: revision ${r.revision} · ${counted(r.archives, 'archive', 'archives')} · ${counted(r.templates, 'template', 'templates')} · ${formatBytes(r.bytes)}`;
+	} else {
+		const r = k.remote as SecurityRemote;
+		line = 'On S3: ' + setLine(r.made_at, r.parts, r.bytes, at);
 	}
-	const r = k.remote as SecurityRemote;
-	return 'On S3: ' + setLine(r.made_at, r.parts, r.bytes, at);
+	return timeOk(pushedAt) ? `${line} · published ${at(pushedAt)}` : line;
 }
 
 /** What this database would publish, in the same shape; '' when in sync (the same thing) or when it holds none. */
@@ -319,7 +333,9 @@ export function hereLine(
 		return view.nuclei_revision > 0 ? `Here: revision ${view.nuclei_revision}` : '';
 	}
 	const s = view.security_set;
-	return s?.made_at ? 'Here: ' + setLine(s.made_at, s.parts, s.bytes, at) : '';
+	if (s?.made_at) return 'Here: ' + setLine(s.made_at, s.parts, s.bytes, at);
+	const why = s?.error ? `the last make failed: ${s.error}` : (s?.waits ?? '');
+	return 'Here: no set made yet' + (why ? ` — ${why}` : '');
 }
 
 /** The lists of a security set, a line each in the set's order: its name, version and import time, or that it is not in the set. */
@@ -340,27 +356,40 @@ export function feedsSummary(feeds: SetFeed[]): string {
 /** Why a row is not in sync, where the service or the count says so; '' when there is nothing to add to the state. */
 export function reasonLine(k: KindCheck<unknown> | undefined): string {
 	if (!k) return '';
-	if (k.state === 'incomplete') return `${k.missing} of ${k.files} files are missing or of another size`;
+	if (k.state === 'incomplete') return `${num(k.missing)} of ${num(k.files)} files are missing or of another size`;
 	if (k.state === 'differs' || k.state === 'failed' || k.state === 'check_failed') return k.reason ?? '';
 	return '';
 }
 
-/** When the location was last checked: the oldest of its three kinds, or that one is not checked, or that a check runs. */
+/** When the location was last checked: the oldest of the kinds that were checked (a kind not checked says so on its own row), or that none was, or that a check runs. */
 export function checkedLine(t: PublishTarget, at: (s: string) => string): string {
 	if (running(t.check_task)) return 'Checking…';
-	const times = [t.catalogue?.checked_at, t.nuclei?.checked_at, t.security?.checked_at];
-	if (times.some((x) => !x)) return 'Not checked against S3 yet';
-	const oldest = (times as string[]).reduce((a, b) => (new Date(b).getTime() < new Date(a).getTime() ? b : a));
+	const times = [t.catalogue?.checked_at, t.nuclei?.checked_at, t.security?.checked_at].filter(timeOk);
+	if (times.length === 0) return 'Not checked against S3 yet';
+	const oldest = times.reduce((a, b) => (new Date(b).getTime() < new Date(a).getTime() ? b : a));
 	return `Checked against S3 ${at(oldest)}`;
 }
 
-/** The kind's last task, when it failed or was interrupted or the state is failed; '' otherwise. */
+/** The text of a task's result or error without the location's name the row is already of ("r2: published version 20"). */
+function ownText(text: string, name: string): string {
+	return name && text.startsWith(name + ': ') ? text.slice(name.length + 2) : text;
+}
+
+/**
+ * The kind's last finished task in one line, so that a press always leaves something on the row: what it did, when, by whom
+ * and its result; a failure or an interruption as the Tasks page says it. '' while it runs, or when there is none.
+ */
 export function lastTaskLine(k: KindCheck<unknown> | undefined, at: (s: string) => string): string {
 	const t = k?.task;
 	if (!t || t.status === 'running') return '';
-	if (t.status === 'failed' || t.status === 'interrupted' || k.state === 'failed') return taskOutcomeLine(t, at);
-	return '';
+	if (t.status === 'failed' || t.status === 'interrupted') return taskOutcomeLine({ ...t, error: ownText(t.error, t.target_name) }, at);
+	const head = `${t.status === 'done' ? 'Published' : 'Nothing to do'} ${at(t.finished_at ?? t.started_at)} by ${t.started_by}`;
+	const text = ownText(t.result, t.target_name);
+	return text ? `${head} — ${text}` : head;
 }
+
+/** Whether a check of any location runs: "Publish all" then waits for it. */
+export const anyCheckRunning = (v: Pick<PublishTargetsView, 'items'>): boolean => (v.items ?? []).some((t) => running(t.check_task));
 
 /** Whether any task runs: a publish of a kind, a check of a location or a make; the page then looks again every 2 s. */
 export function anyTaskRunning(v: Pick<PublishTargetsView, 'items' | 'makes'>): boolean {

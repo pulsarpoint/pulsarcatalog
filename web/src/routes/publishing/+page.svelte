@@ -5,7 +5,7 @@
 	import { api, ApiError } from '#lib/api.js';
 	import {
 		EMPTY_TARGETS, INTRO_NOTE, NO_SECRET_KEY, NUCLEI_LAYOUT_NOTE, POLLS_AFTER_PUSH, REMOVE_TARGET_TEXT, SECURITY_NOTE, TARGET_KEY_NOTE, TARGET_KINDS, kindLabel,
-		publishLabel, securityLeftOut, securitySetLine, publishAnywayText, publishAnywayTitle, canAdd, keepLooking, credentialsLine,
+		publishLabel, pushedAtOf, securityLeftOut, securitySetLine, publishAnywayText, publishAnywayTitle, anyCheckRunning, canAdd, keepLooking, credentialsLine,
 		checkedLine, emptyForm, feedLines, feedsSummary, formError, hereLine, keyLabel, lastTaskLine, makeOf, nextPoll, onS3Line, publishingHref, reasonLine, rowHeadline,
 		stateTone, targetBody, targetForm, taskRunning, waitingLine, type TargetForm
 	} from '#lib/publishing.js';
@@ -190,7 +190,7 @@
 			{#if securityLeftOut(v.security_set)}<p class="mt-1 text-sm text-muted-foreground">{securityLeftOut(v.security_set)}</p>{/if}
 		</div>
 		<div class="flex flex-wrap gap-2">
-			<Button variant="outline" disabled={v.total === 0 || !canAdd(v)} onclick={() => push(publishAll)}>Publish all</Button>
+			<Button variant="outline" disabled={v.total === 0 || !canAdd(v) || anyCheckRunning(v)} onclick={() => push(publishAll)}>Publish all</Button>
 			{#if canAdd(v)}<Button onclick={openAdd}>Add target</Button>{/if}
 		</div>
 	</div>
@@ -265,14 +265,15 @@
 									{@const k = t[kind]}
 									{@const reason = reasonLine(k)}
 									{@const last = lastTaskLine(k, when)}
+									{@const checking = taskRunning(t.check_task)}
 									{@const hereFeeds = kind === 'security' && k?.state !== 'in_sync' && hereLine(kind, k, v, when) ? (v.security_set?.feeds ?? []) : []}
 									<li class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-3 py-2 text-sm">
 										<div class="min-w-0 flex-1 basis-64 space-y-1">
 											<div class="flex items-center gap-2">
 												<span class="font-medium">{kindLabel(kind)}</span>
 											</div>
-											<Badge variant={TONES[stateTone(k?.state)]}>{rowHeadline(k, makeOf(kind, v.makes), taskRunning(t.check_task))}</Badge>
-											{#if onS3Line(kind, k, when)}<p class="text-muted-foreground">{onS3Line(kind, k, when)}</p>{/if}
+											<Badge variant={TONES[stateTone(k?.state)]}>{rowHeadline(k, makeOf(kind, v.makes), checking)}</Badge>
+											{#if onS3Line(kind, k, when, pushedAtOf(kind, t))}<p class="text-muted-foreground">{onS3Line(kind, k, when, pushedAtOf(kind, t))}</p>{/if}
 											{#if kind === 'security' && k?.remote && 'feeds' in k.remote && k.remote.feeds?.length}
 												{@render feedsDetails(k.remote.feeds)}
 											{/if}
@@ -294,7 +295,7 @@
 													variant="outline"
 													size="sm"
 													aria-label={publishLabel(kind, t.name)}
-													disabled={!canAdd(v) || t.running || taskRunning(t.catalogue?.task)}
+													disabled={!canAdd(v) || checking || t.running || taskRunning(t.catalogue?.task)}
 													onclick={() => push(() => api.pushPublishTarget(t.id))}>Publish</Button
 												>
 											{:else if kind === 'nuclei'}
@@ -303,7 +304,7 @@
 														variant="outline"
 														size="sm"
 														aria-label={'Publish anyway… the templates to ' + t.name}
-														disabled={t.nuclei.running}
+														disabled={!canAdd(v) || t.nuclei.running}
 														onclick={() => {
 															anywayError = '';
 															anyway = t;
@@ -314,7 +315,7 @@
 														variant="outline"
 														size="sm"
 														aria-label={publishLabel(kind, t.name)}
-														disabled={!canAdd(v) || t.nuclei.running || taskRunning(t.nuclei.task)}
+														disabled={!canAdd(v) || checking || t.nuclei.running || taskRunning(t.nuclei.task)}
 														onclick={() => push(() => api.pushNucleiTarget(t.id))}>Publish</Button
 													>
 												{/if}
@@ -323,7 +324,7 @@
 													variant="outline"
 													size="sm"
 													aria-label={publishLabel(kind, t.name)}
-													disabled={!canAdd(v) || t.security.running || taskRunning(t.security.task)}
+													disabled={!canAdd(v) || checking || t.security.running || taskRunning(t.security.task)}
 													onclick={() => push(() => api.pushSecurityTarget(t.id))}>Publish</Button
 												>
 											{/if}

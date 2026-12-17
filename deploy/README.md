@@ -188,7 +188,8 @@ Every publish (the catalogue, the Nuclei templates, the security data), every ch
 long makes (the security set, the Nuclei archives) is a task: a row with who started it (a
 person's name, `schedule` or `cli`), its status, the step it is at with its count, and its result
 or its error. The Tasks page lists them, the running ones first, and filters them by kind,
-location and status; each row of the Publishing page shows its last task and links to that
+location and status; each row of the Publishing page shows its last finished task (what it did, when,
+by whom and its result: `Published … by <name> — …`, `Nothing to do …`, `Failed …`) and links to that
 location's history. The statuses are `running`, `done`, `nothing` (it found nothing to do),
 `failed` and `interrupted`. A person's run is always recorded. A scheduled run is recorded from the
 moment it has work, or when it fails: a tick that finds nothing to do leaves no row, and a scheduled
@@ -212,6 +213,10 @@ the bucket, compared with this database, and from the target's last error:
 | `unchecked` | Not checked yet | no check of the kind is recorded for this place | wait for the check, or press Check |
 | `check_failed` | Could not check | the check could not read or list; the reason says why. The state never says `behind` or `never` for a bucket that could not be read | see below |
 
+Each row also says what S3 holds and when this service published it there (`· published <time>`), and
+what this database would publish; a kind with no set here says why (`Here: no set made yet — …`). While a
+check of a location runs, its Publish buttons (and "Publish all") are off.
+
 A running task is shown over the state as `Publishing…` or `Checking…`. A kind with a failed publish
 shows `Failed` whatever the last check found.
 
@@ -223,7 +228,10 @@ the files it names, with their sizes: the version file and every icon of the new
 or deletes from one. It takes the kind's push lock without waiting: a kind that is being published
 is left as it was, and that publish ends with its own check, as a step of its task. A check is
 recorded only while the location is still at the place it read: a location saved to another place
-loses its checks and reads `Not checked yet` there.
+loses its checks and reads `Not checked yet` there, and so does every location after a restore (a
+restore clears the checks: what the buckets hold is not known of the restored database). A bucket that
+does not exist, or that cannot be listed, reads `Could not check`, never `Never published`: when a
+pointer is absent the check lists `v1/` once to tell the two apart.
 
 A check runs after every publish that wrote something (and after a person's publish that found
 nothing to write), once a day for each location (the five-minute tick starts the checks that are
@@ -675,7 +683,8 @@ Restore on a dump's row, and type its name. In the background the service:
 2. downloads the dump and restores it into a new database `pc_restore_<stamp>` beside the
    live one (`pg_restore --no-owner --exit-on-error`);
 3. checks its migration version (readable, not dirty, not newer than the running build),
-   migrates it forward, records the restore in it and signs everybody out in it;
+   migrates it forward, records the restore in it, clears the checks of the locations and signs
+   everybody out in it;
 4. closes its own connections, ends the other sessions of `pc`, and renames `pc` to
    `pc_before_<stamp>` and the restored database to `pc`, both in one transaction;
 5. exits with status 75; compose's `restart: unless-stopped` starts it again on the restored
