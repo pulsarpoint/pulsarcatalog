@@ -63,7 +63,7 @@
 				</Button>
 			{/snippet}
 		</DropdownMenu.Trigger>
-		<DropdownMenu.Content align="start" class="min-w-52">
+		<DropdownMenu.Content align="start" class="min-w-64">
 			<DropdownMenu.Label class="font-normal text-muted-foreground">{words}</DropdownMenu.Label>
 			<DropdownMenu.Separator />
 			<DropdownMenu.Item onSelect={() => onchange(items.asc)}>

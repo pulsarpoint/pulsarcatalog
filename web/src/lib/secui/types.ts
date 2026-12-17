@@ -199,7 +199,7 @@ export type EolList = { items: EolProduct[]; total: number };
 export type EolDetail = { product: EolProduct; releases: EolRelease[] };
 
 /** One value of a facet with how many rows hold it (a faceted filter's menu item). */
-export type Facet = { value: string; label: string; count: number };
+export type Facet = { value: string; label: string; count?: number };
 
 /** The security lists with a table; the End of life list is the eighth key of the index and has a page of its own. */
 export type ListKey = 'cvelist' | 'nvd' | 'kev' | 'epss' | 'exploitdb' | 'metasploit' | 'pocgithub';

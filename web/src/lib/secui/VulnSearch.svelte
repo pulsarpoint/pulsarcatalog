@@ -223,12 +223,12 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="relative w-full" bind:this={root} {onkeydown} {onfocusout}>
 	<div class="relative">
-		<Search class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+		<Search class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
 		<Input
 			bind:ref={input}
 			bind:value={text}
 			type="text"
-			class="pl-9"
+			class="h-8 pl-9"
 			placeholder={PLACEHOLDER}
 			aria-label={PLACEHOLDER}
 			autocomplete="off"

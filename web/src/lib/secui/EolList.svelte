@@ -7,6 +7,7 @@
 	import { onDestroy, untrack } from 'svelte';
 	import FacetFilter from './FacetFilter.svelte';
 	import SortMenuHead from './SortMenuHead.svelte';
+	import { countText } from './toolbar';
 	import TableToolbar from './TableToolbar.svelte';
 	import { Button } from '$ui/button';
 	import { Card } from '$ui/card';
@@ -78,7 +79,6 @@
 <div class="space-y-4">
 	<div class="flex items-baseline justify-between gap-4">
 		<h1 class="text-xl font-semibold">End of life</h1>
-		<p class="text-sm text-muted-foreground">{num(items.length)} {items.length === 1 ? 'product' : 'products'}</p>
 	</div>
 
 	{#if items.length === 0}
@@ -90,7 +90,7 @@
 			</div>
 		</Card>
 	{:else}
-		<TableToolbar bind:text placeholder="Filter products…" label="Filter products" {filtered} count="{num(sorted.length)} of {num(items.length)} products" oninput={type} onreset={reset}>
+		<TableToolbar bind:text placeholder="Filter products…" label="Filter products" {filtered} count={countText(sorted.length, items.length, 'product', 'products')} oninput={type} onreset={reset}>
 			<FacetFilter title="Category" options={facets.category} selected={view.category} onchange={(category) => go({ category })} />
 			<FacetFilter title="Status" options={facets.status} selected={view.status} onchange={(status) => go({ status: status as EolView['status'] })} />
 			<FacetFilter title="Catalogue" options={facets.linked} selected={view.linked ? [view.linked] : []} onchange={(v) => go({ linked: (v.find((x) => x !== view.linked) ?? '') as EolView['linked'] })} />

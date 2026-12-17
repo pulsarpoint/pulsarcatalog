@@ -2,16 +2,16 @@
 	import { goto } from '$app/navigation';
 	import X from '@lucide/svelte/icons/x';
 	import CveCells from './CveCells.svelte';
-	import FilterSelect from './FilterSelect.svelte';
+	import FacetFilter from './FacetFilter.svelte';
+	import TableToolbar from './TableToolbar.svelte';
 	import SortMenuHead from './SortMenuHead.svelte';
 	import VulnSearch from './VulnSearch.svelte';
 	import { Badge } from '$ui/badge';
 	import { Button } from '$ui/button';
 	import { Card } from '$ui/card';
-	import { Checkbox } from '$ui/checkbox';
-	import { Label } from '$ui/label';
 	import * as Table from '$ui/table';
 	import { EXPLOIT_CHOICES } from './exploits';
+	import { countText, vulnsFiltered, vulnsReset } from './toolbar';
 	import { NAMES_NOT_BUILT, emptyNote, emptyVulnFilters, headState, isPinned, menuItems, nameChips, namesNotBuilt, shownSort, sortWords, vulnsHref, withSort, type VulnFilters } from './vulns';
 	import type { CveList, SecuiHost, VulnSort } from './types';
 
@@ -27,7 +27,6 @@
 	const num = (n: number) => n.toLocaleString('en-US');
 
 	const severities = [
-		{ value: '', label: 'Any' },
 		{ value: 'critical', label: 'Critical' },
 		{ value: 'high', label: 'High' },
 		{ value: 'medium', label: 'Medium' },
@@ -35,6 +34,7 @@
 		{ value: 'none', label: 'None (0.0)' },
 		{ value: 'unscored', label: 'Not scored' }
 	];
+	let toolbar = $state<HTMLElement | null>(null);
 	function go(next: Partial<VulnFilters>, page = 1) {
 		void goto(href({ ...f, ...next }, page));
 	}
@@ -63,7 +63,10 @@
 	}
 
 	// the order is no filter
-	const filtered = $derived(href({ ...f, sort: '', dir: '', then: '', thendir: '' }, 1) !== base);
+	const filtered = $derived(vulnsFiltered(f));
+	function reset() {
+		void goto(href(vulnsReset(f), 1));
+	}
 	const chips = $derived(nameChips(f, list.names));
 	const pinnedNow = $derived(isPinned(shown, pinned));
 </script>
@@ -75,7 +78,6 @@
 <div class="space-y-4">
 	<div class="flex items-baseline justify-between gap-4">
 		<h1 class="text-xl font-semibold">Vulnerabilities</h1>
-		<p class="text-sm text-muted-foreground">{num(list.total)} {list.total === 1 ? 'CVE' : 'CVEs'}</p>
 	</div>
 
 	<div class="grid grid-cols-2 gap-3 sm:max-w-4xl sm:grid-cols-5">
@@ -101,21 +103,15 @@
 		</Card>
 	</div>
 
-	<!-- overflow-visible: the suggestions of the search box hang below the card -->
-	<Card class="gap-4 overflow-visible p-4">
-		<VulnSearch filters={f} {host} />
-		<div class="flex flex-wrap items-end gap-4">
-			<FilterSelect label="Severity" value={f.severity} options={severities} onchange={(v) => go({ severity: v })} />
-			<FilterSelect label="Exploit evidence" value={f.exploit} options={EXPLOIT_CHOICES} onchange={(v) => go({ exploit: v })} />
-			<div class="flex items-center gap-2 pb-2">
-				<Checkbox id="flag-kev" checked={f.kev} onCheckedChange={(v) => go({ kev: v === true })} />
-				<Label for="flag-kev">In CISA KEV</Label>
-			</div>
-			<div class="flex items-center gap-2 pb-2">
-				<Checkbox id="flag-linked" checked={f.linked} onCheckedChange={(v) => go({ linked: v === true })} />
-				<Label for="flag-linked">Of catalogue products</Label>
-			</div>
-		</div>
+	<!-- the same toolbar as the other tables; the names search keeps its suggestions panel below its field -->
+	<div bind:this={toolbar} class="space-y-3">
+		<TableToolbar text="" placeholder="" label="" {filtered} count={countText(list.total, list.total, 'CVE', 'CVEs', false)} oninput={() => {}} onreset={reset}>
+			{#snippet search()}<VulnSearch filters={f} {host} within={toolbar} />{/snippet}
+			<FacetFilter title="Severity" single options={severities} selected={f.severity ? [f.severity] : []} onchange={(v) => go({ severity: v[0] ?? '' })} />
+			<FacetFilter title="Exploit evidence" single options={EXPLOIT_CHOICES.filter((c) => c.value !== '')} selected={f.exploit ? [f.exploit] : []} onchange={(v) => go({ exploit: v[0] ?? '' })} />
+			<FacetFilter title="KEV" single options={[{ value: '1', label: 'In CISA KEV' }]} selected={f.kev ? ['1'] : []} onchange={(v) => go({ kev: v.length > 0 })} />
+			<FacetFilter title="Catalogue" single options={[{ value: '1', label: 'Of catalogue products' }]} selected={f.linked ? ['1'] : []} onchange={(v) => go({ linked: v.length > 0 })} />
+		</TableToolbar>
 		{#if f.product || chips.length}
 			<div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
 				{#if f.product}
@@ -133,7 +129,7 @@
 				{/each}
 			</div>
 		{/if}
-	</Card>
+	</div>
 
 	{#if namesNotBuilt(f, list.names)}
 		<p class="text-sm text-muted-foreground">
