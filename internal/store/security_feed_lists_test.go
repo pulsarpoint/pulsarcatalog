@@ -1,11 +1,14 @@
 package store
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -398,7 +401,7 @@ func TestFeedListRefusals(t *testing.T) {
 		}
 	}
 	bad := map[string][]FeedListQuery{
-		"cvelist":   {{Sort: "vendor"}, {Sort: "score", Dir: "up"}, {Sort: "score", Then: "score"}, {Then: "published_at"}, {Then: "vendor"}, {Then: "score", ThenDir: "x"}, {Q: "CVE\x00"}, {Q: "CVE\xff"}, {Sort: "\xff"}, {Dir: "\xfe"}, {Then: "\xff"}, {Facets: map[string][]string{"state": {"draft"}}}, {Facets: map[string][]string{"severity": {"Critical"}}}, {Dir: "ASC"}},
+		"cvelist":   {{Sort: "vendor"}, {Sort: "score", Dir: "up"}, {Sort: "score", Then: "score"}, {Then: "published_at"}, {Then: "vendor"}, {Then: "score", ThenDir: "x"}, {Q: "CVE\x00"}, {Q: "CVE\xff"}, {Q: strings.Repeat("a", 201)}, {Facets: map[string][]string{"state": strings.Split(strings.Repeat("published,", 21), ",")[:21]}}, {Sort: "\xff"}, {Dir: "\xfe"}, {Then: "\xff"}, {Facets: map[string][]string{"state": {"draft"}}}, {Facets: map[string][]string{"severity": {"Critical"}}}, {Dir: "ASC"}},
 		"nvd":       {{Sort: "published_at"}, {Facets: map[string][]string{"severity": {"unknown"}}}, {Facets: map[string][]string{"status": {"a\x00b"}}}, {Facets: map[string][]string{"status": {"\xff"}}}},
 		"kev":       {{Sort: "score"}, {Sort: "vendor", Then: "vendor"}, {Facets: map[string][]string{"ransomware": {"yes"}}}, {Q: "a\x00b"}, {Q: "\xc3\x28"}},
 		"epss":      {{Sort: "published"}, {Facets: map[string][]string{"band": {"5"}}}, {Facets: map[string][]string{"band": {"50", ""}}}},
@@ -590,4 +593,106 @@ func TestFeedListCountsExpire(t *testing.T) {
 	if p, _ := st.FeedList(ctx, "epss", FeedListQuery{}, 1); p.Total != 2 || p.Facets["band"][3].Count != 1 {
 		t.Errorf("after five minutes it is counted again: %+v", p)
 	}
+}
+
+// A text of 200 bytes is taken, one of 201 is not; 20 values of a facet are taken (the same value twice counts
+// once), 21 are not.
+func TestFeedListCaps(t *testing.T) {
+	st := newStore(t)
+	feedFixture(t, st)
+	ctx := t.Context()
+	if _, err := st.FeedList(ctx, "kev", FeedListQuery{Q: strings.Repeat("a", 200)}, 1); err != nil {
+		t.Errorf("200 bytes: %v", err)
+	}
+	if _, err := st.FeedList(ctx, "kev", FeedListQuery{Q: strings.Repeat("a", 201)}, 1); !errors.Is(err, ErrBadFilter) {
+		t.Errorf("201 bytes: %v", err)
+	}
+	many := func(n int) []string { return append([]string{"published"}, make([]string, n-1)...) }
+	twenty := many(20)
+	for i := 1; i < 20; i++ {
+		twenty[i] = "published"
+	}
+	if got := feedKeysOf(t, st, "cvelist", FeedListQuery{Facets: map[string][]string{"state": twenty}, Sort: "id"}); len(got) != 4 {
+		t.Errorf("20 values: %v", got)
+	}
+	if _, err := st.FeedList(ctx, "cvelist", FeedListQuery{Facets: map[string][]string{"state": append(twenty, "published")}}, 1); !errors.Is(err, ErrBadFilter) {
+		t.Errorf("21 values: %v", err)
+	}
+	for _, f := range []CVEFilter{{Query: strings.Repeat("1", 201)}, {Product: strings.Repeat("a", 201)}, {Vendors: []string{strings.Repeat("a", 201)}},
+		{Vendors: append(twenty, "x")}} {
+		if _, err := st.CountCVEs(ctx, f); !errors.Is(err, ErrBadFilter) {
+			t.Errorf("%.30v: %v", f, err)
+		}
+	}
+	if _, err := st.SearchSecNames(ctx, strings.Repeat("a", 201)); !errors.Is(err, ErrBadFilter) {
+		t.Errorf("names: %v", err)
+	}
+	// 20 equal vendors are one
+	if _, err := st.CountCVEs(ctx, CVEFilter{Vendors: twenty}); err != nil {
+		t.Errorf("20 vendors: %v", err)
+	}
+}
+
+// A count that failed (the request ended) is not kept; two requests that find a list cold count it once; a count
+// of one list does not wait for the count of another.
+func TestFeedListCountLocks(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	at := time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC)
+	if err := st.ReplaceEPSS(ctx, "v1", []security.EPSSScore{{CVE: "CVE-2025-1000", Score: "0.90000", Percentile: "0.99000"}}, at); err != nil {
+		t.Fatal(err)
+	}
+	var counts atomic.Int32
+	st.beforeFeedCount = func(key string) { counts.Add(1) }
+	// the first count fails: the request ends right before it
+	cctx, cancel := context.WithCancel(ctx)
+	st.beforeFeedCount = func(key string) { counts.Add(1); cancel() }
+	if _, err := st.FeedList(cctx, "epss", FeedListQuery{}, 1); err == nil {
+		t.Fatal("a cancelled count answered")
+	}
+	st.beforeFeedCount = func(key string) { counts.Add(1); time.Sleep(300 * time.Millisecond) }
+	if p, err := st.FeedList(ctx, "epss", FeedListQuery{}, 1); err != nil || p.Total != 1 {
+		t.Fatalf("after the failure: %+v %v", p, err)
+	}
+	if n := counts.Load(); n != 2 {
+		t.Errorf("a failed count was kept: %d counts, want 2", n)
+	}
+	// two cold requests count once
+	st.feeds = &feedCache{}
+	counts.Store(0)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if p, err := st.FeedList(ctx, "epss", FeedListQuery{}, 1); err != nil || p.Total != 1 {
+				t.Errorf("%+v %v", p, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := counts.Load(); n != 1 {
+		t.Errorf("two cold requests counted %d times, want 1", n)
+	}
+	// another list is not held up by a slow count of this one
+	st.feeds = &feedCache{}
+	started, release := make(chan struct{}), make(chan struct{})
+	st.beforeFeedCount = func(key string) {
+		if key == "epss" {
+			close(started)
+			<-release
+		}
+	}
+	done := make(chan struct{})
+	go func() { _, _ = st.FeedList(ctx, "epss", FeedListQuery{}, 1); close(done) }()
+	<-started
+	finished := make(chan struct{})
+	go func() { _, _ = st.FeedList(ctx, "cvelist", FeedListQuery{}, 1); close(finished) }()
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Error("the CVE list waited for the EPSS count")
+	}
+	close(release)
+	<-done
 }

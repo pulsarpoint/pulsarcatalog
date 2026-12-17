@@ -233,7 +233,14 @@ func (f CVEFilter) check() (cveQuery, error) {
 	if f.Exploit < 0 || f.Exploit > 4 {
 		return cveQuery{}, ErrBadFilter
 	}
+	// the caps of a request: a text of at most maxTextBytes bytes, at most maxFacetValues values of a name filter
+	if len(f.Query) > maxTextBytes || len(f.Product) > maxTextBytes || len(f.VProduct) > maxTextBytes || len(f.Vendors) > maxFacetValues {
+		return cveQuery{}, ErrBadFilter
+	}
 	vendors := f.vendorKeys()
+	if slices.ContainsFunc(vendors, func(v string) bool { return len(v) > maxTextBytes }) {
+		return cveQuery{}, ErrBadFilter
+	}
 	if slices.Contains(vendors, "") || (f.VProduct != "" && len(vendors) > 1) {
 		return cveQuery{}, ErrBadFilter
 	}
@@ -327,8 +334,10 @@ func (f CVEFilter) secondOrder() (second string, sign int32) {
 // vendorKeys is the filter's vendor keys, each once, in their first order.
 func (f CVEFilter) vendorKeys() []string {
 	out := make([]string, 0, len(f.Vendors))
+	seen := make(map[string]bool, len(f.Vendors))
 	for _, v := range f.Vendors {
-		if !slices.Contains(out, v) {
+		if !seen[v] {
+			seen[v] = true
 			out = append(out, v)
 		}
 	}
@@ -998,8 +1007,10 @@ type EOLReleaseRow struct {
 }
 
 // EOLProductRow is one endoflife.date product: Releases is how many cycles it has, Supported
-// how many of them are not end of life today, NextEOL the soonest end date after today among
-// those (YYYY-MM-DD, nil when none has one), CPEs are "a:f5:nginx" texts, and Products are the
+// how many of them are supported today (not end of life, and an end date after today or a file
+// that marks the release maintained), Unknown how many are not end of life but have no date and
+// are not marked maintained (support not known), NextEOL the soonest end date after today among
+// the supported (YYYY-MM-DD, nil when none has one), CPEs are "a:f5:nginx" texts, and Products are the
 // living catalogue products that own one of its application CPEs.
 type EOLProductRow struct {
 	Name      string       `json:"name"`
@@ -1008,15 +1019,16 @@ type EOLProductRow struct {
 	Link      string       `json:"link"`
 	Releases  int          `json:"releases"`
 	Supported int          `json:"supported"`
+	Unknown   int          `json:"unknown"`
 	NextEOL   *string      `json:"next_eol"`
 	CPEs      []string     `json:"cpes"`
 	Products  []ProductRef `json:"products"`
 }
 
 // eolRow reads a statement's end-of-life product row.
-func eolRow(name, label, category, link string, releases, supported int64, next string, cpes, products json.RawMessage) (EOLProductRow, error) {
+func eolRow(name, label, category, link string, releases, supported, unknown int64, next string, cpes, products json.RawMessage) (EOLProductRow, error) {
 	r := EOLProductRow{Name: name, Label: label, Category: category, Link: link, Releases: int(releases),
-		Supported: int(supported), NextEOL: dayPtr(next), CPEs: []string{}, Products: []ProductRef{}}
+		Supported: int(supported), Unknown: int(unknown), NextEOL: dayPtr(next), CPEs: []string{}, Products: []ProductRef{}}
 	if err := json.Unmarshal(cpes, &r.CPEs); err != nil {
 		return EOLProductRow{}, err
 	}
@@ -1034,7 +1046,7 @@ func (s *Store) EOLProducts(ctx context.Context, today time.Time) ([]EOLProductR
 	}
 	out := make([]EOLProductRow, len(got))
 	for i, g := range got {
-		if out[i], err = eolRow(g.Name, g.Label, g.Category, g.Link, g.Releases, g.Supported, g.NextEol, g.Cpes, g.Products); err != nil {
+		if out[i], err = eolRow(g.Name, g.Label, g.Category, g.Link, g.Releases, g.Supported, g.Unknown, g.NextEol, g.Cpes, g.Products); err != nil {
 			return nil, err
 		}
 	}
@@ -1065,7 +1077,7 @@ func (s *Store) EOLProduct(ctx context.Context, name string, today time.Time) (E
 	if err != nil {
 		return EOLProductRow{}, nil, db.CleanError(err)
 	}
-	p, err := eolRow(g.Name, g.Label, g.Category, g.Link, g.Releases, g.Supported, g.NextEol, g.Cpes, g.Products)
+	p, err := eolRow(g.Name, g.Label, g.Category, g.Link, g.Releases, g.Supported, g.Unknown, g.NextEol, g.Cpes, g.Products)
 	if err != nil {
 		return EOLProductRow{}, nil, err
 	}

@@ -371,7 +371,7 @@ type NameSuggestions struct {
 // characters): their figures are in security_names.sql.
 func (s *Store) SearchSecNames(ctx context.Context, text string) (NameSuggestions, error) {
 	out := NameSuggestions{Vendors: []VendorHit{}, Products: []NameHit{}}
-	if notUTF8(text) {
+	if notUTF8(text) || len(text) > maxTextBytes {
 		return NameSuggestions{}, ErrBadFilter
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})

@@ -187,6 +187,8 @@ func TestSecurityListRefusals(t *testing.T) {
 		"/api/security-lists/cvelist?q=" + url.QueryEscape("CVE-2024\x00"),
 		"/api/security-lists/nvd?status=a%00b", // (status=Nope answered 400 before: it is a 200 with no rows now)
 		"/api/security-lists/nvd?status=%ff",
+		"/api/security-lists/kev?q=" + strings.Repeat("a", 201),
+		"/api/security-lists/cvelist?state=" + strings.Repeat("published&state=", 20) + "published",
 		"/api/security-lists/cvelist?q=%ff",
 		"/api/security-lists/kev?q=%c3%28",
 		"/api/security-lists/kev?sort=%ff",

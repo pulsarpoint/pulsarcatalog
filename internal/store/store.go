@@ -36,6 +36,9 @@ type Store struct {
 	// feeds holds the facet counts of the big security lists (security_feed_lists.go); nil in a view.
 	feeds *feedCache
 
+	// beforeFeedCount, when set (only by tests), is called right before a list's facets are counted.
+	beforeFeedCount func(key string)
+
 	// clock tells the time to the parts that expire what they keep (the security lists' counts); nil is time.Now.
 	clock func() time.Time
 
@@ -78,6 +81,13 @@ func (s *Store) now() time.Time {
 	}
 	return time.Now()
 }
+
+// The caps of a request's values: a search text, name or facet value is at most maxTextBytes bytes; a facet
+// (or the vendor filter) takes at most maxFacetValues values.
+const (
+	maxTextBytes   = 200
+	maxFacetValues = 20
+)
 
 // notUTF8 says whether any of the texts is not valid UTF-8, which Postgres refuses in a text.
 func notUTF8(texts ...string) bool {

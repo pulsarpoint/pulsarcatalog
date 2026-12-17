@@ -767,10 +767,10 @@ func TestEndOfLifeAPI(t *testing.T) {
 	it := l.Items[1]
 	if string(it["name"]) != `"nginx"` || string(it["releases"]) != "1" || string(it["cpes"]) != `["a:f5:nginx"]` || string(it["products"]) != "[]" ||
 		string(it["category"]) != `"server-app"` || string(it["label"]) != `"nginx"` || string(it["link"]) != `"https://endoflife.date/nginx"` ||
-		string(it["supported"]) != "1" || string(it["next_eol"]) != "null" {
+		string(it["supported"]) != "1" || string(it["unknown"]) != "0" || string(it["next_eol"]) != "null" {
 		t.Errorf("%v", it)
 	}
-	if m := l.Items[0]; string(m["releases"]) != "5" || string(m["supported"]) != "3" || string(m["next_eol"]) != `"2998-01-01"` {
+	if m := l.Items[0]; string(m["releases"]) != "5" || string(m["supported"]) != "3" || string(m["unknown"]) != "0" || string(m["next_eol"]) != `"2998-01-01"` {
 		t.Errorf("mixed %v", m)
 	}
 	if n := l.Items[2]; string(n["releases"]) != "0" || string(n["supported"]) != "0" || string(n["next_eol"]) != "null" {
@@ -877,6 +877,10 @@ func TestVulnerabilitiesByName(t *testing.T) {
 	errCode(t, e.do("GET", "/api/vulnerabilities?vendor=a&vendor=b&vproduct=x", "", "", c), 400, "bad_request")
 	// a NUL character, which Postgres refuses in a text, is a bad filter
 	for _, q := range []string{"vendor=%00", "vendor=fortinet&vproduct=%00", "vendor=a%00b", "product=%00"} {
+		errCode(t, e.do("GET", "/api/vulnerabilities?"+q, "", "", c), 400, "bad_request")
+	}
+	// the caps: a text over 200 bytes, more than 20 vendors
+	for _, q := range []string{"q=" + strings.Repeat("1", 201), "product=" + strings.Repeat("a", 201), strings.Repeat("vendor=a&", 21)} {
 		errCode(t, e.do("GET", "/api/vulnerabilities?"+q, "", "", c), 400, "bad_request")
 	}
 	// bytes that are not UTF-8 are as bad: Postgres would refuse them (a 500)

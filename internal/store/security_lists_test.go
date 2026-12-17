@@ -986,6 +986,38 @@ func TestEOLSupportedAndNextEOL(t *testing.T) {
 	}
 }
 
+// A release whose support is not known (not flagged, no date, not marked maintained) is neither supported nor
+// end of life: it is counted as unknown. Maintained without a date, and a future date without the mark, are supported.
+func TestEOLUnknownSupport(t *testing.T) {
+	st := catalogue(t)
+	ctx := t.Context()
+	prods := []security.EOLProduct{
+		{Name: "p", Label: "P", Releases: []security.EOLRelease{
+			{Cycle: "1", Label: "1"},                                            // unknown
+			{Cycle: "2", Label: "2", IsMaintained: true},                        // maintained, no date: supported
+			{Cycle: "3", Label: "3", EOLFrom: "2030-01-01"},                     // future date, not marked: supported
+			{Cycle: "4", Label: "4", EOLFrom: "2020-01-01", IsMaintained: true}, // date passed: end of life, whatever the mark
+			{Cycle: "5", Label: "5", IsEOL: true, IsMaintained: true}}},         // flagged: end of life
+		{Name: "q", Label: "Q", Releases: []security.EOLRelease{{Cycle: "1", Label: "1"}, {Cycle: "2", Label: "2"}}},
+	}
+	if err := st.ReplaceEOL(ctx, "h", prods, 0, 0, eolToday); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.EOLProducts(ctx, eolToday)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("%+v %v", rows, err)
+	}
+	if r := rows[0]; r.Releases != 5 || r.Supported != 2 || r.Unknown != 1 || r.NextEOL == nil || *r.NextEOL != "2030-01-01" {
+		t.Errorf("p: %+v", r)
+	}
+	if r := rows[1]; r.Releases != 2 || r.Supported != 0 || r.Unknown != 2 || r.NextEOL != nil {
+		t.Errorf("q: %+v", r)
+	}
+	if p, _, err := st.EOLProduct(ctx, "p", eolToday); err != nil || p.Supported != 2 || p.Unknown != 1 {
+		t.Errorf("detail: %+v %v", p, err)
+	}
+}
+
 // One rule: a product holding the CPE in product_cpes is linked, retired or not. The chip, the
 // linked filter and the count agree.
 func TestARetiredProductWithTheCPEIsLinkedEverywhere(t *testing.T) {

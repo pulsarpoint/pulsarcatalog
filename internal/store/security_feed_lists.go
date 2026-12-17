@@ -192,7 +192,7 @@ func (s *Store) feedCheck(ctx context.Context, key string, q FeedListQuery) (fee
 		o.secondSign, _ = signOf(q.ThenDir, q.Then)
 	}
 	o.byDefault = first == d.sorts[0] && o.sign == -1 && o.second == ""
-	if strings.ContainsRune(q.Q, 0) || notUTF8(q.Q, q.Sort, q.Dir, q.Then, q.ThenDir) {
+	if strings.ContainsRune(q.Q, 0) || notUTF8(q.Q, q.Sort, q.Dir, q.Then, q.ThenDir) || len(q.Q) > maxTextBytes {
 		return o, ErrBadFilter
 	}
 	text := strings.TrimSpace(q.Q)
@@ -211,6 +211,9 @@ func (s *Store) feedCheck(ctx context.Context, key string, q FeedListQuery) (fee
 		vals := q.Facets[name]
 		if len(vals) == 0 {
 			continue
+		}
+		if len(vals) > maxFacetValues || slices.ContainsFunc(vals, func(v string) bool { return len(v) > maxTextBytes }) {
+			return o, ErrBadFilter
 		}
 		if notUTF8(vals...) || slices.ContainsFunc(vals, func(v string) bool { return strings.ContainsRune(v, 0) }) {
 			return o, ErrBadFilter
@@ -287,11 +290,14 @@ type feedFacetSet struct {
 }
 
 // feedCache keeps the facets and totals of the three big lists (about 450 thousand rows each: a
-// count of them reads the table) per imported version (and for at most five minutes), so that a page of a list counts nothing
-// it counted before. A list that was never imported (no sec_feeds row) is never kept.
+// count of them reads the table) per imported version, and for at most five minutes, so that a page
+// of a list counts nothing it counted before. A list that was never imported (no sec_feeds row) is
+// never kept. Each list has its own count lock: a cold count of the CVE list holds up no other list,
+// and two requests that find one list cold count it once. mu guards the maps only, never a count.
 type feedCache struct {
-	mu sync.Mutex
-	m  map[string]feedCached
+	mu    sync.Mutex
+	m     map[string]feedCached
+	locks map[string]chan struct{}
 }
 
 type feedCached struct {
@@ -313,7 +319,39 @@ func (s *Store) feedStamp(ctx context.Context, key string) (string, error) {
 	return f.Version + "|" + strconv.FormatInt(f.ImportedAt.UnixMilli(), 10), nil
 }
 
-// feedFacets counts a list's facets and rows, of the big lists once per imported version.
+// kept is the list's cached set when it is of this stamp and not expired.
+func (c *feedCache) kept(key, stamp string, now time.Time) (feedFacetSet, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.m[key]
+	if ok && e.stamp == stamp && now.Sub(e.at) < feedCacheTTL {
+		return e.set, true
+	}
+	return feedFacetSet{}, false
+}
+
+// lock takes the list's count lock, or gives up when the request ends first; unlock is nil then.
+func (c *feedCache) lock(ctx context.Context, key string) (unlock func(), err error) {
+	c.mu.Lock()
+	if c.locks == nil {
+		c.locks = map[string]chan struct{}{}
+	}
+	l, ok := c.locks[key]
+	if !ok {
+		l = make(chan struct{}, 1)
+		c.locks[key] = l
+	}
+	c.mu.Unlock()
+	select {
+	case l <- struct{}{}:
+		return func() { <-l }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// feedFacets counts a list's facets and rows, of the big lists once per imported version (and
+// again after five minutes). A count that fails (the request ended, say) is not kept.
 func (s *Store) feedFacets(ctx context.Context, key string) (feedFacetSet, error) {
 	big := key == "cvelist" || key == "nvd" || key == "epss"
 	stamp := ""
@@ -323,13 +361,21 @@ func (s *Store) feedFacets(ctx context.Context, key string) (feedFacetSet, error
 			return feedFacetSet{}, err
 		}
 		if stamp != "" {
-			s.feeds.mu.Lock()
-			c, ok := s.feeds.m[key]
-			s.feeds.mu.Unlock()
-			if ok && c.stamp == stamp && s.now().Sub(c.at) < feedCacheTTL {
-				return c.set, nil
+			if set, ok := s.feeds.kept(key, stamp, s.now()); ok {
+				return set, nil
+			}
+			unlock, err := s.feeds.lock(ctx, key)
+			if err != nil {
+				return feedFacetSet{}, err
+			}
+			defer unlock()
+			if set, ok := s.feeds.kept(key, stamp, s.now()); ok { // counted while this request waited
+				return set, nil
 			}
 		}
+	}
+	if s.beforeFeedCount != nil {
+		s.beforeFeedCount(key)
 	}
 	set, err := s.countFeed(ctx, key)
 	if err != nil {
