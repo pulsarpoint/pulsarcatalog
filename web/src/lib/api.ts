@@ -74,10 +74,7 @@ export const api = {
 	setReplacedBy: (key: string, target: string) =>
 		request<{ ok: boolean }>('PUT', '/api/entries/' + encodeURIComponent(key) + '/replaced-by', { target }),
 	entrySecurity: (key: string) => request<EntrySecurity>('GET', '/api/entries/' + encodeURIComponent(key) + '/security'),
-	endOfLife: (params: URLSearchParams) => {
-		const q = params.toString();
-		return request<EolList>('GET', '/api/end-of-life' + (q ? '?' + q : ''));
-	},
+	endOfLife: () => request<EolList>('GET', '/api/end-of-life'),
 	endOfLifeProduct: (name: string) => request<EolDetail>('GET', '/api/end-of-life/' + encodeURIComponent(name)),
 	vendors: (params: URLSearchParams) => {
 		const q = params.toString();

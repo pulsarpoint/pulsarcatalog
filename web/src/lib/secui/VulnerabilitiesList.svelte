@@ -12,7 +12,7 @@
 	import { Label } from '$ui/label';
 	import * as Table from '$ui/table';
 	import { EXPLOIT_CHOICES } from './exploits';
-	import { NAMES_NOT_BUILT, emptyNote, emptyVulnFilters, isPinned, nameChips, namesNotBuilt, shownSort, vulnsHref, withSort, type VulnFilters } from './vulns';
+	import { NAMES_NOT_BUILT, emptyNote, emptyVulnFilters, headState, isPinned, menuItems, nameChips, namesNotBuilt, shownSort, sortWords, vulnsHref, withSort, type VulnFilters } from './vulns';
 	import type { CveList, SecuiHost, VulnSort } from './types';
 
 	let { list, filters, pinned, host }: { list: CveList; filters: VulnFilters; pinned: VulnSort | null; host: SecuiHost } = $props();
@@ -67,6 +67,10 @@
 	const chips = $derived(nameChips(f, list.names));
 	const pinnedNow = $derived(isPinned(shown, pinned));
 </script>
+
+{#snippet head(label: string, col: string)}
+	<SortMenuHead {label} state={headState(shown, col)} items={menuItems(shown, col)} words={sortWords(shown)} pinned={pinnedNow} busy={pinBusy} onchange={sortTo} onpin={togglePin} />
+{/snippet}
 
 <div class="space-y-4">
 	<div class="flex items-baseline justify-between gap-4">
@@ -151,12 +155,12 @@
 			<Table.Root>
 				<Table.Header>
 					<Table.Row>
-						<SortMenuHead label="CVE" col="cve" sort={shown} pinned={pinnedNow} busy={pinBusy} onchange={sortTo} onpin={togglePin} />
-						<SortMenuHead label="Published" col="published" sort={shown} pinned={pinnedNow} busy={pinBusy} onchange={sortTo} onpin={togglePin} />
-						<SortMenuHead label="Severity" col="severity" sort={shown} pinned={pinnedNow} busy={pinBusy} onchange={sortTo} onpin={togglePin} />
+						{@render head('CVE', 'cve')}
+						{@render head('Published', 'published')}
+						{@render head('Severity', 'severity')}
 						<Table.Head>KEV</Table.Head>
 						<Table.Head>Exploit</Table.Head>
-						<SortMenuHead label="EPSS" col="epss" sort={shown} pinned={pinnedNow} busy={pinBusy} onchange={sortTo} onpin={togglePin} />
+						{@render head('EPSS', 'epss')}
 						<Table.Head>Products</Table.Head>
 						<Table.Head>Title</Table.Head>
 					</Table.Row>

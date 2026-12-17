@@ -186,10 +186,15 @@ export type EolProduct = {
 	category: string;
 	link: string;
 	releases: number;
+	/** The releases that are not end of life today (UTC). */
+	supported: number;
+	/** The soonest end date after today among those, "YYYY-MM-DD"; null when none has one. */
+	next_eol: string | null;
 	cpes: string[];
 	products: CveProduct[] | null;
 };
-export type EolList = { items: EolProduct[]; page: number; page_size: number; has_more: boolean; total: number };
+/** The End of life list: every product, by name. */
+export type EolList = { items: EolProduct[]; total: number };
 /** One end-of-life product's page. */
 export type EolDetail = { product: EolProduct; releases: EolRelease[] };
 

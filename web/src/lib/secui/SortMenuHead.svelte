@@ -1,9 +1,10 @@
-<script lang="ts">
+<script lang="ts" generics="S">
 	// A sortable column's header with a menu (the shadcn column-header pattern): the button shows the
 	// column's label and where it stands in the sort; the menu sets its direction, adds it as the
-	// second level or removes it, and pins the sort. It holds no state of its own: props in, callbacks out.
-	// Shift+click does "Then by this column" at once. Copy this file with the sort helpers
-	// (headState, headLabel, menuItems, sortWords) of security.ts.
+	// second level or removes it, and (canPin) pins the sort. It holds no state of its own and knows
+	// no list: the caller gives the column's state, the sort each item leads to (items, S is the
+	// caller's sort) and the sort in words; props in, callbacks out.
+	// Shift+click does "Then by this column" at once.
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import Check from '@lucide/svelte/icons/check';
@@ -13,21 +14,19 @@
 	import { Button } from '$ui/button';
 	import * as DropdownMenu from '$ui/dropdown-menu';
 	import * as Table from '$ui/table';
-	import { headLabel, headState, menuItems, sortWords } from './vulns';
-	import type { VulnSort } from './types';
+	import { headLabel, type HeadState, type SortItems } from './sortmenu';
 
 	let {
 		label,
-		col,
-		sort,
-		pinned,
+		state,
+		items,
+		words,
+		pinned = false,
+		canPin = true,
 		busy = false,
 		onchange,
 		onpin
-	}: { label: string; col: string; sort: VulnSort; pinned: boolean; busy?: boolean; onchange: (next: VulnSort) => void; onpin: () => void } = $props();
-
-	const state = $derived(headState(sort, col));
-	const items = $derived(menuItems(sort, col));
+	}: { label: string; state: HeadState; items: SortItems<S>; words: string; pinned?: boolean; canPin?: boolean; busy?: boolean; onchange: (next: S) => void; onpin?: () => void } = $props();
 </script>
 
 <Table.Head aria-sort={state.level === 1 ? (state.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
@@ -60,12 +59,12 @@
 					{:else}
 						<ArrowDown class="size-3.5" aria-hidden="true" />
 					{/if}
-					{#if state.level === 1 && pinned}<Pin class="size-3 text-muted-foreground" aria-hidden="true" />{/if}
+					{#if canPin && state.level === 1 && pinned}<Pin class="size-3 text-muted-foreground" aria-hidden="true" />{/if}
 				</Button>
 			{/snippet}
 		</DropdownMenu.Trigger>
 		<DropdownMenu.Content align="start" class="min-w-52">
-			<DropdownMenu.Label class="font-normal text-muted-foreground">{sortWords(sort)}</DropdownMenu.Label>
+			<DropdownMenu.Label class="font-normal text-muted-foreground">{words}</DropdownMenu.Label>
 			<DropdownMenu.Separator />
 			<DropdownMenu.Item onSelect={() => onchange(items.asc)}>
 				<ArrowUp aria-hidden="true" /> Ascending
@@ -86,10 +85,12 @@
 					<DropdownMenu.Item onSelect={() => onchange(next)}>Remove from sort</DropdownMenu.Item>
 				{/if}
 			{/if}
-			<DropdownMenu.Separator />
-			<DropdownMenu.Item disabled={busy} onSelect={onpin}>
-				{#if pinned}<PinOff aria-hidden="true" /> Unpin this sort{:else}<Pin aria-hidden="true" /> Pin this sort as my default{/if}
-			</DropdownMenu.Item>
+			{#if canPin}
+				<DropdownMenu.Separator />
+				<DropdownMenu.Item disabled={busy} onSelect={() => onpin?.()}>
+					{#if pinned}<PinOff aria-hidden="true" /> Unpin this sort{:else}<Pin aria-hidden="true" /> Pin this sort as my default{/if}
+				</DropdownMenu.Item>
+			{/if}
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>
 </Table.Head>

@@ -1,3 +1,4 @@
+import { headLabel, type HeadState, type SortItems } from './sortmenu';
 import type { AffectedName, Condition, ConditionGroup, ConditionName, CpeMatch, CpeRefused, FilterNames, VulnSort } from './types';
 
 /**
@@ -100,20 +101,14 @@ export function isPinned(shown: VulnSort, pinned: VulnSort | null): boolean {
 }
 
 /** Where a column stands in a sort: level 1 (first), 2 (second) or 0 (not in it), and its direction there. */
-export function headState(sort: VulnSort, col: string): { level: 0 | 1 | 2; dir: 'asc' | 'desc' | '' } {
+export function headState(sort: VulnSort, col: string): HeadState {
 	const n = normalSort(sort);
 	if (n.sort === col) return { level: 1, dir: n.dir === 'asc' ? 'asc' : 'desc' };
 	if (n.then === col) return { level: 2, dir: n.thendir === 'asc' ? 'asc' : 'desc' };
 	return { level: 0, dir: '' };
 }
 
-/** The aria-label of a column's menu button: its label, its state in words, "sort options". */
-export function headLabel(label: string, state: { level: 0 | 1 | 2; dir: 'asc' | 'desc' | '' }): string {
-	const way = state.dir === 'asc' ? 'ascending' : 'descending';
-	if (state.level === 1) return label + ': sorted ' + way + ' — sort options';
-	if (state.level === 2) return label + ': second level, ' + way + ' — sort options';
-	return label + ': not sorted — sort options';
-}
+export { headLabel };
 
 /**
  * The sort each item of a column's menu leads to: asc and desc (the second level's direction on
@@ -122,7 +117,7 @@ export function headLabel(label: string, state: { level: 0 | 1 | 2; dir: 'asc' |
  * highest first; else null) and remove (the second-level column leaves; the first-level column
  * hands over to the second level; null for a column that is the only level or not in the sort).
  */
-export function menuItems(sort: VulnSort, col: string): { asc: VulnSort; desc: VulnSort; thenBy: VulnSort | null; remove: VulnSort | null } {
+export function menuItems(sort: VulnSort, col: string): SortItems<VulnSort> {
 	const n = normalSort(sort);
 	const st = headState(n, col);
 	const dirTo = (dir: 'asc' | 'desc'): VulnSort => (st.level === 2 ? { ...n, thendir: dir } : chooseFirst({ ...n, dir }, col));
