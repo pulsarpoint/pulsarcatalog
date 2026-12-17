@@ -3,6 +3,7 @@ package catalog_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -1071,10 +1072,125 @@ func TestATargetThatHoldsAV1SetIsWrittenOver(t *testing.T) {
 	if _, ok := parts[oldPart]; ok {
 		t.Error("the v1 part is still there")
 	}
-	// the parts of the pointer before stay (the clean-up keeps what either pointer names)
-	for k, size := range partsOf(next.Pointer) {
-		if got, ok := parts[k]; !ok || got != size {
-			t.Errorf("part %s: %d %v, want %d", k, got, ok, size)
+	// the clean-up keeps what either pointer names: the parts of the pointer before and of the
+	// new one are all there
+	for _, p := range []secset.Pointer{first.Pointer, next.Pointer} {
+		for k, size := range partsOf(p) {
+			if got, ok := parts[k]; !ok || got != size {
+				t.Errorf("part %s: %d %v, want %d", k, got, ok, size)
+			}
 		}
+	}
+}
+
+// The upgrade as a whole. As the release before leaves it: the lists imported without
+// end-of-life (no import of it, feeds.eol has no version), a v1 pointer stored in sec_set, and
+// the same v1 pointer and its parts on the target. The v1 pointer names the real parts of the
+// fixture's set that are not end-of-life (the 26 other parts, whose rows and so names do not
+// change). With this release a make waits, and the push fails and changes nothing on the target;
+// once end-of-life is imported a v2 set is made and pushed with nothing done by hand: the puts
+// are the three eol parts and the pointer, and nothing is deleted.
+func TestTheUpgradeFromV1HealsWhenEndOfLifeIsImported(t *testing.T) {
+	e := newEnv(t)
+	var now time.Time
+	svc := securitySet(t, e, &now) // the lists as the fixture's helper imports them, and a v2 set from them
+	ctx := t.Context()
+	id := e.addSecurity(svc, "r2")
+	v2 := e.storedSecurity()
+
+	// the v1 text: v2's without feeds.eol and the eol parts, its format v1
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(v2.Raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	var feeds map[string]json.RawMessage
+	if err := json.Unmarshal(doc["feeds"], &feeds); err != nil {
+		t.Fatal(err)
+	}
+	delete(feeds, "eol")
+	var refs []secset.PartRef
+	for _, ref := range v2.Pointer.Parts {
+		if !strings.HasPrefix(ref.Name, "eol-") {
+			refs = append(refs, ref)
+		}
+	}
+	if len(refs) != len(v2.Pointer.Parts)-3 {
+		t.Fatalf("%d parts of %d are not end-of-life", len(refs), len(v2.Pointer.Parts))
+	}
+	var err error
+	if doc["feeds"], err = json.Marshal(feeds); err != nil {
+		t.Fatal(err)
+	}
+	if doc["parts"], err = json.Marshal(refs); err != nil {
+		t.Fatal(err)
+	}
+	doc["format"] = json.RawMessage(`"pulsarcatalog-security/v1"`)
+	v1b, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1 := string(v1b)
+
+	// the database as the release before left it: no end-of-life import, the v1 pointer stored
+	e.exec(`DELETE FROM sec_eol_products`)
+	e.exec(`DELETE FROM sec_feeds WHERE name = 'eol'`)
+	e.exec(`UPDATE sec_set SET pointer = $1`, v1)
+	// the target holds the v1 pointer and its parts
+	bucket := e.bucket("r2")
+	if err := bucket.WriteAll(ctx, publish.SecurityLatestKey, []byte(v1), nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range refs {
+		data, ok, err := e.st.SecurityPartData(ctx, ref.SHA256)
+		if err != nil || !ok {
+			t.Fatalf("part %s: %v %v", ref.Name, ok, err)
+		}
+		if err := bucket.WriteAll(ctx, publish.SecurityPartKey(ref.SHA256), data, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rawBefore, partsBefore := e.securityIn("r2")
+	if rawBefore != v1 || len(partsBefore) != len(refs) {
+		t.Fatalf("the target holds %.60s… and %d parts", rawBefore, len(partsBefore))
+	}
+
+	// this release: the make waits, the push fails, the bucket is untouched
+	rec := e.record("r2")
+	made, waits, err := svc.MakeSecuritySet(ctx)
+	if err != nil || made || !strings.Contains(waits, "the list eol was never imported") {
+		t.Fatalf("MakeSecuritySet = %v, %q, %v", made, waits, err)
+	}
+	r := e.pushSecurity(svc, id, false, catalog.Failed)
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "the stored security set cannot be read") {
+		t.Fatalf("%+v", r)
+	}
+	if ops := rec.take(); count(ops, "put ") != 0 || count(ops, "delete ") != 0 {
+		t.Fatalf("calls %v", ops)
+	}
+	if raw, parts := e.securityIn("r2"); raw != rawBefore || !maps.Equal(parts, partsBefore) {
+		t.Fatalf("the target changed: %.60s… %d parts", raw, len(parts))
+	}
+	if st := e.securityTarget("r2"); st.err != "" || st.pointer != "" {
+		t.Fatalf("the failure is recorded on the target: %+v", st)
+	}
+
+	// end-of-life is imported: a v2 set is made and the push succeeds
+	if err := e.st.ReplaceEOL(ctx, strings.Repeat("0e0f", 16), fixtureEOL, 0, 0, securityAt.Add(7*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	makeSecurity(t, svc, true)
+	set := e.storedSecurity()
+	if set.Pointer.Format != secset.Format || len(set.Pointer.Parts) != len(refs)+3 {
+		t.Fatalf("the set made: %s with %d parts", set.Pointer.Format, len(set.Pointer.Parts))
+	}
+	rec.take()
+	e.pushSecurity(svc, id, false, catalog.Pushed)
+	ops := rec.take()
+	if count(ops, "put ") != 4 || count(ops, putPointer) != 1 || count(ops, putPart) != 3 || count(ops, "delete ") != 0 {
+		t.Fatalf("calls %v", ops)
+	}
+	e.holdsSet("r2", set.Pointer, set.Raw)
+	if _, parts := e.securityIn("r2"); !maps.Equal(parts, partsOf(set.Pointer)) {
+		t.Fatalf("the target holds %d parts, the set names %d", len(parts), len(set.Pointer.Parts))
 	}
 }

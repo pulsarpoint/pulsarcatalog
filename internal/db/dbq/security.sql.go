@@ -2708,7 +2708,7 @@ type SaveSecFeedParams struct {
 
 // Recording a list's version also ends its import that was not whole (sec_imports_open,
 // amendment 12), in this one statement: a view of the database holds either the version and no
-// mark, or the mark. A list with no mark (the five small ones) loses nothing.
+// mark, or the mark. A list with no mark (the six small ones) loses nothing.
 func (q *Queries) SaveSecFeed(ctx context.Context, arg SaveSecFeedParams) error {
 	_, err := q.db.ExecContext(ctx, saveSecFeed,
 		arg.Name,
