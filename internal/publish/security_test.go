@@ -29,7 +29,7 @@ func securityPointer(t *testing.T, data []byte) string {
 	t.Helper()
 	f := secset.Feed{Version: "v1", ImportedAt: "2026-12-15T00:00:00.000Z"}
 	p := secset.Pointer{Format: secset.Format, MadeAt: "2026-12-15T00:30:00.000Z",
-		Feeds:        secset.Feeds{CVEList: f, NVD: f, KEV: f, EPSS: f, ExploitDB: f, Metasploit: f, PoCGitHub: f},
+		Feeds:        secset.Feeds{CVEList: f, NVD: f, KEV: f, EPSS: f, ExploitDB: f, Metasploit: f, PoCGitHub: f, EOL: f},
 		NamesBuiltAt: "2026-12-15T00:10:00.000Z",
 		Parts:        []secset.PartRef{{Name: "cves-2024", SHA256: shaOf(data), Bytes: int64(len(data)), Rows: 1}}}
 	raw, err := p.Marshal()
@@ -161,7 +161,7 @@ func TestASecurityPointerIsReadStrictly(t *testing.T) {
 	}
 	good := securityPointer(t, []byte("part"))
 	for name, s := range map[string]string{
-		"a v2 format":      strings.Replace(good, secset.Format, "pulsarcatalog-security/v2", 1),
+		"a v3 format":      strings.Replace(good, secset.Format, "pulsarcatalog-security/v3", 1),
 		"an unknown field": strings.Replace(good, `{"format":`, `{"extra":1,"format":`, 1),
 		"over the cap":     good + strings.Repeat(" ", secset.MaxPointer),
 		"white space":      good + "\n",
@@ -203,7 +203,7 @@ func TestThePointerIsWrittenAsMade(t *testing.T) {
 	}
 	other := memblob.OpenBucket(nil)
 	defer other.Close()
-	for _, bad := range []string{raw + "\n", strings.Replace(raw, secset.Format, "pulsarcatalog-security/v2", 1), "{}", ""} {
+	for _, bad := range []string{raw + "\n", strings.Replace(raw, secset.Format, "pulsarcatalog-security/v3", 1), "{}", ""} {
 		if err := publish.WriteSecurityPointer(ctx, other, bad); err == nil {
 			t.Errorf("%q written", bad)
 		}

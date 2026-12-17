@@ -114,7 +114,7 @@ func secSetInputs(ctx context.Context, q *dbq.Queries, rule int) (SecSetInputs, 
 		name string
 		to   *secset.Feed
 	}{{"cvelist", &in.Feeds.CVEList}, {"nvd", &in.Feeds.NVD}, {"kev", &in.Feeds.KEV}, {"epss", &in.Feeds.EPSS},
-		{"exploitdb", &in.Feeds.ExploitDB}, {"metasploit", &in.Feeds.Metasploit}, {"pocgithub", &in.Feeds.PoCGitHub}}
+		{"exploitdb", &in.Feeds.ExploitDB}, {"metasploit", &in.Feeds.Metasploit}, {"pocgithub", &in.Feeds.PoCGitHub}, {"eol", &in.Feeds.EOL}}
 	for _, f := range order {
 		*f.to = stored[f.name]
 	}
@@ -165,9 +165,10 @@ func secSetInputs(ctx context.Context, q *dbq.Queries, rule int) (SecSetInputs, 
 // ReadSecuritySet reads the inputs and, when a set can be made, hands every row of it to each,
 // all in one REPEATABLE READ, READ ONLY transaction: a write that commits meanwhile is wholly out.
 // The parts come in the order cves, matches, configurations, affected, cve-names (each year by
-// year), kev, epss, exploits, exploit-levels, names, refused, vendors; the rows of one part
+// year), kev, epss, exploits, exploit-levels, names, refused, vendors, eol-products, eol-cpes,
+// eol-releases; the rows of one part
 // together, in the part's key order, byte by byte (COLLATE "C"; numbers as numbers). Every row
-// but those of names and vendors names a CVE of sec_cves (amendment 4); the match,
+// but those of names, vendors and the three end-of-life kinds names a CVE of sec_cves (amendment 4); the match,
 // configuration, affected and refused rows of a record or NVD item not read since the last
 // upgrade are left out (amendment 3). The rows are streamed: one statement per kind, read row by
 // row, never a whole table in memory. An error of each ends the read and is returned as it is.
@@ -289,6 +290,11 @@ LEFT JOIN sec_nvd n ON n.cve_id = r.cve_id
 WHERE %s
 ORDER BY r.cve_id COLLATE "C", r.source COLLATE "C", r.ord`, fmt.Sprintf(setRowRead, "r")), scanSetRefused},
 	{"vendors", `SELECT vendor_key, vendor, cves FROM sec_vendors ORDER BY vendor_key COLLATE "C"`, scanSetVendor},
+	{"eol-products", `SELECT name, label, category, link FROM sec_eol_products ORDER BY name COLLATE "C"`, scanSetEOLProduct},
+	{"eol-cpes", `SELECT name, part, vendor, product FROM sec_eol_cpes
+ORDER BY name COLLATE "C", part COLLATE "C", vendor COLLATE "C", product COLLATE "C"`, scanSetEOLCPE},
+	{"eol-releases", `SELECT name, ord, cycle, label, release_date, eol_from, eoas_from, is_eol, is_maintained, is_lts, latest, latest_date
+FROM sec_eol_releases ORDER BY name COLLATE "C", ord`, scanSetEOLRelease},
 }
 
 func scanSetCVE(rows *sql.Rows) (secset.Row, error) {
@@ -443,7 +449,30 @@ func scanSetVendor(rows *sql.Rows) (secset.Row, error) {
 	return r, err
 }
 
-// importFeed refuses a list whose import is not marked while it is not whole: the five small
+func scanSetEOLProduct(rows *sql.Rows) (secset.Row, error) {
+	var r secset.EOLProduct
+	err := rows.Scan(&r.Name, &r.Label, &r.Category, &r.Link)
+	return r, err
+}
+
+func scanSetEOLCPE(rows *sql.Rows) (secset.Row, error) {
+	var r secset.EOLCPE
+	err := rows.Scan(&r.Name, &r.Part, &r.Vendor, &r.Product)
+	return r, err
+}
+
+func scanSetEOLRelease(rows *sql.Rows) (secset.Row, error) {
+	var r secset.EOLRelease
+	var release, eol, eoas, latest sql.NullTime
+	if err := rows.Scan(&r.Name, &r.Ord, &r.Cycle, &r.Label, &release, &eol, &eoas, &r.IsEOL, &r.IsMaintained, &r.IsLTS,
+		&r.Latest, &latest); err != nil {
+		return nil, err
+	}
+	r.ReleaseDate, r.EOLFrom, r.EOASFrom, r.LatestDate = setDate(release), setDate(eol), setDate(eoas), setDate(latest)
+	return r, nil
+}
+
+// importFeed refuses a list whose import is not marked while it is not whole: the six small
 // lists replace their rows and record their version in one transaction.
 func importFeed(feed string) error {
 	if feed != string(security.CVEList) && feed != string(security.NVD) {

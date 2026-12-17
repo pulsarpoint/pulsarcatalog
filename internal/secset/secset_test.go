@@ -248,9 +248,19 @@ func TestARowsFieldsAreInTheContractsOrder(t *testing.T) {
 		{Vendor{VendorKey: "v", Vendor: "V", CVEs: 3},
 			"vendors",
 			"vendor_key, vendor, cves"},
+		{EOLProduct{Name: "n", Label: "l", Category: "c", Link: "u"},
+			"eol-products",
+			"name, label, category, link"},
+		{EOLCPE{Name: "n", Part: "a", Vendor: "v", Product: "p"},
+			"eol-cpes",
+			"name, part, vendor, product"},
+		{EOLRelease{Name: "n", Ord: 1, Cycle: "c", Label: "l", ReleaseDate: day, EOLFrom: day, EOASFrom: day, IsEOL: true,
+			IsMaintained: true, IsLTS: true, Latest: "1", LatestDate: day},
+			"eol-releases",
+			"name, ord, cycle, label, release_date, eol_from, eoas_from, is_eol, is_maintained, is_lts, latest, latest_date"},
 	}
-	if len(cases) != 12 {
-		t.Fatalf("%d row types, want 12", len(cases))
+	if len(cases) != 15 {
+		t.Fatalf("%d row types, want 15", len(cases))
 	}
 	for _, c := range cases {
 		if got := c.row.PartName(); got != c.part {
@@ -395,7 +405,8 @@ func validPointer() Pointer {
 		Format: Format,
 		MadeAt: "2026-12-15T09:00:00.000Z",
 		Feeds: Feeds{CVEList: f("cvelist-v"), NVD: f("nvd-v"), KEV: Feed{Version: "kev-v", ImportedAt: "2026-12-15T07:00:00.123Z"},
-			EPSS: f("epss-v"), ExploitDB: f("exploitdb-v"), Metasploit: f("metasploit-v"), PoCGitHub: f("pocgithub-v")},
+			EPSS: f("epss-v"), ExploitDB: f("exploitdb-v"), Metasploit: f("metasploit-v"), PoCGitHub: f("pocgithub-v"),
+			EOL: Feed{Version: strings.Repeat("0e0f", 16), ImportedAt: "2026-12-15T06:07:00.000Z"}},
 		NamesBuiltAt: "2026-12-15T08:00:00.000Z",
 		Parts: []PartRef{
 			{Name: "cves-2024", SHA256: hashA, Bytes: 1234, Rows: 39924},
@@ -452,7 +463,8 @@ func TestThePointerIsStrict(t *testing.T) {
 	}
 
 	values := map[string]func(*Pointer){
-		"format v2":         func(p *Pointer) { p.Format = "pulsarcatalog-security/v2" },
+		"format v3":         func(p *Pointer) { p.Format = "pulsarcatalog-security/v3" },
+		"format v1":         func(p *Pointer) { p.Format = FormatV1 },
 		"a part secrets":    func(p *Pointer) { p.Parts[1].Name = "secrets" },
 		"a part cves-24":    func(p *Pointer) { p.Parts[1].Name = "cves-24" },
 		"two parts kev":     func(p *Pointer) { p.Parts[1].Name = "kev" },
@@ -541,8 +553,8 @@ func TestAPointerThatIsNotWholeIsRefused(t *testing.T) {
 		{name: "a space after a colon", text: strings.Replace(valid, `"format":`, `"format": `, 1)},
 		{name: "a trailing newline", text: valid + "\n"},
 		{name: "keys in another order", text: strings.Replace(valid,
-			`{"format":"pulsarcatalog-security/v1","made_at":"2026-12-15T09:00:00.000Z",`,
-			`{"made_at":"2026-12-15T09:00:00.000Z","format":"pulsarcatalog-security/v1",`, 1)},
+			`{"format":"pulsarcatalog-security/v2","made_at":"2026-12-15T09:00:00.000Z",`,
+			`{"made_at":"2026-12-15T09:00:00.000Z","format":"pulsarcatalog-security/v2",`, 1)},
 	}
 	for _, c := range cases {
 		text := c.text
@@ -571,7 +583,7 @@ func TestAPointerThatIsNotWholeIsRefused(t *testing.T) {
 		t.Errorf("a space after a colon: %v, want the error at byte %d", err, at)
 	}
 
-	// Each of the seven lists is checked: an empty version, and an imported_at that is not a time.
+	// Each of the eight lists is checked: an empty version, and an imported_at that is not a time.
 	lists := map[string]func(*Pointer) *Feed{
 		"cvelist":    func(p *Pointer) *Feed { return &p.Feeds.CVEList },
 		"nvd":        func(p *Pointer) *Feed { return &p.Feeds.NVD },
@@ -580,8 +592,9 @@ func TestAPointerThatIsNotWholeIsRefused(t *testing.T) {
 		"exploitdb":  func(p *Pointer) *Feed { return &p.Feeds.ExploitDB },
 		"metasploit": func(p *Pointer) *Feed { return &p.Feeds.Metasploit },
 		"pocgithub":  func(p *Pointer) *Feed { return &p.Feeds.PoCGitHub },
+		"eol":        func(p *Pointer) *Feed { return &p.Feeds.EOL },
 	}
-	if len(lists) != 7 {
+	if len(lists) != 8 {
 		t.Fatalf("%d lists", len(lists))
 	}
 	for name, feed := range lists {
@@ -617,12 +630,14 @@ func TestAPointerThatIsNotWholeIsRefused(t *testing.T) {
 	}
 
 	for _, name := range []string{"cves-2024", "cves-1999", "matches-2026", "configurations-2024", "affected-2024", "cve-names-2024",
-		"kev", "epss", "exploits", "exploit-levels", "names", "refused", "vendors"} {
+		"kev", "epss", "exploits", "exploit-levels", "names", "refused", "vendors",
+		"eol-products", "eol-cpes", "eol-releases"} {
 		if !KnownPart(name) {
 			t.Errorf("KnownPart(%q) is false", name)
 		}
 	}
-	for _, name := range []string{"kev-2024", "refused-2024", "cves-", "cves-24", "cves-20245", "cves-2o24", "secrets", "", "cves", "names-2024", "cve-names"} {
+	for _, name := range []string{"kev-2024", "refused-2024", "cves-", "cves-24", "cves-20245", "cves-2o24", "secrets", "", "cves", "names-2024", "cve-names",
+		"eol", "eol-products-2024", "eol-release"} {
 		if KnownPart(name) {
 			t.Errorf("KnownPart(%q) is true", name)
 		}
@@ -714,5 +729,55 @@ func TestAPartIsReadAsStrictlyAsItIsWritten(t *testing.T) {
 	}
 	if n, err := ReadPart(data, none); err != nil || n != int64(len(rows)) {
 		t.Errorf("the writer's own part: %d, %v", n, err)
+	}
+}
+
+func TestTheEOLRowsAreWrittenAsTheContractSays(t *testing.T) {
+	for _, c := range []struct {
+		row  Row
+		part string
+		want string
+	}{
+		{EOLProduct{Name: "acme-widget", Label: "Acme <Widget> & Co", Category: "app", Link: "https://endoflife.date/acme-widget"},
+			"eol-products",
+			`{"name":"acme-widget","label":"Acme <Widget> & Co","category":"app","link":"https://endoflife.date/acme-widget"}`},
+		{EOLCPE{Name: "acme-widget", Part: "a", Vendor: "acme", Product: "widget"},
+			"eol-cpes",
+			`{"name":"acme-widget","part":"a","vendor":"acme","product":"widget"}`},
+		{EOLRelease{Name: "acme-widget", Ord: 0, Cycle: "3", Label: "3", ReleaseDate: "2025-03-01", EOLFrom: "2099-01-01",
+			EOASFrom: "2027-06-01", IsMaintained: true, IsLTS: true, Latest: "3.4.1", LatestDate: "2026-11-20"},
+			"eol-releases",
+			`{"name":"acme-widget","ord":0,"cycle":"3","label":"3","release_date":"2025-03-01","eol_from":"2099-01-01","eoas_from":"2027-06-01","is_eol":false,"is_maintained":true,"is_lts":true,"latest":"3.4.1","latest_date":"2026-11-20"}`},
+		{EOLRelease{Name: "acme-widget", Ord: 2, Cycle: "1", Label: "1", IsEOL: true},
+			"eol-releases",
+			`{"name":"acme-widget","ord":2,"cycle":"1","label":"1","is_eol":true,"is_maintained":false,"is_lts":false,"latest":""}`},
+	} {
+		if got := line(t, c.row); got != c.want {
+			t.Errorf("%T:\n got %s\nwant %s", c.row, got, c.want)
+		}
+		if got := c.row.PartName(); got != c.part {
+			t.Errorf("%T: part %q, want %q", c.row, got, c.part)
+		}
+	}
+}
+
+func TestTheEOLPartsAreKnown(t *testing.T) {
+	for _, name := range []string{"eol-products", "eol-cpes", "eol-releases"} {
+		if !KnownPart(name) {
+			t.Errorf("KnownPart(%q) is false", name)
+		}
+	}
+	for _, name := range []string{"eol", "eol-products-2024", "eol-release"} {
+		if KnownPart(name) {
+			t.Errorf("KnownPart(%q) is true", name)
+		}
+	}
+}
+
+func TestAPointerWithoutEOLIsNotWhole(t *testing.T) {
+	p := validPointer()
+	p.Feeds.EOL = Feed{}
+	if err := p.Validate(); err == nil || !strings.Contains(err.Error(), "feeds.eol has no version") {
+		t.Errorf("Validate: %v", err)
 	}
 }

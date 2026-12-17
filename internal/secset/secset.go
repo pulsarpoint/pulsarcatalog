@@ -23,7 +23,10 @@ import (
 )
 
 // Format is the pointer's format; a change of any part's shape is a new one.
-const Format = "pulsarcatalog-security/v1"
+const Format = "pulsarcatalog-security/v2"
+
+// FormatV1 is the format before end-of-life was the eighth list: a pointer of it is not read.
+const FormatV1 = "pulsarcatalog-security/v1"
 
 // Maker is raised when the make's bytes change for the same rows (a field's form, the
 // compression level), so a set made by another Maker is made again.
@@ -44,7 +47,7 @@ type Feed struct {
 	ImportedAt string `json:"imported_at"`
 }
 
-// Feeds is the seven lists of the set, exactly these keys in this order.
+// Feeds is the eight lists of the set, exactly these keys in this order.
 type Feeds struct {
 	CVEList    Feed `json:"cvelist"`
 	NVD        Feed `json:"nvd"`
@@ -53,6 +56,7 @@ type Feeds struct {
 	ExploitDB  Feed `json:"exploitdb"`
 	Metasploit Feed `json:"metasploit"`
 	PoCGitHub  Feed `json:"pocgithub"`
+	EOL        Feed `json:"eol"`
 }
 
 func (f Feeds) named() []struct {
@@ -63,7 +67,7 @@ func (f Feeds) named() []struct {
 		name string
 		feed Feed
 	}{{"cvelist", f.CVEList}, {"nvd", f.NVD}, {"kev", f.KEV}, {"epss", f.EPSS},
-		{"exploitdb", f.ExploitDB}, {"metasploit", f.Metasploit}, {"pocgithub", f.PoCGitHub}}
+		{"exploitdb", f.ExploitDB}, {"metasploit", f.Metasploit}, {"pocgithub", f.PoCGitHub}, {"eol", f.EOL}}
 }
 
 // PartRef is one part a pointer names: its name, the SHA-256 of its bytes (lowercase hex, also
@@ -103,7 +107,7 @@ func isSHA256(s string) bool {
 	return true
 }
 
-// Validate says whether p is whole: the format; each of the seven lists with a version (UTF-8) and an
+// Validate says whether p is whole: the format; each of the eight lists with a version (UTF-8) and an
 // imported_at in TimeFormat; made_at and names_built_at in TimeFormat; at least one part and one
 // cves-<year> part; each part a known name, once, with a SHA-256 of 64 lowercase hex digits and
 // bytes and rows of at least 1. A pointer that is not whole is never read as "this data was
@@ -217,7 +221,8 @@ func (p Pointer) SameInputs(q Pointer) bool {
 // The kinds of part: one part of a yearly kind per year that has rows, and one of each whole kind.
 var (
 	yearlyKinds = []string{"cves", "matches", "configurations", "affected", "cve-names"}
-	wholeKinds  = []string{"kev", "epss", "exploits", "exploit-levels", "names", "refused", "vendors"}
+	wholeKinds  = []string{"kev", "epss", "exploits", "exploit-levels", "names", "refused", "vendors",
+		"eol-products", "eol-cpes", "eol-releases"}
 )
 
 func fourDigits(s string) bool {

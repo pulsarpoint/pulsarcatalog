@@ -2,14 +2,14 @@
 
 A small set exactly as the real make gives it: `latest.json` is the pointer
 (`v1/security/latest.json` in a target) and `parts/<sha256>.jsonl.gz` are its parts
-(`v1/security/parts/<sha256>.jsonl.gz`). The format is `pulsarcatalog-security/v1`; the full
+(`v1/security/parts/<sha256>.jsonl.gz`). The format is `pulsarcatalog-security/v2`; the full
 contract is in PulsarCatalog's
 `docs/superpowers/specs/2026-12-14-security-data-in-pulsarprotect-design.md`, "The published set
 (the contract)". The rules a reader needs are repeated below ("Reading a part"), as the spec is
 not copied with this folder.
 
 It is for PulsarProtect: its plan B copies this folder as the input of its loader's tests. The
-set is small (26 parts, 8,391 bytes) but holds every case of the contract a reader must handle
+set is small (29 parts, 8,890 bytes) but holds every case of the contract a reader must handle
 (the table below); `internal/catalog/security_set_test.go`
 (`TestTheSecurityFixtureIsWhatTheMakeGives`) checks each case is where this table says, so none
 is here by luck.
@@ -56,7 +56,8 @@ What a reader must know to read this folder (the full contract is the spec named
   Postgres' digits (`7.5`, `10.0`, `0.00043`): read them as decimals, not through a float.
 - Rows are in the order of the part's key, each text compared byte by byte (`CVE-2099-10000`
   before `CVE-2099-1001`).
-- Every row names a CVE of a `cves-<year>` part, except `names` and `vendors`, which name none.
+- Every row names a CVE of a `cves-<year>` part, except those of `names`, `vendors`, `eol-products`,
+  `eol-cpes` and `eol-releases`, which name none.
 - A match row has `configuration_ord` when it stands in a kept expression (find it in
   `configurations-<year>` by CVE, `source` and `configuration_ord`), `affected_entry` when it
   came from an `affected` entry's CPE list (the `affected` rows of that CVE and `source` with
@@ -115,6 +116,7 @@ Every time in the set is fixed, so the same code gives the same bytes. The lists
 | `exploitdb` | the SHA-256 of `exploitdb.csv` | `2026-12-15T00:04:00.000Z` |
 | `metasploit` | the SHA-256 of `metasploit.json` | `2026-12-15T00:05:00.000Z` |
 | `pocgithub` | `pocgithub-fixture-1` | `2026-12-15T00:06:00.000Z` |
+| `eol` | `0e0f` repeated 16 times (64 characters) | `2026-12-15T00:07:00.000Z` |
 
 No store write stamps the wall clock into a column that is published (the times of the rows are
 the sources' own), so no column is fixed by SQL for determinism; the rows carry no database id.
@@ -139,6 +141,8 @@ imports do:
   `internal/security/testdata/`, fetched by their own readers from a server of the test.
 - EPSS and PoC-in-GitHub: written in the test (`fixtureEPSS`, `fixturePoC`), there being no file
   of either under `internal/security/testdata/`.
+- End-of-life: written in the test (`fixtureEOL`), through the store's `ReplaceEOL`, there being
+  no file of it under `internal/security/testdata/`.
 - The names for search: built once (`BuildSecNames`).
 - Then, by SQL, after the names were built: `sec_cves.record_hash` of `CVE-2025-1000` and
   `sec_nvd.item_hash` of `CVE-2099-1002` are emptied, as a migration that clears the marks
@@ -148,7 +152,7 @@ imports do:
 Several lists name CVEs the CVE list does not have (the NVD's `CVE-2024-0001`, EPSS's
 `CVE-2024-0001`, Exploit-DB's `CVE-2009-3699` and `CVE-2021-45046`, Metasploit's `CVE-2007-4387`
 and `CVE-2009-1234`): their rows are left out, as the contract says (every row names a CVE of a
-`cves-<year>` part). `names` and `vendors` are published whole.
+`cves-<year>` part). `names`, `vendors` and the three end-of-life kinds are published whole.
 
 ## The parts
 
@@ -170,6 +174,9 @@ and `CVE-2009-1234`): their rows are left out, as the contract says (every row n
 | `cves-2024` | 3 | 649 |
 | `cves-2025` | 1 | 365 |
 | `cves-2099` | 9 | 774 |
+| `eol-cpes` | 2 | 86 |
+| `eol-products` | 2 | 139 |
+| `eol-releases` | 4 | 274 |
 | `epss` | 4 | 141 |
 | `exploit-levels` | 5 | 170 |
 | `exploits` | 4 | 863 |
@@ -181,14 +188,14 @@ and `CVE-2009-1234`): their rows are left out, as the contract says (every row n
 | `refused` | 5 | 236 |
 | `vendors` | 5 | 153 |
 
-Every one of the twelve kinds is there, the yearly ones in five years (2013, 2021, 2024, 2025,
+Every one of the fifteen kinds is there, the yearly ones in five years (2013, 2021, 2024, 2025,
 2099; not every kind in every year: `cves-2025` has no `affected-2025` beside it, see below).
 
 ## The cases of the contract, and where each is
 
 | case | where |
 | --- | --- |
-| every one of the twelve kinds of part | the table above |
+| every one of the fifteen kinds of part | the table above |
 | two years or more | `cves-2013`, `-2021`, `-2024`, `-2025`, `-2099` |
 | a match with `version_form` `any` | `CVE-2024-6387` (`matches-2024`, `cna` 0) |
 | a match with `version_form` `na` | `CVE-2099-1007` (`cna` 0, `cpe:2.3:h:acme:router:-:…`) |
@@ -236,7 +243,12 @@ Every one of the twelve kinds is there, the yearly ones in five years (2013, 202
 | an exploit without `published` | `CVE-2099-10000` |
 | U+2028 and U+2029 raw in a line | `CVE-2099-10000` (the `details` of its exploit) |
 | `<`, `>` and `&` written as they are | `CVE-2024-6387` (the `details` of its PoC-in-GitHub exploit; also Metasploit's of `CVE-2013-4011`) |
-| every row names a CVE of a `cves-<year>` part | every part; the rows of the CVEs above that the CVE list lacks are left out |
+| an end-of-life product with two CPE names | `acme-widget` (`eol-products`; `eol-cpes`: `widget` and `widget_pro`) |
+| an end-of-life product with no CPE name and no `link` | `orphan-os` (`eol-products`, `link` `""`; no row in `eol-cpes`) |
+| a release with all four dates, `is_lts` true and an end of life in the future | `acme-widget` `3` (`eol-releases`, `ord` 0: `eol_from` `2099-01-01`, `is_maintained` true) |
+| a release with no date, `is_eol` true and no `latest` | `acme-widget` `1` (`eol-releases`, `ord` 2: the four dates left out, `latest` `""`) |
+| a release with a release date only | `orphan-os` `2026.1` (`eol-releases`, `ord` 0: `release_date` only, `latest` `2026.1.3`) |
+| every row names a CVE of a `cves-<year>` part, except the rows of `names`, `vendors` and the three `eol-` kinds | every part; the rows of the CVEs above that the CVE list lacks are left out |
 
 ### The two pending CVEs
 

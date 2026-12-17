@@ -83,7 +83,7 @@ func TestTheSecurityStepRunsWhileAnImportOfTemplatesIsWritten(t *testing.T) {
 	}
 	f := secset.Feed{Version: "v1", ImportedAt: "2026-12-15T08:00:00.000Z"}
 	p := secset.Pointer{Format: secset.Format, MadeAt: "2026-12-15T09:00:00.000Z",
-		Feeds:        secset.Feeds{CVEList: f, NVD: f, KEV: f, EPSS: f, ExploitDB: f, Metasploit: f, PoCGitHub: f},
+		Feeds:        secset.Feeds{CVEList: f, NVD: f, KEV: f, EPSS: f, ExploitDB: f, Metasploit: f, PoCGitHub: f, EOL: f},
 		NamesBuiltAt: "2026-12-15T08:30:00.000Z", Parts: []secset.PartRef{ref}}
 	raw, err := p.Marshal()
 	if err != nil {

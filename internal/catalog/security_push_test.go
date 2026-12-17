@@ -570,7 +570,7 @@ func TestNothingIsPushedWhileNoSetIsStored(t *testing.T) {
 	svc := e.pushSvc(&now)
 	id := e.addSecurity(svc, "r2")
 	// a pointer the target held before a restore emptied the sec_ tables
-	held := `{"format":"pulsarcatalog-security/v1","an old":"pointer"}`
+	held := `{"format":"pulsarcatalog-security/v2","an old":"pointer"}`
 	if err := e.bucket("r2").WriteAll(t.Context(), publish.SecurityLatestKey, []byte(held), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -635,7 +635,7 @@ func TestAPointerThatCannotBeReadIsNotWrittenOver(t *testing.T) {
 	var now time.Time
 	svc := securitySet(t, e, &now)
 	id := e.addSecurity(svc, "r2")
-	held := `{"format":"pulsarcatalog-security/v2"}`
+	held := `{"format":"pulsarcatalog-security/v3"}`
 	if err := e.bucket("r2").WriteAll(t.Context(), publish.SecurityLatestKey, []byte(held), nil); err != nil {
 		t.Fatal(err)
 	}

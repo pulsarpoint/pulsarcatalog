@@ -2,10 +2,10 @@
 -- by statements the store streams (sqlc's database/sql code reads a whole result into a slice);
 -- these are the set's own small statements.
 
--- The seven lists the set carries, as sec_feeds has them (a list never imported has no row).
+-- The eight lists the set carries, as sec_feeds has them (a list never imported has no row).
 -- name: SecSetFeeds :many
 SELECT name, version, imported_at FROM sec_feeds
-WHERE name IN ('cvelist', 'nvd', 'kev', 'epss', 'exploitdb', 'metasploit', 'pocgithub');
+WHERE name IN ('cvelist', 'nvd', 'kev', 'epss', 'exploitdb', 'metasploit', 'pocgithub', 'eol');
 
 -- The CVEs whose record (left_out_records) or NVD item (left_out_nvd) was not read since the last
 -- upgrade: their rows are left out of the set (amendment 3).

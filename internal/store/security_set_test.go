@@ -30,7 +30,7 @@ var setAt = time.Date(2026, 12, 15, 9, 30, 0, 123_000_000, time.UTC)
 
 // setKinds are the kinds of part in the order ReadSecuritySet hands them on.
 var setKinds = []string{"cves", "matches", "configurations", "affected", "cve-names", "kev", "epss", "exploits",
-	"exploit-levels", "names", "refused", "vendors"}
+	"exploit-levels", "names", "refused", "vendors", "eol-products", "eol-cpes", "eol-releases"}
 
 // kindOf is the kind of a part's name ("matches-2099" → "matches").
 func kindOf(name string) string {
@@ -42,7 +42,7 @@ func kindOf(name string) string {
 	return name
 }
 
-// cveOf is the CVE id a row names; ok is false for a row of names or vendors.
+// cveOf is the CVE id a row names; ok is false for a row of names, vendors or end-of-life.
 func cveOf(r secset.Row) (string, bool) {
 	switch v := r.(type) {
 	case secset.CVE:
@@ -190,7 +190,7 @@ func cve2098() security.CVE {
 // CVE-2098-0001, NVD items of two of them and those of nvd-conditions.json (CVEs the CVE list does
 // not have), the CVE list's and NVD's versions (SaveSecFeed, which closes the two marks the
 // migration opened), KEV from kev.json, EPSS, the three exploit lists and the names. skip leaves
-// out "epss" or "names".
+// out "epss", "names" or "eol".
 func fillSet(t *testing.T, st *Store, skip ...string) {
 	t.Helper()
 	ctx := t.Context()
@@ -225,6 +225,14 @@ func fillSet(t *testing.T, st *Store, skip ...string) {
 			t.Fatal(err)
 		}
 	}
+	if !slices.Contains(skip, "eol") {
+		if err := st.ReplaceEOL(ctx, strings.Repeat("0e0f", 16), []security.EOLProduct{{Name: "widget", Label: "Widget", Category: "app",
+			Link: "https://endoflife.date/widget", CPEs: []security.EOLCPE{{Part: "a", Vendor: "acme", Product: "widget"}},
+			Releases: []security.EOLRelease{{Cycle: "1", Label: "1", ReleaseDate: "2025-01-02", IsMaintained: true, Latest: "1.0"}}}},
+			0, 0, setAt.Add(7*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if !slices.Contains(skip, "names") {
 		if _, err := st.BuildSecNames(ctx, setAt.Add(2*time.Minute), nil); err != nil {
 			t.Fatal(err)
@@ -242,6 +250,18 @@ func (s *Store) execT(t *testing.T, query string, args ...any) {
 	}
 }
 
+func TestTheSetWaitsForEndOfLife(t *testing.T) {
+	st := newStore(t)
+	fillSet(t, st, "eol")
+	in, err := st.SecuritySetInputs(t.Context(), namekey.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "the list eol was never imported"; in.NotReady != want {
+		t.Errorf("NotReady %q, want %q", in.NotReady, want)
+	}
+}
+
 func TestNoSetWhileAListIsMissing(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -251,6 +271,7 @@ func TestNoSetWhileAListIsMissing(t *testing.T) {
 	}{
 		{"nothing imported", func(t *testing.T, st *Store) {}, 0, "the list cvelist was never imported"},
 		{"epss never imported", func(t *testing.T, st *Store) { fillSet(t, st, "epss") }, 0, "the list epss was never imported"},
+		{"eol never imported", func(t *testing.T, st *Store) { fillSet(t, st, "eol") }, 0, "the list eol was never imported"},
 		{"the CVE list's version cleared", func(t *testing.T, st *Store) {
 			fillSet(t, st)
 			st.execT(t, `UPDATE sec_feeds SET version = '' WHERE name = 'cvelist'`)
@@ -523,6 +544,13 @@ func TestTheSmallListsRecordTheirVersionWithTheirRows(t *testing.T) {
 		}
 		return out
 	}
+	eolRows := func(n int) []security.EOLProduct {
+		out := make([]security.EOLProduct, n)
+		for i := range out {
+			out[i] = security.EOLProduct{Name: fmt.Sprintf("product-%d", i)}
+		}
+		return out
+	}
 	for _, c := range []struct {
 		feed    string
 		table   string
@@ -543,6 +571,9 @@ func TestTheSmallListsRecordTheirVersionWithTheirRows(t *testing.T) {
 		}},
 		{"pocgithub", "sec_exploits", `SELECT count(*)::text FROM sec_exploits WHERE source = 'pocgithub'`, func(st *Store, v string, n int) error {
 			return st.ReplaceExploits(context.Background(), security.PoCGitHub, v, exploit(security.PoCGitHub, n), security.ExploitStats{}, setAt)
+		}},
+		{"eol", "sec_eol_products", `SELECT count(*)::text FROM sec_eol_products`, func(st *Store, v string, n int) error {
+			return st.ReplaceEOL(context.Background(), v, eolRows(n), 0, 0, setAt)
 		}},
 	} {
 		t.Run(c.feed, func(t *testing.T) {
@@ -754,7 +785,7 @@ func TestTheSetHoldsEveryPart(t *testing.T) {
 		name string
 		got  secset.Feed
 	}{{"cvelist", in.Feeds.CVEList}, {"nvd", in.Feeds.NVD}, {"kev", in.Feeds.KEV}, {"epss", in.Feeds.EPSS},
-		{"exploitdb", in.Feeds.ExploitDB}, {"metasploit", in.Feeds.Metasploit}, {"pocgithub", in.Feeds.PoCGitHub}} {
+		{"exploitdb", in.Feeds.ExploitDB}, {"metasploit", in.Feeds.Metasploit}, {"pocgithub", in.Feeds.PoCGitHub}, {"eol", in.Feeds.EOL}} {
 		stored, ok, err := st.SecFeed(ctx, f.name)
 		if err != nil || !ok {
 			t.Fatal(f.name, err)
@@ -1141,7 +1172,7 @@ func testPart(t *testing.T, name string, rows ...secset.Row) (secset.PartRef, []
 func testPointer(parts ...secset.PartRef) secset.Pointer {
 	f := secset.Feed{Version: "v", ImportedAt: "2026-12-15T09:30:00.000Z"}
 	return secset.Pointer{Format: secset.Format, MadeAt: "2026-12-15T10:00:00.000Z", NamesBuiltAt: "2026-12-15T09:45:00.000Z",
-		Feeds: secset.Feeds{CVEList: f, NVD: f, KEV: f, EPSS: f, ExploitDB: f, Metasploit: f, PoCGitHub: f}, Parts: parts}
+		Feeds: secset.Feeds{CVEList: f, NVD: f, KEV: f, EPSS: f, ExploitDB: f, Metasploit: f, PoCGitHub: f, EOL: f}, Parts: parts}
 }
 
 func TestKeepingAndSavingTheSet(t *testing.T) {
