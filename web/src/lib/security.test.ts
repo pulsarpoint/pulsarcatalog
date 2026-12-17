@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	PIN_LABEL, SECURITY_SCHEDULE, UNPIN_LABEL, chooseFirst, chooseThen, flipFirst, flipThen, normalSort, pinButton, sameSort, searchKind, searchQuery, shownSort, thenChoices, withSort, affectedFrom, affectedPendingNote, affectedRange, conditionText, matchVersions, nameQualifiers, platformsText, refusedParts, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, focusReopens, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, sortHead, sortWords, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
+	SECURITY_SCHEDULE, chooseFirst, headLabel, headState, isPinned, menuItems, normalSort, sameSort, searchKind, searchQuery, shownSort, withSort, affectedFrom, affectedPendingNote, affectedRange, conditionText, matchVersions, nameQualifiers, platformsText, refusedParts, securityScheduleLine, cleanVulnFilters, cveHref, emptyNote, emptyVulnFilters, eolFiltersFromURL, eolLink, eolHref, eolParams, releaseState, epssPercent, feedCards, focusReopens, nameChips, nameHrefs, namesCard, namesNotBuilt, nextRow, pageParam, panelBox, panelColumns, panelFit, plainClick, partLabel, pickProduct, pickVendor, productLabel, removeProduct, removeVendor, scoreSourceLabel, severityLabel, sortWords, subPageLine, versionRange, vulnFiltersFromURL, vulnParams, vulnsHref
 } from './security';
 import type { VulnSort } from './security';
 import type { AffectedName, BackupRun, Condition, ConditionName, CpeMatch, CpeRefused, EolRelease, FilterNames, ImportList, SecurityFeed, SecurityFeedName, SecurityNames } from './types';
@@ -204,29 +204,6 @@ describe('the vulnerabilities address', () => {
 		const f = { ...emptyVulnFilters, vproduct: 'widget' };
 		expect(vulnsHref(f, 1)).toBe('/vulnerabilities?vproduct=widget');
 		expect(vulnFiltersFromURL(new URL('http://x' + vulnsHref(f, 1)))).toEqual(f);
-	});
-});
-
-describe('a sortable column’s header', () => {
-	const f = (o: Partial<typeof emptyVulnFilters>) => ({ ...emptyVulnFilters, ...o });
-	it('shows the publication date, newest first, as the order of a plain list', () => {
-		expect(sortHead(f({}), 'published').order).toBe('descending');
-		for (const col of ['severity', 'epss', 'cve'] as const) expect(sortHead(f({}), col).order).toBe('none');
-	});
-	it('orders by a column, highest first, on the first press', () => {
-		expect(sortHead(f({}), 'severity')).toEqual({ order: 'none', href: '/vulnerabilities?sort=severity&dir=desc', hint: 'Highest score first; CVEs without a score come last', second: false });
-		expect(sortHead(f({ sort: 'epss', dir: 'asc' }), 'cve')).toEqual({ order: 'none', href: '/vulnerabilities?sort=cve&dir=desc', hint: 'Highest id first', second: false });
-		// the address says the sort also when it is the built-in one
-		expect(sortHead(f({ sort: 'cve' }), 'published')).toEqual({ order: 'none', href: '/vulnerabilities?sort=published&dir=desc', hint: 'Newest first', second: false });
-	});
-	it('turns the order round on a press of the column the list is ordered by', () => {
-		expect(sortHead(f({ sort: 'epss' }), 'epss')).toEqual({ order: 'descending', href: '/vulnerabilities?sort=epss&dir=asc', hint: 'Lowest EPSS first; CVEs without an EPSS score come last', second: false });
-		expect(sortHead(f({ sort: 'epss', dir: 'asc' }), 'epss')).toEqual({ order: 'ascending', href: '/vulnerabilities?sort=epss&dir=desc', hint: 'Highest EPSS first; CVEs without an EPSS score come last', second: false });
-		expect(sortHead(f({}), 'published')).toEqual({ order: 'descending', href: '/vulnerabilities?sort=published&dir=asc', hint: 'Oldest first', second: false });
-		expect(sortHead(f({ sort: 'published', dir: 'asc' }), 'published')).toEqual({ order: 'ascending', href: '/vulnerabilities?sort=published&dir=desc', hint: 'Newest first', second: false });
-	});
-	it('keeps the filters and goes to page 1', () => {
-		expect(sortHead(f({ q: 'CVE-2024', kev: true, vendors: ['f5'] }), 'severity').href).toBe('/vulnerabilities?q=CVE-2024&kev=1&vendor=f5&sort=severity&dir=desc');
 	});
 });
 
@@ -864,54 +841,69 @@ describe('the order the page shows', () => {
 		expect(sortWords(s({ sort: 'published', dir: 'desc', then: 'severity', thendir: 'desc' }))).toBe('Published (by day) ↓, then Severity ↓');
 		expect(sortWords(s({ sort: 'severity', dir: 'asc', then: 'published', thendir: 'asc' }))).toBe('Severity ↑, then Published ↑');
 	});
-	it('offers the other columns as the second level', () => {
-		expect(thenChoices('published').map((c) => c.value)).toEqual(['', 'severity', 'epss', 'cve']);
-		expect(thenChoices('severity').map((c) => c.label)).toEqual(['—', 'Published', 'EPSS', 'CVE id']);
-	});
 	it('drops the second level when the first level chosen is that column, or the id', () => {
 		const two = s({ sort: 'published', dir: 'desc', then: 'severity', thendir: 'asc' });
 		expect(chooseFirst(two, 'severity')).toEqual({ sort: 'severity', dir: 'desc', then: '', thendir: '' });
 		expect(chooseFirst(two, 'cve')).toEqual({ sort: 'cve', dir: 'desc', then: '', thendir: '' });
 		expect(chooseFirst(two, 'epss')).toEqual({ sort: 'epss', dir: 'desc', then: 'severity', thendir: 'asc' });
 	});
-	it('chooses a second level, newest or highest first, or none', () => {
-		const one = s({ sort: 'published', dir: 'asc' });
-		expect(chooseThen(one, 'epss')).toEqual({ sort: 'published', dir: 'asc', then: 'epss', thendir: 'desc' });
-		expect(chooseThen(chooseThen(one, 'epss'), '')).toEqual({ sort: 'published', dir: 'asc', then: '', thendir: '' });
-		expect(chooseThen(s({ sort: 'cve' }), 'epss').then).toBe('');
-	});
-	it('turns a direction round', () => {
-		expect(flipFirst(s({ sort: 'epss' })).dir).toBe('asc');
-		expect(flipFirst(s({ sort: 'epss', dir: 'asc' })).dir).toBe('desc');
-		expect(flipThen(s({ sort: 'epss', then: 'cve' })).thendir).toBe('asc');
-		expect(flipThen(s({ sort: 'epss' })).thendir).toBe('');
-	});
 	it('says a sort is pinned when it is the pinned one, an empty part counting as its default', () => {
-		expect(pinButton(s({ sort: 'published', dir: 'desc' }), null)).toEqual({ pinned: false, label: 'Pin this sort as my default' });
-		expect(pinButton(pin, pin)).toEqual({ pinned: true, label: 'Pinned as my default — press to unpin' });
-		expect(pinButton(s({ sort: 'published', dir: 'desc' }), s({}))).toEqual({ pinned: true, label: UNPIN_LABEL });
-		expect(pinButton(s({ sort: 'severity', dir: 'asc' }), pin).label).toBe(PIN_LABEL);
+		expect(isPinned(s({ sort: 'published', dir: 'desc' }), null)).toBe(false);
+		expect(isPinned(pin, pin)).toBe(true);
+		expect(isPinned(s({ sort: 'published', dir: 'desc' }), s({}))).toBe(true);
+		expect(isPinned(s({ sort: 'severity', dir: 'asc' }), pin)).toBe(false);
 		expect(sameSort(normalSort(pin), pin)).toBe(true);
 	});
 });
 
-describe('the headers with two levels', () => {
-	const f = (o: Partial<typeof emptyVulnFilters>) => ({ ...emptyVulnFilters, ...o });
-	const two = f({ sort: 'published', dir: 'desc', then: 'severity', thendir: 'asc' });
-	it('keep the second level when another column becomes the first', () => {
-		expect(sortHead(two, 'epss').href).toBe('/vulnerabilities?sort=epss&dir=desc&then=severity&thendir=asc');
+describe('the column header menu', () => {
+	const s = (o: Partial<VulnSort>): VulnSort => ({ sort: '', dir: '', then: '', thendir: '', ...o });
+	const two = s({ sort: 'published', dir: 'desc', then: 'severity', thendir: 'asc' });
+	const one = s({ sort: 'published', dir: 'asc' });
+	const idFirst = s({ sort: 'cve', dir: 'desc' });
+	it('says where a column stands', () => {
+		expect(headState(two, 'published')).toEqual({ level: 1, dir: 'desc' });
+		expect(headState(two, 'severity')).toEqual({ level: 2, dir: 'asc' });
+		expect(headState(two, 'epss')).toEqual({ level: 0, dir: '' });
+		expect(headState(s({}), 'published')).toEqual({ level: 1, dir: 'desc' });
 	});
-	it('keep it when the first level’s direction turns round', () => {
-		expect(sortHead(two, 'published').href).toBe('/vulnerabilities?sort=published&dir=asc&then=severity&thendir=asc');
+	it('words the state for the button', () => {
+		expect(headLabel('Published', { level: 1, dir: 'desc' })).toBe('Published: sorted descending — sort options');
+		expect(headLabel('Published', { level: 1, dir: 'asc' })).toBe('Published: sorted ascending — sort options');
+		expect(headLabel('Severity', { level: 2, dir: 'desc' })).toBe('Severity: second level, descending — sort options');
+		expect(headLabel('EPSS', { level: 0, dir: '' })).toBe('EPSS: not sorted — sort options');
 	});
-	it('drop it when its own column becomes the first, or the id does', () => {
-		expect(sortHead(two, 'severity').href).toBe('/vulnerabilities?sort=severity&dir=desc');
-		expect(sortHead(two, 'cve').href).toBe('/vulnerabilities?sort=cve&dir=desc');
+	it('first level column: directions keep the second level, remove hands over to it', () => {
+		const m = menuItems(two, 'published');
+		expect(m.asc).toEqual({ sort: 'published', dir: 'asc', then: 'severity', thendir: 'asc' });
+		expect(m.desc).toEqual(two);
+		expect(m.thenBy).toBeNull();
+		expect(m.remove).toEqual({ sort: 'severity', dir: 'asc', then: '', thendir: '' });
 	});
-	it('mark the second level’s column', () => {
-		expect(sortHead(two, 'severity').second).toBe(true);
-		expect(sortHead(two, 'severity').order).toBe('none');
-		expect(sortHead(two, 'epss').second).toBe(false);
-		expect(sortHead(two, 'published').second).toBe(false);
+	it('only level column: no remove, and then-by is not offered for it', () => {
+		const m = menuItems(one, 'published');
+		expect(m.remove).toBeNull();
+		expect(m.thenBy).toBeNull();
+		expect(m.desc).toEqual({ sort: 'published', dir: 'desc', then: '', thendir: '' });
+	});
+	it('second level column: directions set the second level, remove drops it', () => {
+		const m = menuItems(two, 'severity');
+		expect(m.asc).toEqual(two);
+		expect(m.desc).toEqual({ ...two, thendir: 'desc' });
+		expect(m.thenBy).toBeNull();
+		expect(m.remove).toEqual({ sort: 'published', dir: 'desc', then: '', thendir: '' });
+	});
+	it('another column: directions make it first level; the second level stays unless it is that column or the id', () => {
+		const m = menuItems(two, 'epss');
+		expect(m.asc).toEqual({ sort: 'epss', dir: 'asc', then: 'severity', thendir: 'asc' });
+		expect(m.thenBy).toEqual({ sort: 'published', dir: 'desc', then: 'epss', thendir: 'desc' });
+		expect(m.remove).toBeNull();
+		expect(menuItems(two, 'cve').desc).toEqual({ sort: 'cve', dir: 'desc', then: '', thendir: '' });
+	});
+	it('with the id first there is no then-by, and a column made first level keeps nothing of it', () => {
+		const m = menuItems(idFirst, 'severity');
+		expect(m.thenBy).toBeNull();
+		expect(m.desc).toEqual({ sort: 'severity', dir: 'desc', then: '', thendir: '' });
+		expect(menuItems(idFirst, 'cve').remove).toBeNull();
 	});
 });

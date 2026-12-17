@@ -4,9 +4,8 @@
 	import { api, ApiError } from '#lib/api.js';
 	import CveCells from '#lib/components/CveCells.svelte';
 	import FilterSelect from '#lib/components/FilterSelect.svelte';
-	import SortHead from '#lib/components/SortHead.svelte';
+	import SortMenuHead from '#lib/components/SortMenuHead.svelte';
 	import VulnSearch from '#lib/components/VulnSearch.svelte';
-	import VulnSortControls from '#lib/components/VulnSortControls.svelte';
 	import { Badge } from '#lib/components/ui/badge';
 	import { Button } from '#lib/components/ui/button';
 	import { Card } from '#lib/components/ui/card';
@@ -14,7 +13,7 @@
 	import { Label } from '#lib/components/ui/label';
 	import * as Table from '#lib/components/ui/table';
 	import { EXPLOIT_CHOICES } from '#lib/exploits.js';
-	import { NAMES_NOT_BUILT, emptyNote, emptyVulnFilters, nameChips, namesNotBuilt, pinButton, sortHead, vulnsHref, withSort, type VulnFilters, type VulnSort } from '#lib/security.js';
+	import { NAMES_NOT_BUILT, emptyNote, emptyVulnFilters, nameChips, isPinned, namesNotBuilt, vulnsHref, withSort, type VulnFilters, type VulnSort } from '#lib/security.js';
 
 	let { data } = $props();
 
@@ -24,8 +23,6 @@
 	// the sort shown (the address's, else the pinned one, else the newest first) and the pinned one
 	const shown = $derived(data.shown);
 	const pinned = $derived(data.pinned);
-	// the filters with the shown sort written into them: the headers start from it
-	const fs = $derived(withSort(f, shown));
 
 	const num = (n: number) => n.toLocaleString('en-US');
 
@@ -51,7 +48,7 @@
 	let pinBusy = $state(false);
 	let pinError = $state('');
 	async function togglePin() {
-		const unpin = pinButton(shown, pinned).pinned;
+		const unpin = isPinned(shown, pinned);
 		pinBusy = true;
 		pinError = '';
 		try {
@@ -68,6 +65,7 @@
 	// the order is no filter
 	const filtered = $derived(vulnsHref({ ...f, sort: '', dir: '', then: '', thendir: '' }, 1) !== '/vulnerabilities');
 	const chips = $derived(nameChips(f, data.list.names));
+	const pinnedNow = $derived(isPinned(shown, pinned));
 </script>
 
 <svelte:head><title>Vulnerabilities - PulsarCatalog</title></svelte:head>
@@ -116,25 +114,23 @@
 				<Label for="flag-linked">Of catalogue products</Label>
 			</div>
 		</div>
-		<!-- always there: it holds the sort control, right-aligned (under the chips on a narrow screen) -->
-		<div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-			{#if f.product}
-				<Badge variant="secondary">
-					Product {f.product}
-					<a class="ml-1 hover:text-foreground" href={vulnsHref({ ...f, product: '' }, 1)} aria-label="Remove the product filter"><X class="size-3.5" aria-hidden="true" /></a>
-				</Badge>
-			{/if}
-			{#each chips as c (vulnsHref(c.remove, 1))}
-				<Badge variant="secondary">
-					{c.label}
-					<!-- the list is loaded on a press, not on hover (as the name links of a CVE's page) -->
-					<a class="ml-1 hover:text-foreground" href={vulnsHref(c.remove, 1)} aria-label={'Remove ' + c.label} data-sveltekit-preload-data="tap"><X class="size-3.5" aria-hidden="true" /></a>
-				</Badge>
-			{/each}
-			<div class="min-w-0 sm:ml-auto">
-				<VulnSortControls {shown} {pinned} busy={pinBusy} error={pinError} onchange={sortTo} onpin={togglePin} />
+		{#if f.product || chips.length}
+			<div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+				{#if f.product}
+					<Badge variant="secondary">
+						Product {f.product}
+						<a class="ml-1 hover:text-foreground" href={vulnsHref({ ...f, product: '' }, 1)} aria-label="Remove the product filter"><X class="size-3.5" aria-hidden="true" /></a>
+					</Badge>
+				{/if}
+				{#each chips as c (vulnsHref(c.remove, 1))}
+					<Badge variant="secondary">
+						{c.label}
+						<!-- the list is loaded on a press, not on hover (as the name links of a CVE's page) -->
+						<a class="ml-1 hover:text-foreground" href={vulnsHref(c.remove, 1)} aria-label={'Remove ' + c.label} data-sveltekit-preload-data="tap"><X class="size-3.5" aria-hidden="true" /></a>
+					</Badge>
+				{/each}
 			</div>
-		</div>
+		{/if}
 	</Card>
 
 	{#if namesNotBuilt(f, list.names)}
@@ -142,6 +138,8 @@
 			{NAMES_NOT_BUILT} <a class="text-primary underline underline-offset-2" href="/imports">Imports</a>
 		</p>
 	{/if}
+
+	{#if pinError}<p class="text-sm text-destructive" role="alert">{pinError}</p>{/if}
 
 	<Card class="p-0">
 		{#if list.items.length === 0}
@@ -155,12 +153,12 @@
 			<Table.Root>
 				<Table.Header>
 					<Table.Row>
-						<SortHead label="CVE" head={sortHead(fs, 'cve')} />
-						<SortHead label="Published" head={sortHead(fs, 'published')} />
-						<SortHead label="Severity" head={sortHead(fs, 'severity')} />
+						<SortMenuHead label="CVE" col="cve" sort={shown} pinned={pinnedNow} busy={pinBusy} onchange={sortTo} onpin={togglePin} />
+						<SortMenuHead label="Published" col="published" sort={shown} pinned={pinnedNow} busy={pinBusy} onchange={sortTo} onpin={togglePin} />
+						<SortMenuHead label="Severity" col="severity" sort={shown} pinned={pinnedNow} busy={pinBusy} onchange={sortTo} onpin={togglePin} />
 						<Table.Head>KEV</Table.Head>
 						<Table.Head>Exploit</Table.Head>
-						<SortHead label="EPSS" head={sortHead(fs, 'epss')} />
+						<SortMenuHead label="EPSS" col="epss" sort={shown} pinned={pinnedNow} busy={pinBusy} onchange={sortTo} onpin={togglePin} />
 						<Table.Head>Products</Table.Head>
 						<Table.Head>Title</Table.Head>
 					</Table.Row>

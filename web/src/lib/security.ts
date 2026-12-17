@@ -160,14 +160,6 @@ export function withSort(f: VulnFilters, s: VulnSort): VulnFilters {
 const COLUMN_NAMES: Record<string, string> = { published: 'Published', severity: 'Severity', epss: 'EPSS', cve: 'CVE id' };
 const ARROWS: Record<string, string> = { desc: '↓', asc: '↑' };
 
-/** The choices of the first level's select. */
-export const SORT_CHOICES: { value: string; label: string }[] = SORTS.map((value) => ({ value, label: COLUMN_NAMES[value] }));
-
-/** The choices of the second level's select: none ("—") and the columns other than the first level's (the page disables the select when the first level is the id). */
-export function thenChoices(first: string): { value: string; label: string }[] {
-	return [{ value: '', label: '—' }, ...SORT_CHOICES.filter((c) => c.value !== first)];
-}
-
 /** A sort in words, "Published ↓" or "Published (by day) ↓, then Severity ↓": the sort group's aria-label. */
 export function sortWords(s: VulnSort): string {
 	const n = normalSort(s);
@@ -182,33 +174,43 @@ export function chooseFirst(s: VulnSort, col: string): VulnSort {
 	return { ...n, sort: col, then: drop ? '' : n.then, thendir: drop ? '' : n.thendir };
 }
 
-/** The sort after the second level's select chose a column ('' none); a new second level starts newest or highest first. */
-export function chooseThen(s: VulnSort, col: string): VulnSort {
-	const n = normalSort(s);
-	if (col === '' || col === n.sort || n.sort === 'cve') return { ...n, then: '', thendir: '' };
-	return { ...n, then: col, thendir: col === n.then ? n.thendir : 'desc' };
+/** Whether the sort now shown is the pinned one (an empty part counting as its default). */
+export function isPinned(shown: VulnSort, pinned: VulnSort | null): boolean {
+	return pinned !== null && sameSort(shown, pinned);
 }
 
-/** The sort with the first level's direction turned round. */
-export function flipFirst(s: VulnSort): VulnSort {
-	const n = normalSort(s);
-	return { ...n, dir: n.dir === 'desc' ? 'asc' : 'desc' };
+/** Where a column stands in a sort: level 1 (first), 2 (second) or 0 (not in it), and its direction there. */
+export function headState(sort: VulnSort, col: string): { level: 0 | 1 | 2; dir: 'asc' | 'desc' | '' } {
+	const n = normalSort(sort);
+	if (n.sort === col) return { level: 1, dir: n.dir === 'asc' ? 'asc' : 'desc' };
+	if (n.then === col) return { level: 2, dir: n.thendir === 'asc' ? 'asc' : 'desc' };
+	return { level: 0, dir: '' };
 }
 
-/** The sort with the second level's direction turned round. */
-export function flipThen(s: VulnSort): VulnSort {
-	const n = normalSort(s);
-	return n.then ? { ...n, thendir: n.thendir === 'desc' ? 'asc' : 'desc' } : n;
+/** The aria-label of a column's menu button: its label, its state in words, "sort options". */
+export function headLabel(label: string, state: { level: 0 | 1 | 2; dir: 'asc' | 'desc' | '' }): string {
+	const way = state.dir === 'asc' ? 'ascending' : 'descending';
+	if (state.level === 1) return label + ': sorted ' + way + ' — sort options';
+	if (state.level === 2) return label + ': second level, ' + way + ' — sort options';
+	return label + ': not sorted — sort options';
 }
 
-/** The pin button's words: for a sort that is not pinned, and for the pinned one. */
-export const PIN_LABEL = 'Pin this sort as my default';
-export const UNPIN_LABEL = 'Pinned as my default — press to unpin';
-
-/** The pin button for the sort now shown: pinned when it is the pinned one. */
-export function pinButton(shown: VulnSort, pinned: VulnSort | null): { pinned: boolean; label: string } {
-	const on = pinned !== null && sameSort(shown, pinned);
-	return { pinned: on, label: on ? UNPIN_LABEL : PIN_LABEL };
+/**
+ * The sort each item of a column's menu leads to: asc and desc (the second level's direction on
+ * the second-level column, else the column becomes the first level, as chooseFirst says), thenBy
+ * (a column not in the sort, with a first level other than the id: its second level, newest or
+ * highest first; else null) and remove (the second-level column leaves; the first-level column
+ * hands over to the second level; null for a column that is the only level or not in the sort).
+ */
+export function menuItems(sort: VulnSort, col: string): { asc: VulnSort; desc: VulnSort; thenBy: VulnSort | null; remove: VulnSort | null } {
+	const n = normalSort(sort);
+	const st = headState(n, col);
+	const dirTo = (dir: 'asc' | 'desc'): VulnSort => (st.level === 2 ? { ...n, thendir: dir } : chooseFirst({ ...n, dir }, col));
+	let remove: VulnSort | null = null;
+	if (st.level === 2) remove = { ...n, then: '', thendir: '' };
+	else if (st.level === 1 && n.then) remove = { sort: n.then, dir: n.thendir, then: '', thendir: '' };
+	const thenBy: VulnSort | null = st.level === 0 && n.sort !== 'cve' ? { ...n, then: col, thendir: 'desc' } : null;
+	return { asc: dirTo('asc'), desc: dirTo('desc'), thenBy, remove };
 }
 
 /**
@@ -369,37 +371,7 @@ export function vulnsHref(f: VulnFilters, page: number): string {
 	return q ? '/vulnerabilities?' + q : '/vulnerabilities';
 }
 
-/** A column the Vulnerabilities list can be ordered by. */
-export type SortColumn = 'published' | 'severity' | 'epss' | 'cve';
 export type SortOrder = 'ascending' | 'descending' | 'none';
-
-// what each column's two orders put first, as its header's tooltip says it
-const SORT_FIRST: Record<SortColumn, { desc: string; asc: string }> = {
-	published: { desc: 'Newest first', asc: 'Oldest first' },
-	severity: { desc: 'Highest score first', asc: 'Lowest score first' },
-	epss: { desc: 'Highest EPSS first', asc: 'Lowest EPSS first' },
-	cve: { desc: 'Highest id first', asc: 'Lowest id first' }
-};
-/** The CVEs that have no value in a column come last in both of its orders. */
-const SORT_LAST: Partial<Record<SortColumn, string>> = { severity: 'CVEs without a score come last', epss: 'CVEs without an EPSS score come last' };
-
-/**
- * A sortable column's header, for the sort shown (f carries it, shownSort): how the list is
- * ordered by it now (order, for aria-sort and the arrow; second, whether it is the second level),
- * where a press goes and what that press does, in words (hint). A press on the first level's
- * column turns its direction round; a press on another column makes it the first level, highest
- * or newest first. The second level stays, unless it is that column or the first level becomes
- * the id. The address always says the sort (also when it is the built-in one); always page 1.
- */
-export function sortHead(f: VulnFilters, col: SortColumn): { order: SortOrder; href: string; hint: string; second: boolean } {
-	const now = normalSort(f);
-	const isFirst = now.sort === col;
-	const order: SortOrder = !isFirst ? 'none' : now.dir === 'asc' ? 'ascending' : 'descending';
-	const next = isFirst ? flipFirst(now) : chooseFirst({ ...now, dir: 'desc' }, col);
-	const first = SORT_FIRST[col][next.dir === 'asc' ? 'asc' : 'desc'];
-	const last = SORT_LAST[col];
-	return { order, href: vulnsHref(withSort(f, next), 1), hint: last ? first + '; ' + last : first, second: now.then === col };
-}
 
 const SEVERITIES: Record<string, string> = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', none: 'None' };
 
