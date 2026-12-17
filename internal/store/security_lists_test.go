@@ -900,9 +900,9 @@ func TestEOLProducts(t *testing.T) {
 	st := catalogue(t)
 	securityFixture(t, st)
 	nginx := nginxProduct(t, st)
-	rows, more, err := st.EOLProducts(t.Context(), EOLFilter{}, 1)
-	if err != nil || more || !reflect.DeepEqual(eolNames(rows), []string{"almalinux", "nginx"}) {
-		t.Fatalf("%v %v %v", eolNames(rows), more, err)
+	rows, err := st.EOLProducts(t.Context(), eolToday)
+	if err != nil || !reflect.DeepEqual(eolNames(rows), []string{"almalinux", "nginx"}) {
+		t.Fatalf("%v %v", eolNames(rows), err)
 	}
 	a, n := rows[0], rows[1]
 	if n.Label != "nginx" || n.Category != "server-app" || n.Link != "https://endoflife.date/nginx" || n.Releases != 2 ||
@@ -912,31 +912,69 @@ func TestEOLProducts(t *testing.T) {
 	if a.Releases != 1 || a.Products == nil || len(a.Products) != 0 || !reflect.DeepEqual(a.CPEs, []string{"o:almalinux:almalinux"}) {
 		t.Errorf("almalinux %+v", a)
 	}
-	for _, tc := range []struct {
-		f    EOLFilter
-		want []string
-	}{
-		{EOLFilter{Linked: "yes"}, []string{"nginx"}},
-		{EOLFilter{Linked: "no"}, []string{"almalinux"}},
-		{EOLFilter{Query: "ALMA"}, []string{"almalinux"}},
-		{EOLFilter{Query: "almalinux os"}, []string{"almalinux"}},
-		{EOLFilter{Query: "NGI", Linked: "no"}, []string{}},
-		{EOLFilter{Query: "%"}, []string{}},
-		{EOLFilter{Query: "n_inx"}, []string{}},
-	} {
-		got, _, err := st.EOLProducts(t.Context(), tc.f, 1)
-		if err != nil || !reflect.DeepEqual(eolNames(got), tc.want) {
-			t.Errorf("%+v: %v (%v), want %v", tc.f, eolNames(got), err, tc.want)
+	// nginx: 1.31 has no date and is not end of life, 1.28 is; almalinux 9 ends 2032-05-31
+	if n.Supported != 1 || n.NextEOL != nil {
+		t.Errorf("nginx supported %d next %v", n.Supported, n.NextEOL)
+	}
+	if a.Supported != 1 || a.NextEOL == nil || *a.NextEOL != "2032-05-31" {
+		t.Errorf("almalinux supported %d next %v", a.Supported, a.NextEOL)
+	}
+}
+
+var eolToday = time.Date(2026, 12, 17, 15, 4, 5, 0, time.UTC)
+
+// Supported counts the releases that are not end of life today (is_eol, or eol_from on or before
+// the UTC day, ends them); next_eol is the soonest eol_from after today among those.
+func TestEOLSupportedAndNextEOL(t *testing.T) {
+	st := catalogue(t)
+	ctx := t.Context()
+	rel := func(cycle, eol string, isEOL bool) security.EOLRelease {
+		return security.EOLRelease{Cycle: cycle, Label: cycle, EOLFrom: eol, IsEOL: isEOL, IsMaintained: !isEOL}
+	}
+	prods := []security.EOLProduct{
+		{Name: "both", Label: "Both", Releases: []security.EOLRelease{
+			rel("1", "2025-01-01", false),  // date passed, flag not set: end of life
+			rel("2", "2026-12-17", false),  // today: end of life
+			rel("3", "2026-12-18", false),  // tomorrow: supported, the soonest
+			rel("4", "2030-01-01", false),  // supported
+			rel("5", "", false),            // no date: supported, no next
+			rel("6", "2026-12-20", true)}}, // flagged: end of life, not the next
+		{Name: "dateless", Label: "Dateless", Releases: []security.EOLRelease{rel("1", "", false), rel("2", "", true)}},
+		{Name: "empty", Label: "Empty"},
+	}
+	if err := st.ReplaceEOL(ctx, "h", prods, 0, 0, eolToday); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.EOLProducts(ctx, eolToday)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("%+v %v", rows, err)
+	}
+	type want struct {
+		supported int
+		next      string
+	}
+	for i, w := range map[string]want{"both": {3, "2026-12-18"}, "dateless": {1, ""}, "empty": {0, ""}} {
+		var r *EOLProductRow
+		for j := range rows {
+			if rows[j].Name == i {
+				r = &rows[j]
+			}
 		}
-		if c, err := st.CountEOLProducts(t.Context(), tc.f); err != nil || c != int64(len(tc.want)) {
-			t.Errorf("%+v: count %d (%v)", tc.f, c, err)
+		if r == nil || r.Supported != w.supported || (w.next == "") != (r.NextEOL == nil) || (w.next != "" && *r.NextEOL != w.next) {
+			t.Errorf("%s: %+v, want %+v", i, r, w)
 		}
 	}
-	if _, _, err := st.EOLProducts(t.Context(), EOLFilter{Linked: "maybe"}, 1); !errors.Is(err, ErrBadFilter) {
-		t.Errorf("list: %v", err)
+	// the same rule at the end of the next day, and the detail's product agrees
+	tomorrow := eolToday.AddDate(0, 0, 1)
+	rows, _ = st.EOLProducts(ctx, tomorrow)
+	for _, r := range rows {
+		if r.Name == "both" && (r.Supported != 2 || *r.NextEOL != "2030-01-01") {
+			t.Errorf("tomorrow: %+v", r)
+		}
 	}
-	if _, err := st.CountEOLProducts(t.Context(), EOLFilter{Linked: "maybe"}); !errors.Is(err, ErrBadFilter) {
-		t.Errorf("count: %v", err)
+	p, _, err := st.EOLProduct(ctx, "both", eolToday)
+	if err != nil || p.Supported != 3 || p.NextEOL == nil || *p.NextEOL != "2026-12-18" {
+		t.Errorf("detail %+v %v", p, err)
 	}
 }
 
@@ -949,14 +987,11 @@ func TestARetiredProductWithTheCPEIsLinkedEverywhere(t *testing.T) {
 	if _, err := st.db.ExecContext(t.Context(), `UPDATE products SET retired_at = now() WHERE key = $1`, nginx.Key); err != nil {
 		t.Fatal(err)
 	}
-	rows, _, err := st.EOLProducts(t.Context(), EOLFilter{Linked: "yes"}, 1)
-	if err != nil || !reflect.DeepEqual(eolNames(rows), []string{"nginx"}) || !reflect.DeepEqual(rows[0].Products, []ProductRef{nginx}) {
+	rows, err := st.EOLProducts(t.Context(), eolToday)
+	if err != nil || !reflect.DeepEqual(eolNames(rows), []string{"almalinux", "nginx"}) || !reflect.DeepEqual(rows[1].Products, []ProductRef{nginx}) || len(rows[0].Products) != 0 {
 		t.Fatalf("linked: %+v %v", rows, err)
 	}
-	if c, err := st.CountEOLProducts(t.Context(), EOLFilter{Linked: "yes"}); err != nil || c != 1 {
-		t.Errorf("count %d (%v)", c, err)
-	}
-	if p, _, err := st.EOLProduct(t.Context(), "nginx"); err != nil || !reflect.DeepEqual(p.Products, []ProductRef{nginx}) {
+	if p, _, err := st.EOLProduct(t.Context(), "nginx", eolToday); err != nil || !reflect.DeepEqual(p.Products, []ProductRef{nginx}) {
 		t.Errorf("the product's page %+v %v", p, err)
 	}
 }
@@ -964,12 +999,12 @@ func TestARetiredProductWithTheCPEIsLinkedEverywhere(t *testing.T) {
 func TestEOLProduct(t *testing.T) {
 	st := catalogue(t)
 	securityFixture(t, st)
-	p, rels, err := st.EOLProduct(t.Context(), "nginx")
+	p, rels, err := st.EOLProduct(t.Context(), "nginx", eolToday)
 	if err != nil || p.Name != "nginx" || p.Releases != 2 || len(rels) != 2 || rels[0].Cycle != "1.31" || !rels[0].IsMaintained ||
 		rels[0].EOLFrom != nil || len(p.Products) != 1 {
 		t.Fatalf("%+v %+v %v", p, rels, err)
 	}
-	if _, _, err := st.EOLProduct(t.Context(), "nope"); !errors.Is(err, ErrNotFound) {
+	if _, _, err := st.EOLProduct(t.Context(), "nope", eolToday); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("%v", err)
 	}
 }

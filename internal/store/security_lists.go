@@ -993,39 +993,26 @@ type EOLReleaseRow struct {
 	LatestDate   *string `json:"latest_date"`
 }
 
-// EOLProductRow is one endoflife.date product: Releases is how many cycles it has, CPEs are
-// "a:f5:nginx" texts, and Products are the living catalogue products that own one of its
-// application CPEs.
+// EOLProductRow is one endoflife.date product: Releases is how many cycles it has, Supported
+// how many of them are not end of life today, NextEOL the soonest end date after today among
+// those (YYYY-MM-DD, nil when none has one), CPEs are "a:f5:nginx" texts, and Products are the
+// living catalogue products that own one of its application CPEs.
 type EOLProductRow struct {
-	Name     string       `json:"name"`
-	Label    string       `json:"label"`
-	Category string       `json:"category"`
-	Link     string       `json:"link"`
-	Releases int          `json:"releases"`
-	CPEs     []string     `json:"cpes"`
-	Products []ProductRef `json:"products"`
-}
-
-// EOLFilter is the end-of-life list's search and filter. Query is part of the name or the label,
-// in any case ("%" and "_" are plain characters); Linked is "", "yes" or "no" (whether a
-// catalogue product owns one of the product's application CPEs).
-type EOLFilter struct {
-	Query  string
-	Linked string
-}
-
-func (f EOLFilter) check() error {
-	switch f.Linked {
-	case "", "yes", "no":
-		return nil
-	}
-	return ErrBadFilter
+	Name      string       `json:"name"`
+	Label     string       `json:"label"`
+	Category  string       `json:"category"`
+	Link      string       `json:"link"`
+	Releases  int          `json:"releases"`
+	Supported int          `json:"supported"`
+	NextEOL   *string      `json:"next_eol"`
+	CPEs      []string     `json:"cpes"`
+	Products  []ProductRef `json:"products"`
 }
 
 // eolRow reads a statement's end-of-life product row.
-func eolRow(name, label, category, link string, releases int64, cpes, products json.RawMessage) (EOLProductRow, error) {
+func eolRow(name, label, category, link string, releases, supported int64, next string, cpes, products json.RawMessage) (EOLProductRow, error) {
 	r := EOLProductRow{Name: name, Label: label, Category: category, Link: link, Releases: int(releases),
-		CPEs: []string{}, Products: []ProductRef{}}
+		Supported: int(supported), NextEOL: dayPtr(next), CPEs: []string{}, Products: []ProductRef{}}
 	if err := json.Unmarshal(cpes, &r.CPEs); err != nil {
 		return EOLProductRow{}, err
 	}
@@ -1035,47 +1022,46 @@ func eolRow(name, label, category, link string, releases int64, cpes, products j
 	return r, nil
 }
 
-// EOLProducts lists one page of the end-of-life products that match the filter, by name; the
-// bool says whether more pages follow. ErrBadFilter for a Linked outside the list.
-func (s *Store) EOLProducts(ctx context.Context, f EOLFilter, pageNo int64) ([]EOLProductRow, bool, error) {
-	if err := f.check(); err != nil {
-		return nil, false, err
-	}
-	got, err := s.q.ListEOLProducts(ctx, dbq.ListEOLProductsParams{Q: f.Query, Linked: f.Linked,
-		PageLimit: PageSize + 1, PageOffset: int32((Page(pageNo) - 1) * PageSize)})
+// EOLProducts lists every end-of-life product by name. "Today" is the UTC day of the given time.
+func (s *Store) EOLProducts(ctx context.Context, today time.Time) ([]EOLProductRow, error) {
+	got, err := s.q.ListEOLProducts(ctx, utcDay(today))
 	if err != nil {
-		return nil, false, db.CleanError(err)
+		return nil, db.CleanError(err)
 	}
-	got, more := page(got)
 	out := make([]EOLProductRow, len(got))
 	for i, g := range got {
-		if out[i], err = eolRow(g.Name, g.Label, g.Category, g.Link, g.Releases, g.Cpes, g.Products); err != nil {
-			return nil, false, err
+		if out[i], err = eolRow(g.Name, g.Label, g.Category, g.Link, g.Releases, g.Supported, g.NextEol, g.Cpes, g.Products); err != nil {
+			return nil, err
 		}
 	}
-	return out, more, nil
+	return out, nil
 }
 
-// CountEOLProducts is the number of end-of-life products that match the filter.
-func (s *Store) CountEOLProducts(ctx context.Context, f EOLFilter) (int64, error) {
-	if err := f.check(); err != nil {
-		return 0, err
+// dayPtr is a statement's YYYY-MM-DD text as the JSON's date: nil when the text is empty.
+func dayPtr(d string) *string {
+	if d == "" {
+		return nil
 	}
-	n, err := s.q.CountEOLProducts(ctx, dbq.CountEOLProductsParams{Q: f.Query, Linked: f.Linked})
-	return n, db.CleanError(err)
+	return &d
+}
+
+// utcDay is the UTC calendar day of t, as the date statements take it.
+func utcDay(t time.Time) time.Time {
+	y, m, d := t.UTC().Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
 
 // EOLProduct reads one end-of-life product and its release cycles in the file's order;
 // ErrNotFound when there is no such product.
-func (s *Store) EOLProduct(ctx context.Context, name string) (EOLProductRow, []EOLReleaseRow, error) {
-	g, err := s.q.EOLProductByName(ctx, name)
+func (s *Store) EOLProduct(ctx context.Context, name string, today time.Time) (EOLProductRow, []EOLReleaseRow, error) {
+	g, err := s.q.EOLProductByName(ctx, dbq.EOLProductByNameParams{Name: name, Today: utcDay(today)})
 	if errors.Is(err, sql.ErrNoRows) {
 		return EOLProductRow{}, nil, ErrNotFound
 	}
 	if err != nil {
 		return EOLProductRow{}, nil, db.CleanError(err)
 	}
-	p, err := eolRow(g.Name, g.Label, g.Category, g.Link, g.Releases, g.Cpes, g.Products)
+	p, err := eolRow(g.Name, g.Label, g.Category, g.Link, g.Releases, g.Supported, g.NextEol, g.Cpes, g.Products)
 	if err != nil {
 		return EOLProductRow{}, nil, err
 	}
@@ -1089,12 +1075,7 @@ func (s *Store) eolReleases(ctx context.Context, name string) ([]EOLReleaseRow, 
 	if err != nil {
 		return nil, db.CleanError(err)
 	}
-	day := func(d string) *string {
-		if d == "" {
-			return nil
-		}
-		return &d
-	}
+	day := dayPtr
 	out := make([]EOLReleaseRow, len(got))
 	for i, r := range got {
 		out[i] = EOLReleaseRow{Cycle: r.Cycle, Label: r.Label, ReleaseDate: day(r.ReleaseDate), EOLFrom: day(r.EolFrom),
