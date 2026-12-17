@@ -105,7 +105,7 @@
 
 	<!-- the same toolbar as the other tables; the names search keeps its suggestions panel below its field -->
 	<div bind:this={toolbar} class="space-y-3">
-		<TableToolbar text="" placeholder="" label="" {filtered} count={countText(list.total, list.total, 'CVE', 'CVEs', false)} oninput={() => {}} onreset={reset}>
+		<TableToolbar {filtered} count={countText(list.total, list.total, 'CVE', 'CVEs', false)} onreset={reset}>
 			{#snippet search()}<VulnSearch filters={f} {host} within={toolbar} />{/snippet}
 			<FacetFilter title="Severity" single options={severities} selected={f.severity ? [f.severity] : []} onchange={(v) => go({ severity: v[0] ?? '' })} />
 			<FacetFilter title="Exploit evidence" single options={EXPLOIT_CHOICES.filter((c) => c.value !== '')} selected={f.exploit ? [f.exploit] : []} onchange={(v) => go({ exploit: v[0] ?? '' })} />
@@ -170,8 +170,8 @@
 									{#each c.products ?? [] as p (p.key)}{#if host.paths.product}<a class="text-primary hover:underline" href={host.paths.product(p.key)}>{p.name}</a>{:else}<span>{p.name}</span>{/if}{/each}
 								</div>
 							</Table.Cell>
-							<Table.Cell class="max-w-md whitespace-normal align-top">
-								<span class="line-clamp-2">{c.title || c.summary}</span>
+							<Table.Cell class="min-w-96 whitespace-normal align-top">
+								<span class="line-clamp-2" title={c.title || c.summary}>{c.title || c.summary}</span>
 							</Table.Cell>
 						</Table.Row>
 					{/each}

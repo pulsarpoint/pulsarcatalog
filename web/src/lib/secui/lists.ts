@@ -9,8 +9,8 @@ import { severityLabel } from './vulns';
 /** How a column's value is shown. */
 export type ColumnKind = 'cve' | 'text' | 'time' | 'date' | 'severity' | 'percent' | 'level' | 'link' | 'ransomware';
 
-/** A column: the JSON key of its value, its header, how it is shown and, when its header sorts, the sort name the address and the API call it (a severity column sorts by its score). */
-export type ListColumn = { key: string; label: string; kind: ColumnKind; sort?: string };
+/** A column: the JSON key of its value, its header, how it is shown and, when its header sorts, the sort name the address and the API call it (a severity column sorts by its score). `long` marks a long-text column: at least 24rem wide, its text clamped to two lines. */
+export type ListColumn = { key: string; label: string; kind: ColumnKind; sort?: string; long?: boolean };
 
 /** A facet: its name in the address and the API, its button's title, the values it takes (null: whatever the server counts) and each value's words. */
 export type FacetDef = { key: string; title: string; values: string[] | null; label: (value: string) => string };
@@ -27,7 +27,7 @@ const id: ListColumn = { key: 'id', label: 'CVE', kind: 'cve', sort: 'id' };
 const exploitColumns: ListColumn[] = [
 	id,
 	{ key: 'source_id', label: 'Entry', kind: 'text' },
-	{ key: 'title', label: 'Title', kind: 'text' },
+	{ key: 'title', label: 'Title', kind: 'text', long: true },
 	{ key: 'published', label: 'Published', kind: 'date', sort: 'published' },
 	{ key: 'level', label: 'Evidence', kind: 'level', sort: 'level' },
 	{ key: 'url', label: 'Link', kind: 'link' }
@@ -50,7 +50,7 @@ export const LISTS: Record<ListKey, ListDef> = {
 			{ key: 'updated_at', label: 'Updated', kind: 'time', sort: 'updated_at' },
 			{ key: 'assigner', label: 'Assigner', kind: 'text' },
 			{ key: 'severity', label: 'Severity (publisher)', kind: 'severity', sort: 'score' },
-			{ key: 'title', label: 'Title', kind: 'text' }
+			{ key: 'title', label: 'Title', kind: 'text', long: true }
 		],
 		sort: 'published_at',
 		facets: [{ key: 'state', title: 'State', values: ['published', 'rejected'], label: words({ published: 'Published', rejected: 'Rejected' }) }, SEVERITY],
@@ -79,7 +79,7 @@ export const LISTS: Record<ListKey, ListDef> = {
 			id,
 			{ key: 'vendor', label: 'Vendor', kind: 'text', sort: 'vendor' },
 			{ key: 'product', label: 'Product', kind: 'text', sort: 'product' },
-			{ key: 'name', label: 'Name', kind: 'text' },
+			{ key: 'name', label: 'Name', kind: 'text', long: true },
 			{ key: 'date_added', label: 'Added', kind: 'date', sort: 'date_added' },
 			{ key: 'due_date', label: 'Due', kind: 'date', sort: 'due_date' },
 			{ key: 'ransomware', label: 'Ransomware use', kind: 'ransomware' }

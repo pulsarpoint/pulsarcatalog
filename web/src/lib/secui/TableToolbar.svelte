@@ -23,11 +23,11 @@
 		children
 	}: {
 		text?: string;
-		placeholder: string;
-		label: string;
+		placeholder?: string;
+		label?: string;
 		filtered: boolean;
 		count: string;
-		oninput: () => void;
+		oninput?: () => void;
 		onenter?: () => void;
 		onreset: () => void;
 		search?: Snippet;
@@ -38,7 +38,7 @@
 <div class="flex flex-wrap items-center gap-2">
 	{#if search}
 		<!-- the caller's own search element (with a panel that hangs below it) in place of the text field -->
-		<div class="w-full sm:w-80 sm:flex-1 sm:max-w-md">{@render search()}</div>
+		<div class="min-w-64 flex-[1_1_16rem]">{@render search()}</div>
 	{:else}
 	<div class="relative w-full sm:w-64">
 		<Search class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />

@@ -116,8 +116,8 @@
 		{#if link}<a class="text-primary hover:underline" href={link} target="_blank" rel="noopener noreferrer">Open</a>{:else}—{/if}
 	{:else if col.kind === 'ransomware'}
 		{#if v === true}<Badge variant="destructive">Known</Badge>{:else}Unknown{/if}
-	{:else if col.key === 'title' || col.key === 'name'}
-		{#if str(v)}<span class="block min-w-48 whitespace-normal">{v}</span>{:else}—{/if}
+	{:else if col.long}
+		{#if str(v)}<span class="line-clamp-2 min-w-96 whitespace-normal" title={String(v)}>{v}</span>{:else}—{/if}
 	{:else}
 		{str(v) ?? '—'}
 	{/if}

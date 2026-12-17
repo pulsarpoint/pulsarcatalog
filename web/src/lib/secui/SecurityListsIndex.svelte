@@ -30,7 +30,9 @@
 					<Table.Row>
 						<Table.Cell><a class="font-medium text-primary hover:underline" href={hrefOf(l.key)}>{listTitle(l.key)}</a></Table.Cell>
 						<Table.Cell class="tabular text-right">{l.rows.toLocaleString('en-US')}</Table.Cell>
-						<Table.Cell>{l.version || '—'}</Table.Cell>
+						<Table.Cell>
+							{#if l.version}<span class="block max-w-64 truncate font-mono text-xs" title={l.version}>{l.version}</span>{:else}—{/if}
+						</Table.Cell>
 						<Table.Cell>{l.imported_at ? new Date(l.imported_at).toLocaleString() : '—'}</Table.Cell>
 					</Table.Row>
 				{/each}
