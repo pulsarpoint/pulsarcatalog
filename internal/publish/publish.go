@@ -484,3 +484,31 @@ func VersionSize(ctx context.Context, b *blob.Bucket, v int64) (bytes int64, the
 	}
 	return 0, false, fmt.Errorf("publish: reading %s failed (%s)", key, gcerrors.Code(err))
 }
+
+// ReadText reads the object under key as text, at most max bytes of it, for a check that
+// shows what a bucket holds whatever it is: ok is false when there is none; over is true when
+// the object is larger than max (text is then its first max bytes). The error never carries the
+// bucket's name or its endpoint.
+func ReadText(ctx context.Context, b *blob.Bucket, key string, max int64) (text string, ok, over bool, err error) {
+	r, err := b.NewReader(ctx, key, nil)
+	switch {
+	case err == nil:
+	case gcerrors.Code(err) == gcerrors.NotFound:
+		return "", false, false, nil
+	case ctx.Err() != nil:
+		return "", false, false, fmt.Errorf("publish: reading %s: %w", key, ctx.Err())
+	default:
+		return "", false, false, fmt.Errorf("publish: reading %s failed (%s)", key, gcerrors.Code(err))
+	}
+	defer r.Close()
+	data, err := io.ReadAll(io.LimitReader(r, max+1))
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return "", false, false, fmt.Errorf("publish: reading %s: %w", key, ctx.Err())
+	case err != nil:
+		return "", false, false, fmt.Errorf("publish: reading %s failed (%s)", key, gcerrors.Code(err))
+	case int64(len(data)) > max:
+		return string(data[:max]), true, true, nil
+	}
+	return string(data), true, false, nil
+}

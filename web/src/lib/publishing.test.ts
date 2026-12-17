@@ -86,6 +86,7 @@ const view = (v: Partial<PublishTargetsView> = {}): PublishTargetsView => ({
 	items: [target()],
 	security_set: secSet(),
 	makes: { security: null, templates: null },
+	templates_local: { revision: 12, archives: 2, templates: 4100, bytes: 5242880 },
 	page: 1,
 	page_size: 50,
 	has_more: false,
@@ -386,7 +387,7 @@ describe('what S3 holds', () => {
 		expect(onS3Line('nuclei', kc({ remote: { revision: 3, made_at: 'x', archives: 12, templates: 412, bytes: 5242880 } }), at)).toBe(
 			'On S3: revision 3 · 12 archives · 412 templates · 5.0 MB'
 		);
-		expect(onS3Line('security', kc({ remote: { format: 2, made_at: '2026-12-17T17:31:00Z', parts: 149, bytes: 152043520, rows: 5, feeds: feeds() } }), at)).toBe(
+		expect(onS3Line('security', kc({ remote: { format: 'pulsarcatalog-security/v2', made_at: '2026-12-17T17:31:00Z', parts: 149, bytes: 152043520, rows: 5, feeds: feeds() } }), at)).toBe(
 			'On S3: set of 2026-12-17 17:31 · 149 parts · 145.0 MB'
 		);
 	});
@@ -426,12 +427,13 @@ describe('what is here', () => {
 	});
 	it('says what this database holds when it differs', () => {
 		expect(hereLine('catalogue', kc({ state: 'behind' }), v, at)).toBe('Here: version 3 · made 2026-12-08 09:59');
-		expect(hereLine('nuclei', kc({ state: 'behind' }), v, at)).toBe('Here: revision 12');
+		expect(hereLine('nuclei', kc({ state: 'behind' }), v, at)).toBe('Here: revision 12 · 2 archives · 4,100 templates · 5.0 MB');
+		expect(hereLine('nuclei', kc({ state: 'behind' }), view({ templates_local: null }), at)).toBe('Here: revision 12');
 		expect(hereLine('security', kc({ state: 'newer' }), v, at)).toBe('Here: set of 2026-12-06 09:00 · 150 parts · 50.0 MB');
 	});
 	it('is empty when nothing is held here', () => {
 		expect(hereLine('catalogue', kc({ state: 'never' }), view({ newest: null }), at)).toBe('');
-		expect(hereLine('nuclei', kc({ state: 'never' }), view({ nuclei_revision: 0 }), at)).toBe('');
+		expect(hereLine('nuclei', kc({ state: 'never' }), view({ nuclei_revision: 0, templates_local: null }), at)).toBe('');
 		expect(hereLine('security', kc({ state: 'never' }), view({ security_set: secSet({ made_at: undefined }) }), at)).toBe('');
 	});
 });

@@ -29,8 +29,44 @@ type targetView struct {
 	LastError     string             `json:"last_error"`
 	Running       bool               `json:"running"`
 	IconsPushed   int64              `json:"icons_pushed"` // of the newest version's icon objects (newest.icons), how many it holds
+	Catalogue     kindView           `json:"catalogue"`
 	Nuclei        nucleiView         `json:"nuclei"`
 	Security      targetSecurityView `json:"security"`
+	CheckTask     *taskView          `json:"check_task"` // the location's running or last check, null when none
+}
+
+// kindView is what the last check of one kind of a location found, with the state worked out
+// from it (catalog.TargetStatuses) and the kind's running or last publish: reason is the error
+// for a state failed or check_failed, and what differs for differs; checked_at is null when the
+// kind was never checked; remote is null or the summary of the pointer S3 holds (the kind's
+// catalog.*Remote); task is null or the task view of the kind's publish.
+type kindView struct {
+	State     string     `json:"state"`
+	Reason    string     `json:"reason"`
+	CheckedAt *time.Time `json:"checked_at"`
+	Files     int        `json:"files"`
+	Missing   int        `json:"missing"`
+	Remote    any        `json:"remote"`
+	Task      *taskView  `json:"task"`
+}
+
+// kindViewOf is the view of one kind: its status and its publish task (nil: none).
+func kindViewOf(st catalog.KindStatus, task *store.Task) kindView {
+	v := kindView{State: string(st.State), Reason: st.Reason, CheckedAt: timeOrNil(st.CheckedAt), Files: st.Files, Missing: st.Missing,
+		Remote: st.Remote}
+	if task != nil {
+		tv := taskViewOf(*task)
+		v.Task = &tv
+	}
+	return v
+}
+
+// taskOf is the task of kind of one location in what TasksOfTargets read (nil: none).
+func taskOf(tasks map[int32]map[store.TaskKind]store.Task, id int32, kind store.TaskKind) *store.Task {
+	if t, ok := tasks[id][kind]; ok {
+		return &t
+	}
+	return nil
 }
 
 // nucleiView is what a target holds of the Nuclei templates: the decisions'
@@ -39,6 +75,7 @@ type targetView struct {
 // whether the pointer a push would build now differs from the one it was left holding
 // (pending), and whether a template push of it runs.
 type nucleiView struct {
+	kindView
 	Revision      int64      `json:"revision"`
 	PushedAt      *time.Time `json:"pushed_at"`
 	Error         string     `json:"error"`
@@ -55,6 +92,7 @@ type nucleiView struct {
 // parse), its security error, the old parts its last cleanup could not delete, whether the stored
 // set is not the one it holds (pending), and whether a security push of it runs.
 type targetSecurityView struct {
+	kindView
 	PushedAt      *time.Time `json:"pushed_at,omitempty"`
 	VerifiedAt    *time.Time `json:"verified_at,omitempty"`
 	MadeAt        *time.Time `json:"made_at,omitempty"`
@@ -72,15 +110,16 @@ type targetSecurityView struct {
 // fail), and the rows left out as not read since the last
 // upgrade (records of the CVE list, items of the NVD).
 type securitySetView struct {
-	MadeAt         *time.Time `json:"made_at,omitempty"`
-	Parts          int        `json:"parts"`
-	Bytes          int64      `json:"bytes"`
-	Rows           int64      `json:"rows"`
-	Waits          string     `json:"waits"`
-	Due            bool       `json:"due"`
-	Error          string     `json:"error"`
-	LeftOutRecords int64      `json:"left_out_records"`
-	LeftOutNVD     int64      `json:"left_out_nvd"`
+	MadeAt         *time.Time             `json:"made_at,omitempty"`
+	Parts          int                    `json:"parts"`
+	Bytes          int64                  `json:"bytes"`
+	Rows           int64                  `json:"rows"`
+	Waits          string                 `json:"waits"`
+	Due            bool                   `json:"due"`
+	Error          string                 `json:"error"`
+	LeftOutRecords int64                  `json:"left_out_records"`
+	LeftOutNVD     int64                  `json:"left_out_nvd"`
+	Feeds          []catalog.SecurityFeed `json:"feeds,omitempty"` // the eight lists the stored set was made from, in order
 }
 
 // timeOrNil is t in UTC, nil when it is zero.
@@ -90,6 +129,32 @@ func timeOrNil(t time.Time) *time.Time {
 	}
 	t = t.UTC()
 	return &t
+}
+
+// targetIDs are the ids of the targets.
+func targetIDs(rows []store.PublishTarget) []int32 {
+	ids := make([]int32, len(rows))
+	for i, t := range rows {
+		ids[i] = t.ID
+	}
+	return ids
+}
+
+// makeOf is the running make of kind (nil: none runs).
+func makeOf(makes map[store.TaskKind]store.Task, kind store.TaskKind) *store.Task {
+	if t, ok := makes[kind]; ok {
+		return &t
+	}
+	return nil
+}
+
+// optTaskView is the view of a task, nil for none.
+func optTaskView(t *store.Task) *taskView {
+	if t == nil {
+		return nil
+	}
+	v := taskViewOf(*t)
+	return &v
 }
 
 // publishTargets answers GET /api/publish-targets?page=: the newest version (null before the
@@ -132,6 +197,22 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		set, secPending, err = s.cat.SecurityDelivery(r.Context(), rows)
 	}
+	var statuses map[int32]map[store.CheckKind]catalog.KindStatus
+	var tasks map[int32]map[store.TaskKind]store.Task
+	var makes map[store.TaskKind]store.Task
+	var local *catalog.TemplatesLocal
+	if err == nil {
+		statuses, err = s.cat.TargetStatuses(r.Context(), rows) // once for the page, not per item
+	}
+	if err == nil {
+		tasks, err = s.st.TasksOfTargets(r.Context(), targetIDs(rows))
+	}
+	if err == nil {
+		makes, err = s.st.RunningMakes(r.Context())
+	}
+	if err == nil {
+		local, err = s.cat.TemplatesLocal(r.Context())
+	}
 	if err != nil {
 		slog.Error("publish targets page failed", "err", err)
 		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not read the publish targets")
@@ -146,14 +227,18 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 			at := t.PushedAt.UTC()
 			items[i].PushedAt = &at
 		}
-		items[i].Nuclei = nucleiView{Revision: t.NucleiRevision, Error: t.NucleiError, Ahead: t.NucleiAhead,
+		items[i].Catalogue = kindViewOf(statuses[t.ID][store.CheckCatalogue], taskOf(tasks, t.ID, store.TaskPublishCatalogue))
+		items[i].CheckTask = optTaskView(taskOf(tasks, t.ID, store.TaskCheck))
+		items[i].Nuclei = nucleiView{kindView: kindViewOf(statuses[t.ID][store.CheckTemplates], taskOf(tasks, t.ID, store.TaskPublishTemplates)),
+			Revision: t.NucleiRevision, Error: t.NucleiError, Ahead: t.NucleiAhead,
 			CleanupFailed: t.NucleiCleanupFailed, Pending: pending[t.ID], Running: t.NucleiRunning}
 		if !t.NucleiPushedAt.IsZero() {
 			at := t.NucleiPushedAt.UTC()
 			items[i].Nuclei.PushedAt = &at
 		}
 		madeAt, parts, bytes := catalog.SecurityHeld(t.SecurityPointer)
-		items[i].Security = targetSecurityView{PushedAt: timeOrNil(t.SecurityPushedAt), VerifiedAt: timeOrNil(t.SecurityVerifiedAt),
+		items[i].Security = targetSecurityView{kindView: kindViewOf(statuses[t.ID][store.CheckSecurity], taskOf(tasks, t.ID, store.TaskPublishSecurity)),
+			PushedAt: timeOrNil(t.SecurityPushedAt), VerifiedAt: timeOrNil(t.SecurityVerifiedAt),
 			MadeAt: timeOrNil(madeAt), Parts: parts, Bytes: bytes, Error: t.SecurityError, CleanupFailed: t.SecurityCleanupFailed,
 			Pending: secPending[t.ID], Running: t.SecurityRunning}
 	}
@@ -164,6 +249,14 @@ func (s *Server) publishTargets(w http.ResponseWriter, r *http.Request) {
 	a["nuclei_revision"] = revision
 	a["security_set"] = securitySetView{MadeAt: timeOrNil(set.MadeAt), Parts: set.Parts, Bytes: set.Bytes, Rows: set.Rows, Waits: set.Waits,
 		Due: set.Due, Error: set.Error, LeftOutRecords: set.LeftOutRecords, LeftOutNVD: set.LeftOutNVD}
+	if set.Feeds[0].Feed != "" {
+		sv := a["security_set"].(securitySetView)
+		sv.Feeds = set.Feeds[:]
+		a["security_set"] = sv
+	}
+	a["templates_local"] = local // what a publish of the templates would write now; null when there is nothing to publish
+	a["makes"] = map[string]*taskView{"security": optTaskView(makeOf(makes, store.TaskMakeSecuritySet)),
+		"templates": optTaskView(makeOf(makes, store.TaskMakeTemplates))}
 	httpx.WriteJSON(w, http.StatusOK, a)
 }
 
@@ -261,6 +354,22 @@ func (s *Server) removePublishTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// checkPublishTarget answers POST /api/publish-targets/{id}/check: 202, a check of the location's
+// three kinds runs in the background (a task of kind check, started by the signed-in user), and
+// the page shows it. 409 when the machine has no secret key: no location can be read without it.
+func (s *Server) checkPublishTarget(w http.ResponseWriter, r *http.Request) {
+	id, _, ok := s.targetOf(w, r)
+	if !ok {
+		return
+	}
+	if !s.cat.HasKey() {
+		httpx.WriteErr(w, http.StatusConflict, "conflict", catalog.ErrNoSecretKey.Error())
+		return
+	}
+	s.cat.StartCheck(id, Username(r.Context()))
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }
 
 // pushPublishTarget answers POST /api/publish-targets/{id}/push: 202, the push runs in the

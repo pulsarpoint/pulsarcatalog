@@ -1,10 +1,10 @@
 package api_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 
@@ -72,13 +72,25 @@ func (e *env) secTargets(c *http.Cookie) (map[string]string, string) {
 	return by, string(a.SecuritySet)
 }
 
-func compact(t *testing.T, s string) string {
+// kindFields are what a kind of a location gained when the page began to show the state (the check, the
+// remote summary, the kind's last publish task); TestTheTargetsListCarriesStateRemoteAndTask pins them.
+var kindFields = []string{"state", "reason", "checked_at", "files", "missing", "remote", "task"}
+
+// sameJSON fails the test unless the two objects are equal as JSON, but for the fields named in ignore
+// (of either one).
+func sameJSON(t *testing.T, what, got, want string, ignore ...string) {
 	t.Helper()
-	var b bytes.Buffer
-	if err := json.Compact(&b, []byte(s)); err != nil {
-		t.Fatalf("%s: %v", s, err)
+	var g, w map[string]any
+	if json.Unmarshal([]byte(got), &g) != nil || json.Unmarshal([]byte(want), &w) != nil {
+		t.Fatalf("%s: not JSON objects:\n got %s\nwant %s", what, got, want)
 	}
-	return b.String()
+	for _, f := range ignore {
+		delete(g, f)
+		delete(w, f)
+	}
+	if !reflect.DeepEqual(g, w) {
+		t.Errorf("%s:\n got %s\nwant %s", what, got, want)
+	}
 }
 
 // holdsSecurity says whether the bucket named name holds the pointer raw.
@@ -99,9 +111,7 @@ func TestTheTargetsListCarriesSecurity(t *testing.T) {
 	if want := `{"parts":0,"bytes":0,"rows":0,"waits":"the list cvelist was never imported","due":false,"error":"","left_out_records":0,"left_out_nvd":0}`; set != want {
 		t.Fatalf("security_set with none stored:\n got %s\nwant %s", set, want)
 	}
-	if want := `{"parts":0,"bytes":0,"error":"","cleanup_failed":0,"pending":false,"running":false}`; by["never"] != want {
-		t.Fatalf("a target never pushed, no set stored:\n got %s\nwant %s", by["never"], want)
-	}
+	sameJSON(t, "a target never pushed, no set stored", by["never"], `{"parts":0,"bytes":0,"error":"","cleanup_failed":0,"pending":false,"running":false}`, kindFields...)
 
 	p, raw := e.storeSecuritySet()
 	a, _ := e.targets(c)
@@ -125,10 +135,8 @@ func TestTheTargetsListCarriesSecurity(t *testing.T) {
 	}
 	by, set = e.secTargets(c)
 	b := p.Parts[0].Bytes
-	if want := compact(t, fmt.Sprintf(`{"made_at":"2026-12-06T09:00:00Z","parts":1,"bytes":%d,"rows":1,"waits":"the list cvelist was never imported",
-		"due":false,"error":"","left_out_records":2,"left_out_nvd":1}`, b)); set != want {
-		t.Fatalf("security_set:\n got %s\nwant %s", set, want)
-	}
+	sameJSON(t, "security_set", set, fmt.Sprintf(`{"made_at":"2026-12-06T09:00:00Z","parts":1,"bytes":%d,"rows":1,"waits":"the list cvelist was never imported",
+		"due":false,"error":"","left_out_records":2,"left_out_nvd":1}`, b), "feeds")
 	for name, want := range map[string]string{
 		"never": `{"parts":0,"bytes":0,"error":"","cleanup_failed":0,"pending":true,"running":false}`,
 		"pushed": fmt.Sprintf(`{"pushed_at":"2026-12-06T10:00:00Z","verified_at":"2026-12-06T10:00:00Z","made_at":"2026-12-06T09:00:00Z",
@@ -137,9 +145,7 @@ func TestTheTargetsListCarriesSecurity(t *testing.T) {
 			"cleanup_failed":2,"pending":false,"running":false}`, b),
 		"unreadable": `{"parts":0,"bytes":0,"error":"","cleanup_failed":0,"pending":true,"running":false}`,
 	} {
-		if want = compact(t, want); by[name] != want {
-			t.Errorf("%s:\n got %s\nwant %s", name, by[name], want)
-		}
+		sameJSON(t, name, by[name], want, kindFields...)
 	}
 }
 

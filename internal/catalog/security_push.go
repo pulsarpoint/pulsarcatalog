@@ -91,6 +91,7 @@ func (s *Service) pushSecurity(ctx context.Context, id int32, verify bool, run *
 	var r PushResult
 	for range securityPushTries {
 		if r = s.pushSecurityOnce(ctx, lock, id, verify, run); r.Outcome != moved {
+			s.checkAfter(ctx, run, id, store.CheckSecurity, r) // the publish's last step, inside its lock
 			return r
 		}
 	}

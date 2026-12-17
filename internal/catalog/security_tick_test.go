@@ -249,6 +249,15 @@ func TestDeliverySaysWhatWaits(t *testing.T) {
 		t.Fatalf("%+v %v", v, err)
 	}
 	v.MadeAt = want.MadeAt
+	// the eight lists the stored set was made from, in the order of the pointer
+	f := set.Pointer.Feeds
+	for i, feed := range []secset.Feed{f.CVEList, f.NVD, f.KEV, f.EPSS, f.ExploitDB, f.Metasploit, f.PoCGitHub, f.EOL} {
+		name := []string{"cvelist", "nvd", "kev", "epss", "exploitdb", "metasploit", "pocgithub", "eol"}[i]
+		if v.Feeds[i] != (catalog.SecurityFeed{Feed: name, Version: feed.Version, ImportedAt: feed.ImportedAt}) {
+			t.Fatalf("feed %d: %+v", i, v.Feeds[i])
+		}
+	}
+	want.Feeds = v.Feeds
 	if v != want {
 		t.Fatalf("got  %+v\nwant %+v", v, want)
 	}

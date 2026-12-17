@@ -132,6 +132,16 @@ type recorder struct {
 	fail func(op, key string) error
 }
 
+// withoutCheck is a person's publish's calls without those of the check it ends with (the pointer
+// read and the parts listed again, TestAPublishEndsWithItsCheck).
+func withoutCheck(ops []string) []string {
+	tail := []string{"read " + publish.SecurityLatestKey, "list " + publish.SecurityPartsPrefix}
+	if n := len(ops); n >= 2 && slices.Equal(ops[n-2:], tail) {
+		return ops[:n-2]
+	}
+	return ops
+}
+
 func (e *env) record(name string) *recorder {
 	r := &recorder{}
 	h := e.hook(name)
@@ -209,7 +219,7 @@ func TestAFirstPushWritesEveryPartThenThePointer(t *testing.T) {
 	if _, parts := e.securityIn("r2"); !maps.Equal(parts, partsOf(set.Pointer)) {
 		t.Fatalf("the bucket holds %v, want %v", parts, partsOf(set.Pointer))
 	}
-	ops := rec.take()
+	ops := withoutCheck(rec.take())
 	if len(ops) < 4 || ops[0] != "read "+publish.SecurityLatestKey || ops[1] != "list "+publish.SecurityPartsPrefix ||
 		ops[len(ops)-1] != putPointer || count(ops, putPart) != len(set.Pointer.Parts) || count(ops, "put ") != len(set.Pointer.Parts)+1 ||
 		count(ops, "delete ") != 0 {
@@ -254,7 +264,7 @@ func TestThePointerIsWrittenAfterItsParts(t *testing.T) {
 	e.pushSecurity(svc, id, false, catalog.Pushed)
 	e.holdsSet("r2", set.Pointer, set.Raw)
 	// the parts the failed push wrote were there: only the last one is put now
-	if ops := rec.take(); count(ops, putPart) != 1 || !slices.Contains(ops, last) || ops[len(ops)-1] != putPointer {
+	if ops := withoutCheck(rec.take()); count(ops, putPart) != 1 || !slices.Contains(ops, last) || ops[len(ops)-1] != putPointer {
 		t.Fatalf("calls %v", ops)
 	}
 	if s := e.securityTarget("r2"); s.err != "" || s.pointer != set.Raw {
@@ -274,7 +284,7 @@ func TestAPushOfTheSameSetReadsOnlyThePointer(t *testing.T) {
 	if r := e.pushSecurity(svc, id, false, catalog.UpToDate); r.Restored != 0 || r.Err != nil {
 		t.Fatalf("%+v", r)
 	}
-	if ops := rec.take(); !slices.Equal(ops, []string{"read " + publish.SecurityLatestKey}) {
+	if ops := withoutCheck(rec.take()); !slices.Equal(ops, []string{"read " + publish.SecurityLatestKey}) {
 		t.Fatalf("calls %v", ops)
 	}
 	if s := e.securityTarget("r2"); !at(s.pushedAt, pushed) || !at(s.verifiedAt, pushed) || s.err != "" {
@@ -310,7 +320,7 @@ func TestAPushRepairsAMissingPart(t *testing.T) {
 	// the tick, an hour on: the cheap path, as it is
 	now = now.Add(time.Hour)
 	e.pushSecurity(svc, id, false, catalog.UpToDate)
-	if ops := rec.take(); count(ops, "put ") != 0 || count(ops, "list ") != 0 {
+	if ops := withoutCheck(rec.take()); count(ops, "put ") != 0 || count(ops, "list ") != 0 {
 		t.Fatalf("calls %v", ops)
 	}
 	// "Publish security data now": checked and put back, the pointer not written again
@@ -319,7 +329,7 @@ func TestAPushRepairsAMissingPart(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	e.holdsSet("r2", set.Pointer, set.Raw)
-	if ops := rec.take(); count(ops, putPart) != 2 || count(ops, putPointer) != 0 || count(ops, "list ") != 1 || count(ops, "delete ") != 0 {
+	if ops := withoutCheck(rec.take()); count(ops, putPart) != 2 || count(ops, putPointer) != 0 || count(ops, "list ") != 1 || count(ops, "delete ") != 0 {
 		t.Fatalf("calls %v", ops)
 	}
 	if line := catalog.SecurityLine(r); !strings.Contains(line, "2 parts were put back") || !strings.HasPrefix(line, "r2: ") {
@@ -335,7 +345,7 @@ func TestAPushRepairsAMissingPart(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	e.holdsSet("r2", set.Pointer, set.Raw)
-	if ops := rec.take(); count(ops, putPart) != 2 || count(ops, putPointer) != 0 {
+	if ops := withoutCheck(rec.take()); count(ops, putPart) != 2 || count(ops, putPointer) != 0 {
 		t.Fatalf("calls %v", ops)
 	}
 	if s := e.securityTarget("r2"); !at(s.pushedAt, pushed) || !at(s.verifiedAt, now) {
@@ -346,7 +356,7 @@ func TestAPushRepairsAMissingPart(t *testing.T) {
 	if r := e.pushSecurity(svc, id, true, catalog.UpToDate); r.Restored != 0 {
 		t.Fatalf("%+v", r)
 	}
-	if ops := rec.take(); count(ops, "put ") != 0 || count(ops, "list ") != 1 {
+	if ops := withoutCheck(rec.take()); count(ops, "put ") != 0 || count(ops, "list ") != 1 {
 		t.Fatalf("calls %v", ops)
 	}
 	if s := e.securityTarget("r2"); !at(s.pushedAt, pushed) || !at(s.verifiedAt, now) {
@@ -799,7 +809,7 @@ func TestALostSecurityLockWritesNoPointerAndDeletesNothing(t *testing.T) {
 	// the pointer is C's, its record is not: the next tick checks the parts and records it
 	e.holdsSet("r2", c.Pointer, c.Raw)
 	e.pushSecurity(svc, id, false, catalog.UpToDate)
-	if ops := rec.take(); count(ops, "list ") != 1 || count(ops, "put ") != 0 {
+	if ops := withoutCheck(rec.take()); count(ops, "list ") != 1 || count(ops, "put ") != 0 {
 		t.Fatalf("calls %v", ops)
 	}
 	if s := e.securityTarget("r2"); s.pointer != c.Raw || s.err != "" {

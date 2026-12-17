@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -42,34 +43,79 @@ type KindStatus struct {
 
 // CatalogueRemote is what the catalogue's pointer on S3 says.
 type CatalogueRemote struct {
-	Version   int64
-	SHA256    string
-	Bytes     int64
-	CreatedAt string
+	Version   int64  `json:"version"`
+	SHA256    string `json:"sha256"`
+	Bytes     int64  `json:"bytes"`
+	CreatedAt string `json:"created_at"`
 }
 
 // TemplatesRemote is what the templates' pointer on S3 says: its decisions' revision, when it
 // was made, and how many archives, templates and bytes its sources name.
 type TemplatesRemote struct {
-	Revision  int64
-	MadeAt    string
-	Archives  int
-	Templates int
-	Bytes     int64
+	Revision  int64  `json:"revision"`
+	MadeAt    string `json:"made_at"`
+	Archives  int    `json:"archives"`
+	Templates int    `json:"templates"`
+	Bytes     int64  `json:"bytes"`
 }
 
 // SecurityRemote is what the security pointer on S3 says: its format and time, how many parts,
 // bytes and rows they name, and the eight lists it was made from.
 type SecurityRemote struct {
-	Format, MadeAt string
-	Parts          int
-	Bytes, Rows    int64
-	Feeds          []SecurityFeed
+	Format string         `json:"format"`
+	MadeAt string         `json:"made_at"`
+	Parts  int            `json:"parts"`
+	Bytes  int64          `json:"bytes"`
+	Rows   int64          `json:"rows"`
+	Feeds  []SecurityFeed `json:"feeds"`
 }
 
 // SecurityFeed is one of the lists a security set was made from.
 type SecurityFeed struct {
-	Feed, Version, ImportedAt string
+	Feed       string `json:"feed"`
+	Version    string `json:"version"`
+	ImportedAt string `json:"imported_at"`
+}
+
+// feedsOf lists the eight lists of a security pointer in the order of secset.Feeds, by their JSON names.
+func feedsOf(f secset.Feeds) []SecurityFeed {
+	var out []SecurityFeed
+	for _, e := range []struct {
+		name string
+		feed secset.Feed
+	}{{"cvelist", f.CVEList}, {"nvd", f.NVD}, {"kev", f.KEV}, {"epss", f.EPSS},
+		{"exploitdb", f.ExploitDB}, {"metasploit", f.Metasploit}, {"pocgithub", f.PoCGitHub}, {"eol", f.EOL}} {
+		out = append(out, SecurityFeed{Feed: e.name, Version: e.feed.Version, ImportedAt: e.feed.ImportedAt})
+	}
+	return out
+}
+
+// TemplatesLocal is what a publish of the templates would write now: the decisions' revision and
+// the number of archives, templates and bytes of the sources it would name.
+type TemplatesLocal struct {
+	Revision  int64 `json:"revision"`
+	Archives  int   `json:"archives"`
+	Templates int   `json:"templates"`
+	Bytes     int64 `json:"bytes"`
+}
+
+// TemplatesLocal reads what a templates publish would write now (nucleiPointerOf of the view);
+// nil when there is nothing to publish. Nothing is made and no bucket is read.
+func (s *Service) TemplatesLocal(ctx context.Context) (*TemplatesLocal, error) {
+	view, err := s.st.NucleiPublishView(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, _ := nucleiPointerOf(view, nil, s.clock())
+	if len(p.Sources) == 0 {
+		return nil, nil
+	}
+	l := &TemplatesLocal{Revision: p.DecisionsRevision, Archives: len(p.Sources)}
+	for _, e := range p.Sources {
+		l.Templates += e.Templates
+		l.Bytes += e.Bytes
+	}
+	return l, nil
 }
 
 const (
@@ -209,14 +255,7 @@ func securityState(c *store.TargetCheck, lastError string, set store.SecSet, has
 				r.Bytes += part.Bytes
 				r.Rows += part.Rows
 			}
-			f := p.Feeds
-			for _, e := range []struct {
-				name string
-				feed secset.Feed
-			}{{"cvelist", f.CVEList}, {"nvd", f.NVD}, {"kev", f.KEV}, {"epss", f.EPSS},
-				{"exploitdb", f.ExploitDB}, {"metasploit", f.Metasploit}, {"pocgithub", f.PoCGitHub}, {"eol", f.EOL}} {
-				r.Feeds = append(r.Feeds, SecurityFeed{Feed: e.name, Version: e.feed.Version, ImportedAt: e.feed.ImportedAt})
-			}
+			r.Feeds = feedsOf(p.Feeds)
 			remote = r
 		} else if secset.IsOlderFormat([]byte(text)) {
 			unreadable = reasonOlderFormat

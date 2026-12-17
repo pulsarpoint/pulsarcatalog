@@ -40,7 +40,7 @@ FROM jsonb_to_recordset(@rows::jsonb) AS r(kind TEXT, name TEXT, sha256 TEXT, by
 
 -- The objects of version's list: one per content.
 -- name: PublishedIconObjects :many
-SELECT DISTINCT sha256, content_type FROM published_icons WHERE version = $1 ORDER BY sha256;
+SELECT sha256, content_type, max(bytes)::bigint AS bytes FROM published_icons WHERE version = $1 GROUP BY sha256, content_type ORDER BY sha256;
 
 -- name: PublishedIconCount :one
 SELECT count(DISTINCT sha256) FROM published_icons;

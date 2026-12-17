@@ -134,6 +134,7 @@ func (s *Service) push(ctx context.Context, id int32, list bool, by string) Push
 			// this target's lock held and left it
 			f, ok, err := s.st.PublishedFileInfo(ctx)
 			if err != nil || !ok || f.Version <= r.Version {
+				s.checkAfter(ctx, run, id, store.CheckCatalogue, r) // the publish's last step, inside its lock
 				return r
 			}
 		}

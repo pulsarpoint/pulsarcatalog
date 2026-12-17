@@ -370,9 +370,11 @@ export type KindCheck<R> = {
 };
 export type CatalogueRemote = { version: number; sha256: string; bytes: number; created_at: string };
 export type TemplatesRemote = { revision: number; made_at: string; archives: number; templates: number; bytes: number };
+/** What a publish of the templates would write now: the decisions' revision and what its archives hold. */
+export type TemplatesLocal = { revision: number; archives: number; templates: number; bytes: number };
 /** One list of a security set: its version and when it was imported (an empty version: not in the set). */
 export type SetFeed = { feed: SecurityFeedName; version: string; imported_at: string | null };
-export type SecurityRemote = { format: number; made_at: string; parts: number; bytes: number; rows: number; feeds: SetFeed[] };
+export type SecurityRemote = { format: string; made_at: string; parts: number; bytes: number; rows: number; feeds: SetFeed[] };
 /**
  * What a target holds of the security set. The times are left out when there is none; made_at, parts and bytes are those of the
  * set the target was last left holding (made_at left out, and zeros, when there is none or its pointer does not parse).
@@ -433,6 +435,7 @@ export type PublishTargetsView = {
 	items: PublishTarget[];
 	security_set: SecuritySet; // the stored security set
 	makes: { security: Task | null; templates: Task | null }; // the makes that run now
+	templates_local: TemplatesLocal | null; // what a publish of the templates would write now; null when there is nothing to publish
 	page: number;
 	page_size: number;
 	has_more: boolean;

@@ -37,6 +37,7 @@ type Run struct {
 	targetName string
 	by         string
 	started    time.Time
+	lazy       bool // a person's run whose row waits for its first Step (see beginRun)
 
 	mu        sync.Mutex
 	id        int64 // 0 until the row is inserted
@@ -56,8 +57,15 @@ type taskProgress struct {
 // (by == BySchedule) inserts none until its first Step or a failing End, so a tick that finds
 // nothing to do leaves no trace.
 func (s *Service) begin(ctx context.Context, kind store.TaskKind, targetID int32, targetName, by string) *Run {
-	r := &Run{s: s, ctx: ctx, kind: kind, targetID: targetID, targetName: targetName, by: by, started: s.clock()}
-	if by != BySchedule {
+	return s.beginRun(ctx, kind, targetID, targetName, by, false)
+}
+
+// beginRun is begin; lazy makes a person's run insert its row only at its first Step or its End,
+// as a scheduled run does (Drop leaves none): the make a publish starts first, which most often
+// finds nothing to make.
+func (s *Service) beginRun(ctx context.Context, kind store.TaskKind, targetID int32, targetName, by string, lazy bool) *Run {
+	r := &Run{s: s, ctx: ctx, kind: kind, targetID: targetID, targetName: targetName, by: by, started: s.clock(), lazy: lazy}
+	if by != BySchedule && !lazy {
 		r.mu.Lock()
 		r.insert()
 		r.mu.Unlock()
@@ -105,7 +113,7 @@ func (r *Run) Step(text string, done, total int64) {
 	}
 	r.pending = &taskProgress{text, done, total}
 	if r.id == 0 {
-		if r.by == BySchedule && !r.warned {
+		if (r.by == BySchedule || r.lazy) && !r.warned {
 			r.insert()
 		}
 		if r.id == 0 {
@@ -134,6 +142,19 @@ func (r *Run) flush(now time.Time) {
 	defer cancel()
 	if err := r.s.st.TaskStep(ctx, r.id, p.text, p.done, p.total); err != nil {
 		r.warn(err)
+	}
+}
+
+// Drop ends a run that has no row yet without writing one: what was started found nothing to do.
+// A run with a row is not touched.
+func (r *Run) Drop() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.id == 0 {
+		r.ended = true
 	}
 }
 

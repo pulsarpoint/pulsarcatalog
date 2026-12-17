@@ -186,3 +186,43 @@ func TestAFailedSecurityMakeIsAFailedTask(t *testing.T) {
 		t.Fatalf("a repeated failure: %+v", got)
 	}
 }
+
+func TestAMakeThatIsOnlyAPreconditionRecordsNothingWhenNotNeeded(t *testing.T) {
+	e := newEnv(t)
+	var at = securityMadeAt
+	svc := securitySet(t, e, &at)
+	id := e.add(svc, "r2", "")
+	background(t, svc)
+	before := len(e.tasksOf(store.TaskMakeSecuritySet))
+	svc.StartSecurityPush(id, "owner") // a press of Publish
+	svc.Wait()
+	svc.StartSecuritySet("owner") // "Publish all"
+	svc.Wait()
+	if got := e.tasksOf(store.TaskMakeSecuritySet); len(got) != before {
+		t.Fatalf("a make that was not needed: %+v", got)
+	}
+	if got := e.tasksOf(store.TaskPublishSecurity); len(got) != 2 || got[1].Status != store.TaskDone || got[0].Status != store.TaskNothing {
+		t.Fatalf("the two publishes: %+v", got)
+	}
+}
+
+func TestAMakeThatWaitsForAPublishIsRecordedForAPerson(t *testing.T) {
+	e := newEnv(t)
+	fillSecurity(t, e, securityAt)
+	at := securityMadeAt
+	svc := e.pushSvc(&at)
+	id := e.add(svc, "r2", "")
+	e.exec(`UPDATE sec_feeds SET version = '' WHERE name = 'cvelist'`)
+	background(t, svc)
+	svc.StartSecurityPush(id, "owner")
+	svc.Wait()
+	got := e.tasksOf(store.TaskMakeSecuritySet)
+	if len(got) != 1 || got[0].Status != store.TaskNothing || got[0].StartedBy != "owner" || !strings.HasPrefix(got[0].Result, "Not made: ") {
+		t.Fatalf("%+v", got)
+	}
+	svc.StartSecuritySet(catalog.BySchedule)
+	svc.Wait()
+	if got = e.tasksOf(store.TaskMakeSecuritySet); len(got) != 1 {
+		t.Fatalf("the schedule's wait: %+v", got)
+	}
+}

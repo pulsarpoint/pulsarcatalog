@@ -58,14 +58,24 @@ var securityAfterPart func(kept int) error
 // itself from its first step, and a scheduled make that waits or finds the set current records
 // nothing; a person's records it as a task that did nothing.
 func (s *Service) MakeSecuritySet(ctx context.Context, by string) (made bool, waits string, err error) {
+	return s.makeSecuritySetFor(ctx, by, false)
+}
+
+// makeSecuritySetFor is MakeSecuritySet; precondition says the make runs because a publish needs
+// its set (a press of Publish, a save, "Publish all"): a make that is not needed then records
+// nothing, as for the schedule, and the rest is recorded as usual (a make that waits is a task
+// that did nothing, for a person).
+func (s *Service) makeSecuritySetFor(ctx context.Context, by string, precondition bool) (made bool, waits string, err error) {
 	l, taken, err := s.st.TryLockSecurityMake(ctx)
 	if err != nil || !taken {
 		return false, "", err
 	}
 	defer l.Release()
-	run := s.begin(ctx, store.TaskMakeSecuritySet, 0, "", by)
+	run := s.beginRun(ctx, store.TaskMakeSecuritySet, 0, "", by, precondition)
 	made, waits, summary, err := s.makeSecuritySet(ctx, l, run)
 	switch {
+	case err == nil && !made && waits == "" && precondition:
+		run.Drop()
 	case err != nil && ctx.Err() != nil:
 		run.End(store.TaskInterrupted, "", nil)
 	case err != nil:
@@ -260,7 +270,7 @@ func (s *Service) StartSecuritySet(by string) {
 // one is needed, a failure logged and kept for the page, a reason that waits logged once. ok is
 // false when serve is stopping.
 func (s *Service) makeSecuritySetLogged(ctx context.Context, by string) (ok bool) {
-	_, waits, err := s.MakeSecuritySet(ctx, by)
+	_, waits, err := s.makeSecuritySetFor(ctx, by, true)
 	if err != nil && ctx.Err() != nil { // serve is stopping
 		return false
 	}
@@ -321,6 +331,11 @@ type SecuritySetView struct {
 	Error       string // the last make's error (capped, on one line), "" when the last make did not fail
 
 	LeftOutRecords, LeftOutNVD int64
+
+	// Feeds are the eight lists the stored set was made from, in the order of secset.Feeds (all
+	// empty when no set is stored or it cannot be read: Feeds[0].Feed is ""). An array, so that
+	// the view stays comparable.
+	Feeds [8]SecurityFeed
 }
 
 // securityBeforeDeliveryRead is a test seam, nil in production: called by SecurityDelivery after
@@ -360,6 +375,7 @@ func (s *Service) SecurityDelivery(ctx context.Context, targets []store.PublishT
 	case ok:
 		v.MadeAt, v.Parts, v.Bytes, v.Rows = pointerSizes(set.Pointer)
 		v.LeftOutRecords, v.LeftOutNVD = set.LeftOutRecords, set.LeftOutNVD
+		copy(v.Feeds[:], feedsOf(set.Pointer.Feeds))
 	}
 	v.Due = in.NotReady == "" && (unreadable || !ok || securityNeeded(set, in))
 	pending := map[int32]bool{}

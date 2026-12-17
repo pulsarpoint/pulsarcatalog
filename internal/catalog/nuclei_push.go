@@ -68,6 +68,7 @@ func (s *Service) pushNuclei(ctx context.Context, id int32, run *Run) PushResult
 	var r PushResult
 	for range nucleiPushTries {
 		if r = s.pushNucleiOnce(ctx, lock, id, run); r.Outcome != moved {
+			s.checkAfter(ctx, run, id, store.CheckTemplates, r) // the publish's last step, inside its lock
 			return r
 		}
 	}

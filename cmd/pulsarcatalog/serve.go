@@ -345,7 +345,9 @@ func periodic(ctx context.Context, every time.Duration, jobs ...func(context.Con
 // pushed to every target (in the background, each on its own; a push
 // makes what is still pending first, and pushes nothing when that fails). While an import of
 // templates is being written (store.ErrNucleiWriting) neither is done in this round: one line
-// says so, nothing is recorded on a target, and the next tick does both.
+// says so, nothing is recorded on a target, and the next tick does both. Last, in every case,
+// the checks that are due (Service.StartChecksDue, in the background): a location with a kind never
+// checked, or last checked a day ago, is read from its bucket and its state recorded.
 func publishTick(svc *catalog.Service, logf func(string, ...any)) func(context.Context) {
 	return func(ctx context.Context) {
 		if err := svc.PruneTasks(ctx); err != nil {
@@ -353,6 +355,7 @@ func publishTick(svc *catalog.Service, logf func(string, ...any)) func(context.C
 		}
 		mergeUnmergedLogged(ctx, svc, logf)
 		makeLogged(ctx, svc.MakeIfPending, logf)
+		defer svc.StartChecksDue() // last: after every path below, and the early return
 		svc.StartPushAll(true, catalog.BySchedule)
 		svc.StartSecuritySet(catalog.BySchedule)
 		_, err := svc.MakeNucleiIfPending(ctx, catalog.BySchedule)

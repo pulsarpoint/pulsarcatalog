@@ -308,12 +308,16 @@ export function onS3Line(kind: TargetKind, k: KindCheck<unknown> | undefined, at
 export function hereLine(
 	kind: TargetKind,
 	k: KindCheck<unknown> | undefined,
-	view: Pick<PublishTargetsView, 'newest' | 'nuclei_revision' | 'security_set'>,
+	view: Pick<PublishTargetsView, 'newest' | 'nuclei_revision' | 'security_set' | 'templates_local'>,
 	at: (s: string) => string
 ): string {
 	if (k?.state === 'in_sync') return '';
 	if (kind === 'catalogue') return view.newest ? `Here: version ${view.newest.version} · made ${at(view.newest.created_at)}` : '';
-	if (kind === 'nuclei') return view.nuclei_revision > 0 ? `Here: revision ${view.nuclei_revision}` : '';
+	if (kind === 'nuclei') {
+		const l = view.templates_local;
+		if (l) return `Here: revision ${l.revision} · ${counted(l.archives, 'archive', 'archives')} · ${counted(l.templates, 'template', 'templates')} · ${formatBytes(l.bytes)}`;
+		return view.nuclei_revision > 0 ? `Here: revision ${view.nuclei_revision}` : '';
+	}
 	const s = view.security_set;
 	return s?.made_at ? 'Here: ' + setLine(s.made_at, s.parts, s.bytes, at) : '';
 }
