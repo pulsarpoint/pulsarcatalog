@@ -27,11 +27,11 @@ export function switchOnNote(kind: TargetKind): string {
 
 /** The one line the page shows when the machine has no secret key: no target can be saved. */
 export const NO_SECRET_KEY =
-	'This machine has no secret key (PC_SECRET_KEY in the service’s .env; the deploy makes it), so no publish target can be added or saved, and none is pushed.';
+	'This machine has no secret key (PC_SECRET_KEY in the service’s .env; the deploy makes it), so no publish target can be added, saved or switched on, and none is pushed.';
 
 /** What a target that takes the Nuclei templates holds, beside the catalogue (the page's header). */
 export const NUCLEI_LAYOUT_NOTE =
-	'A target that takes the Nuclei templates also gets v1/nuclei/archives/<sha256>.tar.gz and v1/nuclei/latest.json, pushed on their own; old archives that no pointer names are deleted from it.';
+	'A target whose Nuclei templates are on gets v1/nuclei/archives/<sha256>.tar.gz and v1/nuclei/latest.json, pushed on their own; old archives that no pointer names are deleted from it.';
 
 /** The note in the confirmation of switching the Nuclei templates on: the key's delete right, and what switching it off does. */
 export const NUCLEI_SHEET_NOTE =

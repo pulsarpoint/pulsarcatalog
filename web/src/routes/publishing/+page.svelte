@@ -124,8 +124,15 @@
 	}
 	async function confirmSwitch() {
 		if (!switchOn) return;
-		switchError = await requestSwitch(switchOn.t, switchOn.kind, true);
-		if (!switchError) switchOn = null;
+		const asked = switchOn;
+		const failed = await requestSwitch(asked.t, asked.kind, true);
+		if (switchOn !== asked) {
+			// the dialog was closed (or another opened) while the request ran: the page says it
+			pushError = failed;
+			return;
+		}
+		switchError = failed;
+		if (!failed) switchOn = null;
 	}
 
 	// the removal, behind a confirmation
@@ -191,7 +198,7 @@
 		<div>
 			<h1 class="text-xl font-semibold">Publishing</h1>
 			<p class="mt-1 text-sm text-muted-foreground">
-				Every version of the catalogue is made in this service's database and pushed to each bucket below, each on its own:
+				Every version of the catalogue is made in this service's database and pushed to each target below whose Catalogue is on, each on its own:
 				<code class="font-mono">v1/icons/&lt;sha256&gt;.svg|.png</code> (each icon file once, named by its content), then
 				<code class="font-mono">v1/versions/&lt;n&gt;.json.gz</code> and <code class="font-mono">v1/latest.json</code> (under the prefix, when one is
 				set). Push now also lists the target's icon files and uploads any that is missing.
@@ -231,11 +238,11 @@
 		</CardContent>
 	</Card>
 
-	<Card class="p-0">
+	<Card class="pb-0">
 		<CardHeader><CardTitle>Targets</CardTitle></CardHeader>
 		<CardContent class="p-0">
 			{#if v.items.length === 0}
-				<p class="px-6 pb-6 text-sm text-muted-foreground">No target yet: versions are kept in the database and pushed when one is added.</p>
+				<p class="px-6 pb-6 text-sm text-muted-foreground">No target yet: versions are kept in the database. Add a target, then switch on what it takes.</p>
 			{:else}
 				<ul class="divide-y">
 					{#each v.items as t (t.id)}
@@ -272,7 +279,7 @@
 										<div class="min-w-0 flex-1 basis-64 space-y-1">
 											<div class="flex items-center gap-2">
 												<span class="font-medium">{kindLabel(kind)}</span>
-												<Badge variant={on ? 'secondary' : 'outline'}>{on ? 'On' : 'Off'}</Badge>
+												<Badge variant={on ? 'default' : 'outline'}>{on ? 'On' : 'Off'}</Badge>
 											</div>
 											{#if kind === 'catalogue'}
 												<p>{stateLine(t, v.newest, when)}</p>
@@ -291,13 +298,13 @@
 												{/if}
 											{/if}
 										</div>
-										<div class="flex flex-wrap justify-end gap-2">
+										<div class="flex flex-wrap gap-2">
 											{#if on}
 												{#if kind === 'catalogue'}
 													<Button
 														variant="outline"
 														size="sm"
-														aria-label={'Push the catalogue to ' + t.name + ' now'}
+														aria-label={'Push now: the catalogue to ' + t.name}
 														disabled={t.running}
 														onclick={() => push(() => api.pushPublishTarget(t.id))}>Push now</Button
 													>
@@ -306,7 +313,7 @@
 														<Button
 															variant="outline"
 															size="sm"
-															aria-label={'Publish the templates to ' + t.name + ' anyway'}
+															aria-label={'Publish anyway… the templates to ' + t.name}
 															disabled={t.nuclei.running}
 															onclick={() => {
 																anywayError = '';
@@ -317,7 +324,7 @@
 														<Button
 															variant="outline"
 															size="sm"
-															aria-label={'Publish the templates to ' + t.name + ' now'}
+															aria-label={'Publish templates now: ' + t.name}
 															disabled={t.nuclei.running}
 															onclick={() => push(() => api.pushNucleiTarget(t.id))}>Publish templates now</Button
 														>
@@ -326,7 +333,7 @@
 													<Button
 														variant="outline"
 														size="sm"
-														aria-label={'Publish the security data to ' + t.name + ' now'}
+														aria-label={'Publish security data now: ' + t.name}
 														disabled={t.security.running}
 														onclick={() => push(() => api.pushSecurityTarget(t.id))}>Publish security data now</Button
 													>
@@ -336,7 +343,7 @@
 												variant="outline"
 												size="sm"
 												aria-label={(on ? 'Switch off ' : 'Switch on ') + kindLabel(kind) + ' for ' + t.name}
-												disabled={switching.includes(switchKey(t, kind))}
+												disabled={switching.includes(switchKey(t, kind)) || (!on && !canAdd(v))}
 												onclick={() => (on ? switchNow(t, kind, false) : askSwitch(t, kind))}>{on ? 'Switch off' : 'Switch on'}</Button
 											>
 										</div>
@@ -433,6 +440,7 @@
 	open={switchOn !== null}
 	title={switchOn ? 'Switch on ' + kindLabel(switchOn.kind) + ' for ' + switchOn.t.name : ''}
 	action="Switch on"
+		variant="default"
 	busy={switchOn ? switching.includes(switchKey(switchOn.t, switchOn.kind)) : false}
 	error={switchError}
 	onconfirm={confirmSwitch}

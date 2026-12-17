@@ -172,6 +172,7 @@ describe('the machine without its secret key', () => {
 		expect(canAdd(view())).toBe(true);
 		expect(canAdd(view({ machine_key: false }))).toBe(false);
 		expect(NO_SECRET_KEY).toContain('PC_SECRET_KEY');
+		expect(NO_SECRET_KEY).toContain('added, saved or switched on');
 	});
 	it('words the credentials', () => {
 		expect(credentialsLine(target())).toBe('Keys set.');
