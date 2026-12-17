@@ -94,7 +94,7 @@ the unreadable token or explicitly remove it for public access. To pause updates
 automatic synchronization. To roll back a definition, revert it on `main` and import again.
 A CLI import pinned with `-ref` lasts only until the next synchronization with the branch.
 
-### Publish targets (the buckets the catalogue is pushed to)
+### Publish targets (the buckets the catalogue is published to)
 
 They are set up in the admin, on the Publishing page, not in the vault: a name, the endpoint,
 the region (`auto` on R2), the bucket, an optional prefix (the files then sit under it), the
@@ -102,9 +102,9 @@ access key and the secret key (written there, stored sealed, never shown again; 
 keys left empty keeps them). A saved location is shown on the page as three targets, in this
 order: the catalogue, the Nuclei templates and the security data. A location always takes all
 three: there is no switch for any of them. Each has its own state lines and error and its own
-Publish button. Adding a location starts a push of all three at once, and so does saving it; the
+Publish button. Adding a location starts a publish of all three at once, and so does saving it; the
 header's "Publish all" does the same for every location. To stop publishing to a location,
-remove it (its bucket keeps what it holds). Each version of the catalogue is pushed to every
+remove it (its bucket keeps what it holds). Each version of the catalogue is published to every
 location, each on its own: a target that fails or hangs holds back neither the others nor an
 import, a merge or a person's request; it shows its last error and is tried again on every
 5-minute tick and by its Publish button.
@@ -115,12 +115,12 @@ import, a merge or a person's request; it shows its last error and is tried agai
   one on the RustFS target. A reader's key must allow GET of `v1/latest.json`, `v1/versions/*`
   and `v1/icons/*`: PulsarProtect reads an icon object from the bucket when the icon is asked
   for, by the loaded version's `icons` list (it keeps no copy); it needs no list.
-- An icon object, once pushed, is never deleted from a target: readers fetch icon objects on
+- An icon object, once published, is never deleted from a target: readers fetch icon objects on
   demand for as long as a version is loaded, and an older version's objects stay valid. The
   catalogue's push only writes (removing a target leaves its bucket as it is), so do not clean
   `v1/icons/` in the store by hand either.
 - Every location also holds `v1/nuclei/latest.json` and
-  `v1/nuclei/archives/<sha256>.tar.gz`, pushed on their own (their own lock, their own line on the
+  `v1/nuclei/archives/<sha256>.tar.gz`, published on their own (their own lock, their own line on the
   page): a failure of one push holds back neither the other nor another target. Apart from the
   security set's old parts (the next item), this is the only delete PulsarCatalog does on a
   target: after it writes a new `v1/nuclei/latest.json`, it deletes the archives that neither the
@@ -137,7 +137,7 @@ import, a merge or a person's request; it shows its last error and is tried agai
   `v1/security/parts/<sha256>.jsonl.gz` (the CVE list, NVD, CISA KEV, EPSS, the exploit lists and
   end-of-life as one set: 146 parts and 152 MB on 2026-12-15, before end-of-life was in it, which
   the page shows as 145.0 MB, counting in units of 1024; end-of-life adds three parts and 234 kB,
-  measured on 2026-12-17), pushed on their own (their own lock, their own line on the page). The
+  measured on 2026-12-17), published on their own (their own lock, their own line on the page). The
   parts go up first and the pointer last; after a new pointer is written, the parts that neither
   it nor the pointer it replaced names are deleted. The target's key then needs read, write and
   list under its prefix as above, and delete under `v1/security/parts/` only. The list right is
@@ -149,8 +149,8 @@ import, a merge or a person's request; it shows its last error and is tried agai
   back); when a part the pointer names is gone, read the pointer again and start over. See "The
   published security set" below.
 - Each version's icon files go up before the version: `v1/icons/<sha256>.svg|.png`, one object
-  per content, never changed, uploaded to a target once (the page shows icons pushed of icons
-  total). Publish also lists the target's `v1/icons/` and uploads any that is missing. The
+  per content, never changed, uploaded to a target once (a publish that uploads them shows
+  its progress as the step `Icons`, done of total). Publish also lists the target's `v1/icons/` and uploads any that is missing. The
   first push to a target uploads about 7,000 objects one after another; its time is not measured
   yet: write it into `pushIcons` (internal/catalog/push.go) after the first real push.
 - A version with an `icons` list is refused by a PulsarProtect whose reader does not know the
@@ -176,6 +176,65 @@ restores as before: the restore migrates the restored database forward, which dr
 Reload a Publishing page left open from before the upgrade: its switch buttons are gone from the
 service and its save ignores the old fields.
 
+A location whose catalogue was switched off before the upgrade now takes the catalogue too: its
+first publish uploads every icon file (about 7,000 objects, one after another). Every location is
+checked at every start, as the others are (the first check after the start reads each location's
+`v1/latest.json`; the first make waits for it), so a location that cannot be reached holds the
+first make until it answers or is removed (the Publishing page names it).
+
+#### Tasks, the states of a target and the check
+
+Every publish (the catalogue, the Nuclei templates, the security data), every check and the two
+long makes (the security set, the Nuclei archives) is a task: a row with who started it (a
+person's name, `schedule` or `cli`), its status, the step it is at with its count, and its result
+or its error. The Tasks page lists them, the running ones first, and filters them by kind,
+location and status; each row of the Publishing page shows its last task and links to that
+location's history. The statuses are `running`, `done`, `nothing` (it found nothing to do),
+`failed` and `interrupted`. A person's run is always recorded. A scheduled run is recorded from the
+moment it has work, or when it fails: a tick that finds nothing to do leaves no row, and a scheduled
+failure that repeats the last one of its location and kind adds no row but counts in that row's
+`repeats`. A make that only runs because a publish needs its set records nothing when none is
+needed. Tasks are kept 30 days. A task that was running when the service stopped reads
+`interrupted` after the next start, and a new publish can start at once.
+
+Each of a location's three targets shows one of nine states, from what the last check read from
+the bucket, compared with this database, and from the target's last error:
+
+| State | Page | Meaning | What to do |
+|---|---|---|---|
+| `in_sync` | In sync | S3 holds what this database would publish, every file the pointer names there and of its size | nothing |
+| `behind` | Behind | S3 holds an older version, revision or set | Publish (the tick does it too) |
+| `newer` | Newer on S3 | S3 holds a newer one than this database, or this database holds nothing of the kind | check whether the database was restored from an older dump; for the templates, "Publish anyway" |
+| `incomplete` | Incomplete | the pointer is the one this database holds, but a file it names is missing or of another size (the page counts them) | Publish: it puts them back |
+| `differs` | Differs | S3 holds something this database did not write: a pointer it cannot read, another file as the same catalogue version, a set of the older format, another set made at the same time; the reason says which | read the reason; remove the object in the bucket by hand if it is not wanted |
+| `never` | Never published | the bucket holds no pointer of the kind | Publish |
+| `failed` | Failed | the kind's last publish failed; the reason is its error | read it; the next tick or Publish tries again |
+| `unchecked` | Not checked yet | no check of the kind is recorded for this place | wait for the check, or press Check |
+| `check_failed` | Could not check | the check could not read or list; the reason says why. The state never says `behind` or `never` for a bucket that could not be read | see below |
+
+A running task is shown over the state as `Publishing…` or `Checking…`. A kind with a failed publish
+shows `Failed` whatever the last check found.
+
+A check reads, per kind and read-only: the pointer (`v1/latest.json`, `v1/nuclei/latest.json`,
+`v1/security/latest.json`). When it is the one this database would publish, the check also lists
+the files it names, with their sizes: the version file and every icon of the newest version
+(`v1/icons/`), every archive of every source (`v1/nuclei/archives/`), every part
+(`v1/security/parts/`), and counts those missing or of another size. It never writes to a bucket
+or deletes from one. It takes the kind's push lock without waiting: a kind that is being published
+is left as it was, and that publish ends with its own check, as a step of its task. A check is
+recorded only while the location is still at the place it read: a location saved to another place
+loses its checks and reads `Not checked yet` there.
+
+A check runs after every publish that wrote something (and after a person's publish that found
+nothing to write), once a day for each location (the five-minute tick starts the checks that are
+due, one task of kind `check` for the location), and when Check is pressed on the location. It
+needs the key to list under `v1/icons/`, `v1/nuclei/archives/` and `v1/security/parts/`: without
+the list right the kind reads `Could not check`, with the text that the target's key may lack the
+list permission, and the publish itself is unaffected (it ends `done`).
+
+After the upgrade that brings the tasks (migration 0035) and the checks (0036), every location
+reads `Not checked yet` until the first tick checks it, within five minutes. The tasks start empty.
+
 ## First deploy, in this order
 
 1. `make deploy`. At its end it prints the admin's address and what is left. On its start the
@@ -193,7 +252,7 @@ service and its save ignores the old fields.
 3. Fill in the vault (above) and `make deploy` again: the registry import and the backup are on.
 4. On the Publishing page add the locations (R2 for PulsarProtect, RustFS for companycollect's
    services) with their keys: a new location takes the catalogue, the templates and the security
-   data, and all three are pushed to it as soon as it is added.
+   data, and all three are published to it as soon as it is added.
 5. [Configure and import Wappalyzer](#private-web-technology-source) and run the Nmap import
    on the Imports page. Then wait for the schedule's first registry
    import; the Publishing page shows the newest version and that each location holds it
@@ -516,9 +575,16 @@ end-of-life has no import (with `PC_SECURITY_SCHEDULE=off` that is until "Import
 for it, and where endoflife.date cannot be reached it is until it can be), while an import is open,
 or while the names are older than the lists. In that time the Publishing page says for the set:
 "the stored security set cannot be read; it is made again at the next make", with the reason the
-make waits, for example "the list eol was never imported". The target's own line shows no error.
-The log repeats one failed push per target that takes security data at every tick, such as
-`publish target <name>: security set not pushed: the stored security set cannot be read: …`.
+make waits, for example "the list eol was never imported". The target's own state is not
+`Failed`: its error stays empty. Each tick's failed push per target is a task, not only a log line:
+the Tasks page shows one `Publish security data` row per target, `failed` with the error
+`<name>: security set not published: the stored security set cannot be read: …`, and its
+`repeats` counts the ticks that repeated it (the log keeps one line per tick, such as
+`publish target <name>: security set not pushed: …`). A person's press of Publish on the Security
+data row records the make it starts as a `Make security set` task that did nothing, with
+`Not made: <the reason>`; the tick's own waiting make records nothing, and a make that runs
+(the v1 set made again as v2) is a `Make security set` task, `done`, with the set's parts and
+bytes as its result.
 Once end-of-life has an import, the next tick makes the v2 set and the push succeeds with nothing
 done by hand. So before upgrading, check on the Imports page that end-of-life has an import (with
 the schedule off, press "Import now" for it): the time without a push is then one tick.

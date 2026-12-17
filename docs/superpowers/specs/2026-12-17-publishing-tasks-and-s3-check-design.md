@@ -183,3 +183,37 @@ filtered.
 - A scheduled no-op records nothing; a repeated scheduled failure updates one row.
 - No cancel.
 - The catalogue's version make is not a task (it takes a moment and belongs to its publish).
+
+## As built
+
+What the build decided or did differently from the sketch above.
+
+- **The check of a publish is a step, not a task.** A publish ends with the check of its own kind, inside
+  its push lock and after its record, as the step `Checking what the target holds` of the publish's task.
+  Only the daily check and the Check button make a task of kind `check`. A scheduled publish that found
+  nothing to write makes no check (the daily one covers it); a person's publish that found nothing to write
+  does.
+- **A check never waits for a lock.** Each kind is read under its own push lock taken without waiting; a
+  kind whose publish runs is left as it was and the result says `being published, left as it was`. A check
+  that finds all three locks taken records nothing when scheduled and a `nothing` task when a person
+  pressed it. A check holding a kind's lock makes a publish of that kind that starts meanwhile say
+  `Busy`; a check takes a few listings.
+- **The result of a check** names the three kinds with their states, in the page's words, lower-cased
+  (`catalogue: in sync; templates: never published; security: could not check (…)`). A check in which a
+  kind could not be read ends `failed`, with that text as its error; every other check ends `done`.
+- **What is compared.** Only a pointer equal to what this database would publish has its files listed.
+  The catalogue compares the version file's size with the pointer's `bytes` and every icon of the newest
+  version with its `bytes` in `published_icons` (the store's icon objects carry it). A pointer that does not
+  read as the kind's (or is over 1 MiB) is kept as text and is `differs`.
+- **The daily check is the tick's.** `StartChecksDue` runs at the end of every tick (also when the tick
+  returns early because an import is being written) and starts one scheduled `check` task per location
+  that has a kind never checked or last checked a day ago. Nothing starts without the machine's key.
+- **A make that only a publish needs.** A press of Publish on the security data, a save, an add and
+  "Publish all" try a make first. A make that is not needed records nothing, as for the schedule; one that
+  waits records `Not made: <reason>` when a person pressed, nothing when the schedule did.
+- **The list's additions.** `templates_local` (what a templates publish would write now: revision, archives,
+  templates, bytes; null when there is nothing to publish) and `security_set.feeds` (the eight lists of the
+  stored set) join the fields of the sketch; the security pointer's `format` is the text
+  `pulsarcatalog-security/v2`, not a number. Every other field of the list is unchanged.
+- **The list reads once.** The states, the tasks of the page's locations, the running makes and the
+  templates' view are read once per request, not per location.
