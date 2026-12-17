@@ -6,7 +6,7 @@ changes "The published set (the contract)" below. This text is brought in line w
 
 Since 2026-12-17 a location's security data is switched on its own, and the Publishing page shows it
 as a target of its own; see `2026-12-17-three-targets-in-one-location-design.md`, which changes how a
-target is switched and shown below.
+target is switched and shown below. The switches were removed the same day (a location always takes all three; see its `Changed on 2026-12-17: no switches`).
 
 Design note, 2026-12-14. This is part C of `2026-12-10-security-lists-design.md` ("Publishing as
 a file of its own; PulsarProtect loads and shows it"), widened by what the owner asked for on
