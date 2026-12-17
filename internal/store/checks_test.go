@@ -178,3 +178,56 @@ func TestTargetsToCheck(t *testing.T) {
 		t.Fatalf("all fresh: %v", ids)
 	}
 }
+
+// The place lookup of a check takes the row FOR SHARE: while an edit that moves the location is
+// not committed, a check waits, and then finds the location moved and records nothing.
+func TestSaveTargetCheckWaitsForAnEditThatMovesTheLocation(t *testing.T) {
+	st, d := newStoreAndDB(t)
+	ctx := t.Context()
+	a := addTarget(t, st, "a", "a")
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE publish_targets SET bucket = 'moved' WHERE id = $1`, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	type res struct {
+		ok  bool
+		err error
+	}
+	done := make(chan res, 1)
+	go func() {
+		ok, err := st.SaveTargetCheck(ctx, a, store.TargetCheck{Kind: store.CheckCatalogue, CheckedAt: checkAt, Found: store.FoundNone})
+		done <- res{ok, err}
+	}()
+	select {
+	case r := <-done:
+		t.Fatalf("the check did not wait for the edit: %+v", r)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-done; r.err != nil || r.ok {
+		t.Fatalf("recorded %v (%v) for the old place", r.ok, r.err)
+	}
+}
+
+func TestDeleteAllTargetChecksClearsEveryCheck(t *testing.T) {
+	st := newStore(t)
+	ctx := t.Context()
+	for _, name := range []string{"a", "b"} {
+		p := addTarget(t, st, name, name)
+		if ok, err := st.SaveTargetCheck(ctx, p, store.TargetCheck{Kind: store.CheckSecurity, CheckedAt: checkAt, Found: store.FoundNone}); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	if err := st.DeleteAllTargetChecks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.TargetChecks(ctx, []int32{1, 2, 3, 4}); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+}

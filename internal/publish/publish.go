@@ -469,6 +469,17 @@ func ListNucleiArchiveSizes(ctx context.Context, b *blob.Bucket) (map[string]int
 	}
 }
 
+// ListFirst reads the first result of a listing under prefix (nothing is written): a bucket that
+// does not exist, or a key that may not list, is an error here, which an absent object is not.
+// Errors as the listers give them.
+func ListFirst(ctx context.Context, b *blob.Bucket, prefix string) error {
+	_, err := b.List(&blob.ListOptions{Prefix: prefix}).Next(ctx)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return listError(ctx, prefix, err)
+	}
+	return nil
+}
+
 // VersionSize is the size in bytes of version v's file, and whether it is there, read from the
 // object's attributes (the file is not read). The error carries no bucket name or endpoint.
 func VersionSize(ctx context.Context, b *blob.Bucket, v int64) (bytes int64, there bool, err error) {

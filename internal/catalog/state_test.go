@@ -98,6 +98,9 @@ func TestStateOfATarget(t *testing.T) {
 			return TemplatesRemote{Revision: rev, MadeAt: "2026-12-01T00:00:00.000Z", Archives: 1, Templates: templates, Bytes: 500}
 		}
 		empty := store.NucleiPublish{Revision: 3}
+		emptyAt := func(rev int64) string {
+			return text(publish.NucleiPointer{Format: publish.NucleiFormat, MadeAt: "2026-12-01T00:00:00.000Z", DecisionsRevision: rev, Sources: []publish.NucleiPointerSource{}})
+		}
 		rows := []struct {
 			stateRow
 			view store.NucleiPublish
@@ -109,6 +112,9 @@ func TestStateOfATarget(t *testing.T) {
 			{stateRow{"5 another format", stateCheck(store.FoundUnreadable, `{"format":"x"}`, 0, 0, ""), "", StateDiffers, "S3 holds a pointer this database cannot read", nil}, view},
 			{stateRow{"5 a pointer of another format that parses as JSON", stateCheck(store.FoundPointer, `{"format":"x","sources":[]}`, 0, 0, ""), "", StateDiffers, "S3 holds a pointer this database cannot read", nil}, view},
 			{stateRow{"6 this database has no archive to publish", stateCheck(store.FoundPointer, with(func(*publish.NucleiPointer) {}), 1, 0, ""), "", StateNewer, "", rem(7, 40)}, empty},
+			{stateRow{"6 the empty pointer a publish wrote, at this revision", stateCheck(store.FoundPointer, emptyAt(3), 0, 0, ""), "", StateInSync, "", TemplatesRemote{Revision: 3, MadeAt: "2026-12-01T00:00:00.000Z"}}, empty},
+			{stateRow{"6 the empty pointer a publish wrote, a file missing", stateCheck(store.FoundPointer, emptyAt(3), 0, 1, ""), "", StateIncomplete, "", TemplatesRemote{Revision: 3, MadeAt: "2026-12-01T00:00:00.000Z"}}, empty},
+			{stateRow{"6 the empty pointer of another revision", stateCheck(store.FoundPointer, emptyAt(2), 0, 0, ""), "", StateNewer, "", TemplatesRemote{Revision: 2, MadeAt: "2026-12-01T00:00:00.000Z"}}, empty},
 			{stateRow{"7 the same entries and revision", stateCheck(store.FoundPointer, with(func(*publish.NucleiPointer) {}), 1, 0, ""), "", StateInSync, "", rem(7, 40)}, view},
 			{stateRow{"7 the same, a file missing", stateCheck(store.FoundPointer, with(func(*publish.NucleiPointer) {}), 1, 1, ""), "", StateIncomplete, "", rem(7, 40)}, view},
 			{stateRow{"7 a lower revision", stateCheck(store.FoundPointer, with(func(p *publish.NucleiPointer) { p.DecisionsRevision = 6 }), 1, 0, ""), "", StateBehind, "", rem(6, 40)}, view},

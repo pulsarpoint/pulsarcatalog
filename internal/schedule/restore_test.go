@@ -1155,3 +1155,41 @@ func TestARestoreFloorKeepsLaterDecisionsFromWritingOverANewerTarget(t *testing.
 		t.Fatalf("floors %v: cleared on r2 only", f)
 	}
 }
+
+// A restore clears the checks: what a bucket held is not known of the restored database, so each
+// kind reads "not checked yet" until the next tick checks it.
+func TestARestoreClearsTheChecks(t *testing.T) {
+	rr := newRestoreRig(t)
+	ctx := t.Context()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := rr.d.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO publish_targets (name, endpoint, endpoint_key, region, bucket, prefix, access_key, secret_key,
+			updated_by, updated_at) VALUES
+		('r2', 'https://s3.example', 'k', 'auto', 'b', '', '\x00', '\x00', 'o', now())`)
+	exec(`INSERT INTO target_checks (target_id, kind, checked_at, found) SELECT id, 'catalogue', now(), 'none' FROM publish_targets`)
+	name := rr.backup(rr.s)
+	run, err := rr.s.StartRestore(ctx, name, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if rr.restarts != 1 {
+		t.Fatalf("no swap; log: %s", rr.log.String())
+	}
+	d, err := db.Open(ctx, rr.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var targets, checks int
+	if err := d.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM publish_targets), (SELECT count(*) FROM target_checks)`).Scan(&targets, &checks); err != nil {
+		t.Fatal(err)
+	}
+	if targets != 1 || checks != 0 {
+		t.Fatalf("%d locations and %d checks after the restore, want 1 and 0", targets, checks)
+	}
+}

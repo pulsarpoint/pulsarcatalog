@@ -11,6 +11,16 @@ import (
 	"time"
 )
 
+const deleteAllTargetChecks = `-- name: DeleteAllTargetChecks :exec
+DELETE FROM target_checks
+`
+
+// A restore: nothing the checks found is known of the restored database's world.
+func (q *Queries) DeleteAllTargetChecks(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllTargetChecks)
+	return err
+}
+
 const deleteTargetChecks = `-- name: DeleteTargetChecks :exec
 DELETE FROM target_checks WHERE target_id = $1
 `
@@ -27,6 +37,7 @@ INSERT INTO target_checks (target_id, kind, checked_at, found, pointer, files, m
 SELECT p.id, $1, $2, $3, $4, $5, $6, $7
 FROM publish_targets p
 WHERE p.id = $8 AND p.endpoint_key = $9 AND p.bucket = $10 AND p.prefix = $11
+FOR SHARE
 ON CONFLICT (target_id, kind) DO UPDATE SET checked_at = EXCLUDED.checked_at, found = EXCLUDED.found,
     pointer = EXCLUDED.pointer, files = EXCLUDED.files, missing = EXCLUDED.missing, error = EXCLUDED.error
 `
@@ -48,7 +59,8 @@ type SaveTargetCheckParams struct {
 // What a check found on a location's bucket (internal/store/checks.go): one row per location
 // and kind, replaced by the next check.
 // A check's finding, only while the location is where the check read it (an edit that moved it
-// meanwhile is not recorded for the new place).
+// meanwhile is not recorded for the new place). FOR SHARE: an edit that moves the location waits
+// for this insert's commit and then clears the checks, so none is left for the old place.
 func (q *Queries) SaveTargetCheck(ctx context.Context, arg SaveTargetCheckParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, saveTargetCheck,
 		arg.Kind,

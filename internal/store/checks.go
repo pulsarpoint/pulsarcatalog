@@ -118,3 +118,9 @@ func (s *Store) TargetsToCheck(ctx context.Context, before time.Time) ([]int32, 
 	ids, err := s.q.TargetsToCheck(ctx, before.UTC())
 	return ids, db.CleanError(err)
 }
+
+// DeleteAllTargetChecks deletes every check of every location: a restore calls it on the restored
+// database before it is swapped in, so each kind reads "not checked yet" until the next tick.
+func (s *Store) DeleteAllTargetChecks(ctx context.Context) error {
+	return db.CleanError(s.q.DeleteAllTargetChecks(ctx))
+}

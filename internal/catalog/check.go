@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -22,6 +23,8 @@ const (
 	checkPublishStep = "Checking what the target holds"
 	// checkPointerMax bounds the pointer text a check reads and keeps (store.SaveTargetCheck clips at the same size).
 	checkPointerMax = 1 << 20
+	// checkBucketProbe is the prefix of the one listing that proves a bucket is there when a pointer is not.
+	checkBucketProbe = "v1/"
 )
 
 // checkLabels are the kinds as the task's result names them.
@@ -51,19 +54,34 @@ func (s *Service) kindLocks() []kindLock {
 // read except that it could not (check_failed).
 func (s *Service) CheckTarget(ctx context.Context, id int32, by string) {
 	run := s.beginTarget(ctx, store.TaskCheck, id, by)
-	var left []store.CheckKind
-	checked := 0
+	var left []store.CheckKind  // the kinds not checked: a publish holds the lock, or the lock or the record failed
+	var broke []store.CheckKind // of those, the kinds whose lock or record failed
+	var firstErr error          // the first lock or record error: it is no publish that runs
+	held, checked := 0, 0
 	for i, k := range s.kindLocks() {
 		lock, taken, err := k.try(ctx, id)
 		if err != nil || !taken {
 			left = append(left, k.kind)
+			if err == nil {
+				held++
+				continue
+			}
+			broke = append(broke, k.kind)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("taking the lock of the %s: %w", checkLabels[k.kind], err)
+			}
 			continue
 		}
 		run.Step("Checking the "+checkLabels[k.kind], int64(i), int64(len(checkLabels)))
-		_, ok := s.checkKind(ctx, id, k.kind)
+		_, ok, err := s.checkKind(ctx, id, k.kind)
 		lock.Release()
 		if ok {
 			checked++
+		} else if err != nil {
+			left, broke = append(left, k.kind), append(broke, k.kind)
+			if firstErr == nil {
+				firstErr = err
+			}
 		}
 	}
 	if ctx.Err() != nil {
@@ -79,8 +97,12 @@ func (s *Service) CheckTarget(ctx context.Context, id int32, by string) {
 		run.End(store.TaskFailed, "", errors.New("the check could not read the location"))
 		return
 	}
-	if checked == 0 && len(left) == len(checkLabels) {
+	if checked == 0 && held == len(checkLabels) {
 		run.End(store.TaskNothing, "A publish of each kind runs now", nil)
+		return
+	}
+	if checked == 0 && firstErr != nil {
+		run.End(store.TaskFailed, "", fmt.Errorf("nothing was checked: %s", publish.Clip(firstErr.Error())))
 		return
 	}
 	statuses, err := s.TargetStatuses(ctx, []store.PublishTarget{t})
@@ -96,6 +118,9 @@ func (s *Service) CheckTarget(ctx context.Context, id int32, by string) {
 		switch {
 		case slices.Contains(left, kind):
 			text = "being published, left as it was"
+			if slices.Contains(broke, kind) {
+				text = "could not be checked, left as it was"
+			}
 		case st.State == StateCheckFailed:
 			failed = true
 			text += " (" + st.Reason + ")"
@@ -141,7 +166,7 @@ func (s *Service) StartChecksDue() {
 // the check of what the publish left there. It follows a publish that wrote, and a person's that
 // found nothing to write; it never changes the publish's result.
 func (s *Service) checkAfter(ctx context.Context, run *Run, id int32, kind store.CheckKind, r PushResult) {
-	if r.Outcome != Pushed && (r.Outcome != UpToDate || run.starter() == BySchedule) {
+	if r.Outcome != Pushed && ((r.Outcome != UpToDate && r.Outcome != NoSet) || run.starter() == BySchedule) {
 		return
 	}
 	if ctx.Err() != nil {
@@ -152,11 +177,11 @@ func (s *Service) checkAfter(ctx context.Context, run *Run, id int32, kind store
 }
 
 // checkKind reads one kind of location id and records what it found, when the location is still
-// where it was read. The caller holds the kind's push lock. ok says that a check was recorded.
-func (s *Service) checkKind(ctx context.Context, id int32, kind store.CheckKind) (c store.TargetCheck, ok bool) {
+// where it was read. The caller holds the kind's push lock. ok says that a check was recorded; err is a failure to record it.
+func (s *Service) checkKind(ctx context.Context, id int32, kind store.CheckKind) (c store.TargetCheck, ok bool, err error) {
 	t, err := s.st.PublishTarget(ctx, id)
 	if err != nil {
-		return c, false
+		return c, false, nil // gone (the caller says so) or not readable: nothing to record
 	}
 	c = store.TargetCheck{TargetID: id, Kind: kind, CheckedAt: s.clock()}
 	b, keysOpen, err := s.openBucket(t)
@@ -170,14 +195,14 @@ func (s *Service) checkKind(ctx context.Context, id int32, kind store.CheckKind)
 		c = s.readKind(ctx, b, c)
 	}
 	if ctx.Err() != nil {
-		return c, false // a stop is no finding
+		return c, false, nil // a stop is no finding
 	}
 	recorded, err := s.st.SaveTargetCheck(ctx, t, c)
 	if err != nil {
 		s.logf("check of %s: recording it failed: %v", t.Name, err)
-		return c, false
+		return c, false, fmt.Errorf("recording the check failed: %w", err)
 	}
-	return c, recorded
+	return c, recorded, nil
 }
 
 // readKind reads kind c.Kind from b into c. Whatever cannot be read makes the whole kind
@@ -207,6 +232,11 @@ func readPointer(ctx context.Context, b *blob.Bucket, key string, c *store.Targe
 	case err != nil:
 		return "", false, err
 	case !there:
+		// an absent object also reads so from a bucket that does not exist: one read-only
+		// listing tells them apart
+		if err := publish.ListFirst(ctx, b, checkBucketProbe); err != nil {
+			return "", false, err
+		}
 		c.Found = store.FoundNone
 		return "", false, nil
 	}

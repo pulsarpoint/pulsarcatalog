@@ -256,7 +256,7 @@ func TestAPublishWhileOneRunsIsRecordedAsNothing(t *testing.T) {
 			if len(got) != 2 {
 				t.Fatalf("%+v", got)
 			}
-			if busy := got[1]; busy.StartedBy != "ann" || busy.Status != store.TaskNothing || busy.Result != "A publish of it runs already" {
+			if busy := got[1]; busy.StartedBy != "ann" || busy.Status != store.TaskNothing || busy.Result != "A publish or a check of it runs now; press Publish again" {
 				t.Fatalf("the busy one: %+v", busy)
 			}
 			if running := got[0]; running.StartedBy != "owner" || running.Status != store.TaskRunning {

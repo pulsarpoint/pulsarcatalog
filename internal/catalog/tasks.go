@@ -193,10 +193,14 @@ func (r *Run) endPublish(res PushResult, line string) {
 	case Pushed:
 		r.End(store.TaskDone, line, nil)
 	case Busy:
-		r.End(store.TaskNothing, "A publish of it runs already", nil)
+		r.End(store.TaskNothing, "A publish or a check of it runs now; press Publish again", nil)
 	case Gone:
 		r.End(store.TaskNothing, "removed", nil)
 	case Failed, Unreadable, Ahead:
+		if res.Outcome == Failed && r.ctx.Err() != nil {
+			r.End(store.TaskInterrupted, "", nil) // a stop in the middle of the publish
+			return
+		}
 		r.End(store.TaskFailed, line, nil)
 	default: // UpToDate, Checked, NoVersion, NoSet
 		r.End(store.TaskNothing, line, nil)

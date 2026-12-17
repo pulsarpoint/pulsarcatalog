@@ -335,6 +335,9 @@ func periodic(ctx context.Context, every time.Duration, jobs ...func(context.Con
 	}
 }
 
+// pruneEvery is the least time between two prunes of the old tasks.
+const pruneEvery = 24 * time.Hour
+
 // publishTick is the publish job of every tick: first the merge of every source's newest
 // import that is not merged (its merge failed, Service.MergeUnmerged), so its version is the
 // one the snapshot names, then the make while pending, then a push of every target
@@ -349,9 +352,13 @@ func periodic(ctx context.Context, every time.Duration, jobs ...func(context.Con
 // the checks that are due (Service.StartChecksDue, in the background): a location with a kind never
 // checked, or last checked a day ago, is read from its bucket and its state recorded.
 func publishTick(svc *catalog.Service, logf func(string, ...any)) func(context.Context) {
+	var lastPrune time.Time // of this process: the old tasks are pruned at the first tick and then once a day
 	return func(ctx context.Context) {
-		if err := svc.PruneTasks(ctx); err != nil {
-			logf("old tasks not pruned: %v", err)
+		if lastPrune.IsZero() || time.Since(lastPrune) > pruneEvery {
+			lastPrune = time.Now()
+			if err := svc.PruneTasks(ctx); err != nil {
+				logf("old tasks not pruned: %v", err)
+			}
 		}
 		mergeUnmergedLogged(ctx, svc, logf)
 		makeLogged(ctx, svc.MakeIfPending, logf)

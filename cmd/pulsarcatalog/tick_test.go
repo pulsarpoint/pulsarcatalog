@@ -217,3 +217,40 @@ func TestATickWhileAnImportIsWrittenWaitsForTheNext(t *testing.T) {
 		t.Errorf("the next tick pushed no templates; log %q", logged())
 	}
 }
+
+// The old tasks are pruned at the first tick of a process and then once a day, not at every tick.
+func TestTheTickPrunesOldTasksOnceADay(t *testing.T) {
+	ctx := t.Context()
+	d, err := db.Open(ctx, dbtest.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	svc := catalog.New(store.New(d), func() time.Time { return now })
+	old := func() {
+		t.Helper()
+		if _, err := d.ExecContext(ctx, `INSERT INTO tasks (kind, started_by, status, started_at, finished_at)
+			VALUES ('check', 'owner', 'done', '2026-09-01T10:00:00Z', '2026-09-01T10:01:00Z')`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func() (n int) {
+		t.Helper()
+		if err := d.QueryRowContext(ctx, `SELECT count(*) FROM tasks`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	tickOnce := publishTick(svc, func(string, ...any) {})
+	old()
+	tickOnce(ctx)
+	if n := count(); n != 0 {
+		t.Fatalf("%d tasks after the first tick, the old one is pruned", n)
+	}
+	old()
+	tickOnce(ctx)
+	if n := count(); n != 1 {
+		t.Fatalf("%d tasks after the second tick, the prune was due only once a day", n)
+	}
+}

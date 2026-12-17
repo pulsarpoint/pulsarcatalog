@@ -226,6 +226,9 @@ func templatesState(c *store.TargetCheck, lastError string, view store.NucleiPub
 	st := base(c)
 	st.Remote = remote
 	if own, _ := nucleiPointerOf(view, nil, now); len(own.Sources) == 0 { // 6
+		if len(p.Sources) == 0 && p.DecisionsRevision == view.Revision {
+			return settled(st) // the empty pointer a publish itself wrote
+		}
 		st.State = StateNewer
 		return st
 	}

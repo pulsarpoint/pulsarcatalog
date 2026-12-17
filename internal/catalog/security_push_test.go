@@ -584,8 +584,9 @@ func TestNothingIsPushedWhileNoSetIsStored(t *testing.T) {
 			t.Fatalf("%+v", r)
 		}
 	}
-	if e.opened != 0 {
-		t.Fatalf("the bucket was opened %d times", e.opened)
+	// a person's publish that finds no set only checks the location (a read): once each time
+	if e.opened != 2 {
+		t.Fatalf("the bucket was opened %d times, want 2 (one check per publish)", e.opened)
 	}
 	if s := e.securityTarget("r2"); s != before {
 		t.Fatalf("%+v, was %+v", s, before)
@@ -604,8 +605,9 @@ func TestNothingIsPushedWhileNoSetIsStored(t *testing.T) {
 	if l := e.logged(); strings.Contains(l, "publish target") || strings.Count(l, "\n") > 1 {
 		t.Errorf("logged %q", l)
 	}
-	if e.opened != 0 {
-		t.Fatalf("the bucket was opened %d times", e.opened)
+	// the person's background push checked once more (a read); the scheduled round opened nothing
+	if e.opened != 3 {
+		t.Fatalf("the bucket was opened %d times, want 3", e.opened)
 	}
 	if line := (catalog.PushResult{Name: "r2", Outcome: catalog.NoSet}).Line(); line != "r2: no security set is made yet" {
 		t.Errorf("the catalogue's line of a NoSet: %q", line)

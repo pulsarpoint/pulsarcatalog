@@ -487,3 +487,74 @@ func TestACheckOfAMovedLocationIsNotRecordedAndTheOldChecksGo(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 }
+
+// A bucket that does not exist reads every object as absent; the one listing a check makes before it
+// says "never published" is what tells the two apart.
+func TestACheckOfABucketThatCannotBeListedIsNeverNever(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	id := e.add(svc, "r2", "")
+	h := e.hook("r2")
+	h.mu.Lock()
+	h.list = func() error { return errDenied }
+	h.mu.Unlock()
+	svc.CheckTarget(t.Context(), id, "owner")
+	for _, k := range checkKinds {
+		c := e.checkOf(id, k)
+		if c.Found != store.FoundError || c.Error == "" {
+			t.Errorf("%s: %+v", k, c)
+		}
+		if st := e.statusOf(svc, id, k); st.State != catalog.StateCheckFailed || st.State == catalog.StateNever {
+			t.Errorf("%s: %+v", k, st)
+		}
+	}
+}
+
+// A person's security publish that finds no set still checks the location.
+func TestAPersonsSecurityPublishWithNoSetChecksTheLocation(t *testing.T) {
+	e := newEnv(t)
+	svc := e.svc()
+	id := e.add(svc, "r2", "")
+	if r := svc.PushSecurity(t.Context(), id, true, catalog.BySchedule); r.Outcome != catalog.NoSet {
+		t.Fatalf("%+v", r)
+	}
+	if n := e.checks(id); n != 0 {
+		t.Fatalf("the schedule's publish recorded %d checks", n)
+	}
+	if r := svc.PushSecurity(t.Context(), id, true, "owner"); r.Outcome != catalog.NoSet {
+		t.Fatalf("%+v", r)
+	}
+	if c := e.checkOf(id, store.CheckSecurity); c.Found != store.FoundNone {
+		t.Fatalf("%+v", c)
+	}
+	if st := e.statusOf(svc, id, store.CheckSecurity); st.State != catalog.StateNever {
+		t.Fatalf("%+v", st)
+	}
+}
+
+// A check that could record nothing because recording failed is a failed task, not "a publish runs".
+func TestACheckThatCannotRecordFails(t *testing.T) {
+	e, svc, id, _ := allKinds(t)
+	e.exec(`DELETE FROM target_checks WHERE target_id = $1`, id)
+	e.exec(`CREATE FUNCTION refuse_checks() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`)
+	e.exec(`CREATE TRIGGER refuse BEFORE INSERT ON target_checks FOR EACH ROW EXECUTE FUNCTION refuse_checks()`)
+	svc.CheckTarget(t.Context(), id, "owner")
+	tasks := e.tasksOf(store.TaskCheck)
+	if len(tasks) != 1 || tasks[0].Status != store.TaskFailed || !strings.Contains(tasks[0].Error, "nothing was checked") {
+		t.Fatalf("%+v", tasks)
+	}
+}
+
+// A stop in the middle of a publish ends its task interrupted.
+func TestAStopInTheMiddleOfAPublishEndsItsTaskInterrupted(t *testing.T) {
+	e, k := newKit(t, store.TaskPublishCatalogue)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	e.hook("r2").set(func(string) error { cancel(); return errDenied }, nil)
+	if r := k.svc.PushNow(ctx, k.id, "owner"); r.Outcome != catalog.Failed {
+		t.Fatalf("%+v", r)
+	}
+	if got := e.tasksOf(store.TaskPublishCatalogue); len(got) != 1 || got[0].Status != store.TaskInterrupted {
+		t.Fatalf("%+v", got)
+	}
+}
