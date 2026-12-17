@@ -1022,3 +1022,59 @@ func TestTheFirstPushDeletesNothing(t *testing.T) {
 		t.Fatal("the stray part stayed after the next new pointer")
 	}
 }
+
+func TestATargetThatHoldsAV1SetIsWrittenOver(t *testing.T) {
+	e := newEnv(t)
+	var now time.Time
+	svc := securitySet(t, e, &now)
+	id := e.addSecurity(svc, "r2")
+	v1 := `{"format":"pulsarcatalog-security/v1","made_at":"2026-12-15T09:11:00.000Z","feeds":{"cvelist":{"version":"a","imported_at":"2026-12-15T09:00:00.000Z"},"nvd":{"version":"b","imported_at":"2026-12-15T09:01:00.000Z"},"kev":{"version":"c","imported_at":"2026-12-15T09:02:00.000Z"},"epss":{"version":"d","imported_at":"2026-12-15T09:03:00.000Z"},"exploitdb":{"version":"e","imported_at":"2026-12-15T09:04:00.000Z"},"metasploit":{"version":"f","imported_at":"2026-12-15T09:05:00.000Z"},"pocgithub":{"version":"g","imported_at":"2026-12-15T09:06:00.000Z"}},"names_built_at":"2026-12-15T09:10:00.000Z","parts":[{"name":"cves-2024","sha256":"%s","bytes":10,"rows":1}]}`
+	v1 = fmt.Sprintf(v1, strings.Repeat("a", 64))
+	oldPart := publish.SecurityPartKey(strings.Repeat("a", 64))
+	ctx := t.Context()
+	if err := e.bucket("r2").WriteAll(ctx, publish.SecurityLatestKey, []byte(v1), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.bucket("r2").WriteAll(ctx, oldPart, []byte("old part"), nil); err != nil {
+		t.Fatal(err)
+	}
+	first := e.storedSecurity()
+	if r := e.pushSecurity(svc, id, false, catalog.Pushed); r.Err != nil {
+		t.Fatalf("%+v", r)
+	}
+	raw, parts := e.securityIn("r2")
+	if raw != first.Raw {
+		t.Fatalf("the pointer is %q", raw)
+	}
+	if _, ok := parts[oldPart]; !ok {
+		t.Error("the v1 part was deleted by the first push")
+	}
+	// the set changes: the next push cleans up
+	scores := slices.Clone(fixtureEPSS)
+	scores[3].Score = "0.99000"
+	if err := e.st.ReplaceEPSS(ctx, "2026-12-15", scores, securityAt.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour)
+	makeSecurity(t, svc, true)
+	next := e.storedSecurity()
+	if next.Raw == first.Raw {
+		t.Fatal("the set did not change")
+	}
+	if r := e.pushSecurity(svc, id, false, catalog.Pushed); r.Err != nil {
+		t.Fatalf("%+v", r)
+	}
+	raw, parts = e.securityIn("r2")
+	if raw != next.Raw {
+		t.Fatalf("the pointer is %q", raw)
+	}
+	if _, ok := parts[oldPart]; ok {
+		t.Error("the v1 part is still there")
+	}
+	// the parts of the pointer before stay (the clean-up keeps what either pointer names)
+	for k, size := range partsOf(next.Pointer) {
+		if got, ok := parts[k]; !ok || got != size {
+			t.Errorf("part %s: %d %v, want %d", k, got, ok, size)
+		}
+	}
+}

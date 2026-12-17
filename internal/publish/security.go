@@ -36,12 +36,18 @@ var securityPartKey = regexp.MustCompile(`^v1/security/parts/[0-9a-f]{64}\.jsonl
 // ReadSecurityPointer reads the security pointer and the text it was read from; ok is false when
 // the bucket has none. An object over secset.MaxPointer, and a text secset.ParsePointer refuses
 // (another format, an unknown field, a text not written as the format writes it), are errors: a
-// pointer that cannot be read is not written over. An error never carries the bucket's name or
-// its endpoint, and holds at most maxReasonBytes of the parse error's text, on one line.
+// pointer that cannot be read is not written over. The one exception is a pointer of
+// secset.FormatV1 (secset.IsOlderFormat): no reader of that format remains, so it reads as none
+// (ok false, no error) and is written over; the parts it names are deleted when the set next
+// changes, by the usual clean-up, which lists the bucket. An error never carries the bucket's name
+// or its endpoint, and holds at most maxReasonBytes of the parse error's text, on one line.
 func ReadSecurityPointer(ctx context.Context, b *blob.Bucket) (p secset.Pointer, raw string, ok bool, err error) {
 	data, ok, err := readBounded(ctx, b, SecurityLatestKey, secset.MaxPointer)
 	if !ok || err != nil {
 		return secset.Pointer{}, "", false, err
+	}
+	if secset.IsOlderFormat(data) {
+		return secset.Pointer{}, "", false, nil
 	}
 	if p, err = secset.ParsePointer(data); err != nil {
 		return secset.Pointer{}, "", false, fmt.Errorf("publish: %s is not a pointer of %s: %s", SecurityLatestKey, secset.Format, Clip(err.Error()))

@@ -781,3 +781,23 @@ func TestAPointerWithoutEOLIsNotWhole(t *testing.T) {
 		t.Errorf("Validate: %v", err)
 	}
 }
+
+func TestIsOlderFormat(t *testing.T) {
+	v1 := `{"format":"pulsarcatalog-security/v1","made_at":"2026-12-15T09:11:00.000Z","feeds":{"cvelist":{"version":"a","imported_at":"2026-12-15T09:00:00.000Z"},"nvd":{"version":"b","imported_at":"2026-12-15T09:01:00.000Z"},"kev":{"version":"c","imported_at":"2026-12-15T09:02:00.000Z"},"epss":{"version":"d","imported_at":"2026-12-15T09:03:00.000Z"},"exploitdb":{"version":"e","imported_at":"2026-12-15T09:04:00.000Z"},"metasploit":{"version":"f","imported_at":"2026-12-15T09:05:00.000Z"},"pocgithub":{"version":"g","imported_at":"2026-12-15T09:06:00.000Z"}},"names_built_at":"2026-12-15T09:10:00.000Z","parts":[{"name":"cves-2024","sha256":"%s","bytes":10,"rows":1}]}`
+	v1 = fmt.Sprintf(v1, strings.Repeat("a", 64))
+	for text, want := range map[string]bool{
+		`{"format":"pulsarcatalog-security/v1"}`: true,
+		v1:                                       true,
+		`{"format":"pulsarcatalog-security/v2"}`: false,
+		`{"format":"pulsarcatalog-security/v3"}`: false,
+		`{"format":1}`:                           false,
+		`{}`:                                     false,
+		`[]`:                                     false,
+		`not json`:                               false,
+		``:                                       false,
+	} {
+		if got := IsOlderFormat([]byte(text)); got != want {
+			t.Errorf("IsOlderFormat(%.40q) = %v, want %v", text, got, want)
+		}
+	}
+}

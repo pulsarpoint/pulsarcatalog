@@ -157,14 +157,6 @@ func serveFile(t *testing.T, path string) string {
 	return srv.URL
 }
 
-// fillSecurity fills e's database the way the imports do, every list at a fixed time from at on:
-// the CVE list (internal/security/testdata's cve-conditions and cve records, and
-// fixtureRecords) at at, the NVD (nvd-2024.json and fixtureNVD) at +1m, both through SaveSecFeed,
-// which closes the two marks the migration opened; KEV (kev.json, through its reader) at +2m,
-// EPSS (fixtureEPSS) at +3m, Exploit-DB and Metasploit (exploitdb.csv, metasploit.json, through
-// their readers) at +4m and +5m, PoC-in-GitHub (fixturePoC) at +6m, end-of-life (fixtureEOL) at +7m; the names at +10m. Then the
-// record of pendingRecord and the NVD item of pendingNVD are marked as not read since the last
-// upgrade (their hashes emptied), so their names stay in the set while their rows leave it.
 // fixtureEOL is the end-of-life list of the set's fixture: a product with two CPE names, three
 // releases (all four dates and LTS; no date, end-of-life, no latest; a release date only) and a
 // product with no link and no CPE name.
@@ -184,6 +176,14 @@ var fixtureEOL = []security.EOLProduct{
 		}},
 }
 
+// fillSecurity fills e's database the way the imports do, every list at a fixed time from at on:
+// the CVE list (internal/security/testdata's cve-conditions and cve records, and
+// fixtureRecords) at at, the NVD (nvd-2024.json and fixtureNVD) at +1m, both through SaveSecFeed,
+// which closes the two marks the migration opened; KEV (kev.json, through its reader) at +2m,
+// EPSS (fixtureEPSS) at +3m, Exploit-DB and Metasploit (exploitdb.csv, metasploit.json, through
+// their readers) at +4m and +5m, PoC-in-GitHub (fixturePoC) at +6m, end-of-life (fixtureEOL) at +7m; the names at +10m. Then the
+// record of pendingRecord and the NVD item of pendingNVD are marked as not read since the last
+// upgrade (their hashes emptied), so their names stay in the set while their rows leave it.
 func fillSecurity(t *testing.T, e *env, at time.Time) {
 	t.Helper()
 	ctx := t.Context()

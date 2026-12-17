@@ -28,6 +28,16 @@ const Format = "pulsarcatalog-security/v2"
 // FormatV1 is the format before end-of-life was the eighth list: a pointer of it is not read.
 const FormatV1 = "pulsarcatalog-security/v1"
 
+// IsOlderFormat is true when raw is a JSON object whose "format" is the string FormatV1,
+// whatever else it holds; false for anything else (not JSON, no "format", another text, a
+// "format" that is not a string).
+func IsOlderFormat(raw []byte) bool {
+	var head struct {
+		Format string `json:"format"`
+	}
+	return json.Unmarshal(raw, &head) == nil && head.Format == FormatV1
+}
+
 // Maker is raised when the make's bytes change for the same rows (a field's form, the
 // compression level), so a set made by another Maker is made again.
 const Maker = 1
