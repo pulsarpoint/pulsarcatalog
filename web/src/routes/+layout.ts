@@ -7,7 +7,9 @@ export const ssr = false;
 export const prerender = false;
 export const trailingSlash = 'never';
 
-export const load: LayoutLoad = async ({ url }) => {
+// 'app:me': a page reloads the signed-in user (and its preferences) with invalidate('app:me')
+export const load: LayoutLoad = async ({ url, depends }) => {
+	depends('app:me');
 	if (url.pathname === '/login') return { user: null };
 	return { user: await signedIn(() => api.me()) };
 };

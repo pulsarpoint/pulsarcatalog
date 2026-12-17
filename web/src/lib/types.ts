@@ -135,7 +135,10 @@ export type EntryDetail = {
 	records: SourceRecord[];
 };
 
-export type Me = { username: string };
+/** The order a user pinned for the Vulnerabilities list (the list's sort, dir, then and thendir; then and thendir empty with one level). */
+export type VulnSortPref = { sort: string; dir: string; then: string; thendir: string };
+/** The signed-in user: the name and the preferences (GET /api/me); the sign-in answers the name alone. */
+export type Me = { username: string; prefs: { vuln_sort: VulnSortPref | null } };
 
 export type VendorRow = {
 	key: string;
