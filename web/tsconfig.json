@@ -1,7 +1,8 @@
 {
 	"extends": "$app/tsconfig",
 	"compilerOptions": {
-		"strict": true
+		"strict": true,
+		"paths": { "$ui/*": ["./src/lib/components/ui/*"] }
 	},
 	"include": ["src", "vite.config.ts"]
 }

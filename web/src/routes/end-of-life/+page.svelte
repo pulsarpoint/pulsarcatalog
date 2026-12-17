@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import FilterSelect from '#lib/components/FilterSelect.svelte';
+	import FilterSelect from '#lib/secui/FilterSelect.svelte';
 	import { Button } from '#lib/components/ui/button';
 	import { Card } from '#lib/components/ui/card';
 	import { Input } from '#lib/components/ui/input';
 	import * as Table from '#lib/components/ui/table';
-	import { emptyNote, eolHref, type EolFilters } from '#lib/security.js';
+	import { eolHref, type EolFilters } from '#lib/secui/eol.js';
+	import { emptyNote } from '#lib/secui/vulns.js';
 
 	let { data } = $props();
 

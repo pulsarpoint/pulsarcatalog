@@ -1,6 +1,7 @@
 <script lang="ts">
-	import CveCells from '#lib/components/CveCells.svelte';
-	import EolReleases from '#lib/components/EolReleases.svelte';
+	import CveCells from '#lib/secui/CveCells.svelte';
+	import { host } from '#lib/secuiHost.js';
+	import EolReleases from '#lib/secui/EolReleases.svelte';
 	import RuleTable from '#lib/components/RuleTable.svelte';
 	import IconImage from '#lib/components/IconImage.svelte';
 	import { iconNameLine } from '#lib/icons.js';
@@ -14,7 +15,7 @@
 	import {
 		deliveryLabel, fieldLabel, fieldValueText, methodLabel, relationTarget, replacementChoices, replacementSearch, safeLink, sourceLabel, sourceLabels
 	} from '#lib/entries.js';
-	import { emptyVulnFilters, vulnsHref } from '#lib/security.js';
+	import { emptyVulnFilters, vulnsHref } from '#lib/secui/vulns.js';
 	import { resolutionLabel, resolutionVariant } from '#lib/nmapMappings.js';
 	import type { EntryRow, FieldValue } from '#lib/types.js';
 
@@ -446,7 +447,7 @@
 							</Table.Header>
 							<Table.Body>
 								{#each sec.newest as c (c.id)}
-									<Table.Row><CveCells {c} /></Table.Row>
+									<Table.Row><CveCells {c} {host} /></Table.Row>
 								{/each}
 							</Table.Body>
 						</Table.Root>

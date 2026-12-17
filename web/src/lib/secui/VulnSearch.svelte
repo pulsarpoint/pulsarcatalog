@@ -7,13 +7,13 @@
 	// take: never more, so it stays in the card and in the window (the field itself when null).
 	import { goto } from '$app/navigation';
 	import Search from '@lucide/svelte/icons/search';
-	import { api } from '#lib/api.js';
-	import { Input } from '#lib/components/ui/input';
-	import { NAMES_NOT_BUILT, focusReopens, nextRow, panelBox, panelColumns, panelFit, pickProduct, pickVendor, plainClick, productLabel, searchKind, searchQuery, vulnsHref, type VulnFilters } from '#lib/security.js';
+	import { Input } from '$ui/input';
+	import { NAMES_NOT_BUILT, focusReopens, nextRow, panelBox, panelColumns, panelFit, pickProduct, pickVendor, plainClick, productLabel, searchKind, searchQuery, vulnsHref, type VulnFilters } from './vulns';
 	import { onDestroy, tick, untrack } from 'svelte';
-	import type { NameSuggestions } from '#lib/types.js';
+	import type { NameSuggestions, SecuiHost } from './types';
 
-	let { filters, within = null }: { filters: VulnFilters; within?: HTMLElement | null } = $props();
+	let { filters, host, within = null }: { filters: VulnFilters; host: SecuiHost; within?: HTMLElement | null } = $props();
+	const vulns = $derived(host.paths.vulns);
 
 	const PLACEHOLDER = 'Search a CVE id, vendor or product';
 	// the id filter follows the typing after this long
@@ -58,7 +58,7 @@
 		const s = ++seq;
 		searching = true;
 		try {
-			const res = await api.vulnerabilityNames(q);
+			const res = await host.api.vulnNames(q);
 			if (s !== seq) return;
 			found = res;
 			failed = false;
@@ -89,7 +89,7 @@
 		const q = searchQuery(text);
 		if (q === shownQ) return;
 		shownQ = q;
-		void goto(vulnsHref({ ...filters, q }, 1), { replace, reset: false });
+		void goto(vulnsHref({ ...filters, q }, 1, vulns), { replace, reset: false });
 	}
 
 	function oninput(e: Event) {
@@ -263,7 +263,7 @@
 			{:else if !found.built}
 				<!-- before the first build (or after a restore) every group would be empty: say why -->
 				<p class="px-2 py-1 text-muted-foreground">
-					{NAMES_NOT_BUILT} <a class="text-primary underline underline-offset-2" href="/imports">Imports</a>
+					{NAMES_NOT_BUILT} <a class="text-primary underline underline-offset-2" href={host.paths.lists}>{host.paths.listsLabel}</a>
 				</p>
 			{:else}
 				<!-- in a panel of 640 px or more two columns, Vendors and Products (the longer labels get
@@ -272,7 +272,7 @@
 					<div>
 						<p class="px-2 pb-1 text-xs font-medium text-muted-foreground">Vendors</p>
 						{#each found.vendors as v (v.key)}
-							<a class="flex items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" href={vulnsHref(pickVendor(filters, v.key), 1)} data-sveltekit-reset="false" onclick={picked}>
+							<a class="flex items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" href={vulnsHref(pickVendor(filters, v.key), 1, vulns)} data-sveltekit-reset="false" onclick={picked}>
 								<span class="min-w-0 truncate" title={v.name}>{v.name}</span>
 								<span class="shrink-0 text-xs text-muted-foreground tabular">{num(v.cves)}</span>
 							</a>
@@ -283,7 +283,7 @@
 					<div>
 						<p class="px-2 pb-1 text-xs font-medium text-muted-foreground">Products</p>
 						{#each found.products as p (p.vendor_key + '\u0000' + p.product_key)}
-							<a class="flex items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" href={vulnsHref(pickProduct(filters, p.vendor_key, p.product_key), 1)} data-sveltekit-reset="false" onclick={picked}>
+							<a class="flex items-center justify-between gap-3 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" href={vulnsHref(pickProduct(filters, p.vendor_key, p.product_key), 1, vulns)} data-sveltekit-reset="false" onclick={picked}>
 								<span class="min-w-0 truncate" title={productLabel(p)}>{productLabel(p)}</span>
 								<span class="shrink-0 text-xs text-muted-foreground tabular">{num(p.cves)}</span>
 							</a>

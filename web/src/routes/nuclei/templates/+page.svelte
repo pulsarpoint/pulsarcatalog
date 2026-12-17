@@ -2,7 +2,7 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { api, ApiError } from '#lib/api.js';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
-	import FilterSelect from '#lib/components/FilterSelect.svelte';
+	import FilterSelect from '#lib/secui/FilterSelect.svelte';
 	import SortHead from '#lib/components/SortHead.svelte';
 	import { Button } from '#lib/components/ui/button';
 	import { Card } from '#lib/components/ui/card';

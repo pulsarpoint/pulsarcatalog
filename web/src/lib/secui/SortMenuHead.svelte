@@ -10,10 +10,11 @@
 	import ChevronsUpDown from '@lucide/svelte/icons/chevrons-up-down';
 	import Pin from '@lucide/svelte/icons/pin';
 	import PinOff from '@lucide/svelte/icons/pin-off';
-	import { Button } from '#lib/components/ui/button';
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu';
-	import * as Table from '#lib/components/ui/table';
-	import { headLabel, headState, menuItems, sortWords, type VulnSort } from '#lib/security.js';
+	import { Button } from '$ui/button';
+	import * as DropdownMenu from '$ui/dropdown-menu';
+	import * as Table from '$ui/table';
+	import { headLabel, headState, menuItems, sortWords } from './vulns';
+	import type { VulnSort } from './types';
 
 	let {
 		label,

@@ -1,5 +1,5 @@
 import type { WappalyzerForm, WappalyzerSettings } from './types';
-import type { AcceptResult, BackupsView, CPEOptions, CveDetail, CveList, NameSuggestions, EolDetail, EolList, EntrySecurity, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, SecurityFeedName, UnknownDetail, UnknownList, VendorDetail, VendorList, VulnSortPref } from './types';
+import type { AcceptResult, BackupsView, CPEOptions, CveDetailNuclei, CveList, NameSuggestions, EolDetail, EolList, EntrySecurity, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, SecurityFeedName, UnknownDetail, UnknownList, VendorDetail, VendorList, VulnSortPref } from './types';
 import type { NucleiList, NucleiSources, NucleiTemplate } from './types';
 import type { ProviderDetail, ProviderList, ProviderRangeList, ProviderServiceList, RangeSearchList } from './providers';
 import type { NetworkServiceDetail, NetworkServiceForm, NetworkServiceList, NetworkServiceSaveResult } from './networkServices';
@@ -91,7 +91,7 @@ export const api = {
 	vulnerabilityNames: (q: string) => request<NameSuggestions>('GET', '/api/vulnerabilities/names?q=' + encodeURIComponent(q)),
 	vulnerability: (id: string, params: URLSearchParams) => {
 		const q = params.toString();
-		return request<CveDetail>('GET', '/api/vulnerabilities/' + encodeURIComponent(id) + (q ? '?' + q : ''));
+		return request<CveDetailNuclei>('GET', '/api/vulnerabilities/' + encodeURIComponent(id) + (q ? '?' + q : ''));
 	},
 	vendor: (key: string) => request<VendorDetail>('GET', '/api/vendors/' + encodeURIComponent(key)),
 	providers: (params: URLSearchParams) => {
