@@ -105,6 +105,10 @@ func TestTheTemplatesArePushedWhileTheCatalogueIsOff(t *testing.T) {
 	if ok, _ := e.bucket("r2").Exists(t.Context(), publish.LatestKey); ok {
 		t.Fatal("the catalogue was written")
 	}
+	refs, err := e.st.NucleiTargets(t.Context())
+	if err != nil || len(refs) != 1 || refs[0].ID != id {
+		t.Fatalf("%+v %v", refs, err)
+	}
 }
 
 // Switching a kind from off to on starts that kind's push and no other; from on to on, and to off,

@@ -12,7 +12,7 @@ import (
 // A switch is one UPDATE of one column: the other two stay, the value before is returned, and the
 // row says who and when.
 func TestATargetSwitchIsOneColumn(t *testing.T) {
-	st, _ := newStoreAndDB(t)
+	st, d := newStoreAndDB(t)
 	ctx := t.Context()
 	id, err := st.InsertPublishTarget(ctx, target("r2", "https://r2.example", "catalog", ""))
 	if err != nil {
@@ -50,12 +50,41 @@ func TestATargetSwitchIsOneColumn(t *testing.T) {
 			t.Fatalf("%s on again: was %v, %v", kind, was, err)
 		}
 	}
-	// off turns that column only
+	// off turns that column only and clears no state: what each kind has pushed stays
+	if _, err := d.ExecContext(ctx, `UPDATE publish_targets SET pushed_version = 7, pushed_at = $2, last_error = 'e1',
+		nuclei_revision = 5, nuclei_pointer = 'np', nuclei_pushed_at = $2, nuclei_error = 'e2', nuclei_ahead = 2, nuclei_cleanup_failed = 3, nuclei_floor = 4,
+		security_pointer = 'sp', security_pushed_at = $2, security_error = 'e3', security_cleanup_failed = 6, security_verified_at = $2
+		WHERE id = $1`, id, at); err != nil {
+		t.Fatal(err)
+	}
+	state := func() string {
+		t.Helper()
+		var s string
+		if err := d.QueryRowContext(ctx, `SELECT concat_ws('|', pushed_version, pushed_at, last_error,
+			nuclei_revision, nuclei_pointer, nuclei_pushed_at, nuclei_error, nuclei_ahead, nuclei_cleanup_failed, nuclei_floor,
+			security_pointer, security_pushed_at, security_error, security_cleanup_failed, security_verified_at)
+			FROM publish_targets WHERE id = $1`, id).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	before := state()
 	if was, err := st.SwitchPublishTarget(ctx, id, store.KindNuclei, false, "d", at); err != nil || !was {
 		t.Fatalf("nuclei off: %v %v", was, err)
 	}
 	if g := read(); !g.Enabled || g.Nuclei || !g.Security {
 		t.Fatalf("after nuclei off: %+v", g)
+	}
+	for _, kind := range []store.TargetKind{store.KindSecurity, store.KindCatalogue} {
+		if was, err := st.SwitchPublishTarget(ctx, id, kind, false, "d", at); err != nil || !was {
+			t.Fatalf("%s off: %v %v", kind, was, err)
+		}
+	}
+	if g := read(); g.Enabled || g.Nuclei || g.Security {
+		t.Fatalf("after all off: %+v", g)
+	}
+	if after := state(); after != before {
+		t.Fatalf("a switch off changed the state:\n before %s\n after  %s", before, after)
 	}
 	if _, err := st.SwitchPublishTarget(ctx, id+1000, store.KindNuclei, true, "d", at); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("no such target: %v", err)

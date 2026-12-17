@@ -26,7 +26,7 @@ const (
 	Failed     Outcome = "failed"     // a read or a write failed; Err says which (no endpoint, bucket or key)
 	Busy       Outcome = "busy"       // a push of the target runs already
 	Unreadable Outcome = "unreadable" // its keys do not decrypt with this machine's key (or it has none)
-	Off        Outcome = "off"        // the target is switched off
+	Off        Outcome = "off"        // the kind is switched off for the target
 	NoVersion  Outcome = "no_version" // no version is made yet
 	Gone       Outcome = "gone"       // the target was removed
 	Checked    Outcome = "checked"    // a first check: the target is not ahead; nothing written
@@ -69,7 +69,7 @@ func (r PushResult) Line() string {
 	case Unreadable:
 		return fmt.Sprintf("%s: not pushed: %s", r.Name, errUnreadableKeys)
 	case Off:
-		return fmt.Sprintf("%s: switched off, not pushed", r.Name)
+		return fmt.Sprintf("%s: its catalogue is switched off, not pushed", r.Name)
 	case NoVersion:
 		return fmt.Sprintf("%s: no version is made yet", r.Name)
 	case Checked:
@@ -483,7 +483,7 @@ func (s *Service) CheckTargets(ctx context.Context) ([]PushResult, error) {
 // ErrChecksPending is Make's error while the first make after the start waits for the first
 // check of every target that is on (CheckFirst); pending stays set, and the make runs when the
 // last check has returned.
-var ErrChecksPending = errors.New("the first make after the start waits for the first check of every publish target that is on")
+var ErrChecksPending = errors.New("the first make after the start waits for the first check of every publish target whose catalogue is on")
 
 // CheckFirst starts the first check of every target that is on, in the background, and holds
 // every make until each has returned (ok, ahead or failed): a target ahead of the database (a

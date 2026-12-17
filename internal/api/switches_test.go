@@ -65,6 +65,9 @@ func (e *env) turnOn(c *http.Cookie, id int32, kinds ...string) {
 	e.cat.Wait()
 }
 
+// the 409's text for a switch on without the machine's key
+const noKeySwitchText = "This machine has no secret key (PC_SECRET_KEY), so nothing can be pushed and no target can be switched on; the deploy makes it (deploy/README.md)."
+
 func TestTheSwitchRoute(t *testing.T) {
 	e := newEnv(t)
 	c := e.owner()
@@ -109,11 +112,15 @@ func TestTheSwitchRoute(t *testing.T) {
 	// without the machine's key: on is a 409, off is 200
 	keyless := api.New(e.st, catalog.New(e.st, e.clk.now), e.clk.now)
 	e.h = keyless.Handler()
-	errCode(t, e.switchKind(c, id, "security", true), 409, "conflict")
+	w := e.switchKind(c, id, "security", true)
+	errCode(t, w, 409, "conflict")
+	if !strings.Contains(w.Body.String(), noKeySwitchText) {
+		t.Fatalf("the refused switch's text: %s", w.Body)
+	}
 	if got := e.switchesOf(id); got != [3]bool{false, true, false} {
 		t.Fatalf("after the refused switch: %v", got)
 	}
-	if w := e.switchKind(c, id, "nuclei", false); w.Code != 200 {
+	if w = e.switchKind(c, id, "nuclei", false); w.Code != 200 {
 		t.Fatalf("off without the key: %d %s", w.Code, w.Body)
 	}
 	if got := e.switchesOf(id); got != [3]bool{} {

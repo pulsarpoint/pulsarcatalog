@@ -223,6 +223,23 @@ func refusedTarget(w http.ResponseWriter, err error) bool {
 	return true
 }
 
+// refusedSwitch answers a switch that failed and says whether it did. Without the machine's key
+// a switch on is a 409 whose text says so; the error names the target by its id only.
+func refusedSwitch(w http.ResponseWriter, id int32, err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, catalog.ErrNoSecretKey):
+		httpx.WriteErr(w, http.StatusConflict, "conflict", "This machine has no secret key (PC_SECRET_KEY), so nothing can be pushed and no target can be switched on; the deploy makes it (deploy/README.md).")
+	case errors.Is(err, store.ErrNotFound):
+		httpx.WriteErr(w, http.StatusNotFound, "not_found", "no such publish target")
+	default:
+		slog.Error("switching a publish target failed", "id", id, "err", err)
+		httpx.WriteErr(w, http.StatusInternalServerError, "internal", "could not switch the publish target")
+	}
+	return true
+}
+
 // addPublishTarget answers POST /api/publish-targets: 201 {"ok": true, "id": N}. A new location
 // has all three switches off and nothing is pushed to it.
 func (s *Server) addPublishTarget(w http.ResponseWriter, r *http.Request) {
@@ -290,7 +307,7 @@ func (s *Server) switchTarget(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteErr(w, http.StatusBadRequest, "bad_request", "the body must be {on}")
 		return
 	}
-	if refusedTarget(w, s.cat.SwitchTarget(r.Context(), id, kind, *b.On, Username(r.Context()))) {
+	if refusedSwitch(w, id, s.cat.SwitchTarget(r.Context(), id, kind, *b.On, Username(r.Context()))) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
