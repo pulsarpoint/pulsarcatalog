@@ -4,9 +4,9 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { api, ApiError } from '#lib/api.js';
 	import {
-		NO_SECRET_KEY, NUCLEI_LAYOUT_NOTE, POLLS_AFTER_PUSH, REMOVE_TARGET_TEXT, TARGET_KINDS, anyOn, anyRunning, kindLabel, kindOn, switchOnNote, securityErrorLine, securityLeftOut,
-		securitySetLine, securityTargetLine, publishAnywayText, publishAnywayTitle, canAdd, keepLooking, credentialsLine, emptyForm, formError, iconsLine, keyLabel, nextPoll,
-		nucleiTargetLine, publishingHref, stateLine, targetBody, targetForm, waitingLine, type TargetForm, type TargetKind
+		EMPTY_TARGETS, INTRO_NOTE, NO_SECRET_KEY, NUCLEI_LAYOUT_NOTE, POLLS_AFTER_PUSH, REMOVE_TARGET_TEXT, SECURITY_NOTE, TARGET_KEY_NOTE, TARGET_KINDS, anyRunning, kindLabel,
+		publishLabel, securityErrorLine, securityLeftOut, securitySetLine, securityTargetLine, publishAnywayText, publishAnywayTitle, canAdd, keepLooking, credentialsLine,
+		emptyForm, formError, iconsLine, keyLabel, nextPoll, nucleiTargetLine, publishingHref, stateLine, targetBody, targetForm, waitingLine, type TargetForm
 	} from '#lib/publishing.js';
 	import { formatBytes } from '#lib/lists.js';
 	import type { PublishTarget, PublishTargetsView } from '#lib/types.js';
@@ -61,7 +61,10 @@
 		saveError = '';
 		try {
 			if (editing) await api.savePublishTarget(editing.id, targetBody(form));
-			else await api.addPublishTarget(targetBody(form));
+			else {
+				await api.addPublishTarget(targetBody(form));
+				pollsLeft = POLLS_AFTER_PUSH; // the three pushes of the new location start at once
+			}
 			sheetOpen = false;
 			form = emptyForm(); // the keys typed leave the page
 			await invalidateAll();
@@ -87,52 +90,11 @@
 		}
 	}
 
-	// the switches: each kind of a location is switched on its own; "Switch on" of the templates and of the security
-	// data asks first. The page reloads after a switch, even a failed one, so a row shows the true state.
-	let switching = $state<string[]>([]); // "<id>:<kind>" of the requests in flight
-	const switchKey = (t: PublishTarget, kind: TargetKind) => t.id + ':' + kind;
-	async function requestSwitch(t: PublishTarget, kind: TargetKind, on: boolean): Promise<string> {
-		const key = switchKey(t, kind);
-		switching = [...switching, key];
-		let failed = '';
-		try {
-			await api.switchPublishTarget(t.id, kind, on);
-			pollsLeft = POLLS_AFTER_PUSH;
-		} catch (e) {
-			failed = e instanceof ApiError ? e.message : 'The switch could not be changed.';
-		}
-		try {
-			await invalidateAll();
-		} finally {
-			switching = switching.filter((k) => k !== key);
-		}
-		return failed;
-	}
-	async function switchNow(t: PublishTarget, kind: TargetKind, on: boolean) {
-		pushError = '';
-		pushError = await requestSwitch(t, kind, on);
-	}
-	let switchOn = $state<{ t: PublishTarget; kind: TargetKind } | null>(null);
-	let switchError = $state('');
-	function askSwitch(t: PublishTarget, kind: TargetKind) {
-		if (kind === 'catalogue') {
-			void switchNow(t, kind, true);
-			return;
-		}
-		switchError = '';
-		switchOn = { t, kind };
-	}
-	async function confirmSwitch() {
-		if (!switchOn) return;
-		const asked = switchOn;
-		const failed = await requestSwitch(asked.t, asked.kind, true);
-		if (switchOn !== asked) {
-			// the dialog was closed (or another opened) while the request ran: the page says it
-			pushError = failed;
-			return;
-		}
-		switchError = failed;
-		if (!failed) switchOn = null;
+	// "Publish all": the three kinds go to every location, each as its own request; the first failure is the one shown
+	async function publishAll() {
+		const results = await Promise.allSettled([api.pushAllPublishTargets(), api.pushNucleiAll(), api.pushSecurityAll()]);
+		const failed = results.find((r) => r.status === 'rejected');
+		if (failed) throw failed.reason;
 	}
 
 	// the removal, behind a confirmation
@@ -198,19 +160,15 @@
 		<div>
 			<h1 class="text-xl font-semibold">Publishing</h1>
 			<p class="mt-1 text-sm text-muted-foreground">
-				Every version of the catalogue is made in this service's database and pushed to each target below whose Catalogue is on, each on its own:
-				<code class="font-mono">v1/icons/&lt;sha256&gt;.svg|.png</code> (each icon file once, named by its content), then
-				<code class="font-mono">v1/versions/&lt;n&gt;.json.gz</code> and <code class="font-mono">v1/latest.json</code> (under the prefix, when one is
-				set). Push now also lists the target's icon files and uploads any that is missing.
+				{INTRO_NOTE}
 			</p>
 			<p class="mt-1 text-sm text-muted-foreground">{NUCLEI_LAYOUT_NOTE}</p>
+			<p class="mt-1 text-sm text-muted-foreground">{SECURITY_NOTE}</p>
 			<p class="mt-1 text-sm break-words [overflow-wrap:anywhere] text-muted-foreground">{securitySetLine(v.security_set, when)}</p>
 			{#if securityLeftOut(v.security_set)}<p class="mt-1 text-sm text-muted-foreground">{securityLeftOut(v.security_set)}</p>{/if}
 		</div>
 		<div class="flex flex-wrap gap-2">
-			<Button variant="outline" disabled={!anyOn(v, 'catalogue')} onclick={() => push(api.pushAllPublishTargets)}>Push to all</Button>
-			<Button variant="outline" disabled={!anyOn(v, 'nuclei')} onclick={() => push(api.pushNucleiAll)}>Publish templates to all</Button>
-			<Button variant="outline" disabled={!anyOn(v, 'security')} onclick={() => push(api.pushSecurityAll)}>Publish security data to all</Button>
+			<Button variant="outline" disabled={v.total === 0 || !canAdd(v)} onclick={() => push(publishAll)}>Publish all</Button>
 			{#if canAdd(v)}<Button onclick={openAdd}>Add target</Button>{/if}
 		</div>
 	</div>
@@ -242,7 +200,7 @@
 		<CardHeader><CardTitle>Targets</CardTitle></CardHeader>
 		<CardContent class="p-0">
 			{#if v.items.length === 0}
-				<p class="px-6 pb-6 text-sm text-muted-foreground">No target yet: versions are kept in the database. Add a target, then switch on what it takes.</p>
+				<p class="px-6 pb-6 text-sm text-muted-foreground">{EMPTY_TARGETS}</p>
 			{:else}
 				<ul class="divide-y">
 					{#each v.items as t (t.id)}
@@ -274,23 +232,21 @@
 							</div>
 							<ul class="divide-y rounded-md border">
 								{#each TARGET_KINDS as kind (kind)}
-									{@const on = kindOn(t, kind)}
 									<li class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-3 py-2 text-sm">
 										<div class="min-w-0 flex-1 basis-64 space-y-1">
 											<div class="flex items-center gap-2">
 												<span class="font-medium">{kindLabel(kind)}</span>
-												<Badge variant={on ? 'default' : 'outline'}>{on ? 'On' : 'Off'}</Badge>
 											</div>
 											{#if kind === 'catalogue'}
 												<p>{stateLine(t, v.newest, when)}</p>
 												{#if iconsLine(t, v.newest)}<p class="text-muted-foreground">{iconsLine(t, v.newest)}</p>{/if}
-												{#if on && t.last_error}<p class="text-destructive">Last push failed: {t.last_error}</p>{/if}
+												{#if t.last_error}<p class="text-destructive">Last push failed: {t.last_error}</p>{/if}
 											{:else if kind === 'nuclei'}
-												<p class={on && (t.nuclei.error || t.nuclei.ahead) ? 'text-destructive' : 'text-muted-foreground'}>
+												<p class={t.nuclei.error || t.nuclei.ahead ? 'text-destructive' : 'text-muted-foreground'}>
 													{nucleiTargetLine(t, v.nuclei_revision, when)}
 												</p>
 											{:else}
-												<p class="[overflow-wrap:anywhere] {on && t.security.error ? 'text-destructive' : 'text-muted-foreground'}">
+												<p class="[overflow-wrap:anywhere] {t.security.error ? 'text-destructive' : 'text-muted-foreground'}">
 													{securityTargetLine(t, when)}
 												</p>
 												{#if securityErrorLine(t)}
@@ -299,53 +255,44 @@
 											{/if}
 										</div>
 										<div class="flex flex-wrap gap-2">
-											{#if on}
-												{#if kind === 'catalogue'}
+											{#if kind === 'catalogue'}
+												<Button
+													variant="outline"
+													size="sm"
+													aria-label={publishLabel(kind, t.name)}
+													disabled={t.running}
+													onclick={() => push(() => api.pushPublishTarget(t.id))}>Publish</Button
+												>
+											{:else if kind === 'nuclei'}
+												{#if t.nuclei.ahead}
 													<Button
 														variant="outline"
 														size="sm"
-														aria-label={'Push now: the catalogue to ' + t.name}
-														disabled={t.running}
-														onclick={() => push(() => api.pushPublishTarget(t.id))}>Push now</Button
+														aria-label={'Publish anyway… the templates to ' + t.name}
+														disabled={t.nuclei.running}
+														onclick={() => {
+															anywayError = '';
+															anyway = t;
+														}}>Publish anyway…</Button
 													>
-												{:else if kind === 'nuclei'}
-													{#if t.nuclei.ahead}
-														<Button
-															variant="outline"
-															size="sm"
-															aria-label={'Publish anyway… the templates to ' + t.name}
-															disabled={t.nuclei.running}
-															onclick={() => {
-																anywayError = '';
-																anyway = t;
-															}}>Publish anyway…</Button
-														>
-													{:else}
-														<Button
-															variant="outline"
-															size="sm"
-															aria-label={'Publish templates now: ' + t.name}
-															disabled={t.nuclei.running}
-															onclick={() => push(() => api.pushNucleiTarget(t.id))}>Publish templates now</Button
-														>
-													{/if}
 												{:else}
 													<Button
 														variant="outline"
 														size="sm"
-														aria-label={'Publish security data now: ' + t.name}
-														disabled={t.security.running}
-														onclick={() => push(() => api.pushSecurityTarget(t.id))}>Publish security data now</Button
+														aria-label={publishLabel(kind, t.name)}
+														disabled={t.nuclei.running}
+														onclick={() => push(() => api.pushNucleiTarget(t.id))}>Publish</Button
 													>
 												{/if}
+											{:else}
+												<Button
+													variant="outline"
+													size="sm"
+													aria-label={publishLabel(kind, t.name)}
+													disabled={t.security.running}
+													onclick={() => push(() => api.pushSecurityTarget(t.id))}>Publish</Button
+												>
 											{/if}
-											<Button
-												variant="outline"
-												size="sm"
-												aria-label={(on ? 'Switch off ' : 'Switch on ') + kindLabel(kind) + ' for ' + t.name}
-												disabled={switching.includes(switchKey(t, kind)) || (!on && !canAdd(v))}
-												onclick={() => (on ? switchNow(t, kind, false) : askSwitch(t, kind))}>{on ? 'Switch off' : 'Switch on'}</Button
-											>
 										</div>
 									</li>
 								{/each}
@@ -405,9 +352,9 @@
 			<Input type="password" bind:value={form.secret_key} autocomplete="new-password" spellcheck={false} />
 		</label>
 		<p class="text-muted-foreground">
-			The keys are stored encrypted with this machine's key and never shown again. The target needs to read and write
-			<code class="font-mono">v1/</code> under its prefix; readers get a read-only key of their own.
+			The keys are stored encrypted with this machine's key and never shown again. Readers get a read-only key of their own.
 		</p>
+		<p class="text-muted-foreground">{TARGET_KEY_NOTE}</p>
 		{#if tried && error}<p class="text-destructive">{error}</p>{/if}
 		{#if saveError}<p class="text-destructive" role="alert">{saveError}</p>{/if}
 		<div class="flex justify-end gap-2">
@@ -434,19 +381,6 @@
 	onclose={() => (removing = null)}
 >
 	<p>{REMOVE_TARGET_TEXT}</p>
-</ConfirmDialog>
-
-<ConfirmDialog
-	open={switchOn !== null}
-	title={switchOn ? 'Switch on ' + kindLabel(switchOn.kind) + ' for ' + switchOn.t.name : ''}
-	action="Switch on"
-		variant="default"
-	busy={switchOn ? switching.includes(switchKey(switchOn.t, switchOn.kind)) : false}
-	error={switchError}
-	onconfirm={confirmSwitch}
-	onclose={() => (switchOn = null)}
->
-	{#if switchOn}<p>{switchOnNote(switchOn.kind)}</p>{/if}
 </ConfirmDialog>
 
 <ConfirmDialog

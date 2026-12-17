@@ -2,7 +2,7 @@
 import { formatBytes } from './lists';
 import type { NewestVersion, PublishTarget, PublishTargetsView, SecuritySet } from './types';
 
-/** The three things a location publishes; the names the API uses (the switch's route), in the order the page shows them. */
+/** The three things a location publishes, always; in the order the page shows them. */
 export const TARGET_KINDS = ['catalogue', 'nuclei', 'security'] as const;
 export type TargetKind = (typeof TARGET_KINDS)[number];
 
@@ -10,44 +10,41 @@ export function kindLabel(kind: TargetKind): string {
 	return kind === 'catalogue' ? 'Catalogue' : kind === 'nuclei' ? 'Nuclei templates' : 'Security data';
 }
 
-/** Whether the kind is switched on at the target. */
-export function kindOn(t: PublishTarget, kind: TargetKind): boolean {
-	return kind === 'catalogue' ? t.enabled : kind === 'nuclei' ? t.nuclei.on : t.security.on;
+/** The accessible name of a row's Publish button (its visible text is "Publish"). */
+export function publishLabel(kind: TargetKind, name: string): string {
+	const what = kind === 'catalogue' ? 'the catalogue' : kind === 'nuclei' ? 'Nuclei templates' : 'security data';
+	return `Publish: ${what} to ${name}`;
 }
 
-/** Whether any target of the page has the kind on (the "to all" button of the kind). */
-export function anyOn(v: Pick<PublishTargetsView, 'items'>, kind: TargetKind): boolean {
-	return v.items.some((t) => kindOn(t, kind));
-}
+/** The first paragraph of the page: what is made and where it goes. */
+export const INTRO_NOTE =
+	'Every version of the catalogue is made in this service’s database and published to each target below, each on its own: ' +
+	'v1/icons/<sha256>.svg|.png (each icon file once, named by its content), then v1/versions/<n>.json.gz and v1/latest.json (under the prefix, when one is set). ' +
+	'Publish also lists the target’s icon files and uploads any that is missing.';
 
-/** What the confirmation of switching the kind on says; '' when it is sent at once (the catalogue). */
-export function switchOnNote(kind: TargetKind): string {
-	return kind === 'nuclei' ? NUCLEI_SHEET_NOTE : kind === 'security' ? SECURITY_NOTE : '';
-}
+/** What the Targets card says when there is no target. */
+export const EMPTY_TARGETS = 'No target yet: versions are kept in the database and published when one is added.';
 
 /** The one line the page shows when the machine has no secret key: no target can be saved. */
 export const NO_SECRET_KEY =
-	'This machine has no secret key (PC_SECRET_KEY in the service’s .env; the deploy makes it), so no publish target can be added, saved or switched on, and none is pushed.';
+	'This machine has no secret key (PC_SECRET_KEY in the service’s .env; the deploy makes it), so no publish target can be added or saved, and nothing is published.';
 
-/** What a target that takes the Nuclei templates holds, beside the catalogue (the page's header). */
+/** What every target holds, beside the catalogue (the page's header). */
 export const NUCLEI_LAYOUT_NOTE =
-	'A target whose Nuclei templates are on gets v1/nuclei/archives/<sha256>.tar.gz and v1/nuclei/latest.json, pushed on their own; old archives that no pointer names are deleted from it.';
+	'Each target also gets v1/nuclei/archives/<sha256>.tar.gz and v1/nuclei/latest.json, published on their own; old archives that no pointer names are deleted from it.';
 
-/** The note in the confirmation of switching the Nuclei templates on: the key's delete right, and what switching it off does. */
-export const NUCLEI_SHEET_NOTE =
-	'A target that takes the templates is also written v1/nuclei/; its key then needs to delete under v1/nuclei/archives/ (without it, old archives stay and are counted here). ' +
-	'Switching this off stops sending. What the target already holds stays there, and later decisions do not reach it.';
-
-/** The note in the confirmation of switching the security data on: what is written, what the key needs, and what switching it off does. */
+/** What every target holds of the security data, and when its parts are checked (the page's header). */
 export const SECURITY_NOTE =
-	'A target that takes the security data is also written v1/security/latest.json and v1/security/parts/<sha256>.jsonl.gz (the CVE list, NVD, CISA KEV, EPSS, the exploit lists and end-of-life, about 150 parts); ' +
-	'its key then needs to list and delete under v1/security/parts/ (without the delete, old parts stay and are counted here). ' +
-	'Once a day, and whenever "Publish security data now" is pressed, the parts on the target are checked and a missing one is put back. ' +
-	'Switching this off stops the pushes and deletes nothing.';
+	'Each target also gets v1/security/latest.json and v1/security/parts/<sha256>.jsonl.gz (the CVE list, NVD, CISA KEV, EPSS, the exploit lists and end-of-life, about 150 parts). ' +
+	'Once a day, and whenever Publish is pressed on its Security data row, the parts on the target are checked and a missing one is put back.';
+
+/** The note of the sheet, adding and editing: what a target takes and what its key must be allowed to do. */
+export const TARGET_KEY_NOTE =
+	'A target takes the catalogue, the Nuclei templates and the security data. Its key must be allowed to read, write and list under the prefix, and to delete under v1/nuclei/archives/ and v1/security/parts/ (without the delete, old archives and old parts stay and are counted here).';
 
 /** The removal's confirmation: what the target's bucket keeps. */
 export const REMOVE_TARGET_TEXT =
-	'The target leaves this list and is no longer pushed to. Its bucket keeps every file it holds, v1/latest.json, the templates under v1/nuclei/ and the security data under v1/security/ among them: ' +
+	'The target leaves this list and is no longer published to. Its bucket keeps every file it holds, v1/latest.json, the templates under v1/nuclei/ and the security data under v1/security/ among them: ' +
 	'readers of that bucket keep reading the last version, the last templates and the last security data pushed there until the files are deleted in the store itself.';
 
 /** The title of the "Publish anyway" confirmation. */
@@ -166,7 +163,6 @@ export function credentialsLine(t: PublishTarget): string {
 /** What the target holds against the newest version, in one line; at formats a time. */
 export function stateLine(t: PublishTarget, newest: NewestVersion | null, at: (s: string) => string): string {
 	if (t.running) return 'Pushing now…';
-	if (!t.enabled) return t.pushed_version ? `Off. The target still holds version ${t.pushed_version}; newer versions do not reach it.` : 'Off';
 	const toPush = newest ? `version ${newest.version} is to be pushed.` : 'no version is made yet.';
 	if (!t.pushed_version) return 'Nothing pushed yet; ' + toPush;
 	if (newest && t.pushed_version >= newest.version) {
@@ -193,17 +189,9 @@ export function anyRunning(v: Pick<PublishTargetsView, 'items'>): boolean {
 	return v.items.some((t) => t.running || t.nuclei.running || t.security.running);
 }
 
-/**
- * What the target holds of the Nuclei templates, in one line; revision is this database's, at formats a time. A target that is
- * off (or takes no templates) and holds a revision keeps it: the line says so, and that later decisions do not reach it.
- */
+/** What the target holds of the Nuclei templates, in one line; revision is this database's, at formats a time. */
 export function nucleiTargetLine(t: PublishTarget, revision: number, at: (s: string) => string): string {
 	const n = t.nuclei;
-	if (!n.on) {
-		if (n.revision <= 0) return 'Templates: off';
-		const pushed = n.pushed_at ? `, pushed ${at(n.pushed_at)}` : '';
-		return `Templates: off. The target still holds revision ${n.revision}${pushed}; later decisions do not reach it.`;
-	}
 	if (n.ahead) {
 		return `Templates: the target holds newer decisions (revision ${n.ahead}) than this database (${revision}). Nothing is written until you confirm.`;
 	}
@@ -246,22 +234,12 @@ export function securityLeftOut(v: SecuritySet): string {
 }
 
 /**
- * What the target holds of the security data, in one line; at formats a time. A target that is off
- * and holds a set (or was pushed, though the set it holds cannot be read) keeps it: the line says so, and that newer sets do
- * not reach it; it is plain "off" only when it was never pushed. Its error is never in this line:
+ * What the target holds of the security data, in one line; at formats a time. Its error is never in this line:
  * securityErrorLine says it on its own.
  */
 export function securityTargetLine(t: PublishTarget, at: (s: string) => string): string {
 	const s = t.security;
 	const held = s.made_at ? `set of ${at(s.made_at)} (${counted(s.parts, 'part', 'parts')}, ${formatBytes(s.bytes)})` : '';
-	if (!s.on) {
-		if (!held) {
-			if (!s.pushed_at) return 'Security data: off';
-			return `Security data: off. The target still holds what was pushed ${at(s.pushed_at)}; newer sets do not reach it.`;
-		}
-		const pushed = s.pushed_at ? `, pushed ${at(s.pushed_at)}` : '';
-		return `Security data: off. The target still holds the ${held}${pushed}; newer sets do not reach it.`;
-	}
 	if (s.running) return 'Security data: being pushed now';
 	if (!s.pushed_at) return 'Security data: not pushed yet';
 	let line = held ? `Security data: ${held}, pushed ${at(s.pushed_at)}` : `Security data: pushed ${at(s.pushed_at)}`;
@@ -271,9 +249,9 @@ export function securityTargetLine(t: PublishTarget, at: (s: string) => string):
 	return line;
 }
 
-/** The last security push's failure of a target that takes the security data, on its own line; '' when there is none. */
+/** The last security push's failure of a target, on its own line; '' when there is none. */
 export function securityErrorLine(t: PublishTarget): string {
-	return t.security.on && t.security.error ? `Security data: the last push failed: ${t.security.error}` : '';
+	return t.security.error ? `Security data: the last push failed: ${t.security.error}` : '';
 }
 
 /** The page's address with its page of targets. */
@@ -284,7 +262,7 @@ export function publishingHref(page: number): string {
 /** The line naming the targets whose first check after the start the first make waits for; "" when none. */
 export function waitingLine(names: string[]): string {
 	if (names.length === 0) return '';
-	return `The first version after the start waits for the first check of ${names.join(', ')}. Switch its catalogue off or remove it to go on without its check.`;
+	return `The first version after the start waits for the first check of ${names.join(', ')}. Remove it to go on without its check.`;
 }
 
 /** How many times the page looks again after a push was started, even before it shows as running (3 s apart). */

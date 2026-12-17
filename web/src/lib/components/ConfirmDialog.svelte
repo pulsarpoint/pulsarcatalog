@@ -1,6 +1,6 @@
 <script lang="ts">
-	// A dialog that asks for a confirmation before a step (the removal of a publish target, switching
-	// a kind on, publishing anyway). It is open while open is true; variant is the action button's:
+	// A dialog that asks for a confirmation before a step (the removal of a publish target,
+	// publishing anyway). It is open while open is true; variant is the action button's:
 	// destructive (the default) for a step that cannot be taken back, default for one that can.
 	import type { Snippet } from 'svelte';
 	import { Button } from '#lib/components/ui/button';

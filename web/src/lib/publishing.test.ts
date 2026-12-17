@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
-	TARGET_KINDS, anyOn, kindLabel, kindOn, switchOnNote,
-	NO_SECRET_KEY, NUCLEI_LAYOUT_NOTE, NUCLEI_SHEET_NOTE, POLLS_AFTER_PUSH, REMOVE_TARGET_TEXT, SECURITY_NOTE, anyRunning, securityErrorLine, securityLeftOut, securitySetLine,
+	TARGET_KINDS, kindLabel, publishLabel,
+	EMPTY_TARGETS, INTRO_NOTE, NO_SECRET_KEY, NUCLEI_LAYOUT_NOTE, POLLS_AFTER_PUSH, REMOVE_TARGET_TEXT, SECURITY_NOTE, TARGET_KEY_NOTE, anyRunning, securityErrorLine, securityLeftOut, securitySetLine,
 	securityTargetLine, publishAnywayText, publishAnywayTitle, canAdd, keepLooking, credentialsLine, emptyForm, formError, iconsLine, keyLabel, nextPoll, nucleiTargetLine,
 	publishingHref, stateLine, targetBody, targetForm, waitingLine
 } from './publishing';
 import type { NucleiDelivery, PublishTarget, PublishTargetsView, SecurityDelivery, SecuritySet } from './types';
 
 const delivery = (d: Partial<NucleiDelivery> = {}): NucleiDelivery => ({
-	on: true,
 	revision: 12,
 	pushed_at: '2026-12-08T10:00:00Z',
 	error: '',
@@ -20,7 +19,6 @@ const delivery = (d: Partial<NucleiDelivery> = {}): NucleiDelivery => ({
 });
 
 const secDelivery = (d: Partial<SecurityDelivery> = {}): SecurityDelivery => ({
-	on: true,
 	pushed_at: '2026-12-06T10:00:00Z',
 	verified_at: '2026-12-06T11:00:00Z',
 	made_at: '2026-12-06T09:00:00Z',
@@ -52,15 +50,14 @@ const target = (t: Partial<PublishTarget> = {}): PublishTarget => ({
 	region: 'auto',
 	bucket: 'catalog',
 	prefix: '',
-	enabled: true,
 	credentials: 'set',
 	pushed_version: 3,
 	pushed_at: '2026-12-08T10:00:00Z',
 	last_error: '',
 	running: false,
 	icons_pushed: 7019,
-	nuclei: delivery({ on: false, revision: 0, pushed_at: null }),
-	security: { on: false, parts: 0, bytes: 0, error: '', cleanup_failed: 0, pending: false, running: false },
+	nuclei: delivery({ revision: 0, pushed_at: null }),
+	security: { parts: 0, bytes: 0, error: '', cleanup_failed: 0, pending: false, running: false },
 	...t
 });
 const view = (v: Partial<PublishTargetsView> = {}): PublishTargetsView => ({
@@ -144,26 +141,10 @@ describe('the three kinds', () => {
 		expect([...TARGET_KINDS]).toEqual(['catalogue', 'nuclei', 'security']);
 		expect(TARGET_KINDS.map(kindLabel)).toEqual(['Catalogue', 'Nuclei templates', 'Security data']);
 	});
-	it('are on by their own switch', () => {
-		const t = target({ enabled: false, nuclei: delivery(), security: secDelivery({ on: false }) });
-		expect(kindOn(t, 'catalogue')).toBe(false);
-		expect(kindOn(t, 'nuclei')).toBe(true);
-		expect(kindOn(t, 'security')).toBe(false);
-		expect(kindOn(target(), 'catalogue')).toBe(true);
-	});
-	it('are on for all when one target has the kind on', () => {
-		const v = view({ items: [target({ enabled: false }), target({ id: 2, nuclei: delivery(), security: secDelivery() })] });
-		expect(anyOn(v, 'catalogue')).toBe(true);
-		expect(anyOn(v, 'nuclei')).toBe(true);
-		expect(anyOn(v, 'security')).toBe(true);
-		const none = view({ items: [target({ enabled: false })] });
-		for (const k of TARGET_KINDS) expect(anyOn(none, k)).toBe(false);
-		expect(anyOn(view({ items: [] }), 'catalogue')).toBe(false);
-	});
-	it('say what switching on does: nothing for the catalogue, the notes for the others', () => {
-		expect(switchOnNote('catalogue')).toBe('');
-		expect(switchOnNote('nuclei')).toBe(NUCLEI_SHEET_NOTE);
-		expect(switchOnNote('security')).toBe(SECURITY_NOTE);
+	it('each has one button, which reads Publish, named by the kind and the target', () => {
+		expect(publishLabel('catalogue', 'r2')).toBe('Publish: the catalogue to r2');
+		expect(publishLabel('nuclei', 'r2')).toBe('Publish: Nuclei templates to r2');
+		expect(publishLabel('security', 'r2')).toBe('Publish: security data to r2');
 	});
 });
 
@@ -172,7 +153,9 @@ describe('the machine without its secret key', () => {
 		expect(canAdd(view())).toBe(true);
 		expect(canAdd(view({ machine_key: false }))).toBe(false);
 		expect(NO_SECRET_KEY).toContain('PC_SECRET_KEY');
-		expect(NO_SECRET_KEY).toContain('added, saved or switched on');
+		expect(NO_SECRET_KEY).toBe(
+			'This machine has no secret key (PC_SECRET_KEY in the service’s .env; the deploy makes it), so no publish target can be added or saved, and nothing is published.'
+		);
 	});
 	it('words the credentials', () => {
 		expect(credentialsLine(target())).toBe('Keys set.');
@@ -195,8 +178,6 @@ describe('a target state', () => {
 		expect(stateLine(target({ pushed_version: 2 }), view().newest, at)).toBe('Holds version 2; version 3 is to be pushed.');
 		expect(stateLine(target({ pushed_version: 0, pushed_at: null }), view().newest, at)).toBe('Nothing pushed yet; version 3 is to be pushed.');
 		expect(stateLine(target({ pushed_version: 0, pushed_at: null }), null, at)).toBe('Nothing pushed yet; no version is made yet.');
-		expect(stateLine(target({ enabled: false, pushed_version: 7 }), view().newest, at)).toBe('Off. The target still holds version 7; newer versions do not reach it.');
-		expect(stateLine(target({ enabled: false, pushed_version: 0, pushed_at: null }), view().newest, at)).toBe('Off');
 		expect(stateLine(target({ running: true }), view().newest, at)).toBe('Pushing now…');
 	});
 	it('keeps looking while a push runs or the first make waits for a check', () => {
@@ -215,7 +196,7 @@ describe('a target state', () => {
 	it('names the targets the first make waits for', () => {
 		expect(waitingLine([])).toBe('');
 		expect(waitingLine(['slow'])).toBe(
-			'The first version after the start waits for the first check of slow. Switch its catalogue off or remove it to go on without its check.'
+			'The first version after the start waits for the first check of slow. Remove it to go on without its check.'
 		);
 		expect(waitingLine(['a', 'b'])).toContain('of a, b.');
 	});
@@ -246,21 +227,6 @@ describe('the icons line', () => {
 
 describe('the templates line', () => {
 	const t = (d: Partial<NucleiDelivery> = {}) => target({ nuclei: delivery(d) });
-	it('says the target takes no templates', () => {
-		expect(nucleiTargetLine(target(), 12, at)).toBe('Templates: off');
-	});
-	it('is off by the templates switch alone', () => {
-		expect(nucleiTargetLine(target({ enabled: false, nuclei: delivery() }), 12, at)).toBe('Templates: revision 12, pushed 2026-12-08 10:00');
-	});
-	it('says what a target that is off still holds', () => {
-		expect(nucleiTargetLine(target({ nuclei: delivery({ on: false }) }), 14, at)).toBe(
-			'Templates: off. The target still holds revision 12, pushed 2026-12-08 10:00; later decisions do not reach it.'
-		);
-		expect(nucleiTargetLine(target({ nuclei: delivery({ on: false, revision: 1, pushed_at: null }) }), 14, at)).toBe(
-			'Templates: off. The target still holds revision 1; later decisions do not reach it.'
-		);
-		expect(nucleiTargetLine(target({ nuclei: delivery({ on: false, revision: 0, pushed_at: null }) }), 14, at)).toBe('Templates: off');
-	});
 	it('says the revision the target holds and when it was pushed', () => {
 		expect(nucleiTargetLine(t(), 12, at)).toBe('Templates: revision 12, pushed 2026-12-08 10:00');
 	});
@@ -299,22 +265,21 @@ describe('the templates texts', () => {
 		expect(text).toContain('Look at the decisions on the Nuclei templates page first');
 		expect(publishAnywayTitle(target({ name: 'r2' }))).toBe('Publish the templates to r2 anyway');
 	});
-	it('says beside the checkbox what the key needs and what switching off does', () => {
-		expect(NUCLEI_SHEET_NOTE).toContain('delete under v1/nuclei/archives/');
-		expect(NUCLEI_SHEET_NOTE).toContain(
-			'Switching this off stops sending. What the target already holds stays there, and later decisions do not reach it.'
+	it('says what every target holds beside the catalogue', () => {
+		expect(NUCLEI_LAYOUT_NOTE).toBe(
+			'Each target also gets v1/nuclei/archives/<sha256>.tar.gz and v1/nuclei/latest.json, published on their own; old archives that no pointer names are deleted from it.'
 		);
 	});
-	it('says what a target that takes the templates holds', () => {
-		expect(NUCLEI_LAYOUT_NOTE).toContain('v1/nuclei/latest.json');
-		expect(NUCLEI_LAYOUT_NOTE).toContain('v1/nuclei/archives/<sha256>.tar.gz');
-		expect(NUCLEI_LAYOUT_NOTE).toContain('deleted');
+	it('says what the key of a target must be allowed to do', () => {
+		expect(TARGET_KEY_NOTE).toBe(
+			'A target takes the catalogue, the Nuclei templates and the security data. Its key must be allowed to read, write and list under the prefix, and to delete under v1/nuclei/archives/ and v1/security/parts/ (without the delete, old archives and old parts stay and are counted here).'
+		);
 	});
 	it('says what a removal leaves in the bucket', () => {
 		expect(REMOVE_TARGET_TEXT).toContain('v1/latest.json');
 		expect(REMOVE_TARGET_TEXT).toContain('v1/nuclei/');
 		expect(REMOVE_TARGET_TEXT).toBe(
-			'The target leaves this list and is no longer pushed to. Its bucket keeps every file it holds, v1/latest.json, the templates under v1/nuclei/ and the security data under v1/security/ among them: ' +
+			'The target leaves this list and is no longer published to. Its bucket keeps every file it holds, v1/latest.json, the templates under v1/nuclei/ and the security data under v1/security/ among them: ' +
 				'readers of that bucket keep reading the last version, the last templates and the last security data pushed there until the files are deleted in the store itself.'
 		);
 		expect(REMOVE_TARGET_TEXT).toContain('until the files are deleted in the store itself');
@@ -385,12 +350,9 @@ describe('the security left-out line', () => {
 
 describe('a target\'s security line', () => {
 	const t = (d: Partial<SecurityDelivery> = {}) => target({ security: secDelivery(d) });
-	it('is never empty, and takes the security switch alone', () => {
-		expect(securityTargetLine(target(), at)).toBe('Security data: off');
-		expect(securityTargetLine(t({ on: false, pushed_at: undefined, made_at: undefined, parts: 0, bytes: 0, error: 'boom' }), at)).toBe('Security data: off');
-		expect(securityTargetLine(target({ enabled: false, security: secDelivery({ verified_at: undefined }) }), at)).toBe(
-			'Security data: set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00'
-		);
+	it('is never empty', () => {
+		expect(securityTargetLine(target(), at)).toBe('Security data: not pushed yet');
+		expect(securityTargetLine(t({ pushed_at: undefined, made_at: undefined, parts: 0, bytes: 0, error: 'boom' }), at)).toBe('Security data: not pushed yet');
 	});
 	it('says a push runs', () => {
 		expect(securityTargetLine(t({ running: true, pending: true, error: 'boom' }), at)).toBe('Security data: being pushed now');
@@ -405,23 +367,6 @@ describe('a target\'s security line', () => {
 		expect(securityTargetLine(t({ made_at: undefined, verified_at: undefined }), at)).toBe('Security data: pushed 2026-12-06 10:00');
 		expect(securityTargetLine(t({ verified_at: undefined, parts: 1, bytes: 900 }), at)).toBe(
 			'Security data: set of 2026-12-06 09:00 (1 part, 900 B), pushed 2026-12-06 10:00'
-		);
-	});
-	it('says a target that is switched off is off, and what it still holds', () => {
-		const off = (d: Partial<SecurityDelivery> = {}) => target({ security: secDelivery({ on: false, ...d }) });
-		expect(securityTargetLine(off({ pending: true }), at)).toBe(
-			'Security data: off. The target still holds the set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00; newer sets do not reach it.'
-		);
-		expect(securityTargetLine(off({ pushed_at: undefined }), at)).toBe(
-			'Security data: off. The target still holds the set of 2026-12-06 09:00 (150 parts, 50.0 MB); newer sets do not reach it.'
-		);
-		expect(securityTargetLine(off({ pushed_at: undefined, verified_at: undefined, made_at: undefined, parts: 0, bytes: 0 }), at)).toBe('Security data: off');
-		// pushed, but what it holds is not a set this release reads (no made_at)
-		expect(securityTargetLine(off({ verified_at: undefined, made_at: undefined, parts: 0, bytes: 0 }), at)).toBe(
-			'Security data: off. The target still holds what was pushed 2026-12-06 10:00; newer sets do not reach it.'
-		);
-		expect(securityTargetLine(off({ running: true }), at)).toBe(
-			'Security data: off. The target still holds the set of 2026-12-06 09:00 (150 parts, 50.0 MB), pushed 2026-12-06 10:00; newer sets do not reach it.'
 		);
 	});
 	it('says a newer set waits, when the parts were checked, and the old parts not deleted', () => {
@@ -442,14 +387,25 @@ describe('a target\'s security line', () => {
 		);
 		expect(securityErrorLine(t({ error: 'push: writing failed' }))).toBe('Security data: the last push failed: push: writing failed');
 		expect(securityErrorLine(t())).toBe('');
-		expect(securityErrorLine(t({ on: false, error: 'push: writing failed' }))).toBe('');
 	});
 });
 
 describe('the security note', () => {
-	it('says beside the checkbox what is written, what the key needs and what switching off does', () => {
+	it('says what is written and when the parts are checked, naming the button Publish', () => {
 		expect(SECURITY_NOTE).toBe(
-			'A target that takes the security data is also written v1/security/latest.json and v1/security/parts/<sha256>.jsonl.gz (the CVE list, NVD, CISA KEV, EPSS, the exploit lists and end-of-life, about 150 parts); its key then needs to list and delete under v1/security/parts/ (without the delete, old parts stay and are counted here). Once a day, and whenever "Publish security data now" is pressed, the parts on the target are checked and a missing one is put back. Switching this off stops the pushes and deletes nothing.'
+			'Each target also gets v1/security/latest.json and v1/security/parts/<sha256>.jsonl.gz (the CVE list, NVD, CISA KEV, EPSS, the exploit lists and end-of-life, about 150 parts). Once a day, and whenever Publish is pressed on its Security data row, the parts on the target are checked and a missing one is put back.'
 		);
+		expect(SECURITY_NOTE).not.toContain('Publish security data now');
+	});
+});
+
+describe('the page\'s own texts', () => {
+	it('says what an empty list means', () => {
+		expect(EMPTY_TARGETS).toBe('No target yet: versions are kept in the database and published when one is added.');
+	});
+	it('says the catalogue is published to each target below', () => {
+		expect(INTRO_NOTE).toContain('published to each target below');
+		expect(INTRO_NOTE).not.toContain('is on');
+		expect(INTRO_NOTE).not.toContain('Push now');
 	});
 });

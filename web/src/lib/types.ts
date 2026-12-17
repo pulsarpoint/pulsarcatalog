@@ -344,7 +344,6 @@ export type PublishTarget = {
 	region: string;
 	bucket: string;
 	prefix: string;
-	enabled: boolean;
 	credentials: 'set' | 'unreadable';
 	pushed_version: number; // 0: none yet
 	pushed_at: string | null;
@@ -359,7 +358,6 @@ export type PublishTarget = {
  * set the target was last left holding (made_at left out, and zeros, when there is none or its pointer does not parse).
  */
 export type SecurityDelivery = {
-	on: boolean; // the target takes the security data
 	pushed_at?: string; // when its pointer was last written
 	verified_at?: string; // when its parts were last checked
 	made_at?: string; // when the set it holds was made
@@ -388,7 +386,6 @@ export type SecuritySet = {
 };
 /** What a target holds of the Nuclei templates. */
 export type NucleiDelivery = {
-	on: boolean; // the target takes them
 	revision: number; // the decisions' revision it holds (0: nothing yet)
 	pushed_at: string | null; // when its pointer was written
 	error: string; // the last template push's failure; "" when it worked
