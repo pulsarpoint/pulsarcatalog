@@ -1,5 +1,9 @@
 # Security data in PulsarProtect
 
+Since 2026-12-17 the set carries end-of-life data as its eighth list, in format
+`pulsarcatalog-security/v2`; see `2026-12-17-end-of-life-in-the-security-set-design.md`, which
+changes "The published set (the contract)" below. This text is brought in line with it.
+
 Design note, 2026-12-14. This is part C of `2026-12-10-security-lists-design.md` ("Publishing as
 a file of its own; PulsarProtect loads and shows it"), widened by what the owner asked for on
 2026-12-14: PulsarProtect must also say which of a company's discovered software is affected.
@@ -92,7 +96,8 @@ it touches any application on the company's infrastructure.
 - Issues, alerts, e-mails, scores or events from this data (decision 4). Nothing in
   PulsarProtect's `rules`, `issuecheck`, `issues`, `alerts`, `notify`, `eventwants`,
   `issuepage`, `internal/catalogue` or the store's alerts and issues files is touched.
-- Matching by product name (part B), end-of-life data, and "no patch exists" from release lists.
+- Matching by product name (part B), showing end-of-life data (it is in the set since format v2,
+  loaded and not shown), and "no patch exists" from release lists.
 - Managed services (decision 11).
 - Nuclei templates or findings (project 3).
 - A per-company view in PulsarProtect's admin. The admin has none today.
@@ -310,7 +315,7 @@ it later it can move then.
 
 ```json
 {
-  "format": "pulsarcatalog-security/v1",
+  "format": "pulsarcatalog-security/v2",
   "made_at": "2026-12-14T09:00:00.000Z",
   "feeds": {
     "cvelist": {"version": "...", "imported_at": "2026-12-14T08:00:00.000Z"},
@@ -319,7 +324,8 @@ it later it can move then.
     "epss": {"version": "...", "imported_at": "..."},
     "exploitdb": {"version": "...", "imported_at": "..."},
     "metasploit": {"version": "...", "imported_at": "..."},
-    "pocgithub": {"version": "...", "imported_at": "..."}
+    "pocgithub": {"version": "...", "imported_at": "..."},
+    "eol": {"version": "...", "imported_at": "..."}
   },
   "names_built_at": "2026-12-14T08:30:00.000Z",
   "parts": [
@@ -331,8 +337,11 @@ it later it can move then.
 
 (Shown on several lines; it is written on one, with no white space between its tokens and no
 newline at its end.) `feeds` repeats `sec_feeds` (version and time of each list as imported):
-it has exactly the seven keys `cvelist, nvd, kev, epss, exploitdb, metasploit, pocgithub`, in
-that order, each `{"version", "imported_at"}`. The pointer is made once, by the make, and
+it has exactly the eight keys `cvelist, nvd, kev, epss, exploitdb, metasploit, pocgithub, eol`,
+in that order, each `{"version", "imported_at"}`; the version of `eol` is the SHA-256 (hex) of
+the source's whole answer, as its importer records it. A pointer of the format before
+(`pulsarcatalog-security/v1`) had the first seven keys only; a reader of v2 refuses it as another
+`format`. The pointer is made once, by the make, and
 stored with the set; every target is written the same bytes *(my call)*. `parts` is sorted by
 name, byte by byte; each part has its `name`, the lowercase hex `sha256` of its bytes, its
 `bytes` and its `rows`. Its times are in the form of the parts' times.
@@ -343,7 +352,7 @@ is not JSON or has data after the pointer, another `format`, an unknown field, a
 does not know the shape of, a part named twice, and a `sha256` that is not 64 lowercase hex
 digits. It refuses as well: a text that is not exactly what the writer gives for the pointer
 it decodes to (so a missing field, a field written twice, a key in another case or order,
-white space); a list among the seven with an empty `version` or an `imported_at` that is not a
+white space); a list among the eight with an empty `version` or an `imported_at` that is not a
 time in that form; a `made_at` or `names_built_at` that is not one; `parts` missing, `null` or
 empty; no `cves-<year>` part; a part with `bytes` or `rows` below 1. PulsarCatalog's writer
 refuses the same, so it never writes such a pointer. A reader drops a part it had loaded only
@@ -397,6 +406,9 @@ of a kind exists for every year that has rows; a part with no rows is not made.
 | `exploit-levels` | `sec_exploit_levels` | `cve_id` | `cve_id, level, sources, entries` |
 | `names` | `sec_names` | `vendor_key, product_key` | `vendor_key, product_key, vendor, product, search, cves, has_cpe, has_publisher` |
 | `vendors` | `sec_vendors` | `vendor_key` | `vendor_key, vendor, cves` |
+| `eol-products` | `sec_eol_products` | `name` | `name, label, category, link` |
+| `eol-cpes` | `sec_eol_cpes` | `name, part, vendor, product` | `name, part, vendor, product` |
+| `eol-releases` | `sec_eol_releases` | `name, ord` | `name, ord, cycle, label, release_date, eol_from, eoas_from, is_eol, is_maintained, is_lts, latest, latest_date` |
 
 Both published and rejected CVE records are in `cves-<year>` (the page marks a rejected one);
 only published ones are matched. Bookkeeping columns (`record_hash`, `item_hash`) are not
@@ -405,7 +417,18 @@ published.
 **Every row of every part names a CVE that a `cves-<year>` part holds** *(my call)*. A match
 of the NVD, a refused name, a KEV entry, an EPSS score, an exploit or a name whose CVE the CVE
 list does not have is left out (the admin shows none of them either); a reader may rely on it.
-`names` and `vendors` carry no CVE id and are published whole.
+`names` and `vendors` carry no CVE id and are published whole; so are the three end-of-life
+parts (`eol-products`, `eol-cpes`, `eol-releases`), which name no CVE either: the rule has them
+as an exception, beside `names` and `vendors`. End-of-life data is from endoflife.date, the
+eighth list (added in format v2). The fields of the three parts are all the columns of their
+tables, in the order of the table above; the four dates (`release_date`, `eol_from`,
+`eoas_from`, `latest_date`) are `YYYY-MM-DD` and left out when NULL; `is_eol`, `is_maintained`
+and `is_lts` are always written; `ord` is a number, always written. `eol-cpes.vendor` and
+`.product` are in the same form as `matches.vendor` and `.product`: decoded lowercase literals
+(both are read by the `cpe` package, whose literals are decoded and lowercased), so a reader
+joins them without unescaping; `part` is `a`, `o` or `h`. A part of these kinds is made only
+when its table has rows; the pointer is valid without it, and a reader takes an absent part as
+that kind without rows.
 
 **Rows not read since the last upgrade are left out, and their CVE says so** *(my call)*. The
 match, configuration, `affected` and refused-name rows that come from a CVE record whose
@@ -522,7 +545,8 @@ first published; after that a change of shape is a new `format`.
 - A part is not deleted while the current pointer or the one it replaced names it.
 - A pointer is whole (see "Pointer"): a part leaves what a reader holds only when a whole
   pointer no longer names it *(owner's review, 2026-12-15)*.
-- Every row names a CVE of a `cves-<year>` part (`names` and `vendors` name none). No row of
+- Every row names a CVE of a `cves-<year>` part (`names`, `vendors` and the three end-of-life
+  parts name none). No row of
   `matches`, `configurations`, `affected` or `refused` comes from a record or an NVD item not
   read since the last upgrade; such a CVE says so in `record_pending` and `nvd_pending`
   *(my call)*. The names parts (`cve-names-<year>`, `names`, `vendors`) are as the names build
@@ -531,6 +555,12 @@ first published; after that a change of shape is a new `format`.
   `configurations` row of its CVE, source and `configuration_ord`; no `affected` row of its
   CVE, source and `entry_ord`) is "cannot say", never "no condition". PulsarCatalog does not
   make such a set; the rule is for a reader that meets one *(my call)*.
+- Every `name` of `eol-cpes` and of `eol-releases` is a `name` of `eol-products` in the same set.
+- `(name, ord)` is unique in `eol-releases`, and `ord` is the release's place in the source's
+  list (the source lists the newest cycle first).
+- `is_eol` and `is_maintained` are what the source said when it was read, not what is true on
+  the day a reader shows them. A reader that says "end of life" must also compare `eol_from`
+  with its own today, as PulsarCatalog's admin does (`is_eol || eol_from <= today`).
 
 ## In PulsarCatalog
 
@@ -643,8 +673,9 @@ first published; after that a change of shape is a new `format`.
   saved hash, so the rows a failed run left are written over by a whole read before the row
   goes. Migration `0032` opens both (nothing says whether an earlier run of this database
   failed half-way), which costs one read of each list in which the records already stored
-  whole are skipped by their hash. The five small lists replace their rows and record their
-  version in one transaction and need no row.
+  whole are skipped by their hash. The six small lists (KEV, EPSS, the three exploit lists
+  and end-of-life) replace their rows and record their version in one transaction and need no
+  row.
 - **Pushing.** A per-target switch "Security data", off by default, beside the catalogue and
   templates switches. A push does not make: the tick makes when needed and then pushes, and
   "Publish security data now" pushes the set that is stored. A target is never written while no
@@ -1044,7 +1075,8 @@ comparison package's API, the gzip level, and how parts are streamed in PulsarCa
   page, is the way to be certain about EPSS; that is the owner's to do or leave.
 - **The delete right** on `v1/security/parts/` for each target's key.
 - **Disk**: PulsarProtect's database grows by an estimated 1.5 to 2 GB (to be measured).
-- *(my call)* End-of-life data is not in this set; adding it later is one more part.
+- *(my call)* End-of-life data is in this set since format v2, as three parts; see
+  `2026-12-17-end-of-life-in-the-security-set-design.md`.
 - *(my call)* The admin gets a status page only.
 - *(my call)* Version comparison lives in PulsarProtect, not in a shared package.
 - *(my call)* Every configuration is stored except a pure OR of vulnerable matches without

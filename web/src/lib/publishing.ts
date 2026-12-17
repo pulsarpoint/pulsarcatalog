@@ -17,7 +17,7 @@ export const NUCLEI_SHEET_NOTE =
 
 /** The note beside the sheet's "Security data" checkbox: what is written, what the key needs, and what switching it off does. */
 export const SECURITY_NOTE =
-	'A target that takes the security data is also written v1/security/latest.json and v1/security/parts/<sha256>.jsonl.gz (the CVE list, NVD, CISA KEV, EPSS and the exploit lists, about 150 parts); ' +
+	'A target that takes the security data is also written v1/security/latest.json and v1/security/parts/<sha256>.jsonl.gz (the CVE list, NVD, CISA KEV, EPSS, the exploit lists and end-of-life, about 150 parts); ' +
 	'its key then needs to list and delete under v1/security/parts/ (without the delete, old parts stay and are counted here). ' +
 	'Once a day, and whenever "Publish security data now" is pressed, the parts on the target are checked and a missing one is put back. ' +
 	'Switching this off stops the pushes and deletes nothing.';

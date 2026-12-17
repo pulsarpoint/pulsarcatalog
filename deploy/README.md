@@ -131,7 +131,7 @@ and by its Push now button.
   the sources in the pointer's order. Check each archive's sha256 against the pointer. When an
   archive the pointer names is gone, read the pointer again and start over.
 - A target whose "Security data" box is ticked also holds `v1/security/latest.json` and
-  `v1/security/parts/<sha256>.jsonl.gz` (the CVE list, NVD, CISA KEV, EPSS and the exploit lists
+  `v1/security/parts/<sha256>.jsonl.gz` (the CVE list, NVD, CISA KEV, EPSS, the exploit lists and end-of-life
   as one set: 146 parts and 152 MB on 2026-12-15, which the page shows as 145.0 MB, counting
   in units of 1024), pushed on their own (their own lock, their
   own line on the page). The parts go up first and the pointer last; after a new pointer is
@@ -378,15 +378,18 @@ needs setting up beyond that box and the target key's rights.
 
 When a set is made: at a 5-minute tick, when no set is stored, when the stored one cannot be
 read, or when what the stored set was made from has changed: the version or the import time of
-any of the seven lists (so also a list imported again at the same version: the forced whole read
+any of the eight lists (so also a list imported again at the same version: the forced whole read
 after the upgrade or after a cut-off run moves its import time), the time of the names build, or
 the release's way of making a set. A make reads every list in one view of the database, so a set
 is never a mix of two states. No set is made, and the stored one stays and is still pushed, while
 the Publishing page says the set waits:
 
-- "the list … was never imported": one of the seven lists (the CVE list, NVD, CISA KEV, EPSS,
-  Exploit-DB, Metasploit, PoC-in-GitHub) has no import yet. A new machine, or a restored
-  database, has no set until all seven have run.
+- "the list … was never imported": one of the eight lists (the CVE list, NVD, CISA KEV, EPSS,
+  Exploit-DB, Metasploit, PoC-in-GitHub, end-of-life from endoflife.date) has no import yet; the
+  page names the list by its key (`cvelist`, `nvd`, `kev`, `epss`, `exploitdb`, `metasploit`,
+  `pocgithub`, `eol`), for example "the list eol was never imported". A new machine, or a
+  restored database, has no set until all eight have run; with `PC_SECURITY_SCHEDULE=off` each of
+  the eight needs "Import now".
 - "the list … has had no complete import since the last upgrade": an upgrade forgot the list's
   version (migrations 0030 and 0031 do so for the CVE list and the NVD). The list's next run
   ends it, the daily one or "Import now".
@@ -460,7 +463,9 @@ push that failed is checked in full again at the next tick. "Publish security da
 the stored set and makes none; the tick makes first and pushes after.
 
 A target whose `v1/security/latest.json` cannot be read as a pointer (written by hand, or by
-another program) is never written over: its push fails at every tick, the page shows the error,
+another program) is never written over (one exception: a pointer of the format before,
+`pulsarcatalog-security/v1`, is written over by itself, as if the target held none, and its
+parts go when the set next changes): its push fails at every tick, the page shows the error,
 and it does not heal by itself. Delete that object in the bucket, then press "Publish security
 data now": the stored set is pushed as to a new target, and the old parts it does not name go
 at the next change of the set. Two installations publishing to one bucket and prefix overwrite
@@ -472,9 +477,18 @@ needs doing.
 
 The three tables are `sec_` tables: backups leave their rows out. A restored database has no
 set and none of the lists; its targets keep what they hold, nothing is pushed to them, and the
-first set is made when all seven lists have been imported again. Rows that are the same give
+first set is made when all eight lists have been imported again. Rows that are the same give
 parts of the same names, so a target that already holds them is then written only the pointer.
 Every database a restore keeps (`pc_before_<stamp>`) is larger by the set, about 150 MB.
+
+### The upgrade to format v2
+
+The set's format is `pulsarcatalog-security/v2`: end-of-life is its eighth list, in three more
+parts (`eol-products`, `eol-cpes`, `eol-releases`, about 10,000 rows). There is no migration. The
+stored set is made again at the next tick, once end-of-life has been imported. The existing
+parts keep their names, so a target is uploaded the pointer and the three new parts only. A
+PulsarProtect that reads v1 fails its sync with `format_unsupported` until it is upgraded, and
+keeps what it has.
 
 ## Nuclei templates
 
