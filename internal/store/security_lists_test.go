@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -351,6 +352,9 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 	// key; a walk of sec_cves that probes the levels for each row (the optional form "($1 = 0 OR
 	// EXISTS ...)", a hashed SubPlan) has no read of a CVE by x.cve_id
 	exploitPlan := []string{"on sec_exploit_levels x", "Index Cond: (level >= $1)", "Index Cond: (id = x.cve_id)"}
+	// the per-row join to sec_nvd is an index lookup, by the primary key or by the id-prefix index (text_pattern_ops
+	// serves an equality too); never a scan of the table ("re:" is a regular expression)
+	nvdLookup := `re:Index (Only )?Scan using (sec_nvd_pkey|sec_nvd_id_prefix) on sec_nvd n`
 	exploitAbsent := append(driven, "sec_cpe_matches", "hashed SubPlan")
 	for _, tc := range []struct {
 		name                string
@@ -363,10 +367,10 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 		{"epss, lowest first", CVEFilter{Sort: "epss", Dir: "asc"}, []string{"Backward using sec_epss_score on sec_epss e", "Index Cond: (id = e.cve_id)"},
 			[]string{"on sec_cves c"}, []string{"Sort Key"}},
 		// a sort of every published CVE: only ids and keys are sorted, and the page's rows are read by their keys after the limit
-		{"severity", CVEFilter{Sort: "severity"}, []string{"Index Cond: (id = pc.id)", "sec_nvd_pkey on sec_nvd n", "Index Cond: (cve_id = c.id)"},
-			[]string{"on sec_cves c"}, []string{"sec_epss_score", "Hash Cond: (e.cve_id"}},
-		{"cve", CVEFilter{Sort: "cve", Dir: "asc"}, []string{"Index Cond: (id = pc.id)", "sec_nvd_pkey on sec_nvd n", "Index Cond: (cve_id = c.id)"},
-			[]string{"on sec_cves c"}, []string{"sec_epss_score", "Hash Cond: (e.cve_id"}},
+		{"severity", CVEFilter{Sort: "severity"}, []string{"Index Cond: (id = pc.id)", nvdLookup, "Index Cond: (cve_id = c.id)"},
+			[]string{"on sec_cves c"}, []string{"sec_epss_score", "Hash Cond: (e.cve_id", "Seq Scan on sec_nvd"}},
+		{"cve", CVEFilter{Sort: "cve", Dir: "asc"}, []string{"Index Cond: (id = pc.id)", nvdLookup, "Index Cond: (cve_id = c.id)"},
+			[]string{"on sec_cves c"}, []string{"sec_epss_score", "Hash Cond: (e.cve_id", "Seq Scan on sec_nvd"}},
 		{"id prefix", CVEFilter{Query: "CVE-2023-1"}, []string{"sec_cves_id_prefix", "Index Cond: ((id ~>=~ $1) AND (id ~<~ $2))"},
 			[]string{"sec_cves_id_prefix", "Index Cond: ((id ~>=~ $1) AND (id ~<~ $2))"}, []string{"sec_cves_published", "sec_epss_score"}},
 		{"kev", CVEFilter{KEV: true}, []string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"}, []string{"on sec_kev kv", "Index Cond: (id = kv.cve_id)"}, driven},
@@ -405,7 +409,11 @@ func TestCVEsUseIndexesInAGenericPlan(t *testing.T) {
 	} {
 		check := func(what, plan string, want, absent []string) {
 			for _, w := range want {
-				if !strings.Contains(plan, w) {
+				if re, ok := strings.CutPrefix(w, "re:"); ok {
+					if !regexp.MustCompile(re).MatchString(plan) {
+						t.Errorf("%s: the %s's generic plan does not match %q:\n%s", tc.name, what, re, plan)
+					}
+				} else if !strings.Contains(plan, w) {
 					t.Errorf("%s: the %s's generic plan has no %q:\n%s", tc.name, what, w, plan)
 				}
 			}
