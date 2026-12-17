@@ -82,12 +82,16 @@ func (s *Server) startSecurity(w http.ResponseWriter, r *http.Request) {
 // filters (names). A flag is on only for the value 1; vendor may repeat (vendor keys), vproduct
 // is a product key of the one vendor or of none. sort is the column the list is ordered by
 // (published, the default; severity; epss; cve) and dir its direction (desc, the default: the
-// newest or highest first; asc). exploit is a level of exploit evidence, 1 to 4: the CVEs at it
-// or stronger; empty is off.
+// newest or highest first; asc). then is a second level (the same columns; not the first
+// level's, and none when the first is cve) and thendir its direction (desc, the default; asc,
+// read only with then): with it the first level is read by the day (published) or by whole
+// percent (epss). exploit is a level of exploit evidence, 1 to 4: the CVEs at it or stronger;
+// empty is off.
 func (s *Server) vulnerabilities(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f := store.CVEFilter{Query: q.Get("q"), Severity: q.Get("severity"), KEV: q.Get("kev") == "1", Linked: q.Get("linked") == "1",
-		Product: q.Get("product"), Vendors: q["vendor"], VProduct: q.Get("vproduct"), Sort: q.Get("sort"), Dir: q.Get("dir")}
+		Product: q.Get("product"), Vendors: q["vendor"], VProduct: q.Get("vproduct"), Sort: q.Get("sort"), Dir: q.Get("dir"),
+		Then: q.Get("then"), ThenDir: q.Get("thendir")}
 	page := pageParam(r)
 	var rows []store.CVERow
 	var more bool

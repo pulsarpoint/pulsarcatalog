@@ -5,8 +5,9 @@
 	import * as Table from '#lib/components/ui/table';
 	import type { SortOrder } from '#lib/security.js';
 
-	// head is security.ts' sortHead: the column's order now, where a press goes and what it does
-	let { label, head }: { label: string; head: { order: SortOrder; href: string; hint: string } } = $props();
+	// head is security.ts' sortHead: the column's order now, where a press goes and what it does, and
+	// whether the column is the sort's second level (a small 2 beside its label)
+	let { label, head }: { label: string; head: { order: SortOrder; href: string; hint: string; second?: boolean } } = $props();
 </script>
 
 <!--
@@ -25,6 +26,7 @@
 		data-sveltekit-reset="false"
 	>
 		{label}
+		{#if head.second}<span class="text-xs text-muted-foreground" title="The second level of the sort">2</span>{/if}
 		{#if head.order === 'descending'}
 			<ArrowDown class="size-3.5" aria-hidden="true" />
 		{:else if head.order === 'ascending'}

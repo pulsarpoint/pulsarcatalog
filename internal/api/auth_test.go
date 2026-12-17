@@ -254,7 +254,7 @@ func TestMe(t *testing.T) {
 	errCode(t, e.do("GET", "/api/me", "", "", nil), 401, "unauthorized")
 	c := sessionCookie(t, e.login("owner", goodPassword, ""))
 	w := e.do("GET", "/api/me", "", "", c)
-	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"username":"owner"}` {
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"prefs":{"vuln_sort":null},"username":"owner"}` {
 		t.Fatalf("me: %d %s", w.Code, w.Body)
 	}
 }

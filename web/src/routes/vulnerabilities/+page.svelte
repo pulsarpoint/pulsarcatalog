@@ -1,29 +1,31 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
+	import X from '@lucide/svelte/icons/x';
+	import { api, ApiError } from '#lib/api.js';
 	import CveCells from '#lib/components/CveCells.svelte';
 	import FilterSelect from '#lib/components/FilterSelect.svelte';
-	import NameSearch from '#lib/components/NameSearch.svelte';
 	import SortHead from '#lib/components/SortHead.svelte';
+	import VulnSearch from '#lib/components/VulnSearch.svelte';
+	import VulnSortControls from '#lib/components/VulnSortControls.svelte';
 	import { Badge } from '#lib/components/ui/badge';
 	import { Button } from '#lib/components/ui/button';
 	import { Card } from '#lib/components/ui/card';
 	import { Checkbox } from '#lib/components/ui/checkbox';
-	import { Input } from '#lib/components/ui/input';
 	import { Label } from '#lib/components/ui/label';
 	import * as Table from '#lib/components/ui/table';
 	import { EXPLOIT_CHOICES } from '#lib/exploits.js';
-	import { NAMES_NOT_BUILT, emptyNote, emptyVulnFilters, nameChips, namesNotBuilt, sortHead, vulnsHref, type VulnFilters } from '#lib/security.js';
+	import { NAMES_NOT_BUILT, emptyNote, emptyVulnFilters, nameChips, namesNotBuilt, pinButton, sortHead, vulnsHref, withSort, type VulnFilters, type VulnSort } from '#lib/security.js';
 
 	let { data } = $props();
 
 	const f = $derived(data.filters);
 	const list = $derived(data.list);
 	const sum = $derived(data.list.summary);
-	let q = $state('');
-	let nameRow = $state<HTMLElement | null>(null);
-	$effect(() => {
-		q = data.filters.q;
-	});
+	// the sort shown (the address's, else the pinned one, else the newest first) and the pinned one
+	const shown = $derived(data.shown);
+	const pinned = $derived(data.pinned);
+	// the filters with the shown sort written into them: the headers start from it
+	const fs = $derived(withSort(f, shown));
 
 	const num = (n: number) => n.toLocaleString('en-US');
 
@@ -39,8 +41,32 @@
 	function go(next: Partial<VulnFilters>, page = 1) {
 		void goto(vulnsHref({ ...f, ...next }, page));
 	}
+	// a sort press writes the sort into the address (also the built-in one); the focus stays on the control
+	function sortTo(next: VulnSort) {
+		void goto(vulnsHref(withSort(f, next), 1), { reset: false });
+	}
+
+	// the pin: pins the sort shown, or unpins it when it is the pinned one; then the signed-in user
+	// (and its preferences) is loaded again, which loads the list again
+	let pinBusy = $state(false);
+	let pinError = $state('');
+	async function togglePin() {
+		const unpin = pinButton(shown, pinned).pinned;
+		pinBusy = true;
+		pinError = '';
+		try {
+			if (unpin) await api.unpinVulnSort();
+			else await api.pinVulnSort(shown);
+			await invalidate('app:me');
+		} catch (e) {
+			pinError = e instanceof ApiError ? e.message : unpin ? 'The sort could not be unpinned.' : 'The sort could not be pinned.';
+		} finally {
+			pinBusy = false;
+		}
+	}
+
 	// the order is no filter
-	const filtered = $derived(vulnsHref({ ...f, sort: '', dir: '' }, 1) !== '/vulnerabilities');
+	const filtered = $derived(vulnsHref({ ...f, sort: '', dir: '', then: '', thendir: '' }, 1) !== '/vulnerabilities');
 	const chips = $derived(nameChips(f, data.list.names));
 </script>
 
@@ -75,26 +101,9 @@
 		</Card>
 	</div>
 
-	<!-- overflow-visible: the vendor-or-product suggestions hang below the card -->
+	<!-- overflow-visible: the suggestions of the search box hang below the card -->
 	<Card class="gap-4 overflow-visible p-4">
-		<!-- the two text fields on one row (wrapped on a narrow screen); the name field is outside the
-		     CVE id form, so Enter in it submits nothing. The row is the width its suggestions may take. -->
-		<div class="flex flex-wrap items-end gap-x-6 gap-y-3" bind:this={nameRow}>
-			<form
-				class="flex w-full items-end gap-2 sm:w-auto"
-				onsubmit={(e) => {
-					e.preventDefault();
-					go({ q: q.trim() });
-				}}
-			>
-				<label class="block min-w-0 flex-1 space-y-1 text-sm sm:w-56 sm:flex-none">
-					<span class="block text-muted-foreground">CVE id</span>
-					<Input placeholder="CVE-2024-6387" bind:value={q} />
-				</label>
-				<Button type="submit">Search</Button>
-			</form>
-			<NameSearch filters={f} within={nameRow} />
-		</div>
+		<VulnSearch filters={f} />
 		<div class="flex flex-wrap items-end gap-4">
 			<FilterSelect label="Severity" value={f.severity} options={severities} onchange={(v) => go({ severity: v })} />
 			<FilterSelect label="Exploit evidence" value={f.exploit} options={EXPLOIT_CHOICES} onchange={(v) => go({ exploit: v })} />
@@ -107,23 +116,25 @@
 				<Label for="flag-linked">Of catalogue products</Label>
 			</div>
 		</div>
-		{#if f.product || chips.length > 0}
-			<div class="flex flex-wrap gap-2 text-sm">
-				{#if f.product}
-					<Badge variant="secondary">
-						Product {f.product}
-						<a class="ml-1 hover:underline" href={vulnsHref({ ...f, product: '' }, 1)} aria-label="Remove the product filter">Remove</a>
-					</Badge>
-				{/if}
-				{#each chips as c (vulnsHref(c.remove, 1))}
-					<Badge variant="secondary">
-						{c.label}
-						<!-- the list is loaded on a press, not on hover (as the name links of a CVE's page) -->
-						<a class="ml-1 hover:underline" href={vulnsHref(c.remove, 1)} aria-label={'Remove ' + c.label} data-sveltekit-preload-data="tap">Remove</a>
-					</Badge>
-				{/each}
+		<!-- always there: it holds the sort control, right-aligned (under the chips on a narrow screen) -->
+		<div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+			{#if f.product}
+				<Badge variant="secondary">
+					Product {f.product}
+					<a class="ml-1 hover:text-foreground" href={vulnsHref({ ...f, product: '' }, 1)} aria-label="Remove the product filter"><X class="size-3.5" aria-hidden="true" /></a>
+				</Badge>
+			{/if}
+			{#each chips as c (vulnsHref(c.remove, 1))}
+				<Badge variant="secondary">
+					{c.label}
+					<!-- the list is loaded on a press, not on hover (as the name links of a CVE's page) -->
+					<a class="ml-1 hover:text-foreground" href={vulnsHref(c.remove, 1)} aria-label={'Remove ' + c.label} data-sveltekit-preload-data="tap"><X class="size-3.5" aria-hidden="true" /></a>
+				</Badge>
+			{/each}
+			<div class="min-w-0 sm:ml-auto">
+				<VulnSortControls {shown} {pinned} busy={pinBusy} error={pinError} onchange={sortTo} onpin={togglePin} />
 			</div>
-		{/if}
+		</div>
 	</Card>
 
 	{#if namesNotBuilt(f, list.names)}
@@ -144,12 +155,12 @@
 			<Table.Root>
 				<Table.Header>
 					<Table.Row>
-						<SortHead label="CVE" head={sortHead(f, 'cve')} />
-						<SortHead label="Published" head={sortHead(f, 'published')} />
-						<SortHead label="Severity" head={sortHead(f, 'severity')} />
+						<SortHead label="CVE" head={sortHead(fs, 'cve')} />
+						<SortHead label="Published" head={sortHead(fs, 'published')} />
+						<SortHead label="Severity" head={sortHead(fs, 'severity')} />
 						<Table.Head>KEV</Table.Head>
 						<Table.Head>Exploit</Table.Head>
-						<SortHead label="EPSS" head={sortHead(f, 'epss')} />
+						<SortHead label="EPSS" head={sortHead(fs, 'epss')} />
 						<Table.Head>Products</Table.Head>
 						<Table.Head>Title</Table.Head>
 					</Table.Row>

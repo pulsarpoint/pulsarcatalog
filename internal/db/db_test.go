@@ -580,3 +580,56 @@ func TestTheTargetChecksMigrationGoesDownAndUp(t *testing.T) {
 		t.Errorf("after up: %d, %v", n, err)
 	}
 }
+
+// 0037 goes down and up again; a preference is one row per user and key, holds a JSON value and
+// goes with its user.
+func TestTheUserPrefsMigrationGoesDownAndUp(t *testing.T) {
+	dsn := dbtest.NewEmpty(t)
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.ExecContext(t.Context(), `INSERT INTO users (username, password_hash, created_at) VALUES ('ann', 'x', now()), ('bob', 'x', now())`); err != nil {
+		t.Fatal(err)
+	}
+	put := func(user, key, value string) error {
+		_, err := d.ExecContext(t.Context(), `INSERT INTO user_prefs (user_id, key, value, updated_at)
+			SELECT id, $2, $3::jsonb, now() FROM users WHERE username = $1`, user, key, value)
+		return err
+	}
+	if err := put("ann", "vuln_sort", `{"sort":"epss"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := put("bob", "vuln_sort", `{"sort":"cve"}`); err != nil {
+		t.Fatal(err)
+	}
+	for name, err := range map[string]error{"the same key twice": put("ann", "vuln_sort", `{}`), "an empty key": put("ann", "", `{}`),
+		"a value that is no JSON": put("ann", "other", `nope`)} {
+		if err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if _, err := d.ExecContext(t.Context(), `DELETE FROM users WHERE username = 'ann'`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := d.QueryRowContext(t.Context(), `SELECT count(*) FROM user_prefs`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("rows after a user went: %d, %v (want bob's one)", n, err)
+	}
+	if err := db.MigrateTo(t.Context(), dsn, 36); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_tables WHERE tablename = 'user_prefs'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("table after down: %d, %v", n, err)
+	}
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.QueryRowContext(t.Context(), `SELECT count(*) FROM user_prefs`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("after up: %d, %v", n, err)
+	}
+}

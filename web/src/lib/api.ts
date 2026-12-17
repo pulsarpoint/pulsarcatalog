@@ -1,5 +1,5 @@
 import type { WappalyzerForm, WappalyzerSettings } from './types';
-import type { AcceptResult, BackupsView, CPEOptions, CveDetail, CveList, NameSuggestions, EolDetail, EolList, EntrySecurity, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, SecurityFeedName, UnknownDetail, UnknownList, VendorDetail, VendorList } from './types';
+import type { AcceptResult, BackupsView, CPEOptions, CveDetail, CveList, NameSuggestions, EolDetail, EolList, EntrySecurity, KeysView, NewKey, PublishTargetsView, DetectionList, EntryDetail, EntryList, ImportDetail, ImportList, Me, ProposalDetail, ProposalList, PublishedVersionList, SecurityFeedName, UnknownDetail, UnknownList, VendorDetail, VendorList, VulnSortPref } from './types';
 import type { NucleiList, NucleiSources, NucleiTemplate } from './types';
 import type { ProviderDetail, ProviderList, ProviderRangeList, ProviderServiceList, RangeSearchList } from './providers';
 import type { NetworkServiceDetail, NetworkServiceForm, NetworkServiceList, NetworkServiceSaveResult } from './networkServices';
@@ -44,13 +44,17 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 		}
 		throw new ApiError(res.status, code, message);
 	}
+	if (res.status === 204) return undefined as T;
 	return (await res.json()) as T;
 }
 
 export const api = {
-	login: (username: string, password: string) => request<Me>('POST', '/api/login', { username, password }),
+	login: (username: string, password: string) => request<{ username: string }>('POST', '/api/login', { username, password }),
 	logout: () => request<{ ok: boolean }>('POST', '/api/logout'),
 	me: () => request<Me>('GET', '/api/me'),
+	/** Pins the order as the user's default for the Vulnerabilities list. */
+	pinVulnSort: (sort: VulnSortPref) => request<void>('PUT', '/api/me/prefs/vuln-sort', sort),
+	unpinVulnSort: () => request<void>('DELETE', '/api/me/prefs/vuln-sort'),
 	entries: (params: URLSearchParams) => {
 		const q = params.toString();
 		return request<EntryList>('GET', '/api/entries' + (q ? '?' + q : ''));

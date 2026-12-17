@@ -1,19 +1,27 @@
 <script lang="ts">
-	// The "Vendor or product" field of the Vulnerabilities page: typing shows vendors and products
-	// whose names match; each row is a link to the list with that name filter added. within is the
-	// element whose width the panel may take (the page's filter row): never more, so it stays in
-	// the card and in the window.
+	// The one search box of the Vulnerabilities page. What is typed is an id (searchKind 'cve':
+	// the list is filtered by it, 300 ms after the last key and at once on Enter, the address
+	// replaced while typing) or a name: then vendors and products whose names match drop below the
+	// field and each row is a link to the list with that name filter added; q is not touched.
+	// Emptying the field removes the id filter. within is the element whose width the panel may
+	// take: never more, so it stays in the card and in the window (the field itself when null).
+	import { goto } from '$app/navigation';
+	import Search from '@lucide/svelte/icons/search';
 	import { api } from '#lib/api.js';
 	import { Input } from '#lib/components/ui/input';
-	import { NAMES_NOT_BUILT, focusReopens, nextRow, panelBox, panelColumns, panelFit, pickProduct, pickVendor, plainClick, productLabel, vulnsHref, type VulnFilters } from '#lib/security.js';
-	import { onDestroy, tick } from 'svelte';
+	import { NAMES_NOT_BUILT, focusReopens, nextRow, panelBox, panelColumns, panelFit, pickProduct, pickVendor, plainClick, productLabel, searchKind, searchQuery, vulnsHref, type VulnFilters } from '#lib/security.js';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import type { NameSuggestions } from '#lib/types.js';
 
 	let { filters, within = null }: { filters: VulnFilters; within?: HTMLElement | null } = $props();
 
+	const PLACEHOLDER = 'Search a CVE id, vendor or product';
+	// the id filter follows the typing after this long
+	const CVE_DELAY_MS = 300;
+
 	const num = (n: number) => n.toLocaleString('en-US');
 
-	let text = $state('');
+	let text = $state(untrack(() => filters.q));
 	let open = $state(false);
 	let searching = $state(false);
 	let failed = $state(false);
@@ -24,6 +32,19 @@
 	let maxHeight = $state(0);
 	let box = $state({ offset: 0, width: 0 });
 	const columns = $derived(panelColumns(box.width));
+
+	// The field shows the address's q when the address changes it (a link, the back button); what
+	// is typed that asks for the same q (or for none: a name) is left as it is.
+	let shownQ = untrack(() => filters.q);
+	$effect(() => {
+		const q = filters.q;
+		if (q === shownQ) return;
+		shownQ = q;
+		if (searchQuery(text) !== q) {
+			text = q;
+			closePanel();
+		}
+	});
 
 	// only the newest request's answer is shown
 	let seq = 0;
@@ -50,22 +71,43 @@
 		}
 	}
 
+	function closePanel() {
+		// an answer still on its way is dropped
+		clearTimeout(timer);
+		seq++;
+		searching = false;
+		failed = false;
+		found = null;
+		open = false;
+	}
+
+	// the list filtered by the id typed (or by none); the address is replaced while typing, pushed on
+	// Enter, and focus and scroll are left alone (reset: false)
+	let queryTimer: ReturnType<typeof setTimeout> | undefined;
+	function applyQuery(replace: boolean) {
+		clearTimeout(queryTimer);
+		const q = searchQuery(text);
+		if (q === shownQ) return;
+		shownQ = q;
+		void goto(vulnsHref({ ...filters, q }, 1), { replace, reset: false });
+	}
+
 	function oninput(e: Event) {
 		// read from the event: the order of this handler and bind:value's own is not ours to rely on
 		text = (e.target as HTMLInputElement).value;
 		clearTimeout(timer);
-		const q = text.trim();
-		if (!q) {
-			// nothing is asked for a blank field, and an answer still on its way is dropped
-			seq++;
-			searching = false;
-			failed = false;
-			found = null;
-			open = false;
+		clearTimeout(queryTimer);
+		const kind = searchKind(text);
+		if (kind !== 'name') {
+			// an id or nothing: no suggestions; a blank field removes the id filter at once
+			closePanel();
+			if (kind === '') applyQuery(true);
+			else queryTimer = setTimeout(() => applyQuery(true), CVE_DELAY_MS);
 			return;
 		}
 		open = true;
 		failed = false;
+		const q = text.trim();
 		timer = setTimeout(() => void search(q), DELAY_MS);
 	}
 
@@ -80,13 +122,8 @@
 		if (!plainClick(e)) return;
 		clearTimeout(pickTimer);
 		pickTimer = setTimeout(() => {
-			clearTimeout(timer);
-			seq++;
 			text = '';
-			searching = false;
-			failed = false;
-			found = null;
-			open = false;
+			closePanel();
 			input?.focus();
 		});
 	}
@@ -96,6 +133,7 @@
 	onDestroy(() => {
 		clearTimeout(timer);
 		clearTimeout(pickTimer);
+		clearTimeout(queryTimer);
 		seq++;
 	});
 
@@ -124,21 +162,26 @@
 		fit();
 	});
 
-	// with text in the field, a click on it or ArrowDown opens the panel again (after Escape)
+	// with a name in the field, a click on it or ArrowDown opens the panel again (after Escape)
 	function reopen() {
-		if (text.trim()) open = true;
+		if (searchKind(text) === 'name') open = true;
 	}
 
-	// so does a focus from outside (Tab from the CVE id field), but not one that comes back from a
-	// row: Escape on a row returns the focus to the field and must leave the panel closed
+	// so does a focus from outside, but not one that comes back from a row: Escape on a row
+	// returns the focus to the field and must leave the panel closed
 	function onfocus(e: FocusEvent) {
-		if (focusReopens(text, !!root && root.contains(e.relatedTarget as Node | null))) open = true;
+		if (searchKind(text) === 'name' && focusReopens(text, !!root && root.contains(e.relatedTarget as Node | null))) open = true;
 	}
 
 	// ArrowDown and ArrowUp move between the field and the rows (vendors, then products: the
 	// order of the page); ArrowUp in the field is left to the field. Escape closes the panel and
 	// returns to the field.
 	async function onkeydown(e: KeyboardEvent) {
+		if (e.key === 'Enter' && e.target === input) {
+			// an id is searched at once; a name has its suggestions
+			if (searchKind(text) !== 'name') applyQuery(false);
+			return;
+		}
 		if (e.key === 'Escape' && open) {
 			// the focus first, while the row is still in the page: the field's focus event then
 			// says it came from inside (from a row; none when the field had it)
@@ -146,7 +189,7 @@
 			open = false;
 			return;
 		}
-		if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !text.trim()) return;
+		if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || searchKind(text) !== 'name') return;
 		if (e.key === 'ArrowUp' && e.target === input) return;
 		e.preventDefault();
 		if (!open) {
@@ -178,19 +221,22 @@
 
 <!-- Escape in the field or on a row closes the panel, and so does focus leaving both -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="relative w-full sm:w-80" bind:this={root} {onkeydown} {onfocusout}>
-	<label class="block space-y-1 text-sm">
-		<span class="block text-muted-foreground">Vendor or product</span>
+<div class="relative w-full" bind:this={root} {onkeydown} {onfocusout}>
+	<div class="relative">
+		<Search class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
 		<Input
 			bind:ref={input}
 			bind:value={text}
-			placeholder="e.g. fortinet, openssh"
+			type="text"
+			class="pl-9"
+			placeholder={PLACEHOLDER}
+			aria-label={PLACEHOLDER}
 			autocomplete="off"
 			{oninput}
 			{onfocus}
 			onclick={reopen}
 		/>
-	</label>
+	</div>
 	{#if open}
 		<!-- A mouse press in the panel keeps the focus in the field: a browser that does not focus a
 		     link on a press (Safari) would otherwise move focus out, close the panel and drop the click.

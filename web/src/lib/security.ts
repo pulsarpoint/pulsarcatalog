@@ -73,42 +73,159 @@ export function namesCard(list: ImportList, when: (t: string) => string): NamesC
 }
 
 /**
+ * The order of the Vulnerabilities list as the address, the API and a pinned sort carry it: the
+ * first level (sort) and its direction (dir), and a second level (then) with its direction
+ * (thendir), a column each: 'published', 'severity', 'epss' or 'cve' (the id). A direction is
+ * 'desc' (the highest or newest first) or 'asc'.
+ */
+export type VulnSort = { sort: string; dir: string; then: string; thendir: string };
+
+/**
  * The filters and the order of the Vulnerabilities list, as the address and the API carry them.
  * vendors are vendor keys (the address repeats vendor); vproduct is a product key of the one
- * vendor, or of no vendor when vendors is empty. sort is a column ('' the publication date,
- * 'severity' the score, 'epss', 'cve' the id); dir is '' (the highest or newest first) or 'asc'.
+ * vendor, or of no vendor when vendors is empty. The order is what the address says, written as
+ * it is: with no sort the address asks for "my default" (shownSort), and a sort is written out
+ * with its direction even when it is the built-in one.
  */
 export type VulnFilters = {
-	q: string; severity: string; kev: boolean; linked: boolean; exploit: string; product: string; vendors: string[]; vproduct: string; sort: string; dir: string;
-};
-export const emptyVulnFilters: VulnFilters = { q: '', severity: '', kev: false, linked: false, exploit: '', product: '', vendors: [], vproduct: '', sort: '', dir: '' };
+	q: string; severity: string; kev: boolean; linked: boolean; exploit: string; product: string; vendors: string[]; vproduct: string;
+} & VulnSort;
+export const emptyVulnFilters: VulnFilters = { q: '', severity: '', kev: false, linked: false, exploit: '', product: '', vendors: [], vproduct: '', sort: '', dir: '', then: '', thendir: '' };
 
 /** The address's filters, with what the API would refuse dropped (cleanVulnFilters). */
 export function vulnFiltersFromURL(url: URL): VulnFilters {
 	const g = (k: string) => url.searchParams.get(k) ?? '';
 	return cleanVulnFilters({
 		q: g('q'), severity: g('severity'), kev: g('kev') === '1', linked: g('linked') === '1', exploit: g('exploit'), product: g('product'),
-		vendors: url.searchParams.getAll('vendor'), vproduct: g('vproduct'), sort: g('sort'), dir: g('dir')
+		vendors: url.searchParams.getAll('vendor'), vproduct: g('vproduct'), sort: g('sort'), dir: g('dir'), then: g('then'), thendir: g('thendir')
 	});
 }
 
 const SEVERITY_FILTERS = ['', 'critical', 'high', 'medium', 'low', 'none', 'unscored'];
 const EXPLOIT_FILTERS = ['', '1', '2', '3', '4'];
-const SORTS = ['', 'severity', 'epss', 'cve'];
+const SORTS = ['published', 'severity', 'epss', 'cve'];
 
 /**
  * The filters without what the API refuses: an unknown severity, exploit level, sort or direction, an empty
- * vendor (a repeated one counts once), and a product named with two or more vendors. The API's
- * own names of the defaults (sort=published, dir=desc) are written as no value.
+ * vendor (a repeated one counts once), a product named with two or more vendors, and a second level
+ * the API would refuse (the first level's column, any with the id first). With no sort the address
+ * asks for the default order, so a direction or a second level without a sort is dropped; a sort
+ * and a direction are kept as written ('published' and 'desc' too).
  */
 export function cleanVulnFilters(f: VulnFilters): VulnFilters {
 	const out = { ...f, vendors: [...new Set(f.vendors.filter((v) => v !== ''))] };
 	if (!SEVERITY_FILTERS.includes(out.severity)) out.severity = '';
 	if (!EXPLOIT_FILTERS.includes(out.exploit)) out.exploit = '';
-	if (out.sort === 'published' || !SORTS.includes(out.sort)) out.sort = '';
-	if (out.dir !== 'asc') out.dir = '';
+	if (!SORTS.includes(out.sort)) out.sort = '';
+	if (out.dir !== 'asc' && out.dir !== 'desc') out.dir = '';
+	if (out.thendir !== 'asc' && out.thendir !== 'desc') out.thendir = '';
+	if (!SORTS.includes(out.then) || out.then === out.sort || out.sort === 'cve') out.then = '';
+	if (out.sort === '') {
+		out.dir = '';
+		out.then = '';
+	}
+	if (out.then === '') out.thendir = '';
 	if (out.vendors.length > 1) out.vproduct = '';
 	return out;
+}
+
+const DEFAULT_SORT: VulnSort = { sort: 'published', dir: 'desc', then: '', thendir: '' };
+
+/** A sort with every part written out: published, desc where empty; the second level's direction only with a second level. */
+export function normalSort(s: VulnSort): VulnSort {
+	return { sort: s.sort || 'published', dir: s.dir || 'desc', then: s.then, thendir: s.then ? s.thendir || 'desc' : '' };
+}
+
+/** Whether two sorts are the same order (an empty part counts as its default). */
+export function sameSort(a: VulnSort, b: VulnSort): boolean {
+	const x = normalSort(a);
+	const y = normalSort(b);
+	return x.sort === y.sort && x.dir === y.dir && x.then === y.then && x.thendir === y.thendir;
+}
+
+/**
+ * The sort the page shows and asks the API for: the address's when it has a sort; else the user's
+ * pinned one when there is one; else the newest first.
+ */
+export function shownSort(f: VulnFilters, pinned: VulnSort | null): VulnSort {
+	if (f.sort) return normalSort(f);
+	return normalSort(pinned ?? DEFAULT_SORT);
+}
+
+/** The filters with a sort written into them. */
+export function withSort(f: VulnFilters, s: VulnSort): VulnFilters {
+	return cleanVulnFilters({ ...f, ...normalSort(s) });
+}
+
+const COLUMN_NAMES: Record<string, string> = { published: 'Published', severity: 'Severity', epss: 'EPSS', cve: 'CVE id' };
+const ARROWS: Record<string, string> = { desc: '↓', asc: '↑' };
+
+/** The choices of the first level's select. */
+export const SORT_CHOICES: { value: string; label: string }[] = SORTS.map((value) => ({ value, label: COLUMN_NAMES[value] }));
+
+/** The choices of the second level's select: none ("—") and the columns other than the first level's (the page disables the select when the first level is the id). */
+export function thenChoices(first: string): { value: string; label: string }[] {
+	return [{ value: '', label: '—' }, ...SORT_CHOICES.filter((c) => c.value !== first)];
+}
+
+/** A sort in words, "Published ↓" or "Published (by day) ↓, then Severity ↓": the sort group's aria-label. */
+export function sortWords(s: VulnSort): string {
+	const n = normalSort(s);
+	const first = COLUMN_NAMES[n.sort] + (n.sort === 'published' && n.then ? ' (by day)' : '') + ' ' + ARROWS[n.dir];
+	return n.then ? first + ', then ' + COLUMN_NAMES[n.then] + ' ' + ARROWS[n.thendir] : first;
+}
+
+/** The sort after the first level's select chose a column: the direction stays; a second level that is that column goes, and so does any with the id first. */
+export function chooseFirst(s: VulnSort, col: string): VulnSort {
+	const n = normalSort(s);
+	const drop = n.then === col || col === 'cve';
+	return { ...n, sort: col, then: drop ? '' : n.then, thendir: drop ? '' : n.thendir };
+}
+
+/** The sort after the second level's select chose a column ('' none); a new second level starts newest or highest first. */
+export function chooseThen(s: VulnSort, col: string): VulnSort {
+	const n = normalSort(s);
+	if (col === '' || col === n.sort || n.sort === 'cve') return { ...n, then: '', thendir: '' };
+	return { ...n, then: col, thendir: col === n.then ? n.thendir : 'desc' };
+}
+
+/** The sort with the first level's direction turned round. */
+export function flipFirst(s: VulnSort): VulnSort {
+	const n = normalSort(s);
+	return { ...n, dir: n.dir === 'desc' ? 'asc' : 'desc' };
+}
+
+/** The sort with the second level's direction turned round. */
+export function flipThen(s: VulnSort): VulnSort {
+	const n = normalSort(s);
+	return n.then ? { ...n, thendir: n.thendir === 'desc' ? 'asc' : 'desc' } : n;
+}
+
+/** The pin button's words: for a sort that is not pinned, and for the pinned one. */
+export const PIN_LABEL = 'Pin this sort as my default';
+export const UNPIN_LABEL = 'Pinned as my default — press to unpin';
+
+/** The pin button for the sort now shown: pinned when it is the pinned one. */
+export function pinButton(shown: VulnSort, pinned: VulnSort | null): { pinned: boolean; label: string } {
+	const on = pinned !== null && sameSort(shown, pinned);
+	return { pinned: on, label: on ? UNPIN_LABEL : PIN_LABEL };
+}
+
+/**
+ * What the one search box holds: 'cve' for a text that starts an id ("CVE-" in any case, or a
+ * year and a dash, "2024-" or "2024-63"), 'name' for any other text, '' for none (the text is trimmed).
+ */
+export function searchKind(text: string): 'cve' | 'name' | '' {
+	const t = text.trim();
+	if (t === '') return '';
+	return /^cve-/i.test(t) || /^\d{4}-\d*$/.test(t) ? 'cve' : 'name';
+}
+
+/** The id filter (q) a search text asks for: the trimmed text for an id ("2024-63" gets "CVE-" before it), else "" (none: a name's text is no id). */
+export function searchQuery(text: string): string {
+	if (searchKind(text) !== 'cve') return '';
+	const t = text.trim();
+	return /^\d/.test(t) ? 'CVE-' + t : t;
 }
 
 /** A picked vendor: added once; in the place of a product filter when one is set. */
@@ -235,8 +352,14 @@ export function vulnParams(f: VulnFilters, page: number): URLSearchParams {
 	if (f.product) p.set('product', f.product);
 	for (const v of f.vendors) p.append('vendor', v);
 	if (f.vproduct) p.set('vproduct', f.vproduct);
-	if (f.sort) p.set('sort', f.sort);
-	if (f.dir) p.set('dir', f.dir);
+	if (f.sort) {
+		p.set('sort', f.sort);
+		if (f.dir) p.set('dir', f.dir);
+		if (f.then) {
+			p.set('then', f.then);
+			if (f.thendir) p.set('thendir', f.thendir);
+		}
+	}
 	if (page > 1) p.set('page', String(page));
 	return p;
 }
@@ -261,18 +384,21 @@ const SORT_FIRST: Record<SortColumn, { desc: string; asc: string }> = {
 const SORT_LAST: Partial<Record<SortColumn, string>> = { severity: 'CVEs without a score come last', epss: 'CVEs without an EPSS score come last' };
 
 /**
- * A sortable column's header: how the list is ordered by it now (order, for aria-sort and the
- * arrow), where a press goes (the first press orders by the column, highest or newest first; a
- * press on the column the list is ordered by turns the order round; always page 1), and what
- * that press does, in words (hint).
+ * A sortable column's header, for the sort shown (f carries it, shownSort): how the list is
+ * ordered by it now (order, for aria-sort and the arrow; second, whether it is the second level),
+ * where a press goes and what that press does, in words (hint). A press on the first level's
+ * column turns its direction round; a press on another column makes it the first level, highest
+ * or newest first. The second level stays, unless it is that column or the first level becomes
+ * the id. The address always says the sort (also when it is the built-in one); always page 1.
  */
-export function sortHead(f: VulnFilters, col: SortColumn): { order: SortOrder; href: string; hint: string } {
-	const key = col === 'published' ? '' : col;
-	const order: SortOrder = f.sort !== key ? 'none' : f.dir === 'asc' ? 'ascending' : 'descending';
-	const dir = order === 'descending' ? 'asc' : '';
-	const first = SORT_FIRST[col][dir === 'asc' ? 'asc' : 'desc'];
+export function sortHead(f: VulnFilters, col: SortColumn): { order: SortOrder; href: string; hint: string; second: boolean } {
+	const now = normalSort(f);
+	const isFirst = now.sort === col;
+	const order: SortOrder = !isFirst ? 'none' : now.dir === 'asc' ? 'ascending' : 'descending';
+	const next = isFirst ? flipFirst(now) : chooseFirst({ ...now, dir: 'desc' }, col);
+	const first = SORT_FIRST[col][next.dir === 'asc' ? 'asc' : 'desc'];
 	const last = SORT_LAST[col];
-	return { order, href: vulnsHref({ ...f, sort: key, dir }, 1), hint: last ? first + '; ' + last : first };
+	return { order, href: vulnsHref(withSort(f, next), 1), hint: last ? first + '; ' + last : first, second: now.then === col };
 }
 
 const SEVERITIES: Record<string, string> = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', none: 'None' };

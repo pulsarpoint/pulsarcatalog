@@ -343,6 +343,107 @@ func TestVulnerabilitiesAPIOrder(t *testing.T) {
 	}
 }
 
+func TestVulnerabilitiesAPITwoLevelOrder(t *testing.T) {
+	e := newEnv(t)
+	c := e.withVulnerabilities()
+	const old, recent = "CVE-2024-6387", "CVE-2025-1000" // old has a score and an EPSS score, recent has neither
+	for q, want := range map[string][]string{
+		"sort=published&then=severity":                     {recent, old},
+		"then=severity&thendir=asc":                        {recent, old},
+		"sort=published&dir=asc&then=epss&thendir=asc":     {old, recent},
+		"sort=severity&then=published":                     {old, recent}, // no score: last
+		"sort=severity&dir=asc&then=published&thendir=asc": {old, recent},
+		"sort=epss&then=cve":                               {old, recent},
+		"sort=epss&then=published&severity=critical":       {old},
+		"thendir=asc":          {recent, old}, // no then: ignored
+		"sort=cve&thendir=asc": {recent, old},
+	} {
+		var l struct {
+			Items []struct {
+				ID string `json:"id"`
+			} `json:"items"`
+		}
+		get(t, e, c, "/api/vulnerabilities?"+q, &l)
+		got := []string{}
+		for _, it := range l.Items {
+			got = append(got, it.ID)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: %v, want %v", q, got, want)
+		}
+	}
+	for _, q := range []string{"then=published", "sort=published&then=published", "sort=severity&then=severity", "sort=cve&then=severity",
+		"sort=cve&then=cve", "sort=severity&then=title", "sort=severity&then=published&thendir=up", "sort=severity&then=EPSS"} {
+		errCode(t, e.do("GET", "/api/vulnerabilities?"+q, "", "", c), 400, "bad_request")
+	}
+}
+
+func TestAPinnedVulnSortIsMine(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn() // the user "owner"
+	me := func() string {
+		w := e.do("GET", "/api/me", "", "", c)
+		if w.Code != 200 {
+			t.Fatalf("me: %d %s", w.Code, w.Body)
+		}
+		return strings.TrimSpace(w.Body.String())
+	}
+	if got := me(); got != `{"prefs":{"vuln_sort":null},"username":"owner"}` {
+		t.Errorf("before a pin: %s", got)
+	}
+	if w := e.do("DELETE", "/api/me/prefs/vuln-sort", "", "", c); w.Code != 204 { // nothing is pinned
+		t.Errorf("unpin with no pin: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("PUT", "/api/me/prefs/vuln-sort", `{"sort":"published","dir":"desc","then":"severity","thendir":"desc"}`, "", c); w.Code != 204 {
+		t.Fatalf("pin: %d %s", w.Code, w.Body)
+	}
+	const pinned = `{"prefs":{"vuln_sort":{"sort":"published","dir":"desc","then":"severity","thendir":"desc"}},"username":"owner"}`
+	if got := me(); got != pinned {
+		t.Errorf("after a pin: %s", got)
+	}
+	if w := e.do("PUT", "/api/me/prefs/vuln-sort", `{"sort":"epss","dir":"asc","then":"","thendir":""}`, "", c); w.Code != 204 {
+		t.Fatalf("pin again: %d %s", w.Code, w.Body)
+	}
+	if got := me(); got != `{"prefs":{"vuln_sort":{"sort":"epss","dir":"asc","then":"","thendir":""}},"username":"owner"}` {
+		t.Errorf("after a second pin: %s", got)
+	}
+	for _, body := range []string{`{"sort":"title"}`, `{"sort":"cve","then":"epss"}`, `{"sort":"epss","then":"epss"}`, `{"then":"published"}`,
+		`{"sort":"severity","dir":"up"}`, `{"sort":"epss","extra":1}`, `[]`, `nope`, ``} {
+		errCode(t, e.do("PUT", "/api/me/prefs/vuln-sort", body, "", c), 400, "bad_request")
+	}
+	if got := me(); got != `{"prefs":{"vuln_sort":{"sort":"epss","dir":"asc","then":"","thendir":""}},"username":"owner"}` {
+		t.Errorf("a refused pin changed the pin: %s", got)
+	}
+	// a pin is the user's own: another user sees none, and unpinning leaves this one alone
+	if err := e.st.AddUser(t.Context(), "other", "x", e.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetVulnSortPref(t.Context(), "other", store.VulnSort{Sort: "cve"}, e.clk.now()); err != nil {
+		t.Fatal(err)
+	}
+	if w := e.do("DELETE", "/api/me/prefs/vuln-sort", "", "", c); w.Code != 204 {
+		t.Fatalf("unpin: %d %s", w.Code, w.Body)
+	}
+	if got := me(); got != `{"prefs":{"vuln_sort":null},"username":"owner"}` {
+		t.Errorf("after unpinning: %s", got)
+	}
+	if p, err := e.st.VulnSortPref(t.Context(), "other"); err != nil || p == nil || p.Sort != "cve" {
+		t.Errorf("the other user's pin: %+v, %v", p, err)
+	}
+	// signed in
+	errCode(t, e.do("PUT", "/api/me/prefs/vuln-sort", `{"sort":"cve"}`, "", nil), 401, "unauthorized")
+	errCode(t, e.do("DELETE", "/api/me/prefs/vuln-sort", "", "", nil), 401, "unauthorized")
+}
+
+func TestPinningForAUserThatIsGoneIs401(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn()
+	if _, err := e.d.ExecContext(t.Context(), `DELETE FROM users`); err != nil {
+		t.Fatal(err)
+	}
+	errCode(t, e.do("PUT", "/api/me/prefs/vuln-sort", `{"sort":"cve"}`, "", c), 401, "unauthorized")
+}
+
 func TestVulnerabilityAPI(t *testing.T) {
 	e := newEnv(t)
 	c := e.withVulnerabilities()
