@@ -148,7 +148,7 @@ func (e *env) saveSource(id int32, change func(*store.NucleiSource)) {
 
 func (e *env) make(svc *catalog.Service) bool {
 	e.t.Helper()
-	made, err := svc.MakeNuclei(e.t.Context())
+	made, err := svc.MakeNuclei(e.t.Context(), "test")
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -316,19 +316,19 @@ func TestMakingWaitsForNoOneAndIsOneAtATime(t *testing.T) {
 	if err != nil || !taken {
 		t.Fatal(taken, err)
 	}
-	made, err := svc.MakeNuclei(t.Context())
+	made, err := svc.MakeNuclei(t.Context(), "test")
 	if made || err != nil {
 		t.Errorf("while another make runs: %v %v", made, err)
 	}
 	// a pending change is not taken by a run that cannot make
-	if made, err := svc.MakeNucleiIfPending(t.Context()); made || err != nil {
+	if made, err := svc.MakeNucleiIfPending(t.Context(), "test"); made || err != nil {
 		t.Errorf("if pending, while another make runs: %v %v", made, err)
 	}
 	lock.Release()
-	if made, err := svc.MakeNucleiIfPending(t.Context()); !made || err != nil {
+	if made, err := svc.MakeNucleiIfPending(t.Context(), "test"); !made || err != nil {
 		t.Errorf("the change was lost: %v %v", made, err)
 	}
-	if made, err := svc.MakeNucleiIfPending(t.Context()); made || err != nil {
+	if made, err := svc.MakeNucleiIfPending(t.Context(), "test"); made || err != nil {
 		t.Errorf("nothing pending: %v %v", made, err)
 	}
 }
@@ -340,7 +340,7 @@ func TestAFailedMakeIsTriedAgain(t *testing.T) {
 	e.decideNuclei("cves/a.yaml", "allow")
 	e.publishing(true, "")
 	defer catalog.SetNucleiBeforePack(func(int32) error { return errors.New("the archive cannot be packed") })()
-	if _, err := svc.MakeNucleiIfPending(t.Context()); err == nil {
+	if _, err := svc.MakeNucleiIfPending(t.Context(), "test"); err == nil {
 		t.Fatal("no error")
 	}
 	if !e.pendingNuclei() {
@@ -423,7 +423,7 @@ func TestAMakeThatKeepsBeingOvertakenGivesUpAfterThree(t *testing.T) {
 		calls++
 		e.publishing(true, fmt.Sprintf("note %d", calls)) // a change on every try
 	})()
-	made, err := svc.MakeNuclei(t.Context())
+	made, err := svc.MakeNuclei(t.Context(), "test")
 	if err != nil || made || calls != 3 {
 		t.Errorf("made %v, err %v, tries %d", made, err, calls)
 	}
@@ -1263,7 +1263,7 @@ func TestARealFailureIsNotHiddenByAnImportBeingWritten(t *testing.T) {
 	})()
 	e.decideIn(1, "official", "cves/p.yaml", "disallow") // a change of both sets waits to be made
 	e.decideNuclei("cves/b.yaml", "disallow")
-	_, err := svc.MakeNucleiIfPending(t.Context())
+	_, err := svc.MakeNucleiIfPending(t.Context(), "test")
 	if err == nil || errors.Is(err, store.ErrNucleiWriting) || !strings.Contains(err.Error(), "nuclei source official") {
 		t.Errorf("the make: %v", err)
 	}
@@ -1292,19 +1292,19 @@ func TestAFailedMakeLeavesTheChangeWithoutAPutBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	reset := catalog.SetNucleiBeforePack(func(int32) error { return errors.New("the archive cannot be packed") })
-	_, err := svc.MakeNucleiIfPending(t.Context())
+	_, err := svc.MakeNucleiIfPending(t.Context(), "test")
 	reset()
 	if err == nil || strings.Contains(err.Error(), "never_pending") || !e.pendingNuclei() {
 		t.Errorf("a make that failed: %v, pending %v", err, e.pendingNuclei())
 	}
 	e.st.SetNucleiWait(50 * time.Millisecond)
 	release := e.holdNuclei()
-	_, err = svc.MakeNucleiIfPending(t.Context())
+	_, err = svc.MakeNucleiIfPending(t.Context(), "test")
 	release()
 	if !errors.Is(err, store.ErrNucleiWriting) || !e.pendingNuclei() {
 		t.Errorf("a make that met an import being written: %v, pending %v", err, e.pendingNuclei())
 	}
-	if made, err := svc.MakeNucleiIfPending(t.Context()); !made || err != nil || e.pendingNuclei() {
+	if made, err := svc.MakeNucleiIfPending(t.Context(), "test"); !made || err != nil || e.pendingNuclei() {
 		t.Errorf("the make that works: %v %v, pending %v", made, err, e.pendingNuclei())
 	}
 	if _, paths, _, _ := e.archiveOf(); slices.Contains(paths, "cves/b.yaml") {
@@ -1330,13 +1330,13 @@ func TestAMakeCutOffIsMadeAgain(t *testing.T) {
 			}
 		}()
 		defer catalog.SetNucleiAfterSet(func() { panic("killed") })()
-		svc.MakeNucleiIfPending(t.Context())
+		svc.MakeNucleiIfPending(t.Context(), "test")
 	}()
 	if !e.pendingNuclei() {
 		t.Error("the need of a make was lost with the make")
 	}
 	again := e.svc() // the service starts again
-	if _, err := again.MakeNucleiIfPending(t.Context()); err != nil {
+	if _, err := again.MakeNucleiIfPending(t.Context(), "test"); err != nil {
 		t.Fatal(err)
 	}
 	e.pushNuclei(again, id, catalog.Pushed)
@@ -1362,14 +1362,14 @@ func TestADecisionDuringAMakeIsMadeAtTheNextRound(t *testing.T) {
 			e.decideIn(1, "official", "http/x.yaml", "disallow")
 		}
 	})
-	if made, err := svc.MakeNucleiIfPending(t.Context()); !made || err != nil {
+	if made, err := svc.MakeNucleiIfPending(t.Context(), "test"); !made || err != nil {
 		t.Fatalf("%v %v", made, err)
 	}
 	reset()
 	if !e.pendingNuclei() {
 		t.Fatal("the decision made during the make is not waiting")
 	}
-	if made, err := svc.MakeNucleiIfPending(t.Context()); !made || err != nil || e.pendingNuclei() {
+	if made, err := svc.MakeNucleiIfPending(t.Context(), "test"); !made || err != nil || e.pendingNuclei() {
 		t.Fatalf("the next round: %v %v, pending %v", made, err, e.pendingNuclei())
 	}
 	rows, _ := e.st.NucleiArchives(t.Context())
@@ -1399,7 +1399,7 @@ func TestAnImportBeingWrittenIsNotAFailure(t *testing.T) {
 	e.decideNuclei("cves/b.yaml", "disallow") // a change waits to be made
 	e.st.SetNucleiWait(50 * time.Millisecond)
 	release := e.holdNuclei()
-	if _, err := svc.MakeNucleiIfPending(t.Context()); !errors.Is(err, store.ErrNucleiWriting) {
+	if _, err := svc.MakeNucleiIfPending(t.Context(), "test"); !errors.Is(err, store.ErrNucleiWriting) {
 		t.Errorf("the make: %v", err)
 	}
 	if r := svc.PushNuclei(t.Context(), a, "test"); r.Outcome != catalog.Failed || !errors.Is(r.Err, store.ErrNucleiWriting) {

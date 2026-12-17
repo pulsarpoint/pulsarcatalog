@@ -55,7 +55,7 @@ func nucTargetBody(name string) string { return locationBody(name) }
 func (e *env) tick() {
 	e.t.Helper()
 	e.cat.Wait() // the pushes a save started
-	if _, err := e.cat.MakeNucleiIfPending(e.t.Context()); err != nil {
+	if _, err := e.cat.MakeNucleiIfPending(e.t.Context(), catalog.BySchedule); err != nil {
 		e.t.Fatal(err)
 	}
 	e.cat.StartNucleiPushAll(catalog.BySchedule)

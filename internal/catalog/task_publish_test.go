@@ -171,8 +171,9 @@ func tick(svc *catalog.Service) {
 func TestAScheduledPublishWithNothingToDoRecordsNothing(t *testing.T) {
 	e, svc, _, _ := allKinds(t)
 	before := e.taskCount()
-	if before != 3 {
-		t.Fatalf("%d tasks after three publishes", before)
+	// the three publishes, and the makes they and the fixtures started
+	if n := e.count(`SELECT count(*) FROM tasks WHERE kind LIKE 'publish-%'`); n != 3 {
+		t.Fatalf("%d publish tasks after three publishes", n)
 	}
 	background(t, svc)
 	for range 3 {
@@ -292,15 +293,18 @@ func TestTheTemplatesAheadRefusalIsAFailedTask(t *testing.T) {
 func TestSavingALocationRecordsItsThreePublishesUnderTheUser(t *testing.T) {
 	e, svc, id, _ := allKinds(t)
 	background(t, svc)
-	before := e.taskCount()
+	before := e.count(`SELECT count(*) FROM tasks WHERE kind LIKE 'publish-%'`)
 	in := catalog.TargetInput{Name: "r2", Endpoint: "https://s3.example", Region: "auto", Bucket: "r2"}
 	if err := svc.EditTarget(t.Context(), id, in, "ann"); err != nil {
 		t.Fatal(err)
 	}
 	svc.Wait()
-	got := e.tasks(store.TaskFilter{})[:3]
-	if e.taskCount() != before+3 {
-		t.Fatalf("%d tasks, want %d", e.taskCount(), before+3)
+	var got []store.Task
+	for _, kind := range publishKinds {
+		got = append(got, e.tasksOf(kind)[0])
+	}
+	if n := e.count(`SELECT count(*) FROM tasks WHERE kind LIKE 'publish-%'`); n != before+3 {
+		t.Fatalf("%d publish tasks, want %d", n, before+3)
 	}
 	kinds := map[store.TaskKind]bool{}
 	for _, k := range got {

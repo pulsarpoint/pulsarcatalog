@@ -590,7 +590,8 @@ func TestNothingIsPushedWhileNoSetIsStored(t *testing.T) {
 	svc.StartSecurityPush(id, "test")
 	svc.StartSecurityPushAll(catalog.BySchedule)
 	svc.Wait()
-	if l := e.logged(); l != "" {
+	// the button's make says once why it waits (the list was never imported); the push says nothing
+	if l := e.logged(); strings.Contains(l, "publish target") || strings.Count(l, "\n") > 1 {
 		t.Errorf("logged %q", l)
 	}
 	if e.opened != 0 {
@@ -1103,7 +1104,7 @@ func TestTheUpgradeFromV1HealsWhenEndOfLifeIsImported(t *testing.T) {
 
 	// this release: the make waits, the push fails, the bucket is untouched
 	rec := e.record("r2")
-	made, waits, err := svc.MakeSecuritySet(ctx)
+	made, waits, err := svc.MakeSecuritySet(ctx, "test")
 	if err != nil || made || !strings.Contains(waits, "the list eol was never imported") {
 		t.Fatalf("MakeSecuritySet = %v, %q, %v", made, waits, err)
 	}

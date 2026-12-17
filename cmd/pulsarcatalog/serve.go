@@ -355,7 +355,7 @@ func publishTick(svc *catalog.Service, logf func(string, ...any)) func(context.C
 		makeLogged(ctx, svc.MakeIfPending, logf)
 		svc.StartPushAll(true, catalog.BySchedule)
 		svc.StartSecuritySet(catalog.BySchedule)
-		_, err := svc.MakeNucleiIfPending(ctx)
+		_, err := svc.MakeNucleiIfPending(ctx, catalog.BySchedule)
 		switch {
 		case errors.Is(err, store.ErrNucleiWriting):
 			logf("the Nuclei templates are made and pushed at the next tick: an import is being written")

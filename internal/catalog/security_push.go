@@ -335,14 +335,20 @@ func (s *Service) logSecurity(r PushResult) {
 }
 
 // StartSecurityPush starts a security push of target id in the background ("Publish") and
-// returns at once; nothing happens without Background. It checks the target's parts (verify)
-// whatever the last check.
+// returns at once; nothing happens without Background. It makes the set first when one is due (a
+// make that is not needed, waits or is held by another returns at once), then checks the target's
+// parts (verify) whatever the last check.
 func (s *Service) StartSecurityPush(id int32, by string) {
 	ctx := s.background()
 	if ctx == nil || ctx.Err() != nil { // none, or serve is stopping
 		return
 	}
-	s.wg.Go(func() { s.logSecurity(s.PushSecurity(ctx, id, true, by)) })
+	s.wg.Go(func() {
+		if !s.makeSecuritySetLogged(ctx, by) {
+			return
+		}
+		s.logSecurity(s.PushSecurity(ctx, id, true, by))
+	})
 }
 
 // StartSecurityPushAll starts, in the background, a security push of every target, each on its

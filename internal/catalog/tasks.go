@@ -146,6 +146,14 @@ func (r *Run) Look(text string, done, total int64) {
 	r.Step(text, done, total)
 }
 
+// starter is who started the run; a nil run is the schedule's.
+func (r *Run) starter() string {
+	if r == nil {
+		return BySchedule
+	}
+	return r.by
+}
+
 // beginTarget starts the record of a run of kind for location id, under the name the location has
 // now ("" when it is gone).
 func (s *Service) beginTarget(ctx context.Context, kind store.TaskKind, id int32, by string) *Run {

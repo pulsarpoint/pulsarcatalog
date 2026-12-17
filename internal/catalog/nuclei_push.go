@@ -118,7 +118,7 @@ func (s *Service) pushNucleiOnce(ctx context.Context, lock *store.SessionLock, i
 		return p.r
 	}
 	run.Look("Waiting for the templates to be made", 0, 0)
-	view, err := s.nucleiReady(ctx)
+	view, err := s.nucleiReady(ctx, run.starter())
 	if err != nil {
 		p.r.Outcome, p.r.Err = Failed, s.notMade(ctx, err)
 		return p.r
@@ -213,14 +213,14 @@ func (s *Service) notMade(ctx context.Context, err error) error {
 // holds the make lock (waited for): the archives read are those of the revision read with them,
 // never older ones with a newer revision. A change that commits after the make and before the
 // read leaves the view pending, and the make runs again (at most nucleiMakeTries times).
-func (s *Service) nucleiReady(ctx context.Context) (store.NucleiPublish, error) {
+func (s *Service) nucleiReady(ctx context.Context, by string) (store.NucleiPublish, error) {
 	l, err := s.st.LockNucleiMake(ctx)
 	if err != nil {
 		return store.NucleiPublish{}, err
 	}
 	defer l.Release()
 	for range nucleiMakeTries {
-		if _, err := s.makeIfPending(ctx); err != nil {
+		if _, err := s.makeIfPending(ctx, by); err != nil {
 			return store.NucleiPublish{}, err
 		}
 		v, err := s.st.NucleiPublishView(ctx)
@@ -420,7 +420,7 @@ func (s *Service) StartNucleiPushAll(by string) {
 		if len(targets) == 0 {
 			return
 		}
-		if _, err := s.nucleiReady(ctx); err != nil {
+		if _, err := s.nucleiReady(ctx, by); err != nil {
 			s.logf("nuclei templates: %v; tried again on the next tick", s.notMade(ctx, err))
 			return
 		}

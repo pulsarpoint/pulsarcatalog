@@ -883,7 +883,7 @@ func (n *nucRestore) decisions() string {
 // waits, and the target's templates are pushed.
 func (n *nucRestore) makeAndPush(target int32) catalog.PushResult {
 	n.t.Helper()
-	if _, err := n.svc.MakeNucleiIfPending(n.t.Context()); err != nil {
+	if _, err := n.svc.MakeNucleiIfPending(n.t.Context(), "test"); err != nil {
 		n.t.Fatal(err)
 	}
 	return n.svc.PushNuclei(n.t.Context(), target, "test")
@@ -985,7 +985,7 @@ func TestAfterARestoreTheSameDecisionsGiveTheSameList(t *testing.T) {
 	n.decide("http/a.yaml", "allow")
 	n.decide("http/b.yaml", "disallow")
 	n.failedImport() // the run row of a failure within the hour: a restored one would hold the re-read back
-	if _, err := n.svc.MakeNucleiIfPending(t.Context()); err != nil {
+	if _, err := n.svc.MakeNucleiIfPending(t.Context(), "test"); err != nil {
 		t.Fatal(err)
 	}
 	states, archive := n.states(), n.archive()
@@ -1005,7 +1005,7 @@ func TestAfterARestoreTheSameDecisionsGiveTheSameList(t *testing.T) {
 	if src := n.source(); !src.HasData || src.ImportedCommit != sha1c {
 		t.Fatalf("source: data %v, commit %q", src.HasData, src.ImportedCommit)
 	}
-	if _, err := n.svc.MakeNucleiIfPending(t.Context()); err != nil {
+	if _, err := n.svc.MakeNucleiIfPending(t.Context(), "test"); err != nil {
 		t.Fatal(err)
 	}
 	if got := n.states(); !reflect.DeepEqual(got, states) {

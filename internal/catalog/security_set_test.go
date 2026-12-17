@@ -289,7 +289,7 @@ func (e *env) securitySvc(at *time.Time) *catalog.Service {
 // makeSecurity makes the set and wants want as made, no wait and no error.
 func makeSecurity(t *testing.T, svc *catalog.Service, want bool) {
 	t.Helper()
-	made, waits, err := svc.MakeSecuritySet(t.Context())
+	made, waits, err := svc.MakeSecuritySet(t.Context(), "test")
 	if err != nil || waits != "" || made != want {
 		t.Fatalf("MakeSecuritySet = %v, %q, %v; want made %v", made, waits, err, want)
 	}
@@ -774,7 +774,7 @@ func TestNoMakeWhileTheDatabaseIsNotWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	at = at.Add(time.Hour)
-	made, waits, err := svc.MakeSecuritySet(t.Context())
+	made, waits, err := svc.MakeSecuritySet(t.Context(), "test")
 	if err != nil || made || waits != in.NotReady || waits != "the list cvelist has had no complete import since the last upgrade" {
 		t.Errorf("MakeSecuritySet = %v, %q, %v", made, waits, err)
 	}
@@ -805,7 +805,7 @@ func TestNoMakeAfterAnImportThatDidNotFinish(t *testing.T) {
 		t.Fatal(err)
 	}
 	at = at.Add(time.Hour)
-	made, waits, err := svc.MakeSecuritySet(ctx)
+	made, waits, err := svc.MakeSecuritySet(ctx, "test")
 	if err != nil || made || waits != "an import of the list nvd is running or did not finish" {
 		t.Fatalf("MakeSecuritySet = %v, %q, %v", made, waits, err)
 	}
@@ -869,7 +869,7 @@ func TestAMakeThatFailsLeavesTheSet(t *testing.T) {
 		return nil
 	})
 	at = at.Add(time.Hour)
-	made, waits, err := svc.MakeSecuritySet(t.Context())
+	made, waits, err := svc.MakeSecuritySet(t.Context(), "test")
 	reset()
 	if !errors.Is(err, errAfterThird) || made || waits != "" || kept != 3 {
 		t.Fatalf("MakeSecuritySet = %v, %q, %v after %d parts", made, waits, err, kept)
@@ -900,7 +900,7 @@ func TestARowWithNoPartFailsTheMake(t *testing.T) {
 	e.exec(`INSERT INTO sec_cves (id, state, record_hash) VALUES ('CVE-99-1', 'published', 'h')`)
 	e.exec(`UPDATE sec_set SET maker = 0`) // so that a make is needed
 	before, _ := e.securityRows()
-	made, waits, err := svc.MakeSecuritySet(t.Context())
+	made, waits, err := svc.MakeSecuritySet(t.Context(), "test")
 	if err == nil || made || waits != "" || !strings.Contains(err.Error(), "CVE-99-1") {
 		t.Fatalf("MakeSecuritySet = %v, %q, %v", made, waits, err)
 	}
@@ -920,7 +920,7 @@ func TestOnlyOneMakeRuns(t *testing.T) {
 	reads := 0
 	defer catalog.SetSecurityBeforeRead(func() { reads++ })()
 	at := securityMadeAt
-	made, waits, err := e.securitySvc(&at).MakeSecuritySet(t.Context())
+	made, waits, err := e.securitySvc(&at).MakeSecuritySet(t.Context(), "test")
 	if made || waits != "" || err != nil || reads != 0 {
 		t.Errorf("MakeSecuritySet = %v, %q, %v with %d reads", made, waits, err, reads)
 	}
@@ -984,7 +984,7 @@ func TestAMakeWaitsWhenAListMovesDuringIt(t *testing.T) {
 		}
 	})()
 	at := securityMadeAt
-	made, waits, err := e.securitySvc(&at).MakeSecuritySet(t.Context())
+	made, waits, err := e.securitySvc(&at).MakeSecuritySet(t.Context(), "test")
 	if made || err != nil || waits != "the names for search are older than the lists" {
 		t.Errorf("MakeSecuritySet = %v, %q, %v", made, waits, err)
 	}
@@ -1024,7 +1024,7 @@ func TestALostLockStoresNothing(t *testing.T) {
 		return nil
 	})()
 	at = at.Add(time.Hour)
-	made, waits, err := svc.MakeSecuritySet(t.Context())
+	made, waits, err := svc.MakeSecuritySet(t.Context(), "test")
 	if err == nil || made || waits != "" || !killed {
 		t.Fatalf("MakeSecuritySet = %v, %q, %v (lock killed: %v)", made, waits, err, killed)
 	}
@@ -1098,7 +1098,7 @@ func TestRowsThatDoNotComeTogetherFailTheMake(t *testing.T) {
 			return nil
 		})
 	})()
-	made, waits, err := svc.MakeSecuritySet(t.Context())
+	made, waits, err := svc.MakeSecuritySet(t.Context(), "test")
 	if err == nil || made || waits != "" || !strings.Contains(err.Error(), "the rows of the part cves-2013 did not come together") {
 		t.Fatalf("MakeSecuritySet = %v, %q, %v", made, waits, err)
 	}
@@ -1118,7 +1118,7 @@ func TestAMakeWhoseContextEndsReturnsIt(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	defer catalog.SetSecurityBeforeNeeded(cancel)()
-	made, waits, err := svc.MakeSecuritySet(ctx)
+	made, waits, err := svc.MakeSecuritySet(ctx, "test")
 	if !errors.Is(err, context.Canceled) || made || waits != "" {
 		t.Errorf("MakeSecuritySet = %v, %q, %v", made, waits, err)
 	}
@@ -1140,7 +1140,7 @@ func TestAMakeReturnsAnErrorOfTheDatabaseOnTheStoredSet(t *testing.T) {
 	defer catalog.SetSecurityBeforeRead(func() { reads++ })()
 	reset := catalog.SetSecurityBeforeNeeded(func() { e.exec(`ALTER TABLE sec_set RENAME TO sec_set_away`) })
 	at = at.Add(time.Hour)
-	made, waits, err := svc.MakeSecuritySet(t.Context())
+	made, waits, err := svc.MakeSecuritySet(t.Context(), "test")
 	reset()
 	e.exec(`ALTER TABLE sec_set_away RENAME TO sec_set`)
 	if err == nil || errors.Is(err, store.ErrSecuritySetUnreadable) || made || waits != "" {
@@ -1252,7 +1252,7 @@ func TestAFailedMakeLeavesOnlyItsOwnPartsBesideTheSet(t *testing.T) {
 			return nil
 		})
 		defer reset()
-		if made, waits, err := svc.MakeSecuritySet(t.Context()); !errors.Is(err, errAfterThird) || made || waits != "" {
+		if made, waits, err := svc.MakeSecuritySet(t.Context(), "test"); !errors.Is(err, errAfterThird) || made || waits != "" {
 			t.Fatalf("%s: MakeSecuritySet = %v, %q, %v", round, made, waits, err)
 		}
 		theSet(round)
@@ -1299,7 +1299,7 @@ func TestAFailedMakeLeavesOnlyItsOwnPartsBesideTheSet(t *testing.T) {
 
 	// a make that waits drops nothing
 	e.exec(`UPDATE sec_feeds SET version = '' WHERE name = 'cvelist'`)
-	if made, waits, err := svc.MakeSecuritySet(t.Context()); err != nil || made || waits == "" {
+	if made, waits, err := svc.MakeSecuritySet(t.Context(), "test"); err != nil || made || waits == "" {
 		t.Fatalf("MakeSecuritySet = %v, %q, %v; want a wait", made, waits, err)
 	}
 	if got := own(); !maps.Equal(got, lost) {
