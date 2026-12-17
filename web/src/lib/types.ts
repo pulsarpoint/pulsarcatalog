@@ -1,4 +1,5 @@
 import type { NmapEntry } from './nmapMappings';
+import type { Task } from './tasks';
 
 // The shapes of the API's answers. Field names are those of internal/api and internal/store/lists.go.
 
@@ -350,9 +351,28 @@ export type PublishTarget = {
 	last_error: string;
 	running: boolean; // a push of it runs now
 	icons_pushed: number; // of the newest version's icon objects (NewestVersion.icon_objects), how many it holds
-	nuclei: NucleiDelivery;
-	security: SecurityDelivery;
+	catalogue: KindCheck<CatalogueRemote>;
+	nuclei: NucleiDelivery & KindCheck<TemplatesRemote>;
+	security: SecurityDelivery & KindCheck<SecurityRemote>;
+	check_task: Task | null; // the location's running or last check
 };
+/** The nine states of a location's kind, as the service works them out. */
+export type TargetState = 'in_sync' | 'behind' | 'newer' | 'incomplete' | 'differs' | 'never' | 'failed' | 'unchecked' | 'check_failed';
+/** What the last check of a kind found, with the state worked out from it and the kind's last publish task. */
+export type KindCheck<R> = {
+	state: TargetState;
+	reason: string;
+	checked_at: string | null; // null: never checked
+	files: number; // files the check compared
+	missing: number; // of them absent or of another size
+	remote: R | null; // the summary of the pointer S3 holds; null when none was read
+	task: Task | null; // the running publish of the kind for the location, else its last one
+};
+export type CatalogueRemote = { version: number; sha256: string; bytes: number; created_at: string };
+export type TemplatesRemote = { revision: number; made_at: string; archives: number; templates: number; bytes: number };
+/** One list of a security set: its version and when it was imported (an empty version: not in the set). */
+export type SetFeed = { feed: SecurityFeedName; version: string; imported_at: string | null };
+export type SecurityRemote = { format: number; made_at: string; parts: number; bytes: number; rows: number; feeds: SetFeed[] };
 /**
  * What a target holds of the security set. The times are left out when there is none; made_at, parts and bytes are those of the
  * set the target was last left holding (made_at left out, and zeros, when there is none or its pointer does not parse).
@@ -383,6 +403,7 @@ export type SecuritySet = {
 	error: string; // the last make's error; "" when it did not fail
 	left_out_records: number; // records of the CVE list
 	left_out_nvd: number; // items of the NVD
+	feeds?: SetFeed[]; // the lists of the stored set, in order
 };
 /** What a target holds of the Nuclei templates. */
 export type NucleiDelivery = {
@@ -411,6 +432,7 @@ export type PublishTargetsView = {
 	newest: NewestVersion | null;
 	items: PublishTarget[];
 	security_set: SecuritySet; // the stored security set
+	makes: { security: Task | null; templates: Task | null }; // the makes that run now
 	page: number;
 	page_size: number;
 	has_more: boolean;
