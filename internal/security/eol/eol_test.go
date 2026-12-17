@@ -128,7 +128,7 @@ func TestAProductWithUPlus0000IsLeftOutAndCounted(t *testing.T) {
 // five-digit year, and the set would carry a date that is not YYYY-MM-DD.
 func TestAProductWithADateThatIsNotYYYYMMDDIsLeftOutAndCounted(t *testing.T) {
 	good := `{"name":"good","releases":[{"name":"1","releaseDate":"2026-05-13","eolFrom":"2027-01-31","latest":{"name":"1.0","date":"2026-12-09"}},{"name":"2"}]}`
-	for _, date := range []string{"infinity", "today", "20260-01-01", "2026-1-5", "", "2026-02-30"} {
+	for _, date := range []string{"infinity", "today", "20260-01-01", "2026-1-5", "2026-02-30"} {
 		for field, bad := range map[string]string{
 			"releaseDate": `{"name":"bad","releases":[{"name":"1","releaseDate":"` + date + `"}]}`,
 			"eolFrom":     `{"name":"bad","releases":[{"name":"1","eolFrom":"` + date + `"}]}`,
@@ -143,15 +143,18 @@ func TestAProductWithADateThatIsNotYYYYMMDDIsLeftOutAndCounted(t *testing.T) {
 		}
 	}
 	// a valid date is kept as it is, and an absent one (null or not there) stays absent
-	srv := serve(t, []byte(`{"result":[`+good+`,{"name":"nulls","releases":[{"name":"1","releaseDate":null,"eolFrom":null,"latest":{"name":"1.0","date":null}}]}]}`))
+	srv := serve(t, []byte(`{"result":[`+good+`,{"name":"nulls","releases":[{"name":"1","releaseDate":null,"eolFrom":null,"latest":{"name":"1.0","date":null}}]},{"name":"empty","releases":[{"name":"1","releaseDate":"","eolFrom":"","eoasFrom":"","latest":{"name":"1.0","date":""}}]}]}`))
 	_, products, _, skipped, err := Fetch(t.Context(), srv.Client(), srv.URL)
-	if err != nil || skipped != 0 || len(products) != 2 {
+	if err != nil || skipped != 0 || len(products) != 3 {
 		t.Fatalf("%d products, %d skipped, %v", len(products), skipped, err)
 	}
 	if r := products[0].Releases[0]; r.ReleaseDate != "2026-05-13" || r.EOLFrom != "2027-01-31" || r.LatestDate != "2026-12-09" || r.EOASFrom != "" {
 		t.Errorf("%+v", r)
 	}
-	if r := products[1].Releases[0]; r.ReleaseDate != "" || r.EOLFrom != "" || r.LatestDate != "" {
-		t.Errorf("%+v", r)
+	// null and "" are both no date
+	for _, p := range products[1:] {
+		if r := p.Releases[0]; r.ReleaseDate != "" || r.EOLFrom != "" || r.EOASFrom != "" || r.LatestDate != "" {
+			t.Errorf("%s: %+v", p.Name, r)
+		}
 	}
 }

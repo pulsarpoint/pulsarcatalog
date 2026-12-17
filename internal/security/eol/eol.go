@@ -57,8 +57,9 @@ type answer struct {
 // identifiers not read. An answer without products is an error. A product is left out, and
 // skipped counts it, when it has U+0000 in a text it stores (its own or a release's: the
 // database would refuse the whole replace, on every run), or a release whose releaseDate,
-// eolFrom, eoasFrom or latest date is present and not exactly YYYY-MM-DD (the database would
-// take `infinity` or `today`, and the set would carry a date that is not YYYY-MM-DD).
+// eolFrom, eoasFrom or latest date is not empty and not exactly YYYY-MM-DD (an empty one is no
+// date, as the store reads it; the database would take `infinity` or `today`, and the set would
+// carry a date that is not YYYY-MM-DD).
 func Fetch(ctx context.Context, client *http.Client, url string) (version string, products []security.EOLProduct, refused, skipped int, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -93,9 +94,10 @@ func Fetch(ctx context.Context, client *http.Client, url string) (version string
 		}
 		return *p
 	}
-	// dateOK: an absent date is fine; one that is present must be exactly YYYY-MM-DD.
+	// dateOK: an absent or empty date is fine (the store reads "" as no date); any other must be
+	// exactly YYYY-MM-DD.
 	dateOK := func(p *string) bool {
-		if p == nil {
+		if p == nil || *p == "" {
 			return true
 		}
 		_, err := time.Parse("2006-01-02", *p)
