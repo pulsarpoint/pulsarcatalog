@@ -33,18 +33,58 @@ const maxAPIAnswer = 4 * 55_113
 // 2,402,038 bytes). A variable so a test can lower it.
 var maxArchiveBytes int64 = 4 * 694_939_266
 
-const assetSuffix = "_all_CVEs_at_midnight.zip.zip"
+const (
+	assetSuffix = "_all_CVEs_at_midnight.zip.zip"
+	deltaMarker = "_delta_CVEs_at_"
+)
 
-// subdir is the folder under the caller's directory that holds the archive.
-const subdir = "cvelist"
+// subdir and deltaSubdir are the folders under the caller's directory that hold the baseline
+// archive and the hourly delta archive, kept apart so a download of one never deletes the other.
+const (
+	subdir      = "cvelist"
+	deltaSubdir = "cvelist-delta"
+)
 
-// Release is the archive asset of a release.
-type Release struct {
+// Asset is one archive asset of a release.
+type Asset struct {
 	Name, URL string
 	Size      int64
 }
 
-// Latest finds the newest release's archive (the asset whose name ends "_all_CVEs_at_midnight.zip.zip").
+// Release is the newest release's archives: the midnight baseline (Name, URL, Size) and, when
+// present, the cumulative hourly delta since midnight (Delta).
+type Release struct {
+	Name, URL string
+	Size      int64
+	Delta     *Asset
+}
+
+// Baseline returns the release's midnight baseline as an Asset.
+func (r Release) Baseline() Asset {
+	return Asset{Name: r.Name, URL: r.URL, Size: r.Size}
+}
+
+// Version identifies the release's state in sec_feeds: the midnight archive's name alone when the
+// release carries no delta, else "<baseline>+<delta>".
+func (r Release) Version() string {
+	if r.Delta == nil || r.Delta.Name == "" {
+		return r.Name
+	}
+	return r.Name + "+" + r.Delta.Name
+}
+
+// BaselineOf returns the midnight archive name recorded in a Version string.
+func BaselineOf(version string) string {
+	base, _, _ := strings.Cut(version, "+")
+	return base
+}
+
+func isDeltaAsset(name string) bool {
+	return strings.Contains(name, deltaMarker) && strings.HasSuffix(name, ".zip") && !strings.HasSuffix(name, ".zip.zip")
+}
+
+// Latest finds the newest release's midnight baseline archive (*_all_CVEs_at_midnight.zip.zip)
+// and, when present, its cumulative hourly delta archive (*_delta_CVEs_at_*.zip).
 func Latest(ctx context.Context, client *http.Client, apiBase string) (Release, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"/repos/"+Repo+"/releases/latest", nil)
 	if err != nil {
@@ -77,43 +117,64 @@ func Latest(ctx context.Context, client *http.Client, apiBase string) (Release, 
 	if err := json.Unmarshal(body, &answer); err != nil {
 		return Release{}, fmt.Errorf("cvelist: github: %w", err)
 	}
+	var rel Release
+	var found bool
 	for _, a := range answer.Assets {
-		if strings.HasSuffix(a.Name, assetSuffix) {
-			return Release{Name: a.Name, URL: a.URL, Size: a.Size}, nil
+		switch {
+		case !found && strings.HasSuffix(a.Name, assetSuffix):
+			rel.Name, rel.URL, rel.Size = a.Name, a.URL, a.Size
+			found = true
+		case rel.Delta == nil && isDeltaAsset(a.Name):
+			d := Asset{Name: a.Name, URL: a.URL, Size: a.Size}
+			rel.Delta = &d
 		}
 	}
-	return Release{}, fmt.Errorf("cvelist: the latest release has no asset named *%s", assetSuffix)
+	if !found {
+		return Release{}, fmt.Errorf("cvelist: the latest release has no asset named *%s", assetSuffix)
+	}
+	return rel, nil
 }
 
-// Download saves the archive of rel in a folder of dir and returns its path. Everything else in
-// that folder (other archives, .part files, leftover inner zips) is removed first. A file already
-// there with exactly rel.Size bytes is used as it is. rel.URL must start with downloads
+// Download saves the baseline archive of rel in a folder of dir and returns its path. Everything
+// else in that folder (other archives, .part files, leftover inner zips) is removed first. A file
+// already there with exactly rel.Size bytes is used as it is. rel.URL must start with downloads
 // (Downloads in production); any other address is an error and nothing is asked. An empty
 // downloads is an error too: it would let every address through.
 func Download(ctx context.Context, client *http.Client, downloads string, rel Release, dir string) (string, error) {
+	return downloadAsset(ctx, client, downloads, rel.Baseline(), filepath.Join(dir, subdir))
+}
+
+// DownloadDelta saves a release's delta archive in its own folder under dir (beside the baseline
+// archive's folder) with the same checks, size reuse and atomic write as Download. It shares
+// maxArchiveBytes so large bulk CNA update days never trip a tight intraday cap (a normal late-day
+// delta measured 7,341,772 bytes on 2026-12-17 at 2100Z).
+func DownloadDelta(ctx context.Context, client *http.Client, downloads string, asset Asset, dir string) (string, error) {
+	return downloadAsset(ctx, client, downloads, asset, filepath.Join(dir, deltaSubdir))
+}
+
+func downloadAsset(ctx context.Context, client *http.Client, downloads string, asset Asset, folder string) (string, error) {
 	if downloads == "" {
 		return "", errors.New("cvelist: the download address prefix is not set")
 	}
-	if rel.Name == "" || filepath.Base(rel.Name) != rel.Name || rel.Name == "." || rel.Name == ".." {
-		return "", fmt.Errorf("cvelist: %q is not a plain file name", rel.Name)
+	if asset.Name == "" || filepath.Base(asset.Name) != asset.Name || asset.Name == "." || asset.Name == ".." {
+		return "", fmt.Errorf("cvelist: %q is not a plain file name", asset.Name)
 	}
-	if !strings.HasPrefix(rel.URL, downloads) {
-		return "", fmt.Errorf("cvelist: the archive's address %q is not under %s", rel.URL, downloads)
+	if !strings.HasPrefix(asset.URL, downloads) {
+		return "", fmt.Errorf("cvelist: the archive's address %q is not under %s", asset.URL, downloads)
 	}
-	if rel.Size <= 0 || rel.Size > maxArchiveBytes {
-		return "", fmt.Errorf("cvelist: the archive is %d bytes; the cap is %d bytes", rel.Size, maxArchiveBytes)
+	if asset.Size <= 0 || asset.Size > maxArchiveBytes {
+		return "", fmt.Errorf("cvelist: the archive is %d bytes; the cap is %d bytes", asset.Size, maxArchiveBytes)
 	}
-	folder := filepath.Join(dir, subdir)
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return "", err
 	}
-	path := filepath.Join(folder, rel.Name)
+	path := filepath.Join(folder, asset.Name)
 	entries, err := os.ReadDir(folder)
 	if err != nil {
 		return "", err
 	}
 	for _, e := range entries {
-		if e.Name() == rel.Name {
+		if e.Name() == asset.Name {
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(folder, e.Name())); err != nil {
@@ -121,14 +182,14 @@ func Download(ctx context.Context, client *http.Client, downloads string, rel Re
 		}
 	}
 	if st, err := os.Stat(path); err == nil {
-		if st.Mode().IsRegular() && st.Size() == rel.Size {
+		if st.Mode().IsRegular() && st.Size() == asset.Size {
 			return path, nil
 		}
 		if err := os.RemoveAll(path); err != nil {
 			return "", err
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rel.URL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.URL, nil)
 	if err != nil {
 		return "", err
 	}
@@ -146,10 +207,10 @@ func Download(ctx context.Context, client *http.Client, downloads string, rel Re
 	if err != nil {
 		return "", err
 	}
-	n, err := io.Copy(f, io.LimitReader(resp.Body, rel.Size+1))
+	n, err := io.Copy(f, io.LimitReader(resp.Body, asset.Size+1))
 	err = errors.Join(err, f.Close())
-	if err == nil && n != rel.Size {
-		err = fmt.Errorf("cvelist: download: got %d bytes, expected %d", n, rel.Size)
+	if err == nil && n != asset.Size {
+		err = fmt.Errorf("cvelist: download: got %d bytes, expected %d", n, asset.Size)
 	}
 	if err != nil {
 		os.Remove(part)

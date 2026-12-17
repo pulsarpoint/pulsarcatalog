@@ -1,5 +1,6 @@
 // Package schedule is the jobs serve runs on its own: the registry poll (every tick), the
-// database backup (as often as its settings say), the imports of the security lists (daily) and,
+// database backup (as often as its settings say), the imports of the security lists (hourly for
+// the CVE list and NVD, daily for the others) and,
 // as a sixth security job after them, the build of the names for search (when the CVE list's or
 // NVD's version is not the one of the last build), and the work the admin starts: the registry
 // check now, a backup now, a restore, a security list's import now and the names' build now.

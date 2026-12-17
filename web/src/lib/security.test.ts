@@ -18,8 +18,8 @@ describe('the security list cards', () => {
 		expect(cards.map((c) => c.feed)).toEqual(all);
 		expect(cards.map((c) => c.title)).toEqual(['CVE list', 'NVD', 'CISA KEV', 'EPSS', 'End of life', 'Exploit-DB', 'Metasploit', 'PoC-in-GitHub']);
 		expect(cards.map((c) => c.from)).toEqual([
-			'cve.org, the archive of midnight UTC',
-			'nvd.nist.gov, the yearly files',
+			'cve.org, midnight archive and hourly deltas',
+			'nvd.nist.gov, yearly files and modified feed',
 			'Known exploited vulnerabilities',
 			'Probability of exploitation, FIRST',
 			'endoflife.date',
@@ -119,11 +119,11 @@ describe('the security list cards', () => {
 		expect(feedCards(list([]), at)).toEqual([]);
 	});
 	it('say how often the service imports', () => {
-		expect(SECURITY_SCHEDULE).toBe('The service imports each list once a day.');
-		expect(securityScheduleLine(list([]))).toBe('The service imports each list once a day.');
+		expect(SECURITY_SCHEDULE).toBe('The service checks the CVE list and NVD every hour, and imports the other lists once a day.');
+		expect(securityScheduleLine(list([]))).toBe('The service checks the CVE list and NVD every hour, and imports the other lists once a day.');
 	});
-	it('say when the daily import is off on this machine', () => {
-		expect(securityScheduleLine({ ...list([]), security_scheduled: false })).toBe('The daily import is off on this machine. Use Import now.');
+	it('say when the automatic import is off on this machine', () => {
+		expect(securityScheduleLine({ ...list([]), security_scheduled: false })).toBe('The automatic import is off on this machine. Use Import now.');
 	});
 });
 

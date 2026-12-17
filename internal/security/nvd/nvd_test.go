@@ -158,6 +158,10 @@ func serve(t *testing.T, gz []byte) *httptest.Server {
 			_, _ = w.Write([]byte("lastModifiedDate:2026-12-10T08:00:00-05:00\r\nsize:100\r\nzipSize:50\r\ngzSize:50\r\nsha256:ABCDEF0123\r\n"))
 		case "/nvdcve-2.0-2024.json.gz":
 			_, _ = w.Write(gz)
+		case "/nvdcve-2.0-modified.meta":
+			_, _ = w.Write([]byte("lastModifiedDate:2026-12-17T16:00:06-05:00\r\nsize:100\r\nzipSize:50\r\ngzSize:50\r\nsha256:FEDCBA9876\r\n"))
+		case "/nvdcve-2.0-modified.json.gz":
+			_, _ = w.Write(gz)
 		default:
 			http.NotFound(w, r)
 		}
@@ -212,6 +216,25 @@ func TestMetaAndOpen(t *testing.T) {
 	_, err = Open(t.Context(), srv.Client(), srv.URL, 2025, "AB")
 	if !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "2025") {
 		t.Fatalf("open 404: %v", err)
+	}
+
+	// ModifiedFeed meta parses sha256 and lastModifiedDate in UTC, and OpenFeed reads it.
+	fm, err := MetaInfo(t.Context(), srv.Client(), srv.URL, ModifiedFeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMod := time.Date(2026, 12, 17, 21, 0, 6, 0, time.UTC)
+	if fm.SHA256 != "FEDCBA9876" || !fm.LastModified.Equal(wantMod) {
+		t.Fatalf("modified meta %+v, want sha=FEDCBA9876 mod=%v", fm, wantMod)
+	}
+	rcMod, err := OpenFeed(t.Context(), srv.Client(), srv.URL, ModifiedFeed, sha(fixture(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rcMod.Close()
+	modItems, _, err := readAll2(rcMod)
+	if err != nil || len(modItems) != 3 {
+		t.Fatalf("modified items %d, %v", len(modItems), err)
 	}
 }
 
