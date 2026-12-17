@@ -805,6 +805,17 @@ type SourceRecord struct {
 	ImportID    int64
 }
 
+type TargetCheck struct {
+	TargetID  int32
+	Kind      string
+	CheckedAt time.Time
+	Found     string
+	Pointer   string
+	Files     int32
+	Missing   int32
+	Error     string
+}
+
 type Task struct {
 	ID         int64
 	Kind       string

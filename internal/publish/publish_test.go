@@ -340,3 +340,79 @@ func TestDeleteStaysUnderThePrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestListIconSizesGivesTheSizesOfTheIcons(t *testing.T) {
+	b := memblob.OpenBucket(nil)
+	ctx := t.Context()
+	if got, err := publish.ListIconSizes(ctx, b); err != nil || len(got) != 0 {
+		t.Fatalf("empty: %v %v", got, err)
+	}
+	a, c := publish.IconKey(strings.Repeat("a", 64), "image/png"), publish.IconKey(strings.Repeat("b", 64), "image/svg+xml")
+	if err := publish.PutIcon(ctx, b, a, "image/png", []byte("12345")); err != nil {
+		t.Fatal(err)
+	}
+	if err := publish.PutIcon(ctx, b, c, "image/svg+xml", []byte("1234567")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.WriteAll(ctx, "v1/latest.json", []byte("{}"), nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := publish.ListIconSizes(ctx, b)
+	if err != nil || !maps.Equal(got, map[string]int64{a: 5, c: 7}) {
+		t.Fatalf("%v %v", got, err)
+	}
+	keys, _ := publish.ListIcons(ctx, b)
+	if len(keys) != len(got) {
+		t.Errorf("the lister with sizes and without differ: %v %v", keys, got)
+	}
+	b.Close()
+	if _, err := publish.ListIconSizes(ctx, b); err == nil || !strings.Contains(err.Error(), "listing "+publish.IconsPrefix) {
+		t.Errorf("a failing list: %v", err)
+	}
+}
+
+func TestListNucleiArchiveSizesGivesTheSizesOfTheArchives(t *testing.T) {
+	b := memblob.OpenBucket(nil)
+	ctx := t.Context()
+	data := []byte("123456789")
+	sum := sha256.Sum256(data)
+	sha := hex.EncodeToString(sum[:])
+	if err := publish.PutNucleiArchive(ctx, b, sha, data); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"v1/nuclei/archives/notes.txt", "v1/nuclei/latest.json"} {
+		if err := b.WriteAll(ctx, k, []byte("x"), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := publish.ListNucleiArchiveSizes(ctx, b)
+	if err != nil || !maps.Equal(got, map[string]int64{publish.NucleiArchiveKey(sha): 9}) {
+		t.Fatalf("%v %v", got, err)
+	}
+	b.Close()
+	if _, err := publish.ListNucleiArchiveSizes(ctx, b); err == nil || !strings.Contains(err.Error(), "listing "+publish.NucleiArchivesPrefix) {
+		t.Errorf("a failing list: %v", err)
+	}
+}
+
+func TestVersionSizeIsThereOrNot(t *testing.T) {
+	b := memblob.OpenBucket(nil)
+	ctx := t.Context()
+	if n, there, err := publish.VersionSize(ctx, b, 7); err != nil || there || n != 0 {
+		t.Fatalf("not there: %d %v %v", n, there, err)
+	}
+	write(t, b, smallSnapshot())
+	if err := publish.PutVersion(ctx, b, 8, []byte("abcd")); err != nil {
+		t.Fatal(err)
+	}
+	if n, there, err := publish.VersionSize(ctx, b, 8); err != nil || !there || n != 4 {
+		t.Fatalf("there: %d %v %v", n, there, err)
+	}
+	if n, there, err := publish.VersionSize(ctx, b, 7); err != nil || !there || n == 0 {
+		t.Fatalf("written version: %d %v %v", n, there, err)
+	}
+	b.Close()
+	if _, _, err := publish.VersionSize(ctx, b, 7); err == nil {
+		t.Error("a failing read said nothing")
+	}
+}

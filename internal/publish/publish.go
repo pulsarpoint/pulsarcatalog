@@ -417,3 +417,70 @@ func DeleteNucleiArchive(ctx context.Context, b *blob.Bucket, key string) error 
 	}
 	return fmt.Errorf("publish: deleting %s failed (%s)", key, gcerrors.Code(err))
 }
+
+// listError is the error of a listing of prefix, as the listers give it: no bucket name, no
+// endpoint, and a refusal says the key may lack the list permission.
+func listError(ctx context.Context, prefix string, err error) error {
+	switch {
+	case ctx.Err() != nil:
+		return fmt.Errorf("publish: listing %s: %w", prefix, ctx.Err())
+	case gcerrors.Code(err) == gcerrors.PermissionDenied:
+		return fmt.Errorf("publish: listing %s was refused (%s): the target's key may lack the list permission", prefix, gcerrors.Code(err))
+	}
+	return fmt.Errorf("publish: listing %s failed (%s)", prefix, gcerrors.Code(err))
+}
+
+// ListIconSizes lists the icon objects the bucket holds (their keys, under IconsPrefix) with
+// their sizes in bytes. It only lists. Errors as ListIcons gives them.
+func ListIconSizes(ctx context.Context, b *blob.Bucket) (map[string]int64, error) {
+	out := map[string]int64{}
+	it := b.List(&blob.ListOptions{Prefix: IconsPrefix})
+	for {
+		o, err := it.Next(ctx)
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, listError(ctx, IconsPrefix, err)
+		}
+		if !o.IsDir {
+			out[o.Key] = o.Size
+		}
+	}
+}
+
+// ListNucleiArchiveSizes lists the archives the bucket holds, only those of the form
+// NucleiArchiveKey makes, with their sizes in bytes. It only lists. Errors as
+// ListNucleiArchives gives them.
+func ListNucleiArchiveSizes(ctx context.Context, b *blob.Bucket) (map[string]int64, error) {
+	out := map[string]int64{}
+	it := b.List(&blob.ListOptions{Prefix: NucleiArchivesPrefix})
+	for {
+		o, err := it.Next(ctx)
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, listError(ctx, NucleiArchivesPrefix, err)
+		}
+		if !o.IsDir && nucleiArchiveKey.MatchString(o.Key) {
+			out[o.Key] = o.Size
+		}
+	}
+}
+
+// VersionSize is the size in bytes of version v's file, and whether it is there, read from the
+// object's attributes (the file is not read). The error carries no bucket name or endpoint.
+func VersionSize(ctx context.Context, b *blob.Bucket, v int64) (bytes int64, there bool, err error) {
+	key := VersionKey(v)
+	a, err := b.Attributes(ctx, key)
+	switch {
+	case err == nil:
+		return a.Size, true, nil
+	case gcerrors.Code(err) == gcerrors.NotFound:
+		return 0, false, nil
+	case ctx.Err() != nil:
+		return 0, false, fmt.Errorf("publish: reading %s: %w", key, ctx.Err())
+	}
+	return 0, false, fmt.Errorf("publish: reading %s failed (%s)", key, gcerrors.Code(err))
+}

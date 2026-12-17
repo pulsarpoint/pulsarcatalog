@@ -106,7 +106,7 @@ func (s *Store) InsertPublishTarget(ctx context.Context, t PublishTarget) (int32
 
 // UpdatePublishTarget saves an edit of target t.ID: a nil key keeps the stored one, and a
 // target moved to another place (endpoint, bucket or prefix) starts with no version pushed, no
-// icon object recorded and nothing of the templates or the security set recorded (no pointer,
+// icon object recorded and nothing of the templates or the security set recorded and no check kept (no pointer,
 // time, error, ahead mark or count): the new place holds nothing. ErrNotFound when there is no such target;
 // ErrTargetNameUsed or ErrTargetPlaceUsed as for an insert.
 //
@@ -140,6 +140,9 @@ func (s *Store) UpdatePublishTarget(ctx context.Context, t PublishTarget) error 
 	}
 	if old.EndpointKey != key || old.Bucket != t.Bucket || old.Prefix != t.Prefix {
 		if err := q.ClearTargetIcons(ctx, t.ID); err != nil {
+			return db.CleanError(err)
+		}
+		if err := q.DeleteTargetChecks(ctx, t.ID); err != nil {
 			return db.CleanError(err)
 		}
 	}
