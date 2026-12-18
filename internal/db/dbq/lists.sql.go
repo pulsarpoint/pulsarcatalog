@@ -55,7 +55,7 @@ WHERE ($1::boolean = (p.retired_at IS NOT NULL))
        OR EXISTS (SELECT 1 FROM product_cpes pc WHERE pc.product_key = p.key AND (
            strpos(lower(pc.cpe_vendor), lower($2::text)) > 0
            OR strpos(lower(pc.cpe_product), lower($2::text)) > 0
-           OR strpos(lower('cpe:2.3:a:' || pc.cpe_vendor || ':' || pc.cpe_product), lower($2::text)) > 0
+           OR strpos(lower('cpe:2.3:' || pc.cpe_part || ':' || pc.cpe_vendor || ':' || pc.cpe_product), lower($2::text)) > 0
        ))
        OR strpos(lower(COALESCE(v.name, '')), lower($2::text)) > 0)
   AND (
@@ -67,10 +67,10 @@ WHERE ($1::boolean = (p.retired_at IS NOT NULL))
   AND (
       ($4::text = '' AND $5::text = '' AND $6::text = '')
       OR (
-          ($4::text = '' OR $4::text = 'a')
-          AND EXISTS (
+          EXISTS (
               SELECT 1 FROM product_cpes pc
               WHERE pc.product_key = p.key
+                AND ($4::text = '' OR pc.cpe_part = $4::text)
                 AND ($5::text = '' OR pc.cpe_vendor = $5::text)
                 AND ($6::text = '' OR pc.cpe_product = $6::text)
           )
@@ -142,18 +142,41 @@ func (q *Queries) CountImports(ctx context.Context) (int64, error) {
 	return count, err
 }
 
-const countProductsWithAppCPE = `-- name: CountProductsWithAppCPE :one
-SELECT count(DISTINCT pc.product_key)::bigint
+const countProductsByCPEPart = `-- name: CountProductsByCPEPart :many
+SELECT pc.cpe_part AS part, count(DISTINCT pc.product_key)::bigint AS count
 FROM product_cpes pc
 JOIN products p ON p.key = pc.product_key
 WHERE ($1::boolean = (p.retired_at IS NOT NULL))
+GROUP BY pc.cpe_part
+ORDER BY pc.cpe_part
 `
 
-func (q *Queries) CountProductsWithAppCPE(ctx context.Context, retired bool) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countProductsWithAppCPE, retired)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
+type CountProductsByCPEPartRow struct {
+	Part  string
+	Count int64
+}
+
+func (q *Queries) CountProductsByCPEPart(ctx context.Context, retired bool) ([]CountProductsByCPEPartRow, error) {
+	rows, err := q.db.QueryContext(ctx, countProductsByCPEPart, retired)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountProductsByCPEPartRow{}
+	for rows.Next() {
+		var i CountProductsByCPEPartRow
+		if err := rows.Scan(&i.Part, &i.Count); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const countVendors = `-- name: CountVendors :one
@@ -531,7 +554,7 @@ func (q *Queries) EntryNmapAliases(ctx context.Context, productKey string) ([]st
 const entryProduct = `-- name: EntryProduct :one
 
 SELECT p.key, p.name, p.name_from, p.description, p.website, p.icon, p.saas, p.oss, p.protocol, p.delivery, to_jsonb(p.pricing) AS pricing,
-    p.cpe_vendor, p.cpe_product, to_jsonb(p.sources) AS sources, p.methods, p.detection_count, p.service_count, p.disagreement_count,
+    p.cpe_part, p.cpe_vendor, p.cpe_product, to_jsonb(p.sources) AS sources, p.methods, p.detection_count, p.service_count, p.disagreement_count,
     p.first_seen, p.retired_at, p.vendor_key, v.name AS vendor_name, p.replaced_by, r.name AS replaced_by_name,
     COALESCE((SELECT ir.sha256 FROM icon_refs ir WHERE ir.kind = 'product' AND ir.name = p.icon
         ORDER BY array_position(ARRAY['local', 'custom', 'wappalyzer']::text[], ir.source), ir.source LIMIT 1), '')::text AS icon_sha256
@@ -550,6 +573,7 @@ type EntryProductRow struct {
 	Protocol          bool
 	Delivery          string
 	Pricing           json.RawMessage
+	CpePart           string
 	CpeVendor         string
 	CpeProduct        string
 	Sources           json.RawMessage
@@ -582,6 +606,7 @@ func (q *Queries) EntryProduct(ctx context.Context, key string) (EntryProductRow
 		&i.Protocol,
 		&i.Delivery,
 		&i.Pricing,
+		&i.CpePart,
 		&i.CpeVendor,
 		&i.CpeProduct,
 		&i.Sources,
@@ -741,8 +766,9 @@ SELECT pc.cpe_product AS value, count(DISTINCT pc.product_key)::bigint AS count
 FROM product_cpes pc
 JOIN products p ON p.key = pc.product_key
 WHERE ($1::boolean = (p.retired_at IS NOT NULL))
-  AND pc.cpe_vendor = $2::text
-  AND ($3::text = '' OR strpos(lower(pc.cpe_product), lower($3::text)) > 0)
+  AND ($2::text = '' OR pc.cpe_part = $2::text)
+  AND pc.cpe_vendor = $3::text
+  AND ($4::text = '' OR strpos(lower(pc.cpe_product), lower($4::text)) > 0)
 GROUP BY pc.cpe_product
 ORDER BY pc.cpe_product COLLATE "C"
 LIMIT 200
@@ -750,6 +776,7 @@ LIMIT 200
 
 type FilterCPEProductsParams struct {
 	Retired   bool
+	CpePart   string
 	CpeVendor string
 	Search    string
 }
@@ -760,7 +787,12 @@ type FilterCPEProductsRow struct {
 }
 
 func (q *Queries) FilterCPEProducts(ctx context.Context, arg FilterCPEProductsParams) ([]FilterCPEProductsRow, error) {
-	rows, err := q.db.QueryContext(ctx, filterCPEProducts, arg.Retired, arg.CpeVendor, arg.Search)
+	rows, err := q.db.QueryContext(ctx, filterCPEProducts,
+		arg.Retired,
+		arg.CpePart,
+		arg.CpeVendor,
+		arg.Search,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -787,7 +819,8 @@ SELECT pc.cpe_vendor AS value, count(DISTINCT pc.product_key)::bigint AS count
 FROM product_cpes pc
 JOIN products p ON p.key = pc.product_key
 WHERE ($1::boolean = (p.retired_at IS NOT NULL))
-  AND ($2::text = '' OR strpos(lower(pc.cpe_vendor), lower($2::text)) > 0)
+  AND ($2::text = '' OR pc.cpe_part = $2::text)
+  AND ($3::text = '' OR strpos(lower(pc.cpe_vendor), lower($3::text)) > 0)
 GROUP BY pc.cpe_vendor
 ORDER BY pc.cpe_vendor COLLATE "C"
 LIMIT 200
@@ -795,6 +828,7 @@ LIMIT 200
 
 type FilterCPEVendorsParams struct {
 	Retired bool
+	CpePart string
 	Search  string
 }
 
@@ -804,7 +838,7 @@ type FilterCPEVendorsRow struct {
 }
 
 func (q *Queries) FilterCPEVendors(ctx context.Context, arg FilterCPEVendorsParams) ([]FilterCPEVendorsRow, error) {
-	rows, err := q.db.QueryContext(ctx, filterCPEVendors, arg.Retired, arg.Search)
+	rows, err := q.db.QueryContext(ctx, filterCPEVendors, arg.Retired, arg.CpePart, arg.Search)
 	if err != nil {
 		return nil, err
 	}
@@ -977,7 +1011,7 @@ func (q *Queries) ListDetections(ctx context.Context, arg ListDetectionsParams) 
 
 const listEntries = `-- name: ListEntries :many
 
-SELECT p.key, p.name, p.name_from, p.vendor_key, v.name AS vendor_name, p.saas, p.oss, p.protocol, p.delivery, to_jsonb(p.sources) AS sources,
+SELECT p.key, p.name, p.name_from, p.cpe_part, p.vendor_key, v.name AS vendor_name, p.saas, p.oss, p.protocol, p.delivery, to_jsonb(p.sources) AS sources,
     p.methods, p.detection_count, p.service_count, p.disagreement_count, p.first_seen, p.retired_at,
     p.replaced_by, r.name AS replaced_by_name, p.icon,
     COALESCE((SELECT ir.sha256 FROM icon_refs ir WHERE ir.kind = 'product' AND ir.name = p.icon
@@ -991,7 +1025,7 @@ WHERE ($1::boolean = (p.retired_at IS NOT NULL))
        OR EXISTS (SELECT 1 FROM product_cpes pc WHERE pc.product_key = p.key AND (
            strpos(lower(pc.cpe_vendor), lower($2::text)) > 0
            OR strpos(lower(pc.cpe_product), lower($2::text)) > 0
-           OR strpos(lower('cpe:2.3:a:' || pc.cpe_vendor || ':' || pc.cpe_product), lower($2::text)) > 0
+           OR strpos(lower('cpe:2.3:' || pc.cpe_part || ':' || pc.cpe_vendor || ':' || pc.cpe_product), lower($2::text)) > 0
        ))
        OR strpos(lower(COALESCE(v.name, '')), lower($2::text)) > 0)
   AND (
@@ -1003,10 +1037,10 @@ WHERE ($1::boolean = (p.retired_at IS NOT NULL))
   AND (
       ($4::text = '' AND $5::text = '' AND $6::text = '')
       OR (
-          ($4::text = '' OR $4::text = 'a')
-          AND EXISTS (
+          EXISTS (
               SELECT 1 FROM product_cpes pc
               WHERE pc.product_key = p.key
+                AND ($4::text = '' OR pc.cpe_part = $4::text)
                 AND ($5::text = '' OR pc.cpe_vendor = $5::text)
                 AND ($6::text = '' OR pc.cpe_product = $6::text)
           )
@@ -1054,6 +1088,7 @@ type ListEntriesRow struct {
 	Key               string
 	Name              string
 	NameFrom          string
+	CpePart           string
 	VendorKey         sql.NullString
 	VendorName        sql.NullString
 	Saas              sql.NullBool
@@ -1115,6 +1150,7 @@ func (q *Queries) ListEntries(ctx context.Context, arg ListEntriesParams) ([]Lis
 			&i.Key,
 			&i.Name,
 			&i.NameFrom,
+			&i.CpePart,
 			&i.VendorKey,
 			&i.VendorName,
 			&i.Saas,

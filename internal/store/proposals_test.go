@@ -642,3 +642,29 @@ func TestAnAcceptNeverWaitsForThePublishLock(t *testing.T) {
 		t.Fatal("still pending after the publish")
 	}
 }
+
+// A proposal claiming a CPE name is refused when a living product owns the name with the same
+// part, and is not when a product owns only the application name with that vendor and product.
+func TestAProposalClaimingACPENameIsRefusedByThePartOfItsOwner(t *testing.T) {
+	for _, c := range []struct {
+		ownerPart string
+		refused   bool
+	}{{"o", true}, {"a", false}} {
+		t.Run("owner holds "+c.ownerPart, func(t *testing.T) {
+			st, _ := proposalCatalogue(t,
+				rec("product", "exim", `{"name":"Exim"}`),
+				rec("product", "owner", fmt.Sprintf(`{"name":"Owner","cpe_part":%q,"cpe_vendor":"v","cpe_product":"p"}`, c.ownerPart)))
+			id := propose(t, st, definition("exim", `{"name":"Exim","cpe_part":"o","cpe_vendor":"v","cpe_product":"p"}`))
+			err := st.AcceptProposal(t.Context(), id, "owner", at)
+			if c.refused {
+				if !errors.Is(err, store.ErrProposalCannotApply) || !strings.Contains(err.Error(), "cpe:2.3:o:v:p") {
+					t.Fatalf("accept: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("accept: %v", err)
+			}
+		})
+	}
+}

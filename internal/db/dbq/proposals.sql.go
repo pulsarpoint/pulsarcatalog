@@ -282,17 +282,18 @@ const livingProductCPEOwner = `-- name: LivingProductCPEOwner :one
 SELECT c.product_key
 FROM product_cpes c
 JOIN products p ON p.key = c.product_key
-WHERE p.retired_at IS NULL AND c.cpe_vendor = $1 AND c.cpe_product = $2
+WHERE p.retired_at IS NULL AND c.cpe_part = $1::text AND c.cpe_vendor = $2::text AND c.cpe_product = $3::text
 `
 
 type LivingProductCPEOwnerParams struct {
+	CpePart    string
 	CpeVendor  string
 	CpeProduct string
 }
 
-// Living product owning an approved application CPE pair, if any.
+// Living product owning an approved CPE name (part, vendor, product), if any.
 func (q *Queries) LivingProductCPEOwner(ctx context.Context, arg LivingProductCPEOwnerParams) (string, error) {
-	row := q.db.QueryRowContext(ctx, livingProductCPEOwner, arg.CpeVendor, arg.CpeProduct)
+	row := q.db.QueryRowContext(ctx, livingProductCPEOwner, arg.CpePart, arg.CpeVendor, arg.CpeProduct)
 	var product_key string
 	err := row.Scan(&product_key)
 	return product_key, err

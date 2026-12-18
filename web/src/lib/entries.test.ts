@@ -18,6 +18,9 @@ describe('entries helpers', () => {
 		expect(hasCpeFilter(emptyFilters)).toBe(false);
 		expect(cpeFilterPreview('a', 'apache', 'http_server')).toBe('cpe:2.3:a:apache:http_server:*:*:*:*:*:*:*:*');
 		expect(cpeFilterPreview('a', 'apache', '')).toBe('cpe:2.3:a:apache:*:*:*:*:*:*:*:*:*');
+		expect(cpeFilterPreview('o', 'linux', 'linux_kernel')).toBe('cpe:2.3:o:linux:linux_kernel:*:*:*:*:*:*:*:*');
+		expect(cpeFilterPreview('h', 'cisco', '')).toBe('cpe:2.3:h:cisco:*:*:*:*:*:*:*:*:*');
+		expect(cpeFilterPreview('', '', '')).toBe('cpe:2.3:*:*:*:*:*:*:*:*:*:*:*');
 	});
 	it('labels methods and sources', () => {
 		expect(methodLabel('scriptSrc')).toBe('Script address');

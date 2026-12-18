@@ -24,7 +24,7 @@ WHERE cn.vendor_key = $1::text AND cn.product_key = $2::text AND c.state = 'publ
   AND ($6::text = '' OR ($6::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $6::text)
   AND (NOT $7::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
-      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+      JOIN product_cpes pc ON pc.cpe_part = lm.part AND pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id))
   AND ($8::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= $8::int))
 `
 
@@ -68,7 +68,7 @@ WHERE c.state = 'published'
   AND ($5::text = '' OR ($5::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $5::text)
   AND (NOT $6::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
-      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+      JOIN product_cpes pc ON pc.cpe_part = lm.part AND pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id))
   AND ($7::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= $7::int))
 `
 
@@ -296,7 +296,7 @@ WHERE cn.vendor_key = $1::text AND cn.product_key = $2::text AND c.state = 'publ
   AND ($6::text = '' OR ($6::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $6::text)
   AND (NOT $7::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
-      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+      JOIN product_cpes pc ON pc.cpe_part = lm.part AND pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id))
   AND ($8::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= $8::int))
 ORDER BY (CASE $9::text
         WHEN 'epss' THEN CASE WHEN $10::text = '' THEN e.score ELSE round(e.score, 2) END
@@ -416,7 +416,7 @@ WHERE c.state = 'published'
   AND ($5::text = '' OR ($5::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = $5::text)
   AND (NOT $6::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
-      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+      JOIN product_cpes pc ON pc.cpe_part = lm.part AND pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id))
   AND ($7::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= $7::int))
 ORDER BY (CASE $8::text
         WHEN 'epss' THEN CASE WHEN $9::text = '' THEN e.score ELSE round(e.score, 2) END

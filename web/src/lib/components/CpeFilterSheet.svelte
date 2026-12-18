@@ -228,7 +228,6 @@
 						id="cpe-vendor-trigger"
 						type="button"
 						variant="outline"
-						disabled={draftPart !== '' && draftPart !== 'a'}
 						class="w-full justify-between font-normal"
 						onclick={() => {
 							vendorDropdownOpen = !vendorDropdownOpen;
@@ -238,8 +237,6 @@
 						<span class="truncate {draftVendor ? 'font-mono text-xs font-medium' : 'text-muted-foreground'}">
 							{#if draftVendor}
 								{draftVendor}
-							{:else if draftPart !== '' && draftPart !== 'a'}
-								No vendors for part "{draftPart}"
 							{:else if loadingVendors}
 								Loading vendors...
 							{:else}

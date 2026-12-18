@@ -15,6 +15,7 @@ export type EntryRow = {
 	key: string;
 	name: string;
 	name_from: string; // "service" when the name is a service's display name
+	cpe_part: string; // the part (a, h or o) of the entry's primary CPE name
 	vendor: VendorRef | null;
 	categories: string[];
 	saas: boolean | null;
@@ -110,6 +111,7 @@ export type EntryDetail = {
 	protocol: boolean;
 	delivery: string;
 	pricing: string[];
+	cpe_part: string;
 	cpe_vendor: string;
 	cpe_product: string;
 	sources: string[];

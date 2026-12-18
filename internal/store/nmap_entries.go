@@ -339,16 +339,8 @@ func (s *Store) MapNmapEntryToProduct(ctx context.Context, req MapNmapEntryReque
 	if v, p := strings.TrimSpace(target.CpeVendor), strings.TrimSpace(target.CpeProduct); v != "" && p != "" {
 		hasUpstreamPrimary = true
 		// Only an application primary can equal the application name being mapped.
-		if uk, err := cpe.NewApplicationKey(v, p); err == nil {
-			rows, err := q.EntryCPEs(ctx, req.ProductKey)
-			if err != nil {
-				return NmapEntry{}, db.CleanError(err)
-			}
-			for _, row := range rows {
-				if row.CpePart == "a" && row.CpeVendor == uk.Vendor() && row.CpeProduct == uk.Product() {
-					upstreamPrimary = uk
-				}
-			}
+		if uk, err := cpe.NewApplicationKey(v, p); err == nil && target.CpePart == "a" {
+			upstreamPrimary = uk
 		}
 	}
 	for _, k := range wantCPEs {

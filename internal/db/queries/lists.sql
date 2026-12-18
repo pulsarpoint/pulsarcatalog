@@ -9,7 +9,7 @@
 -- wappalyzer); the icon filter is 'yes' (a stored file), 'no' or '' (any). The vendors list does
 -- the same with the vendor's logo.
 -- name: ListEntries :many
-SELECT p.key, p.name, p.name_from, p.vendor_key, v.name AS vendor_name, p.saas, p.oss, p.protocol, p.delivery, to_jsonb(p.sources) AS sources,
+SELECT p.key, p.name, p.name_from, p.cpe_part, p.vendor_key, v.name AS vendor_name, p.saas, p.oss, p.protocol, p.delivery, to_jsonb(p.sources) AS sources,
     p.methods, p.detection_count, p.service_count, p.disagreement_count, p.first_seen, p.retired_at,
     p.replaced_by, r.name AS replaced_by_name, p.icon,
     COALESCE((SELECT ir.sha256 FROM icon_refs ir WHERE ir.kind = 'product' AND ir.name = p.icon
@@ -23,7 +23,7 @@ WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
        OR EXISTS (SELECT 1 FROM product_cpes pc WHERE pc.product_key = p.key AND (
            strpos(lower(pc.cpe_vendor), lower(@search::text)) > 0
            OR strpos(lower(pc.cpe_product), lower(@search::text)) > 0
-           OR strpos(lower('cpe:2.3:a:' || pc.cpe_vendor || ':' || pc.cpe_product), lower(@search::text)) > 0
+           OR strpos(lower('cpe:2.3:' || pc.cpe_part || ':' || pc.cpe_vendor || ':' || pc.cpe_product), lower(@search::text)) > 0
        ))
        OR strpos(lower(COALESCE(v.name, '')), lower(@search::text)) > 0)
   AND (
@@ -35,10 +35,10 @@ WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
   AND (
       (@cpe_part::text = '' AND @cpe_vendor::text = '' AND @cpe_product::text = '')
       OR (
-          (@cpe_part::text = '' OR @cpe_part::text = 'a')
-          AND EXISTS (
+          EXISTS (
               SELECT 1 FROM product_cpes pc
               WHERE pc.product_key = p.key
+                AND (@cpe_part::text = '' OR pc.cpe_part = @cpe_part::text)
                 AND (@cpe_vendor::text = '' OR pc.cpe_vendor = @cpe_vendor::text)
                 AND (@cpe_product::text = '' OR pc.cpe_product = @cpe_product::text)
           )
@@ -71,7 +71,7 @@ WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
        OR EXISTS (SELECT 1 FROM product_cpes pc WHERE pc.product_key = p.key AND (
            strpos(lower(pc.cpe_vendor), lower(@search::text)) > 0
            OR strpos(lower(pc.cpe_product), lower(@search::text)) > 0
-           OR strpos(lower('cpe:2.3:a:' || pc.cpe_vendor || ':' || pc.cpe_product), lower(@search::text)) > 0
+           OR strpos(lower('cpe:2.3:' || pc.cpe_part || ':' || pc.cpe_vendor || ':' || pc.cpe_product), lower(@search::text)) > 0
        ))
        OR strpos(lower(COALESCE(v.name, '')), lower(@search::text)) > 0)
   AND (
@@ -83,10 +83,10 @@ WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
   AND (
       (@cpe_part::text = '' AND @cpe_vendor::text = '' AND @cpe_product::text = '')
       OR (
-          (@cpe_part::text = '' OR @cpe_part::text = 'a')
-          AND EXISTS (
+          EXISTS (
               SELECT 1 FROM product_cpes pc
               WHERE pc.product_key = p.key
+                AND (@cpe_part::text = '' OR pc.cpe_part = @cpe_part::text)
                 AND (@cpe_vendor::text = '' OR pc.cpe_vendor = @cpe_vendor::text)
                 AND (@cpe_product::text = '' OR pc.cpe_product = @cpe_product::text)
           )
@@ -111,17 +111,20 @@ WHERE EXISTS (SELECT 1 FROM product_categories pc JOIN products p ON p.key = pc.
               WHERE pc.category_id = c.id AND p.retired_at IS NULL)
 ORDER BY lower(c.name), c.id;
 
--- name: CountProductsWithAppCPE :one
-SELECT count(DISTINCT pc.product_key)::bigint
+-- name: CountProductsByCPEPart :many
+SELECT pc.cpe_part AS part, count(DISTINCT pc.product_key)::bigint AS count
 FROM product_cpes pc
 JOIN products p ON p.key = pc.product_key
-WHERE (@retired::boolean = (p.retired_at IS NOT NULL));
+WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
+GROUP BY pc.cpe_part
+ORDER BY pc.cpe_part;
 
 -- name: FilterCPEVendors :many
 SELECT pc.cpe_vendor AS value, count(DISTINCT pc.product_key)::bigint AS count
 FROM product_cpes pc
 JOIN products p ON p.key = pc.product_key
 WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
+  AND (@cpe_part::text = '' OR pc.cpe_part = @cpe_part::text)
   AND (@search::text = '' OR strpos(lower(pc.cpe_vendor), lower(@search::text)) > 0)
 GROUP BY pc.cpe_vendor
 ORDER BY pc.cpe_vendor COLLATE "C"
@@ -132,6 +135,7 @@ SELECT pc.cpe_product AS value, count(DISTINCT pc.product_key)::bigint AS count
 FROM product_cpes pc
 JOIN products p ON p.key = pc.product_key
 WHERE (@retired::boolean = (p.retired_at IS NOT NULL))
+  AND (@cpe_part::text = '' OR pc.cpe_part = @cpe_part::text)
   AND pc.cpe_vendor = @cpe_vendor::text
   AND (@search::text = '' OR strpos(lower(pc.cpe_product), lower(@search::text)) > 0)
 GROUP BY pc.cpe_product
@@ -142,7 +146,7 @@ LIMIT 200;
 
 -- name: EntryProduct :one
 SELECT p.key, p.name, p.name_from, p.description, p.website, p.icon, p.saas, p.oss, p.protocol, p.delivery, to_jsonb(p.pricing) AS pricing,
-    p.cpe_vendor, p.cpe_product, to_jsonb(p.sources) AS sources, p.methods, p.detection_count, p.service_count, p.disagreement_count,
+    p.cpe_part, p.cpe_vendor, p.cpe_product, to_jsonb(p.sources) AS sources, p.methods, p.detection_count, p.service_count, p.disagreement_count,
     p.first_seen, p.retired_at, p.vendor_key, v.name AS vendor_name, p.replaced_by, r.name AS replaced_by_name,
     COALESCE((SELECT ir.sha256 FROM icon_refs ir WHERE ir.kind = 'product' AND ir.name = p.icon
         ORDER BY array_position(ARRAY['local', 'custom', 'wappalyzer']::text[], ir.source), ir.source LIMIT 1), '')::text AS icon_sha256
