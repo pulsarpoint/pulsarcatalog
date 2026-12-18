@@ -105,7 +105,7 @@ func TestMeasureARealVersionWithIcons(t *testing.T) {
 
 	svc := catalog.New(f.st, func() time.Time { return fixtureTime })
 	start = time.Now()
-	snap, _, err := f.st.PublishSnapshot(ctx, publish.Options{})
+	snap, _, err := f.st.PublishSnapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -211,17 +211,10 @@ var GoMethods = []string{"asn", "certificate", "dns_label", "dns_record", "envel
 // evaluated rules are the page rules.
 var PageMethods = []string{"cookies", "css", "dom", "headers", "html", "js", "meta", "scriptSrc", "scripts", "text", "url", "xhr"}
 
-// Options are the settings of a build.
-type Options struct {
-	// NonApplicationCPEs publishes a product's operating-system and hardware CPE names
-	// (PC_PUBLISH_OS_CPES). Off, only the names of part "a" are published.
-	NonApplicationCPEs bool
-}
-
 // Build reads the snapshot from the joined tables with q. For a consistent read, q works
 // in one transaction. sources (source → the version merged) is copied in as it is. Version,
 // CreatedAt and ContentSHA256 are left zero.
-func Build(ctx context.Context, q *dbq.Queries, sources map[string]string, opts Options) (Snapshot, Report, error) {
+func Build(ctx context.Context, q *dbq.Queries, sources map[string]string) (Snapshot, Report, error) {
 	s := Snapshot{Format: Format, Sources: map[string]string{}}
 	maps.Copy(s.Sources, sources)
 	fail := func(what string, err error) (Snapshot, Report, error) {
@@ -258,7 +251,7 @@ func Build(ctx context.Context, q *dbq.Queries, sources map[string]string, opts 
 		s.Categories = append(s.Categories, Category{ID: int(c.ID), Name: c.Name, Groups: groups, Priority: int(c.Priority)})
 	}
 
-	if s.Products, err = products(ctx, q, opts); err != nil {
+	if s.Products, err = products(ctx, q); err != nil {
 		return fail("products", err)
 	}
 
@@ -414,7 +407,7 @@ func icons(ctx context.Context, q *dbq.Queries, products []Product, vendors []Ve
 
 // products reads every product, living and retired, with its names, aliases, categories,
 // canonical product-level CPEs, and scoped Nmap aliases.
-func products(ctx context.Context, q *dbq.Queries, opts Options) ([]Product, error) {
+func products(ctx context.Context, q *dbq.Queries) ([]Product, error) {
 	rows, err := q.PublishProducts(ctx)
 	if err != nil {
 		return nil, err
@@ -449,9 +442,6 @@ func products(ctx context.Context, q *dbq.Queries, opts Options) ([]Product, err
 		return nil, err
 	}
 	for _, c := range cpeRows {
-		if c.CpePart != "a" && !opts.NonApplicationCPEs {
-			continue
-		}
 		pk, err := cpe.NewProductKey(c.CpePart, c.CpeVendor, c.CpeProduct)
 		if err != nil {
 			continue

@@ -136,7 +136,6 @@ func openCatalog(cfg *config.Config, st *store.Store, opts ...catalog.Option) *c
 	return catalog.New(st, time.Now, append([]catalog.Option{
 		catalog.WithKey(cfg.SecretKey),
 		catalog.WithOpener(openTarget),
-		catalog.WithPublishOptions(publish.Options{NonApplicationCPEs: cfg.PublishOSCPEs}),
 		catalog.WithBackupBucket(cfg.BackupS3.Endpoint, cfg.BackupS3.Bucket),
 	}, opts...)...)
 }

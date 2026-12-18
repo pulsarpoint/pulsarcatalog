@@ -48,11 +48,6 @@ type Config struct {
 	// imported once a day by themselves; "off" (false, a development stack), serve's tick leaves
 	// them alone and only "Import now" imports one. Production does not set it.
 	SecuritySchedule bool
-
-	// PublishOSCPEs is PC_PUBLISH_OS_CPES: "on" (true), a product's operating-system and hardware
-	// CPE names are published besides its application names; unset or "off" (false), only the
-	// application names are. It stays off until every reader accepts names other than "a".
-	PublishOSCPEs bool
 }
 
 // DefaultBackupPrefix is the prefix of the dumps when PC_BACKUP_S3_PREFIX is not set.
@@ -97,13 +92,6 @@ func Load() (*Config, error) {
 	case "off":
 	default:
 		return nil, errors.New(`PC_SECURITY_SCHEDULE must be "on" or "off" (unset is "on")`)
-	}
-	switch os.Getenv("PC_PUBLISH_OS_CPES") {
-	case "", "off":
-	case "on":
-		c.PublishOSCPEs = true
-	default:
-		return nil, errors.New(`PC_PUBLISH_OS_CPES must be "on" or "off" (unset is "off")`)
 	}
 	if h := os.Getenv("PC_SECRET_KEY"); h != "" {
 		k, err := secret.ParseKey(h)

@@ -134,23 +134,3 @@ func TestLoadSecuritySchedule(t *testing.T) {
 		}
 	}
 }
-
-// PC_PUBLISH_OS_CPES: unset or "off" publishes only application names, "on" the others too;
-// any other value is refused naming the setting and its two values.
-func TestLoadPublishOSCPEs(t *testing.T) {
-	t.Setenv("PC_DATABASE_URL", "postgres://x")
-	for value, want := range map[string]bool{"": false, "off": false, "on": true} {
-		t.Setenv("PC_PUBLISH_OS_CPES", value)
-		c, err := config.Load()
-		if err != nil || c.PublishOSCPEs != want {
-			t.Errorf("%q: %v %v", value, c, err)
-		}
-	}
-	for _, bad := range []string{"ON", "true", "1"} {
-		t.Setenv("PC_PUBLISH_OS_CPES", bad)
-		_, err := config.Load()
-		if err == nil || err.Error() != `PC_PUBLISH_OS_CPES must be "on" or "off" (unset is "off")` {
-			t.Errorf("%q: %v", bad, err)
-		}
-	}
-}

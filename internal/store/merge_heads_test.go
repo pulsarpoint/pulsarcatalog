@@ -9,7 +9,6 @@ import (
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/db"
 	"github.com/pulsarpoint/pulsarcatalog/internal/db/dbtest"
-	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 	"github.com/pulsarpoint/pulsarcatalog/internal/sources/local"
 )
@@ -49,7 +48,7 @@ func TestMergePublishesExactSourceVersions(t *testing.T) {
 	if _, err := st.Merge(ctx, wBefore.ID, now); err != nil {
 		t.Fatal(err)
 	}
-	snap1, _, err := st.PublishSnapshot(ctx, publish.Options{})
+	snap1, _, err := st.PublishSnapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +72,7 @@ func TestMergePublishesExactSourceVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	snap2, _, err := st.PublishSnapshot(ctx, publish.Options{})
+	snap2, _, err := st.PublishSnapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +125,7 @@ func TestMergePublishesExactSourceVersions(t *testing.T) {
 	if _, err := st.Merge(ctx, idEarly, now.Add(5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	snap3, _, err := st.PublishSnapshot(ctx, publish.Options{})
+	snap3, _, err := st.PublishSnapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +144,7 @@ func TestMergePublishesExactSourceVersions(t *testing.T) {
 	}
 	st.beforeDetections = nil
 
-	snap4, _, err := st.PublishSnapshot(ctx, publish.Options{})
+	snap4, _, err := st.PublishSnapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

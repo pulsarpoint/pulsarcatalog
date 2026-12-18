@@ -48,9 +48,6 @@ type Service struct {
 	open  func(publish.S3) (*blob.Bucket, error)
 	logf  func(format string, args ...any)
 
-	// publishOpts is how the snapshot is built.
-	publishOpts publish.Options
-
 	// the backup bucket, which is never a target
 	backupEndpoint, backupBucket string
 
@@ -91,9 +88,6 @@ func WithOpener(open func(publish.S3) (*blob.Bucket, error)) Option {
 func WithBackupBucket(endpoint, bucket string) Option {
 	return func(s *Service) { s.backupEndpoint, s.backupBucket = endpoint, bucket }
 }
-
-// WithPublishOptions sets how the snapshot is built (PC_PUBLISH_OS_CPES).
-func WithPublishOptions(o publish.Options) Option { return func(s *Service) { s.publishOpts = o } }
 
 // WithLog sets where the background pushes log (serve's log); slog by default.
 func WithLog(logf func(format string, args ...any)) Option { return func(s *Service) { s.logf = logf } }
@@ -363,7 +357,7 @@ func (s *Service) cycle(ctx context.Context, lock *store.PublishLock) (int64, er
 }
 
 func (s *Service) make(ctx context.Context, lock *store.PublishLock) (int64, error) {
-	snap, rep, err := s.st.PublishSnapshot(ctx, s.publishOpts)
+	snap, rep, err := s.st.PublishSnapshot(ctx)
 	if err != nil {
 		return 0, err
 	}

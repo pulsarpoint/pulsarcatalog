@@ -32,7 +32,7 @@ func TestPublishProductCPEsAndNmapAliases(t *testing.T) {
 
 	// 1. Build always emits sorted canonical CPEs and sorted nmap_aliases (and non-nil
 	// empty slices for products with none).
-	snap, _, err := publish.Build(t.Context(), e.q, sources, publish.Options{})
+	snap, _, err := publish.Build(t.Context(), e.q, sources)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestPublishProductCPEsAndNmapAliases(t *testing.T) {
 			}`),
 		),
 	)
-	snap2, _, err := publish.Build(t.Context(), e.q, sources, publish.Options{})
+	snap2, _, err := publish.Build(t.Context(), e.q, sources)
 	if err != nil {
 		t.Fatal(err)
 	}

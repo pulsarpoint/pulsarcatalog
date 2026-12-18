@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/pulsarpoint/pulsarcatalog/internal/merge"
-	"github.com/pulsarpoint/pulsarcatalog/internal/publish"
 	"github.com/pulsarpoint/pulsarcatalog/internal/source"
 )
 
@@ -15,7 +14,7 @@ const (
 )
 
 // An a: name and an o: name with the same vendor and product are two names, each owned by its
-// product, shown and published with its own part; the switch decides whether o: names are published.
+// product, shown and published with its own part; the publisher writes each with its part.
 func TestAProductCPENameKeepsItsPart(t *testing.T) {
 	st := newStore(t)
 	p1, p2 := product("p1", "norm:p1"), product("p2", "norm:p2")
@@ -41,26 +40,18 @@ func TestAProductCPENameKeepsItsPart(t *testing.T) {
 		}
 	}
 
-	published := func(opts publish.Options) map[string][]string {
-		snap, _, err := st.PublishSnapshot(t.Context(), opts)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out := map[string][]string{}
-		for _, p := range snap.Products {
-			if p.CPEs == nil {
-				t.Fatalf("%s: nil CPEs", p.Key)
-			}
-			out[p.Key] = *p.CPEs
-		}
-		return out
+	snap, _, err := st.PublishSnapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
 	}
-	off := published(publish.Options{})
-	if !slices.Equal(off["p1"], []string{appUbuntu}) || len(off["p2"]) != 0 {
-		t.Errorf("switch off: %v", off)
+	published := map[string][]string{}
+	for _, p := range snap.Products {
+		if p.CPEs == nil {
+			t.Fatalf("%s: nil CPEs", p.Key)
+		}
+		published[p.Key] = *p.CPEs
 	}
-	on := published(publish.Options{NonApplicationCPEs: true})
-	if !slices.Equal(on["p1"], []string{appUbuntu}) || !slices.Equal(on["p2"], []string{osUbuntu}) {
-		t.Errorf("switch on: %v", on)
+	if !slices.Equal(published["p1"], []string{appUbuntu}) || !slices.Equal(published["p2"], []string{osUbuntu}) {
+		t.Errorf("published: %v", published)
 	}
 }
