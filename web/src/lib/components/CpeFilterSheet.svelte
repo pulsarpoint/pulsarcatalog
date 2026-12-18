@@ -10,7 +10,7 @@
 	import { Label } from '#lib/components/ui/label';
 	import { Separator } from '#lib/components/ui/separator';
 	import * as Sheet from '#lib/components/ui/sheet';
-	import { cpeFilterPreview } from '#lib/entries.js';
+	import { cpeFilterPreview, cpeSheetPart } from '#lib/entries.js';
 	import type { CPEOptions } from '#lib/types.js';
 
 	let {
@@ -96,7 +96,7 @@
 		if (open && !wasOpen) {
 			wasOpen = true;
 			untrack(() => {
-				draftPart = part || 'a';
+				draftPart = cpeSheetPart(part, vendor, product);
 				draftVendor = vendor;
 				draftProduct = product;
 				vendorSearch = '';

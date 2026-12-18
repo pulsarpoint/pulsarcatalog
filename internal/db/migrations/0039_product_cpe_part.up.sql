@@ -1,9 +1,11 @@
 -- A product may own operating-system (o) and hardware (h) CPE names besides application (a) ones.
 ALTER TABLE product_cpes ADD COLUMN cpe_part TEXT NOT NULL DEFAULT 'a' CHECK (cpe_part IN ('a', 'o', 'h'));
 ALTER TABLE product_cpes DROP CONSTRAINT product_cpes_pkey;
-ALTER TABLE product_cpes ADD PRIMARY KEY (cpe_part, cpe_vendor, cpe_product);
+-- Vendor and product come first, as in sec_cpe_matches_product (vendor, product, part): the CVE
+-- lists join the two in that order and must not sort this table to do it.
+ALTER TABLE product_cpes ADD PRIMARY KEY (cpe_vendor, cpe_product, cpe_part);
 DROP INDEX product_cpes_product_idx;
-CREATE INDEX product_cpes_product_idx ON product_cpes (product_key, cpe_part, cpe_vendor, cpe_product);
+CREATE INDEX product_cpes_product_idx ON product_cpes (product_key, cpe_vendor, cpe_product, cpe_part);
 
 -- The part of products.cpe_vendor/cpe_product; it means something only when cpe_vendor <> ''.
 ALTER TABLE products ADD COLUMN cpe_part TEXT NOT NULL DEFAULT 'a' CHECK (cpe_part IN ('a', 'o', 'h'));

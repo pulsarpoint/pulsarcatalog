@@ -37,6 +37,14 @@ export function cpeFilterPreview(part: string, vendor: string, product: string):
 	return `cpe:2.3:${part || '*'}:${vendor || '*'}:${product || '*'}:*:*:*:*:*:*:*:*`;
 }
 
+/**
+ * The part the CPE filter sheet opens with. With no CPE filter it is application (a), the usual
+ * choice; an active filter keeps its part, and an empty part there means any part.
+ */
+export function cpeSheetPart(part: string, vendor: string, product: string): string {
+	return part || vendor || product ? part : 'a';
+}
+
 /** The query the API takes: the same names as the address. */
 export function filtersToParams(f: EntryFilters, page: number): URLSearchParams {
 	const p = new URLSearchParams();
