@@ -268,12 +268,13 @@ func (q *Queries) PublishProductAliases(ctx context.Context) ([]PublishProductAl
 }
 
 const publishProductCPEs = `-- name: PublishProductCPEs :many
-SELECT product_key, cpe_vendor, cpe_product FROM product_cpes
-ORDER BY product_key COLLATE "C", cpe_vendor COLLATE "C", cpe_product COLLATE "C"
+SELECT product_key, cpe_part, cpe_vendor, cpe_product FROM product_cpes
+ORDER BY product_key COLLATE "C", cpe_part COLLATE "C", cpe_vendor COLLATE "C", cpe_product COLLATE "C"
 `
 
 type PublishProductCPEsRow struct {
 	ProductKey string
+	CpePart    string
 	CpeVendor  string
 	CpeProduct string
 }
@@ -287,7 +288,12 @@ func (q *Queries) PublishProductCPEs(ctx context.Context) ([]PublishProductCPEsR
 	items := []PublishProductCPEsRow{}
 	for rows.Next() {
 		var i PublishProductCPEsRow
-		if err := rows.Scan(&i.ProductKey, &i.CpeVendor, &i.CpeProduct); err != nil {
+		if err := rows.Scan(
+			&i.ProductKey,
+			&i.CpePart,
+			&i.CpeVendor,
+			&i.CpeProduct,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

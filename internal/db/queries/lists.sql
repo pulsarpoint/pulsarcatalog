@@ -195,10 +195,10 @@ WHERE psr.product_key = $1
 ORDER BY psr.source COLLATE "C", psr.record_kind COLLATE "C", psr.record_key COLLATE "C";
 
 -- name: EntryCPEs :many
-SELECT cpe_vendor, cpe_product, source
+SELECT cpe_part, cpe_vendor, cpe_product, source
 FROM product_cpes
 WHERE product_key = $1
-ORDER BY cpe_vendor COLLATE "C", cpe_product COLLATE "C";
+ORDER BY cpe_part COLLATE "C", cpe_vendor COLLATE "C", cpe_product COLLATE "C";
 
 -- name: EntryNmapAliases :many
 SELECT alias

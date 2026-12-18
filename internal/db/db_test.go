@@ -677,3 +677,68 @@ func TestTheSecurityListIndexesMigrationGoesDownAndUp(t *testing.T) {
 		t.Errorf("indexes after up again: %d, want 5", n)
 	}
 }
+
+// 0039: a product's CPE name carries its part. Up keeps the names of part a; two names with the
+// same vendor and product but another part are two rows; going down drops the names of another
+// part and the product's pair, and the views join on part a again.
+func TestTheCPEPartMigrationGoesDownAndUp(t *testing.T) {
+	dsn := dbtest.NewEmpty(t)
+	if err := db.MigrateTo(t.Context(), dsn, 38); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	exec := func(q string) {
+		t.Helper()
+		if _, err := d.ExecContext(t.Context(), q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`INSERT INTO products (key, identity_key, name, name_from, cpe_vendor, cpe_product, first_seen) VALUES
+		('p1', 'norm:p1', 'P1', 'product', 'canonical', 'ubuntu_linux', now()),
+		('p2', 'norm:p2', 'P2', 'product', '', '', now())`)
+	exec(`INSERT INTO product_cpes (cpe_vendor, cpe_product, product_key, source) VALUES ('canonical', 'ubuntu_linux', 'p1', 'local')`)
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	one := func(q string) string {
+		t.Helper()
+		var got string
+		if err := d.QueryRowContext(t.Context(), q).Scan(&got); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		return got
+	}
+	if got := one(`SELECT cpe_part FROM product_cpes`); got != "a" {
+		t.Fatalf("after up the name has part %q", got)
+	}
+	exec(`INSERT INTO product_cpes (cpe_part, cpe_vendor, cpe_product, product_key, source) VALUES ('o', 'canonical', 'ubuntu_linux', 'p2', 'local')`)
+	exec(`UPDATE products SET cpe_part = 'o', cpe_vendor = 'canonical', cpe_product = 'ubuntu_linux' WHERE key = 'p2'`)
+	if _, err := d.ExecContext(t.Context(), `INSERT INTO product_cpes (cpe_part, cpe_vendor, cpe_product, product_key, source) VALUES ('a', 'canonical', 'ubuntu_linux', 'p2', 'local')`); err == nil {
+		t.Error("the same a: name has two owners")
+	}
+	if _, err := d.ExecContext(t.Context(), `INSERT INTO product_cpes (cpe_part, cpe_vendor, cpe_product, product_key, source) VALUES ('x', 'v', 'p', 'p2', 'local')`); err == nil {
+		t.Error("a part x is accepted")
+	}
+	if err := db.MigrateTo(t.Context(), dsn, 38); err != nil {
+		t.Fatal(err)
+	}
+	if got := one(`SELECT string_agg(product_key || ':' || cpe_vendor, ' ') FROM product_cpes`); got != "p1:canonical" {
+		t.Errorf("after down: %q", got)
+	}
+	if got := one(`SELECT string_agg(key || '=' || cpe_vendor || '/' || cpe_product, ' ' ORDER BY key) FROM products`); got != "p1=canonical/ubuntu_linux p2=/" {
+		t.Errorf("after down the products: %q", got)
+	}
+	if got := one(`SELECT count(*) FROM information_schema.columns WHERE column_name = 'cpe_part'`); got != "0" {
+		t.Errorf("after down %s cpe_part columns", got)
+	}
+	if got := one(`SELECT count(*) FROM pg_views WHERE viewname IN ('sec_product_cves', 'sec_product_eol')`); got != "2" {
+		t.Errorf("after down %s views", got)
+	}
+	if err := db.Migrate(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+}

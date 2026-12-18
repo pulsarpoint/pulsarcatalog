@@ -109,6 +109,12 @@ location, each on its own: a target that fails or hangs holds back neither the o
 import, a merge or a person's request; it shows its last error and is tried again on every
 5-minute tick and by its Publish button.
 
+`PC_PUBLISH_OS_CPES` (`pulsarcatalog_publish_os_cpes`, `off` unless set to true in group_vars) decides
+whether a product's operating-system (`o`) and hardware (`h`) CPE names are published besides its
+application (`a`) names. Keep it off until every reader of the catalogue accepts names other than
+`a`: an older PulsarProtect refuses the whole catalogue and keeps the version it had. Turning it on
+(or off) changes what is published, so the next publish is a new version.
+
 - The key a target is given needs to read, list and write under its prefix (`v1/latest.json`,
   `v1/versions/`, `v1/icons/`; the list is for Publish's repair of icon objects). Readers get
   keys of their own: PulsarProtect a read-only key on the R2 target, companycollect's services

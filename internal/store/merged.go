@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -195,6 +196,7 @@ type (
 		Pricing           []string       `json:"pricing"`
 		CPEVendor         string         `json:"cpe_vendor"`
 		CPEProduct        string         `json:"cpe_product"`
+		CPEPart           string         `json:"cpe_part"`
 		Sources           []string       `json:"sources"`
 		Methods           map[string]int `json:"methods"`
 		DetectionCount    int            `json:"detection_count"`
@@ -212,6 +214,7 @@ type (
 		Source     string `json:"source"`
 	}
 	productCPERow struct {
+		CPEPart    string `json:"cpe_part"`
 		CPEVendor  string `json:"cpe_vendor"`
 		CPEProduct string `json:"cpe_product"`
 		ProductKey string `json:"product_key"`
@@ -402,7 +405,7 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 		}
 		products = append(products, productRow{Key: p.Key, IdentityKey: p.IdentityKey, VendorKey: p.VendorKey, Name: p.Name,
 			NameFrom: p.NameFrom, Description: p.Description, Website: p.Website, Icon: p.Icon, SaaS: p.SaaS, OSS: p.OSS,
-			Protocol: p.Protocol, Delivery: p.Delivery, Pricing: list(p.Pricing), CPEVendor: p.CPEVendor, CPEProduct: p.CPEProduct,
+			Protocol: p.Protocol, Delivery: p.Delivery, Pricing: list(p.Pricing), CPEVendor: p.CPEVendor, CPEProduct: p.CPEProduct, CPEPart: cmp.Or(p.CPEPart, "a"),
 			Sources: list(p.Sources), Methods: m, DetectionCount: evaluated[p.Key], ServiceCount: len(p.Services),
 			DisagreementCount: disagreements(p.Fields)})
 		for _, n := range p.Names {
@@ -412,7 +415,7 @@ func (s *Store) writeResult(ctx context.Context, q *dbq.Queries, res merge.Resul
 			aliases = append(aliases, aliasRow{ProductKey: p.Key, Alias: a.Name, Source: a.Source})
 		}
 		for _, c := range p.CPEs {
-			productCPEs = append(productCPEs, productCPERow{CPEVendor: c.Vendor, CPEProduct: c.Product, ProductKey: p.Key, Source: c.Source})
+			productCPEs = append(productCPEs, productCPERow{CPEPart: cmp.Or(c.Part, "a"), CPEVendor: c.Vendor, CPEProduct: c.Product, ProductKey: p.Key, Source: c.Source})
 		}
 		for _, na := range p.NmapAliases {
 			productNmapAls = append(productNmapAls, productNmapAliasRow{Normalized: na.Normalized, Alias: na.Alias, ProductKey: p.Key})

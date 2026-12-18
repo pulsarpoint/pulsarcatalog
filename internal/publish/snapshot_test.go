@@ -60,7 +60,7 @@ func (e env) load(t *testing.T, batches ...source.Batch) merge.Report {
 
 func (e env) build(t *testing.T) (publish.Snapshot, publish.Report) {
 	t.Helper()
-	s, rep, err := publish.Build(t.Context(), e.q, map[string]string{source.Wappalyzer: strings.Repeat("a", 40)})
+	s, rep, err := publish.Build(t.Context(), e.q, map[string]string{source.Wappalyzer: strings.Repeat("a", 40)}, publish.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

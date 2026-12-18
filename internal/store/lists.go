@@ -463,8 +463,8 @@ func (s *Store) Entry(ctx context.Context, key string) (EntryDetail, error) {
 	}
 	d.CPEs = make([]string, 0, len(cpes))
 	for _, c := range cpes {
-		if ak, err := cpe.NewApplicationKey(c.CpeVendor, c.CpeProduct); err == nil {
-			d.CPEs = append(d.CPEs, ak.FormattedString())
+		if pk, err := cpe.NewProductKey(c.CpePart, c.CpeVendor, c.CpeProduct); err == nil {
+			d.CPEs = append(d.CPEs, pk.FormattedString())
 		}
 	}
 	nmapAliases, err := s.q.EntryNmapAliases(ctx, key)

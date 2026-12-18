@@ -293,7 +293,7 @@ func candidateCPEs(p *Product, pp *local.Product, hasPP bool) []ProductCPE {
 	}
 	out := make([]ProductCPE, 0, len(byKey))
 	for k, src := range byKey {
-		out = append(out, ProductCPE{Vendor: k.Vendor(), Product: k.Product(), Source: src})
+		out = append(out, ProductCPE{Part: "a", Vendor: k.Vendor(), Product: k.Product(), Source: src})
 	}
 	slices.SortFunc(out, func(a, b ProductCPE) int {
 		return cmp.Or(strings.Compare(a.Vendor, b.Vendor), strings.Compare(a.Product, b.Product))

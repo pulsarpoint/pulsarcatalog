@@ -90,6 +90,7 @@ type Product struct {
 	Names                                             []DeclaredName
 	VendorKey                                         string // "" = none
 	Description, Website, Icon, CPEVendor, CPEProduct string
+	CPEPart                                           string // part of the CPEVendor/CPEProduct pair; means something only when CPEVendor is set
 	Pricing                                           []string
 	SaaS, OSS                                         *bool
 	Protocol                                          bool
@@ -118,6 +119,7 @@ type Alias struct{ Name, Source string }
 
 // ProductCPE is one approved, non-contested application CPE pair for a living product.
 type ProductCPE struct {
+	Part    string
 	Vendor  string
 	Product string
 	Source  string

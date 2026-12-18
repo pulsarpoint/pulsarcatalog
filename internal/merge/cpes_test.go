@@ -22,8 +22,8 @@ func TestMergeCollectsCPEsAndNmapAliasesWithoutPollutingAliases(t *testing.T) {
 
 	p := productNamed(t, r, "Nginx")
 	wantCPEs := []merge.ProductCPE{
-		{Vendor: "f5", Product: "nginx", Source: source.Local},
-		{Vendor: "igor_sysoev", Product: "nginx", Source: source.Local},
+		{Part: "a", Vendor: "f5", Product: "nginx", Source: source.Local},
+		{Part: "a", Vendor: "igor_sysoev", Product: "nginx", Source: source.Local},
 	}
 	if !slices.Equal(p.CPEs, wantCPEs) {
 		t.Fatalf("CPEs = %+v, want %+v", p.CPEs, wantCPEs)

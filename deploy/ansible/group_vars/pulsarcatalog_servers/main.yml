@@ -26,3 +26,5 @@ pulsarcatalog_backup_s3:
   secret_key: "{{ vault_pulsarcatalog_backup_s3_secret_key | default('') }}"
 # The prefix of the dumps in the backup bucket (shared with PulsarProtect's backups).
 pulsarcatalog_backup_s3_prefix: pulsarcatalog/
+# Publish a product's operating-system and hardware CPE names too (PC_PUBLISH_OS_CPES); keep false until every reader accepts them.
+pulsarcatalog_publish_os_cpes: false

@@ -249,13 +249,14 @@ func (q *Queries) EntryAliases(ctx context.Context, productKey string) ([]EntryA
 }
 
 const entryCPEs = `-- name: EntryCPEs :many
-SELECT cpe_vendor, cpe_product, source
+SELECT cpe_part, cpe_vendor, cpe_product, source
 FROM product_cpes
 WHERE product_key = $1
-ORDER BY cpe_vendor COLLATE "C", cpe_product COLLATE "C"
+ORDER BY cpe_part COLLATE "C", cpe_vendor COLLATE "C", cpe_product COLLATE "C"
 `
 
 type EntryCPEsRow struct {
+	CpePart    string
 	CpeVendor  string
 	CpeProduct string
 	Source     string
@@ -270,7 +271,12 @@ func (q *Queries) EntryCPEs(ctx context.Context, productKey string) ([]EntryCPEs
 	items := []EntryCPEsRow{}
 	for rows.Next() {
 		var i EntryCPEsRow
-		if err := rows.Scan(&i.CpeVendor, &i.CpeProduct, &i.Source); err != nil {
+		if err := rows.Scan(
+			&i.CpePart,
+			&i.CpeVendor,
+			&i.CpeProduct,
+			&i.Source,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

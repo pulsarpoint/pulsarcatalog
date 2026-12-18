@@ -140,7 +140,7 @@ func (s *Store) PublishState(ctx context.Context) (pending bool, lastError strin
 // PublishSnapshot builds the snapshot in one read-only REPEATABLE READ transaction, so every
 // table is read at the same moment. Its sources are the version of the newest merged import
 // of each source.
-func (s *Store) PublishSnapshot(ctx context.Context) (publish.Snapshot, publish.Report, error) {
+func (s *Store) PublishSnapshot(ctx context.Context, opts publish.Options) (publish.Snapshot, publish.Report, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return publish.Snapshot{}, publish.Report{}, db.CleanError(err)
@@ -155,7 +155,7 @@ func (s *Store) PublishSnapshot(ctx context.Context) (publish.Snapshot, publish.
 	for _, r := range rows {
 		sources[r.Source] = r.Version
 	}
-	return publish.Build(ctx, q, sources)
+	return publish.Build(ctx, q, sources, opts)
 }
 
 // NewestPublished returns the newest published version and its content hash; 0 and "" when

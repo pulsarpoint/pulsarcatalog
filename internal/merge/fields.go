@@ -265,7 +265,7 @@ func applyFields(p *Product, srcs []*srcFields, rep *Report) {
 		case "pricing":
 			p.Pricing = win.pricing
 		case "cpe":
-			p.CPEVendor, p.CPEProduct = win.cpeVendor, win.cpeProduct
+			p.CPEPart, p.CPEVendor, p.CPEProduct = "a", win.cpeVendor, win.cpeProduct
 		case "categories":
 			p.Categories = win.cats
 		}
