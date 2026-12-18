@@ -119,6 +119,7 @@ type srcFields struct {
 	text       map[string]string // field → its value as text; a field that is not set is not there
 	saas, oss  *bool
 	pricing    []string
+	cpePart    string
 	cpeVendor  string
 	cpeProduct string
 	cats       []int
@@ -150,10 +151,18 @@ func (s *srcFields) priced(pricing []string) {
 	}
 }
 
-func (s *srcFields) cpe(vendor, product string) {
+// cpe sets the source's CPE pair. The field text is vendor:product for an application and
+// part:vendor:product for any other part. An empty part means an application.
+func (s *srcFields) cpe(part, vendor, product string) {
 	if strings.TrimSpace(vendor) != "" && strings.TrimSpace(product) != "" {
-		s.cpeVendor, s.cpeProduct = vendor, product
+		if part == "" {
+			part = "a"
+		}
+		s.cpePart, s.cpeVendor, s.cpeProduct = part, vendor, product
 		s.text["cpe"] = vendor + ":" + product
+		if part != "a" {
+			s.text["cpe"] = part + ":" + s.text["cpe"]
+		}
 	}
 }
 
@@ -189,7 +198,7 @@ func (f *facts) sources(ci int) []*srcFields {
 			if p.CPEVendor != nil && p.CPEProduct != nil && strings.TrimSpace(*p.CPEVendor) == "" && strings.TrimSpace(*p.CPEProduct) == "" {
 				s.text["cpe"] = ""
 			} else {
-				s.cpe(deref(p.CPEVendor), deref(p.CPEProduct))
+				s.cpe(deref(p.CPEPart), deref(p.CPEVendor), deref(p.CPEProduct))
 			}
 			s.categories(p.Categories)
 		case source.Custom:
@@ -211,7 +220,7 @@ func (f *facts) sources(ci int) []*srcFields {
 			s.str("icon", t.Icon)
 			s.bools(t.SaaS, t.OSS)
 			s.priced(t.Pricing)
-			s.cpe(t.CPEVendor, t.CPEProduct)
+			s.cpe(t.CPEPart, t.CPEVendor, t.CPEProduct)
 			s.categories(t.Cats)
 		}
 		out = append(out, s)
@@ -265,7 +274,7 @@ func applyFields(p *Product, srcs []*srcFields, rep *Report) {
 		case "pricing":
 			p.Pricing = win.pricing
 		case "cpe":
-			p.CPEPart, p.CPEVendor, p.CPEProduct = "a", win.cpeVendor, win.cpeProduct
+			p.CPEPart, p.CPEVendor, p.CPEProduct = win.cpePart, win.cpeVendor, win.cpeProduct
 		case "categories":
 			p.Categories = win.cats
 		}

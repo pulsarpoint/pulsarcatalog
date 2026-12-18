@@ -385,6 +385,9 @@ func (s *Store) AcceptProposal(ctx context.Context, id int64, by string, now tim
 		// Refuse claiming an application CPE or Nmap alias already owned by another living product.
 		if cpes, err := local.ProductCPEKeys(prod); err == nil {
 			for _, k := range cpes {
+				if k.Part() != "a" {
+					continue // the owner query is by vendor and product, so it knows application names only
+				}
 				owner, err := q.LivingProductCPEOwner(ctx, dbq.LivingProductCPEOwnerParams{
 					CpeVendor: k.Vendor(), CpeProduct: k.Product(),
 				})

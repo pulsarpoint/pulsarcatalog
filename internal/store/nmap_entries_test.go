@@ -514,3 +514,70 @@ func TestUpstreamCPEPreservationAndUnmapRefusal(t *testing.T) {
 		t.Fatalf("upstream-foo primary CPE = %q:%q, want foo:daemon", upstream.CPEVendor, upstream.CPEProduct)
 	}
 }
+
+// An nmap entry is an application name: mapping it onto a product whose own pair is an o:
+// name adds it to cpe_aliases and leaves the pair and cpe_part alone; unmapping removes only it.
+func TestNmapMappingLeavesAnOSPairAlone(t *testing.T) {
+	d, err := db.Open(t.Context(), dbtest.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	st := store.New(d)
+	if _, err := st.ApplyLocal(t.Context(), folder(
+		rec("product", "os-c", `{"name":"OS C","cpe_part":"o","cpe_vendor":"foo","cpe_product":"daemon"}`),
+	), local.Pulled{}, "fp-init", at); err != nil {
+		t.Fatal(err)
+	}
+	nmapBatch, err := nmap.Parse([]byte(testNmapProbes), strings.Repeat("1", 40))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Import(t.Context(), nmapBatch, nil, "cli", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Merge(t.Context(), 0, at); err != nil {
+		t.Fatal(err)
+	}
+
+	const fooCPE = "cpe:2.3:a:foo:daemon:*:*:*:*:*:*:*:*"
+	const fooOS = "cpe:2.3:o:foo:daemon:*:*:*:*:*:*:*:*"
+	def := func() string {
+		exp, err := st.ExportLocal(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(exp.Definitions["os-c"])
+	}
+	if _, err := st.MapNmapEntryToProduct(t.Context(), store.MapNmapEntryRequest{
+		Kind: nmap.KindCPE, Key: fooCPE, ProductKey: "os-c",
+	}, "admin", at.Add(time.Minute)); err != nil {
+		t.Fatalf("map: %v", err)
+	}
+	got := def()
+	for _, want := range []string{`"cpe_part":"o"`, `"cpe_vendor":"foo"`, `"cpe_product":"daemon"`, `"cpe_aliases":["` + fooCPE + `"]`} {
+		if !strings.Contains(strings.ReplaceAll(got, " ", ""), want) {
+			t.Fatalf("after map, missing %s in %s", want, got)
+		}
+	}
+	e, err := st.Entry(t.Context(), "os-c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(e.CPEs, fooCPE) || !slices.Contains(e.CPEs, fooOS) {
+		t.Fatalf("CPEs = %v", e.CPEs)
+	}
+
+	if _, err := st.UnmapNmapEntry(t.Context(), nmap.KindCPE, fooCPE, "admin", at.Add(2*time.Minute)); err != nil {
+		t.Fatalf("unmap: %v", err)
+	}
+	got = strings.ReplaceAll(def(), " ", "")
+	for _, want := range []string{`"cpe_part":"o"`, `"cpe_vendor":"foo"`, `"cpe_product":"daemon"`} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("after unmap, missing %s in %s", want, got)
+		}
+	}
+	if strings.Contains(got, "cpe_aliases") {
+		t.Fatalf("alias not removed: %s", got)
+	}
+}

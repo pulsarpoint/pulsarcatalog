@@ -13,6 +13,7 @@ import (
 
 type Technology struct {
 	Name, Description, Website, Icon, CPEVendor, CPEProduct string
+	CPEPart                                                 string // "" without a usable CPE, else a, o or h
 	Cats                                                    []int
 	Pricing                                                 []string
 	SaaS, OSS                                               *bool
@@ -76,8 +77,8 @@ func Parse(name string, doc json.RawMessage) (Technology, []string, error) {
 		Name: name, Description: plain.Description, Website: plain.Website, Icon: plain.Icon,
 		Cats: plain.Cats, Pricing: plain.Pricing, SaaS: plain.SaaS, OSS: plain.OSS,
 	}
-	if v, p, ok := parseCPE(plain.CPE); ok {
-		t.CPEVendor, t.CPEProduct = v, p
+	if part, v, p, ok := parseCPE(plain.CPE); ok {
+		t.CPEPart, t.CPEVendor, t.CPEProduct = part, v, p
 	}
 
 	var odd []string
@@ -296,17 +297,17 @@ func firstByte(raw json.RawMessage) byte {
 }
 
 // parseCPE parses a Wappalyzer CPE string via the shared NISTIR 7695 parser and returns
-// its canonical lowercase application vendor and product when part is "a" and both are literals.
-func parseCPE(s string) (vendor, product string, ok bool) {
+// its part (a, o or h) and canonical lowercase vendor and product when both are literals.
+func parseCPE(s string) (part, vendor, product string, ok bool) {
 	n, err := cpe.Parse(strings.TrimSpace(s))
 	if err != nil {
-		return "", "", false
+		return "", "", "", false
 	}
-	k, ok := n.ApplicationKey()
+	k, ok := n.ProductKey()
 	if !ok {
-		return "", "", false
+		return "", "", "", false
 	}
-	return k.Vendor(), k.Product(), true
+	return k.Part(), k.Vendor(), k.Product(), true
 }
 
 // SplitTags cuts a pattern written with tags (`text\;version:\1\;confidence:50`) into the

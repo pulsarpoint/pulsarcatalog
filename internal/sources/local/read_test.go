@@ -384,9 +384,27 @@ func TestReadProductCPEAndNmapAliasValidation(t *testing.T) {
 			"cpe_aliases",
 		},
 		{
-			"os cpe_alias refused",
-			map[string]string{"x": `{"name":"X","cpe_aliases":["cpe:2.3:o:linux:linux_kernel:*:*:*:*:*:*:*:*"]}`},
-			"cpe_aliases",
+			"unknown cpe_part",
+			map[string]string{"x": `{"name":"X","cpe_part":"x","cpe_vendor":"v","cpe_product":"p"}`},
+			`cpe_part: unknown value "x"`,
+		},
+		{
+			"cpe_part without a pair",
+			map[string]string{"x": `{"name":"X","cpe_part":"o"}`},
+			"cpe_part is set but cpe_vendor and cpe_product are empty",
+		},
+		{
+			"cpe_part with a cleared pair",
+			map[string]string{"x": `{"name":"X","cpe_part":"o","cpe_vendor":"","cpe_product":""}`},
+			"cpe_part is set but cpe_vendor and cpe_product are empty",
+		},
+		{
+			"duplicate os cpe across products",
+			map[string]string{
+				"a": `{"name":"A","cpe_part":"o","cpe_vendor":"v","cpe_product":"p"}`,
+				"b": `{"name":"B","cpe_aliases":["cpe:2.3:o:v:p:*:*:*:*:*:*:*:*"]}`,
+			},
+			`cpe "cpe:2.3:o:v:p:*:*:*:*:*:*:*:*" is already claimed`,
 		},
 		{
 			"duplicate cpe across products",
@@ -427,7 +445,7 @@ func TestSeedNmapProductsResolveCleanly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	byCPE := map[cpe.ApplicationKey]string{}
+	byCPE := map[cpe.ProductKey]string{}
 	byNmapAlias := map[string]string{}
 	for _, r := range b.Records {
 		if r.Kind != local.KindProduct {
@@ -480,7 +498,7 @@ func TestSeedNmapProductsResolveCleanly(t *testing.T) {
 		if !ok {
 			t.Fatalf("%q: not an application key", raw)
 		}
-		if got := byCPE[k]; got != want {
+		if got := byCPE[k.ProductKey()]; got != want {
 			t.Errorf("CPE %q -> %q, want %q", raw, got, want)
 		}
 	}
@@ -578,5 +596,37 @@ func TestReadProductDeliveryAndServicesValidation(t *testing.T) {
 				t.Errorf("Read() err = %v, want substring %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestProductCPEKeysCarryThePart(t *testing.T) {
+	str := func(v string) *string { return &v }
+	k := func(part, v, p string) cpe.ProductKey {
+		key, err := cpe.NewProductKey(part, v, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	got, err := local.ProductCPEKeys(local.Product{CPEPart: str("o"), CPEVendor: str("linux"), CPEProduct: str("linux_kernel"),
+		CPEAliases: []string{"cpe:2.3:o:canonical:ubuntu_linux:*:*:*:*:*:*:*:*"}})
+	if err != nil || !slices.Equal(got, []cpe.ProductKey{k("o", "linux", "linux_kernel"), k("o", "canonical", "ubuntu_linux")}) {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	got, err = local.ProductCPEKeys(local.Product{CPEVendor: str("f5"), CPEProduct: str("nginx")})
+	if err != nil || !slices.Equal(got, []cpe.ProductKey{k("a", "f5", "nginx")}) {
+		t.Fatalf("got %v, %v", got, err)
+	}
+}
+
+func TestTheSameNameInTwoPartsIsNotADuplicate(t *testing.T) {
+	fsys := fstest.MapFS{
+		"protocols.json":  {Data: []byte(`["IMAP"]`)},
+		"pulled.json":     {Data: []byte(`{}`)},
+		"products/a.json": {Data: []byte(`{"name":"A","cpe_vendor":"v","cpe_product":"p"}`)},
+		"products/b.json": {Data: []byte(`{"name":"B","cpe_part":"o","cpe_vendor":"v","cpe_product":"p"}`)},
+	}
+	if _, err := local.Read(fsys); err != nil {
+		t.Fatal(err)
 	}
 }

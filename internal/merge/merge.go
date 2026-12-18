@@ -260,17 +260,17 @@ func Merge(records map[string][]source.Record, known Known) (Result, error) {
 	return res, nil
 }
 
-// candidateCPEs collects all valid, deduplicated application CPE keys for one living
-// product: its winning cpe_vendor/cpe_product pair plus any curated local cpe_aliases.
+// candidateCPEs collects all valid, deduplicated CPE keys for one living product: its
+// winning pair (with the part the winning source gives) plus any curated local cpe_aliases.
 func candidateCPEs(p *Product, pp *local.Product, hasPP bool) []ProductCPE {
-	byKey := map[cpe.ApplicationKey]string{}
-	add := func(k cpe.ApplicationKey, src string) {
+	byKey := map[cpe.ProductKey]string{}
+	add := func(k cpe.ProductKey, src string) {
 		if _, ok := byKey[k]; !ok {
 			byKey[k] = src
 		}
 	}
 	if p.CPEVendor != "" && p.CPEProduct != "" {
-		if k, err := cpe.NewApplicationKey(p.CPEVendor, p.CPEProduct); err == nil {
+		if k, err := cpe.NewProductKey(cmp.Or(p.CPEPart, "a"), p.CPEVendor, p.CPEProduct); err == nil {
 			src := source.Wappalyzer
 			for _, fv := range p.Fields {
 				if fv.Field == "cpe" && fv.Wins {
@@ -283,7 +283,7 @@ func candidateCPEs(p *Product, pp *local.Product, hasPP bool) []ProductCPE {
 	}
 	if hasPP {
 		for _, raw := range pp.CPEAliases {
-			if k, err := cpe.ParseProductClaim(raw); err == nil {
+			if k, err := cpe.ParseProductKey(raw); err == nil {
 				add(k, source.Local)
 			}
 		}
@@ -293,10 +293,10 @@ func candidateCPEs(p *Product, pp *local.Product, hasPP bool) []ProductCPE {
 	}
 	out := make([]ProductCPE, 0, len(byKey))
 	for k, src := range byKey {
-		out = append(out, ProductCPE{Part: "a", Vendor: k.Vendor(), Product: k.Product(), Source: src})
+		out = append(out, ProductCPE{Part: k.Part(), Vendor: k.Vendor(), Product: k.Product(), Source: src})
 	}
 	slices.SortFunc(out, func(a, b ProductCPE) int {
-		return cmp.Or(strings.Compare(a.Vendor, b.Vendor), strings.Compare(a.Product, b.Product))
+		return cmp.Or(strings.Compare(a.Vendor, b.Vendor), strings.Compare(a.Product, b.Product), strings.Compare(a.Part, b.Part))
 	})
 	return out
 }
@@ -323,15 +323,15 @@ func candidateNmapAliases(pp *local.Product, hasPP bool) []NmapAlias {
 	return out
 }
 
-// suppressDuplicateProductCPEs finds application CPEs claimed by more than one living
+// suppressDuplicateProductCPEs finds CPE names (by part, vendor and product) claimed by more than one living
 // product, reports them in rep.DuplicateProductCPEs, and omits them from every product's
 // approved CPEs so contested CPEs never resolve arbitrarily.
 func suppressDuplicateProductCPEs(products []Product, rep *Report) {
-	type key struct{ vendor, product string }
+	type key struct{ part, vendor, product string }
 	owners := map[key][]string{}
 	for _, p := range products {
 		for _, c := range p.CPEs {
-			k := key{c.Vendor, c.Product}
+			k := key{c.Part, c.Vendor, c.Product}
 			owners[k] = append(owners[k], p.Key)
 		}
 	}
@@ -340,9 +340,9 @@ func suppressDuplicateProductCPEs(products []Product, rep *Report) {
 		if len(prods) > 1 {
 			contested[k] = true
 			slices.Sort(prods)
-			ak, _ := cpe.NewApplicationKey(k.vendor, k.product)
+			pk, _ := cpe.NewProductKey(k.part, k.vendor, k.product)
 			rep.DuplicateProductCPEs = append(rep.DuplicateProductCPEs, CPECollision{
-				CPE:      ak.FormattedString(),
+				CPE:      pk.FormattedString(),
 				Products: prods,
 			})
 		}
@@ -356,7 +356,7 @@ func suppressDuplicateProductCPEs(products []Product, rep *Report) {
 		}
 		kept := products[i].CPEs[:0]
 		for _, c := range products[i].CPEs {
-			if !contested[key{c.Vendor, c.Product}] {
+			if !contested[key{c.Part, c.Vendor, c.Product}] {
 				kept = append(kept, c)
 			}
 		}

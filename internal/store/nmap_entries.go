@@ -303,21 +303,21 @@ func (s *Store) MapNmapEntryToProduct(ctx context.Context, req MapNmapEntryReque
 	}
 
 	// Determine CPE and Nmap aliases to attach.
-	var wantCPEs []cpe.ApplicationKey
+	var wantCPEs []cpe.ProductKey // an nmap entry names an application
 	if req.Kind == nmap.KindCPE {
 		k, err := cpe.ParseProductClaim(req.Key)
 		if err != nil {
 			return NmapEntry{}, fmt.Errorf("%w: %v", ErrBadInput, err)
 		}
-		wantCPEs = append(wantCPEs, k)
+		wantCPEs = append(wantCPEs, k.ProductKey())
 	}
 	if strings.TrimSpace(req.AddCPE) != "" {
 		k, err := cpe.ParseProductClaim(req.AddCPE)
 		if err != nil {
 			return NmapEntry{}, fmt.Errorf("%w: add_cpe: %v", ErrBadInput, err)
 		}
-		if !slices.Contains(wantCPEs, k) {
-			wantCPEs = append(wantCPEs, k)
+		if pk := k.ProductKey(); !slices.Contains(wantCPEs, pk) {
+			wantCPEs = append(wantCPEs, pk)
 		}
 	}
 	var wantAliases []string
@@ -337,9 +337,18 @@ func (s *Store) MapNmapEntryToProduct(ctx context.Context, req MapNmapEntryReque
 	var upstreamPrimary cpe.ApplicationKey
 	hasUpstreamPrimary := false
 	if v, p := strings.TrimSpace(target.CpeVendor), strings.TrimSpace(target.CpeProduct); v != "" && p != "" {
+		hasUpstreamPrimary = true
+		// Only an application primary can equal the application name being mapped.
 		if uk, err := cpe.NewApplicationKey(v, p); err == nil {
-			upstreamPrimary = uk
-			hasUpstreamPrimary = true
+			rows, err := q.EntryCPEs(ctx, req.ProductKey)
+			if err != nil {
+				return NmapEntry{}, db.CleanError(err)
+			}
+			for _, row := range rows {
+				if row.CpePart == "a" && row.CpeVendor == uk.Vendor() && row.CpeProduct == uk.Product() {
+					upstreamPrimary = uk
+				}
+			}
 		}
 	}
 	for _, k := range wantCPEs {
@@ -350,7 +359,7 @@ func (s *Store) MapNmapEntryToProduct(ctx context.Context, req MapNmapEntryReque
 			(prod.CPEProduct == nil || strings.TrimSpace(*prod.CPEProduct) == "")
 		// Do not shadow an existing upstream (e.g. Wappalyzer) primary CPE with a different
 		// CPE in local cpe_vendor/cpe_product; attach additional CPEs via cpe_aliases instead.
-		if noLocalPrimary && (!hasUpstreamPrimary || k == upstreamPrimary) {
+		if noLocalPrimary && (!hasUpstreamPrimary || (!upstreamPrimary.IsZero() && k == upstreamPrimary.ProductKey())) {
 			v, p := k.Vendor(), k.Product()
 			prod.CPEVendor = &v
 			prod.CPEProduct = &p
@@ -532,9 +541,11 @@ func removeClaimFromProduct(prod *local.Product, kind, key string) (bool, error)
 		if prod.CPEVendor != nil && prod.CPEProduct != nil {
 			v, p := strings.TrimSpace(*prod.CPEVendor), strings.TrimSpace(*prod.CPEProduct)
 			if v != "" && p != "" {
-				if k, err := cpe.NewApplicationKey(v, p); err == nil && k == target {
+				// Only an application pair can be the name an nmap entry carries.
+				if k, err := cpe.NewApplicationKey(v, p); err == nil && k == target && (prod.CPEPart == nil || *prod.CPEPart == "a") {
 					prod.CPEVendor = nil
 					prod.CPEProduct = nil
+					prod.CPEPart = nil
 					removed = true
 				}
 			}
@@ -860,6 +871,13 @@ func mergeProductFieldsIntoObject(obj map[string]json.RawMessage, prod local.Pro
 	}
 	if err := setJSON("name", prod.Name); err != nil {
 		return nil, err
+	}
+	if prod.CPEPart != nil && prod.CPEVendor != nil && strings.TrimSpace(*prod.CPEVendor) != "" {
+		if err := setJSON("cpe_part", *prod.CPEPart); err != nil {
+			return nil, err
+		}
+	} else {
+		delete(obj, "cpe_part")
 	}
 	if prod.CPEVendor != nil && strings.TrimSpace(*prod.CPEVendor) != "" {
 		if err := setJSON("cpe_vendor", *prod.CPEVendor); err != nil {
