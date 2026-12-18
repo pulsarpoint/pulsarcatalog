@@ -7,6 +7,7 @@
 //     retaining logical ANY (*), NA (-), wildcards, and version/qualifier attributes.
 //   - ApplicationKey: a comparable, lowercase (vendor, product) literal identity derived
 //     only when part is "a" and both vendor and product are concrete literals.
+//   - ProductKey: the same identity with the part ("a", "o" or "h") carried in the key.
 package cpe
 
 import (
@@ -222,22 +223,8 @@ func ParseProductClaim(s string) (ApplicationKey, error) {
 	if !ok {
 		return ApplicationKey{}, &Error{Kind: ErrInvalidValue, Msg: "product claim must have part=a and concrete literal vendor and product"}
 	}
-	for _, item := range []struct {
-		name string
-		attr Attr
-	}{
-		{"version", n.version},
-		{"update", n.update},
-		{"edition", n.edition},
-		{"language", n.language},
-		{"sw_edition", n.swEdition},
-		{"target_sw", n.targetSW},
-		{"target_hw", n.targetHW},
-		{"other", n.other},
-	} {
-		if !item.attr.IsAny() {
-			return ApplicationKey{}, &Error{Kind: ErrInvalidValue, Field: item.name, Msg: "product claim must leave non-identity attributes as ANY (*)"}
-		}
+	if err := requireAnyNonIdentity(n); err != nil {
+		return ApplicationKey{}, err
 	}
 	return k, nil
 }
@@ -258,6 +245,129 @@ func (k ApplicationKey) FormattedString() string {
 		return ""
 	}
 	return "cpe:2.3:a:" + escapeLiteralFS(k.vendor) + ":" + escapeLiteralFS(k.product) + ":*:*:*:*:*:*:*:*"
+}
+
+// ProductKey derives a comparable product key when part is literal "a", "o" or "h"
+// and both vendor and product are concrete literals (no wildcards, ANY, or NA).
+func (n Name) ProductKey() (ProductKey, bool) {
+	p, ok := n.part.Literal()
+	if !ok || (p != "a" && p != "o" && p != "h") {
+		return ProductKey{}, false
+	}
+	v, ok := n.vendor.Literal()
+	if !ok || v == "" {
+		return ProductKey{}, false
+	}
+	prod, ok := n.product.Literal()
+	if !ok || prod == "" {
+		return ProductKey{}, false
+	}
+	return ProductKey{part: p, vendor: v, product: prod}, true
+}
+
+// ProductKey is a comparable, decoded, lowercase (part, vendor, product) identity;
+// part is "a", "o" or "h".
+type ProductKey struct {
+	part    string
+	vendor  string
+	product string
+}
+
+// NewProductKey validates part (exactly "a", "o" or "h"; it is not case-folded) and
+// normalizes vendor and product as NewApplicationKey does.
+func NewProductKey(part, vendor, product string) (ProductKey, error) {
+	if part != "a" && part != "o" && part != "h" {
+		return ProductKey{}, &Error{Kind: ErrInvalidValue, Field: "part", Msg: "part must be a, o, or h"}
+	}
+	v, err := normalizeLiteral("vendor", vendor)
+	if err != nil {
+		return ProductKey{}, err
+	}
+	p, err := normalizeLiteral("product", product)
+	if err != nil {
+		return ProductKey{}, err
+	}
+	return ProductKey{part: part, vendor: v, product: p}, nil
+}
+
+// ParseProductKey parses a product-level CPE 2.3 formatted string like ParseProductClaim,
+// except that part may be "a", "o" or "h".
+func ParseProductKey(s string) (ProductKey, error) {
+	if !strings.HasPrefix(s, "cpe:2.3:") {
+		return ProductKey{}, &Error{Kind: ErrSyntax, Msg: "product key must be a cpe:2.3: formatted string"}
+	}
+	n, err := parseFormattedString(s)
+	if err != nil {
+		return ProductKey{}, err
+	}
+	k, ok := n.ProductKey()
+	if !ok {
+		return ProductKey{}, &Error{Kind: ErrInvalidValue, Msg: "product key must have part a, o or h and concrete literal vendor and product"}
+	}
+	if err := requireAnyNonIdentity(n); err != nil {
+		return ProductKey{}, err
+	}
+	return k, nil
+}
+
+// Part returns the part: "a", "o" or "h".
+func (k ProductKey) Part() string { return k.part }
+
+// Vendor returns the decoded lowercase literal vendor string.
+func (k ProductKey) Vendor() string { return k.vendor }
+
+// Product returns the decoded lowercase literal product string.
+func (k ProductKey) Product() string { return k.product }
+
+// IsZero reports whether k is the empty zero value.
+func (k ProductKey) IsZero() bool { return k == ProductKey{} }
+
+// FormattedString returns the canonical product-level CPE 2.3 formatted string with
+// logical ANY ("*") in all eight non-identity attributes, or "" for the zero value.
+func (k ProductKey) FormattedString() string {
+	if k.IsZero() {
+		return ""
+	}
+	return "cpe:2.3:" + k.part + ":" + escapeLiteralFS(k.vendor) + ":" + escapeLiteralFS(k.product) + ":*:*:*:*:*:*:*:*"
+}
+
+// ApplicationKey converts k to an ApplicationKey; ok is true only when part is "a".
+func (k ProductKey) ApplicationKey() (ApplicationKey, bool) {
+	if k.part != "a" {
+		return ApplicationKey{}, false
+	}
+	return ApplicationKey{vendor: k.vendor, product: k.product}, true
+}
+
+// ProductKey converts k to a ProductKey with part "a"; the zero key gives the zero key.
+func (k ApplicationKey) ProductKey() ProductKey {
+	if k.IsZero() {
+		return ProductKey{}
+	}
+	return ProductKey{part: "a", vendor: k.vendor, product: k.product}
+}
+
+// requireAnyNonIdentity reports an error unless the eight attributes after vendor and
+// product are all logical ANY ("*").
+func requireAnyNonIdentity(n Name) error {
+	for _, item := range []struct {
+		name string
+		attr Attr
+	}{
+		{"version", n.version},
+		{"update", n.update},
+		{"edition", n.edition},
+		{"language", n.language},
+		{"sw_edition", n.swEdition},
+		{"target_sw", n.targetSW},
+		{"target_hw", n.targetHW},
+		{"other", n.other},
+	} {
+		if !item.attr.IsAny() {
+			return &Error{Kind: ErrInvalidValue, Field: item.name, Msg: "product claim must leave non-identity attributes as ANY (*)"}
+		}
+	}
+	return nil
 }
 
 type token struct {
