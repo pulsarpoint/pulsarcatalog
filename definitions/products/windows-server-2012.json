@@ -1,0 +1,10 @@
+{
+  "name": "Windows Server 2012",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "microsoft",
+  "cpe_product": "windows_server_2012",
+  "categories": [
+    28
+  ]
+}

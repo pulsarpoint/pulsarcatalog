@@ -1,0 +1,10 @@
+{
+  "name": "NetBSD",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "netbsd",
+  "cpe_product": "netbsd",
+  "categories": [
+    28
+  ]
+}

@@ -10,7 +10,7 @@
 	import { Label } from '#lib/components/ui/label';
 	import { Separator } from '#lib/components/ui/separator';
 	import * as Sheet from '#lib/components/ui/sheet';
-	import { cpeFilterPreview } from '#lib/entries.js';
+	import { cpeFilterPreview, cpeSheetPart } from '#lib/entries.js';
 	import type { CPEOptions } from '#lib/types.js';
 
 	let {
@@ -96,7 +96,7 @@
 		if (open && !wasOpen) {
 			wasOpen = true;
 			untrack(() => {
-				draftPart = part || 'a';
+				draftPart = cpeSheetPart(part, vendor, product);
 				draftVendor = vendor;
 				draftProduct = product;
 				vendorSearch = '';
@@ -228,7 +228,6 @@
 						id="cpe-vendor-trigger"
 						type="button"
 						variant="outline"
-						disabled={draftPart !== '' && draftPart !== 'a'}
 						class="w-full justify-between font-normal"
 						onclick={() => {
 							vendorDropdownOpen = !vendorDropdownOpen;
@@ -238,8 +237,6 @@
 						<span class="truncate {draftVendor ? 'font-mono text-xs font-medium' : 'text-muted-foreground'}">
 							{#if draftVendor}
 								{draftVendor}
-							{:else if draftPart !== '' && draftPart !== 'a'}
-								No vendors for part "{draftPart}"
 							{:else if loadingVendors}
 								Loading vendors...
 							{:else}

@@ -1,0 +1,10 @@
+{
+  "name": "Clear Linux",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "intel",
+  "cpe_product": "clear-linux-os",
+  "categories": [
+    28
+  ]
+}

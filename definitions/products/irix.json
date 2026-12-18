@@ -1,0 +1,10 @@
+{
+  "name": "IRIX",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "sgi",
+  "cpe_product": "irix",
+  "categories": [
+    28
+  ]
+}

@@ -221,6 +221,7 @@ type Product struct {
 	RetiredAt         sql.NullTime
 	ReplacedBy        sql.NullString
 	Delivery          string
+	CpePart           string
 }
 
 type ProductAlias struct {
@@ -239,6 +240,7 @@ type ProductCpe struct {
 	CpeProduct string
 	ProductKey string
 	Source     string
+	CpePart    string
 }
 
 type ProductName struct {

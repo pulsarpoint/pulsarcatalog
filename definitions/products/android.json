@@ -1,0 +1,10 @@
+{
+  "name": "Android",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "google",
+  "cpe_product": "android",
+  "categories": [
+    28
+  ]
+}

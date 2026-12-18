@@ -1,0 +1,10 @@
+{
+  "name": "NixOS",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "nixos",
+  "cpe_product": "nixos",
+  "categories": [
+    28
+  ]
+}

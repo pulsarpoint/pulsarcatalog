@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -303,21 +304,21 @@ func (s *Store) MapNmapEntryToProduct(ctx context.Context, req MapNmapEntryReque
 	}
 
 	// Determine CPE and Nmap aliases to attach.
-	var wantCPEs []cpe.ApplicationKey
+	var wantCPEs []cpe.ProductKey // an nmap entry names an application
 	if req.Kind == nmap.KindCPE {
 		k, err := cpe.ParseProductClaim(req.Key)
 		if err != nil {
 			return NmapEntry{}, fmt.Errorf("%w: %v", ErrBadInput, err)
 		}
-		wantCPEs = append(wantCPEs, k)
+		wantCPEs = append(wantCPEs, k.ProductKey())
 	}
 	if strings.TrimSpace(req.AddCPE) != "" {
 		k, err := cpe.ParseProductClaim(req.AddCPE)
 		if err != nil {
 			return NmapEntry{}, fmt.Errorf("%w: add_cpe: %v", ErrBadInput, err)
 		}
-		if !slices.Contains(wantCPEs, k) {
-			wantCPEs = append(wantCPEs, k)
+		if pk := k.ProductKey(); !slices.Contains(wantCPEs, pk) {
+			wantCPEs = append(wantCPEs, pk)
 		}
 	}
 	var wantAliases []string
@@ -337,9 +338,10 @@ func (s *Store) MapNmapEntryToProduct(ctx context.Context, req MapNmapEntryReque
 	var upstreamPrimary cpe.ApplicationKey
 	hasUpstreamPrimary := false
 	if v, p := strings.TrimSpace(target.CpeVendor), strings.TrimSpace(target.CpeProduct); v != "" && p != "" {
-		if uk, err := cpe.NewApplicationKey(v, p); err == nil {
+		hasUpstreamPrimary = true
+		// Only an application primary can equal the application name being mapped.
+		if uk, err := cpe.NewApplicationKey(v, p); err == nil && target.CpePart == "a" {
 			upstreamPrimary = uk
-			hasUpstreamPrimary = true
 		}
 	}
 	for _, k := range wantCPEs {
@@ -350,7 +352,7 @@ func (s *Store) MapNmapEntryToProduct(ctx context.Context, req MapNmapEntryReque
 			(prod.CPEProduct == nil || strings.TrimSpace(*prod.CPEProduct) == "")
 		// Do not shadow an existing upstream (e.g. Wappalyzer) primary CPE with a different
 		// CPE in local cpe_vendor/cpe_product; attach additional CPEs via cpe_aliases instead.
-		if noLocalPrimary && (!hasUpstreamPrimary || k == upstreamPrimary) {
+		if noLocalPrimary && (!hasUpstreamPrimary || (!upstreamPrimary.IsZero() && k == upstreamPrimary.ProductKey())) {
 			v, p := k.Vendor(), k.Product()
 			prod.CPEVendor = &v
 			prod.CPEProduct = &p
@@ -500,7 +502,27 @@ func (s *Store) removeClaimFromLocalProductInTx(ctx context.Context, q *dbq.Quer
 	if err != nil {
 		return 0, false, fmt.Errorf("unmap nmap entry: %w", err)
 	}
-	removed, err := removeClaimFromProduct(&prod, kind, key)
+	// An upstream pair is one the merged product has that the local file does not give;
+	// the map action reads it from the same row.
+	hasUpstreamPair := false
+	if row, err := q.EntryProduct(ctx, productKey); err == nil {
+		if mv, mp := strings.TrimSpace(row.CpeVendor), strings.TrimSpace(row.CpeProduct); mv != "" && mp != "" {
+			lv, lp, lpart := "", "", "a"
+			if prod.CPEVendor != nil {
+				lv = strings.TrimSpace(*prod.CPEVendor)
+			}
+			if prod.CPEProduct != nil {
+				lp = strings.TrimSpace(*prod.CPEProduct)
+			}
+			if prod.CPEPart != nil {
+				lpart = *prod.CPEPart
+			}
+			hasUpstreamPair = !(lv == mv && lp == mp && lpart == cmp.Or(row.CpePart, "a"))
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return 0, false, db.CleanError(err)
+	}
+	removed, err := removeClaimFromProduct(&prod, kind, key, hasUpstreamPair)
 	if err != nil {
 		return 0, false, fmt.Errorf("%w: %v", ErrBadInput, err)
 	}
@@ -521,7 +543,9 @@ func (s *Store) removeClaimFromLocalProductInTx(ctx context.Context, q *dbq.Quer
 	return importID, true, nil
 }
 
-func removeClaimFromProduct(prod *local.Product, kind, key string) (bool, error) {
+// removeClaimFromProduct removes a claim from p. An alias is promoted to the local pair
+// only when the product has no pair from an upstream source (hasUpstreamPair).
+func removeClaimFromProduct(prod *local.Product, kind, key string, hasUpstreamPair bool) (bool, error) {
 	switch kind {
 	case nmap.KindCPE:
 		target, err := cpe.ParseProductClaim(key)
@@ -532,9 +556,11 @@ func removeClaimFromProduct(prod *local.Product, kind, key string) (bool, error)
 		if prod.CPEVendor != nil && prod.CPEProduct != nil {
 			v, p := strings.TrimSpace(*prod.CPEVendor), strings.TrimSpace(*prod.CPEProduct)
 			if v != "" && p != "" {
-				if k, err := cpe.NewApplicationKey(v, p); err == nil && k == target {
+				// Only an application pair can be the name an nmap entry carries.
+				if k, err := cpe.NewApplicationKey(v, p); err == nil && k == target && (prod.CPEPart == nil || *prod.CPEPart == "a") {
 					prod.CPEVendor = nil
 					prod.CPEProduct = nil
+					prod.CPEPart = nil
 					removed = true
 				}
 			}
@@ -555,7 +581,7 @@ func removeClaimFromProduct(prod *local.Product, kind, key string) (bool, error)
 		slices.Sort(prod.CPEAliases)
 		noLocalPrimary := (prod.CPEVendor == nil || strings.TrimSpace(*prod.CPEVendor) == "") &&
 			(prod.CPEProduct == nil || strings.TrimSpace(*prod.CPEProduct) == "")
-		if removed && noLocalPrimary && len(prod.CPEAliases) > 0 {
+		if removed && noLocalPrimary && !hasUpstreamPair && len(prod.CPEAliases) > 0 {
 			if k, err := cpe.ParseProductClaim(prod.CPEAliases[0]); err == nil {
 				v, p := k.Vendor(), k.Product()
 				prod.CPEVendor = &v
@@ -860,6 +886,13 @@ func mergeProductFieldsIntoObject(obj map[string]json.RawMessage, prod local.Pro
 	}
 	if err := setJSON("name", prod.Name); err != nil {
 		return nil, err
+	}
+	if prod.CPEPart != nil && prod.CPEVendor != nil && strings.TrimSpace(*prod.CPEVendor) != "" {
+		if err := setJSON("cpe_part", *prod.CPEPart); err != nil {
+			return nil, err
+		}
+	} else {
+		delete(obj, "cpe_part")
 	}
 	if prod.CPEVendor != nil && strings.TrimSpace(*prod.CPEVendor) != "" {
 		if err := setJSON("cpe_vendor", *prod.CPEVendor); err != nil {

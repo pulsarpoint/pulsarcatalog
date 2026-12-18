@@ -442,11 +442,11 @@ func products(ctx context.Context, q *dbq.Queries) ([]Product, error) {
 		return nil, err
 	}
 	for _, c := range cpeRows {
-		ak, err := cpe.NewApplicationKey(c.CpeVendor, c.CpeProduct)
+		pk, err := cpe.NewProductKey(c.CpePart, c.CpeVendor, c.CpeProduct)
 		if err != nil {
 			continue
 		}
-		cpesOf[c.ProductKey] = append(cpesOf[c.ProductKey], ak.FormattedString())
+		cpesOf[c.ProductKey] = append(cpesOf[c.ProductKey], pk.FormattedString())
 	}
 	nmapRows, err := q.PublishProductNmapAliases(ctx)
 	if err != nil {

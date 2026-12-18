@@ -254,7 +254,7 @@ func TestParseCPE(t *testing.T) {
 		{"cpe:2.3:a:f5:nginx:*:*:*:*:*:*:*:*", "f5", "nginx"},
 		{"cpe:/a:apache:http_server:2.4", "apache", "http_server"},
 		{"cpe:2.3:a:foo\\:bar:baz:*:*:*:*:*:*:*:*", "foo:bar", "baz"},
-		{"cpe:2.3:o:linux:linux_kernel:*:*:*:*:*:*:*:*", "", ""},
+		{"cpe:2.3:o:linux:linux_kernel:*:*:*:*:*:*:*:*", "linux", "linux_kernel"},
 		{"cpe:2.3:a:v:p", "", ""},
 		{"cpe:2.3:a:*:nginx:*:*:*:*:*:*:*:*", "", ""},
 		{"not-a-cpe", "", ""},
@@ -264,6 +264,22 @@ func TestParseCPE(t *testing.T) {
 		tech := parse(t, string(doc))
 		if tech.CPEVendor != tc.vendor || tech.CPEProduct != tc.product {
 			t.Errorf("%q -> (%q, %q), want (%q, %q)", tc.raw, tech.CPEVendor, tech.CPEProduct, tc.vendor, tc.product)
+		}
+	}
+}
+
+func TestParseCPEKeepsThePart(t *testing.T) {
+	cases := []struct{ raw, part, vendor, product string }{
+		{"cpe:2.3:o:canonical:ubuntu_linux:*:*:*:*:*:*:*:*", "o", "canonical", "ubuntu_linux"},
+		{"cpe:2.3:h:hp:integrated_lights-out:*:*:*:*:*:*:*:*", "h", "hp", "integrated_lights-out"},
+		{"cpe:2.3:a:f5:nginx:*:*:*:*:*:*:*:*", "a", "f5", "nginx"},
+		{"not-a-cpe", "", "", ""},
+	}
+	for _, tc := range cases {
+		doc, _ := json.Marshal(map[string]string{"cpe": tc.raw})
+		tech := parse(t, string(doc))
+		if tech.CPEPart != tc.part || tech.CPEVendor != tc.vendor || tech.CPEProduct != tc.product {
+			t.Errorf("%q -> (%q, %q, %q), want (%q, %q, %q)", tc.raw, tech.CPEPart, tech.CPEVendor, tech.CPEProduct, tc.part, tc.vendor, tc.product)
 		}
 	}
 }

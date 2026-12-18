@@ -382,11 +382,11 @@ func (s *Store) AcceptProposal(ctx context.Context, id int64, by string, now tim
 			return fmt.Errorf("%w: %v", ErrProposalCannotApply, err)
 		}
 		acceptedProd = &prod
-		// Refuse claiming an application CPE or Nmap alias already owned by another living product.
+		// Refuse claiming a CPE name or Nmap alias already owned by another living product.
 		if cpes, err := local.ProductCPEKeys(prod); err == nil {
 			for _, k := range cpes {
 				owner, err := q.LivingProductCPEOwner(ctx, dbq.LivingProductCPEOwnerParams{
-					CpeVendor: k.Vendor(), CpeProduct: k.Product(),
+					CpePart: k.Part(), CpeVendor: k.Vendor(), CpeProduct: k.Product(),
 				})
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
 					return db.CleanError(err)

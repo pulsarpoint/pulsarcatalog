@@ -1,0 +1,10 @@
+{
+  "name": "Windows Server 2019",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "microsoft",
+  "cpe_product": "windows_server_2019",
+  "categories": [
+    28
+  ]
+}

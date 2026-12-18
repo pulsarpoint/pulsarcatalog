@@ -90,6 +90,7 @@ type Product struct {
 	Names                                             []DeclaredName
 	VendorKey                                         string // "" = none
 	Description, Website, Icon, CPEVendor, CPEProduct string
+	CPEPart                                           string // part of the CPEVendor/CPEProduct pair; means something only when CPEVendor is set
 	Pricing                                           []string
 	SaaS, OSS                                         *bool
 	Protocol                                          bool
@@ -116,8 +117,9 @@ type SourceRef struct{ Source, Kind, Key string }
 
 type Alias struct{ Name, Source string }
 
-// ProductCPE is one approved, non-contested application CPE pair for a living product.
+// ProductCPE is one approved, non-contested CPE name (part, vendor and product) of a living product.
 type ProductCPE struct {
+	Part    string
 	Vendor  string
 	Product string
 	Source  string
@@ -215,13 +217,13 @@ type Report struct {
 
 	RelationsWithoutTarget        []RelationNote       `json:"relations_without_target"`         // a product relation whose target no product of this merge declares
 	NetworkServiceUnknownProducts []KeyNote            `json:"network_service_unknown_products"` // Key = network service key, Name = missing or retired linked product key
-	DuplicateProductCPEs          []CPECollision       `json:"duplicate_product_cpes"`           // an application CPE claimed by more than one living product (omitted from lookup)
+	DuplicateProductCPEs          []CPECollision       `json:"duplicate_product_cpes"`           // a CPE name (same part, vendor and product) claimed by more than one living product (omitted from lookup)
 	DuplicateNmapAliases          []NmapAliasCollision `json:"duplicate_nmap_aliases"`           // a port-scanner alias claimed by more than one living product (omitted from lookup)
 	NmapIgnoredButMapped          []KeyNote            `json:"nmap_ignored_but_mapped"`          // an Nmap entry marked ignored in nmap_ignores.json that now has an approved product
 	RecordsNotRead                []RecordNote         `json:"records_not_read"`                 // a stored record the merge skipped; it is skipped
 }
 
-// CPECollision is an application CPE claimed by multiple living products.
+// CPECollision is a CPE name (same part, vendor and product) claimed by multiple living products.
 type CPECollision struct {
 	CPE      string   `json:"cpe"`
 	Products []string `json:"products"`

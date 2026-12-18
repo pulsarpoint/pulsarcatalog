@@ -1,0 +1,10 @@
+{
+  "name": "LineageOS",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "lineageos",
+  "cpe_product": "lineageos",
+  "categories": [
+    28
+  ]
+}

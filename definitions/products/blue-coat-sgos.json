@@ -1,0 +1,10 @@
+{
+  "name": "Blue Coat SGOS",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "bluecoat",
+  "cpe_product": "sgos",
+  "categories": [
+    28
+  ]
+}

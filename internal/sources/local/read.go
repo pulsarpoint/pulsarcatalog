@@ -98,6 +98,7 @@ type Product struct {
 	Website           *string        `json:"website,omitempty"`
 	Icon              *string        `json:"icon,omitempty"`
 	Delivery          *string        `json:"delivery,omitempty"`
+	CPEPart           *string        `json:"cpe_part,omitempty"` // a, o or h; absent means a
 	CPEVendor         *string        `json:"cpe_vendor,omitempty"`
 	CPEProduct        *string        `json:"cpe_product,omitempty"`
 	CPEAliases        []string       `json:"cpe_aliases,omitempty"`
@@ -146,11 +147,11 @@ func CheckGoPatterns(p Product) error {
 	return nil
 }
 
-// ProductCPEKeys validates and returns the deduplicated application CPE keys declared by
-// p (its cpe_vendor/cpe_product pair plus its canonical cpe_aliases).
-func ProductCPEKeys(p Product) ([]cpe.ApplicationKey, error) {
-	var out []cpe.ApplicationKey
-	seen := map[cpe.ApplicationKey]bool{}
+// ProductCPEKeys validates and returns the deduplicated CPE keys declared by p (its
+// cpe_vendor/cpe_product pair, with the part of cpe_part, plus its canonical cpe_aliases).
+func ProductCPEKeys(p Product) ([]cpe.ProductKey, error) {
+	var out []cpe.ProductKey
+	seen := map[cpe.ProductKey]bool{}
 	var v, prod string
 	if p.CPEVendor != nil {
 		v = strings.TrimSpace(*p.CPEVendor)
@@ -161,8 +162,20 @@ func ProductCPEKeys(p Product) ([]cpe.ApplicationKey, error) {
 	if (v == "") != (prod == "") {
 		return nil, fmt.Errorf("cpe_vendor and cpe_product must both be set or both empty")
 	}
+	part := "a"
+	if p.CPEPart != nil {
+		part = *p.CPEPart
+		switch part {
+		case "a", "o", "h":
+		default:
+			return nil, fmt.Errorf("cpe_part: unknown value %q", part)
+		}
+		if v == "" {
+			return nil, fmt.Errorf("cpe_part is set but cpe_vendor and cpe_product are empty")
+		}
+	}
 	if v != "" {
-		k, err := cpe.NewApplicationKey(v, prod)
+		k, err := cpe.NewProductKey(part, v, prod)
 		if err != nil {
 			return nil, fmt.Errorf("cpe_vendor/cpe_product: %w", err)
 		}
@@ -170,7 +183,7 @@ func ProductCPEKeys(p Product) ([]cpe.ApplicationKey, error) {
 		out = append(out, k)
 	}
 	for _, raw := range p.CPEAliases {
-		k, err := cpe.ParseProductClaim(raw)
+		k, err := cpe.ParseProductKey(raw)
 		if err != nil {
 			return nil, fmt.Errorf("cpe_aliases: %q: %w", raw, err)
 		}
@@ -298,7 +311,7 @@ func Read(fsys fs.FS) (source.Batch, error) {
 	}
 
 	var recs []source.Record
-	cpeOwner := map[cpe.ApplicationKey]string{}
+	cpeOwner := map[cpe.ProductKey]string{}
 	nmapAliasOwner := map[string]string{}
 	serviceOwner := map[string]string{}
 	for _, rel := range productFiles {

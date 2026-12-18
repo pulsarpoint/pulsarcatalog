@@ -65,12 +65,12 @@ LIMIT 1;
 -- name: LocalProductKeys :many
 SELECT key FROM source_records WHERE source = 'local' AND kind = 'product';
 
--- Living product owning an approved application CPE pair, if any.
+-- Living product owning an approved CPE name (part, vendor, product), if any.
 -- name: LivingProductCPEOwner :one
 SELECT c.product_key
 FROM product_cpes c
 JOIN products p ON p.key = c.product_key
-WHERE p.retired_at IS NULL AND c.cpe_vendor = $1 AND c.cpe_product = $2;
+WHERE p.retired_at IS NULL AND c.cpe_part = @cpe_part::text AND c.cpe_vendor = @cpe_vendor::text AND c.cpe_product = @cpe_product::text;
 
 -- Living product owning a normalized port-scanner alias, if any.
 -- name: LivingProductNmapAliasOwner :one

@@ -1,0 +1,10 @@
+{
+  "name": "AMX firmware",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "harman",
+  "cpe_product": "amx_firmware",
+  "categories": [
+    28
+  ]
+}

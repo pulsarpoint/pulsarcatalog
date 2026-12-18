@@ -143,3 +143,31 @@ func TestWriteFolderAndGuardSameKeyDifferentKinds(t *testing.T) {
 		t.Fatalf("round-trip missing records: hasProd=%v hasNS=%v", hasProd, hasNS)
 	}
 }
+
+func TestWriteFolderKeepsCPEPart(t *testing.T) {
+	dir := t.TempDir()
+	e := local.LocalExport{
+		Definitions: map[string]json.RawMessage{"linux": json.RawMessage(`{"name":"Linux","cpe_vendor":"linux","cpe_product":"linux_kernel","cpe_part":"o"}`)},
+		Protocols:   []string{"SMTP"},
+		Marks:       map[string]string{},
+	}
+	if err := local.WriteFolder(dir, e); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, "products", "linux.json"))
+	if !strings.Contains(string(raw), `"cpe_part": "o"`) || strings.Index(string(raw), "cpe_part") > strings.Index(string(raw), "cpe_vendor") {
+		t.Fatalf("file:\n%s", raw)
+	}
+	b, err := local.Read(os.DirFS(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range b.Records {
+		if r.Kind == local.KindProduct {
+			p, err := local.DecodeProduct(r.Document)
+			if err != nil || p.CPEPart == nil || *p.CPEPart != "o" {
+				t.Fatalf("read back %+v, %v", p, err)
+			}
+		}
+	}
+}

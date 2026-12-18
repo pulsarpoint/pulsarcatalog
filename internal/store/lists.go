@@ -54,6 +54,7 @@ type EntryRow struct {
 	Key               string         `json:"key"`
 	Name              string         `json:"name"`
 	NameFrom          string         `json:"name_from"`
+	CPEPart           string         `json:"cpe_part" jsonschema:"the part (a, h or o) of the entry's primary CPE name"`
 	Vendor            *VendorRef     `json:"vendor"`
 	Categories        []string       `json:"categories"`
 	SaaS              *bool          `json:"saas"`
@@ -151,7 +152,7 @@ func (s *Store) Entries(ctx context.Context, f EntryFilter, page int64) ([]Entry
 		if err := json.Unmarshal(r.Methods, &m); err != nil {
 			return nil, false, errors.New("an entry's methods are not readable")
 		}
-		out[i] = EntryRow{Key: r.Key, Name: r.Name, NameFrom: r.NameFrom, Vendor: vendorRef(r.VendorKey, r.VendorName),
+		out[i] = EntryRow{Key: r.Key, Name: r.Name, NameFrom: r.NameFrom, CPEPart: partOfPair(r.CpePart, r.CpeVendor), Vendor: vendorRef(r.VendorKey, r.VendorName),
 			Categories: strs(r.CategoryNames), SaaS: nullBool(r.Saas), OSS: nullBool(r.Oss), Protocol: r.Protocol, Delivery: r.Delivery,
 			Sources: strs(r.Sources), Methods: m, DetectionCount: int(r.DetectionCount), ServiceCount: int(r.ServiceCount),
 			DisagreementCount: int(r.DisagreementCount), FirstSeen: r.FirstSeen.UTC(), Retired: r.RetiredAt.Valid,
@@ -174,6 +175,15 @@ func (s *Store) CountEntries(ctx context.Context, f EntryFilter) (int64, error) 
 		Method: p.Method, Category: p.Category, Vendor: p.Vendor, HasService: p.HasService, NoVendor: p.NoVendor,
 		NoDetection: p.NoDetection, Disagree: p.Disagree, Protocol: p.Protocol, Icon: p.Icon})
 	return n, db.CleanError(err)
+}
+
+// partOfPair is the part to show for an entry's primary CPE pair: empty when the entry has
+// no pair (the column holds 'a' for those).
+func partOfPair(part, vendor string) string {
+	if vendor == "" {
+		return ""
+	}
+	return part
 }
 
 // CPEPartOption describes one CPE part ('a', 'h', 'o') and how many entries match it.
@@ -204,23 +214,24 @@ func (s *Store) CPEOptions(ctx context.Context, part, vendor, vendorSearch, prod
 	default:
 		return CPEOptions{}, ErrBadFilter
 	}
-	appCount, err := s.q.CountProductsWithAppCPE(ctx, retired)
+	counts, err := s.q.CountProductsByCPEPart(ctx, retired)
 	if err != nil {
 		return CPEOptions{}, db.CleanError(err)
 	}
+	byPart := map[string]int64{}
+	for _, c := range counts {
+		byPart[c.Part] = c.Count
+	}
 	out := CPEOptions{
 		Parts: []CPEPartOption{
-			{Value: "a", Label: "Application (a)", Count: appCount},
-			{Value: "h", Label: "Hardware (h)", Count: 0},
-			{Value: "o", Label: "Operating system (o)", Count: 0},
+			{Value: "a", Label: "Application (a)", Count: byPart["a"]},
+			{Value: "h", Label: "Hardware (h)", Count: byPart["h"]},
+			{Value: "o", Label: "Operating system (o)", Count: byPart["o"]},
 		},
 		Vendors:  []CPEOption{},
 		Products: []CPEOption{},
 	}
-	if part != "" && part != "a" {
-		return out, nil
-	}
-	vRows, err := s.q.FilterCPEVendors(ctx, dbq.FilterCPEVendorsParams{Retired: retired, Search: vendorSearch})
+	vRows, err := s.q.FilterCPEVendors(ctx, dbq.FilterCPEVendorsParams{Retired: retired, CpePart: part, Search: vendorSearch})
 	if err != nil {
 		return CPEOptions{}, db.CleanError(err)
 	}
@@ -231,6 +242,7 @@ func (s *Store) CPEOptions(ctx context.Context, part, vendor, vendorSearch, prod
 	if vendor != "" {
 		pRows, err := s.q.FilterCPEProducts(ctx, dbq.FilterCPEProductsParams{
 			Retired:   retired,
+			CpePart:   part,
 			CpeVendor: vendor,
 			Search:    productSearch,
 		})
@@ -379,6 +391,7 @@ type EntryDetail struct {
 	Protocol          bool              `json:"protocol"`
 	Delivery          string            `json:"delivery"`
 	Pricing           []string          `json:"pricing"`
+	CPEPart           string            `json:"cpe_part"`
 	CPEVendor         string            `json:"cpe_vendor"`
 	CPEProduct        string            `json:"cpe_product"`
 	CPEs              []string          `json:"cpes"`
@@ -422,7 +435,7 @@ func (s *Store) Entry(ctx context.Context, key string) (EntryDetail, error) {
 	}
 	d := EntryDetail{Key: p.Key, Name: p.Name, NameFrom: p.NameFrom, Description: p.Description, Website: p.Website,
 		Icon: p.Icon, IconSHA256: p.IconSha256, SaaS: nullBool(p.Saas), OSS: nullBool(p.Oss), Protocol: p.Protocol, Delivery: p.Delivery, Pricing: strs(p.Pricing),
-		CPEVendor: p.CpeVendor, CPEProduct: p.CpeProduct, Sources: strs(p.Sources), Methods: m,
+		CPEPart: partOfPair(p.CpePart, p.CpeVendor), CPEVendor: p.CpeVendor, CPEProduct: p.CpeProduct, Sources: strs(p.Sources), Methods: m,
 		DetectionCount: int(p.DetectionCount), ServiceCount: int(p.ServiceCount), DisagreementCount: int(p.DisagreementCount),
 		FirstSeen: p.FirstSeen.UTC(), Retired: p.RetiredAt.Valid, RetiredAt: nullTime(p.RetiredAt),
 		Vendor: vendorRef(p.VendorKey, p.VendorName)}
@@ -463,8 +476,8 @@ func (s *Store) Entry(ctx context.Context, key string) (EntryDetail, error) {
 	}
 	d.CPEs = make([]string, 0, len(cpes))
 	for _, c := range cpes {
-		if ak, err := cpe.NewApplicationKey(c.CpeVendor, c.CpeProduct); err == nil {
-			d.CPEs = append(d.CPEs, ak.FormattedString())
+		if pk, err := cpe.NewProductKey(c.CpePart, c.CpeVendor, c.CpeProduct); err == nil {
+			d.CPEs = append(d.CPEs, pk.FormattedString())
 		}
 	}
 	nmapAliases, err := s.q.EntryNmapAliases(ctx, key)

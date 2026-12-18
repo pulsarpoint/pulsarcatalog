@@ -62,7 +62,7 @@ func evaluateNmapEntries(
 			addNorm(al.Name, p.Key)
 		}
 		for _, c := range p.CPEs {
-			if k, err := cpe.NewApplicationKey(c.Vendor, c.Product); err == nil {
+			if k, err := cpe.NewProductKey(cmp.Or(c.Part, "a"), c.Vendor, c.Product); err == nil {
 				approvedCPE[k.FormattedString()] = p.Key
 			}
 		}

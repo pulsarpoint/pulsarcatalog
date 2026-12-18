@@ -313,7 +313,7 @@ WHERE c.state = 'published'
   AND (@severity::text = '' OR (@severity::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
   AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
-      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+      JOIN product_cpes pc ON pc.cpe_part = lm.part AND pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id))
   AND (@exploit::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= @exploit::int))
 ORDER BY (CASE @sort::text
         WHEN 'epss' THEN CASE WHEN @second::text = '' THEN e.score ELSE round(e.score, 2) END
@@ -346,7 +346,7 @@ WHERE c.state = 'published'
   AND (@severity::text = '' OR (@severity::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
   AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
-      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+      JOIN product_cpes pc ON pc.cpe_part = lm.part AND pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id))
   AND (@exploit::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= @exploit::int));
 
 -- A vendor's product; the empty vendor key is the names without a vendor. The key holds each CVE of a
@@ -369,7 +369,7 @@ WHERE cn.vendor_key = @vendor::text AND cn.product_key = @vproduct::text AND c.s
   AND (@severity::text = '' OR (@severity::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
   AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
-      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+      JOIN product_cpes pc ON pc.cpe_part = lm.part AND pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id))
   AND (@exploit::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= @exploit::int))
 ORDER BY (CASE @sort::text
         WHEN 'epss' THEN CASE WHEN @second::text = '' THEN e.score ELSE round(e.score, 2) END
@@ -401,7 +401,7 @@ WHERE cn.vendor_key = @vendor::text AND cn.product_key = @vproduct::text AND c.s
   AND (@severity::text = '' OR (@severity::text = 'unscored' AND n.cvss_score IS NULL AND c.cvss_score IS NULL)
       OR COALESCE(NULLIF(n.cvss_severity, ''), c.cvss_severity) = @severity::text)
   AND (NOT @linked::bool OR EXISTS (SELECT 1 FROM sec_cpe_matches lm
-      JOIN product_cpes pc ON pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id AND lm.part = 'a'))
+      JOIN product_cpes pc ON pc.cpe_part = lm.part AND pc.cpe_vendor = lm.vendor AND pc.cpe_product = lm.product WHERE lm.cve_id = c.id))
   AND (@exploit::int = 0 OR EXISTS (SELECT 1 FROM sec_exploit_levels x WHERE x.cve_id = c.id AND x.level >= @exploit::int));
 
 -- The shown spellings of the list's name filters (store.FilterNames): the vendors of a JSON

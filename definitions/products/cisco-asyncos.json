@@ -1,0 +1,10 @@
+{
+  "name": "Cisco AsyncOS",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "cisco",
+  "cpe_product": "asyncos",
+  "categories": [
+    28
+  ]
+}

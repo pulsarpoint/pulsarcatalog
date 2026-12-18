@@ -1,0 +1,10 @@
+{
+  "name": "QNX",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "qnx",
+  "cpe_product": "qnx",
+  "categories": [
+    28
+  ]
+}

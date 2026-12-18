@@ -1,0 +1,10 @@
+{
+  "name": "Oracle Linux",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "oracle",
+  "cpe_product": "linux",
+  "categories": [
+    28
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "name": "iOS",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "apple",
+  "cpe_product": "iphone_os",
+  "categories": [
+    28
+  ]
+}

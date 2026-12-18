@@ -1,0 +1,10 @@
+{
+  "name": "Slackware",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "slackware",
+  "cpe_product": "slackware_linux",
+  "categories": [
+    28
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Windows 8.1",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "microsoft",
+  "cpe_product": "windows_8.1",
+  "categories": [
+    28
+  ]
+}

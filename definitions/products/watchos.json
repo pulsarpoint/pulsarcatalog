@@ -1,0 +1,13 @@
+{
+  "name": "watchOS",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "apple",
+  "cpe_product": "watchos",
+  "cpe_aliases": [
+    "cpe:2.3:o:apple:watch_os:*:*:*:*:*:*:*:*"
+  ],
+  "categories": [
+    28
+  ]
+}

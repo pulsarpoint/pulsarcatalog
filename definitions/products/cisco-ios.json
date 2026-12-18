@@ -1,0 +1,10 @@
+{
+  "name": "Cisco IOS",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "cisco",
+  "cpe_product": "ios",
+  "categories": [
+    28
+  ]
+}

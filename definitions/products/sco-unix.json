@@ -1,0 +1,10 @@
+{
+  "name": "SCO UNIX",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "sco",
+  "cpe_product": "sco_unix",
+  "categories": [
+    28
+  ]
+}

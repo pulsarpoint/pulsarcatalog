@@ -1,0 +1,10 @@
+{
+  "name": "Linux kernel",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "linux",
+  "cpe_product": "linux_kernel",
+  "categories": [
+    28
+  ]
+}

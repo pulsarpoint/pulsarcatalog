@@ -1,0 +1,10 @@
+{
+  "name": "Tails",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "tails_project",
+  "cpe_product": "tails",
+  "categories": [
+    28
+  ]
+}

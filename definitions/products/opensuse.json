@@ -1,0 +1,13 @@
+{
+  "name": "openSUSE",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "opensuse",
+  "cpe_product": "opensuse",
+  "cpe_aliases": [
+    "cpe:2.3:o:opensuse:leap:*:*:*:*:*:*:*:*"
+  ],
+  "categories": [
+    28
+  ]
+}

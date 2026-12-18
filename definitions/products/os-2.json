@@ -1,0 +1,10 @@
+{
+  "name": "OS/2",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "ibm",
+  "cpe_product": "os2",
+  "categories": [
+    28
+  ]
+}

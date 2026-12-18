@@ -54,6 +54,9 @@ admin shows both as "Internal definitions", and its lists filter them with one o
 
 - `local`, the product definitions: `definitions/products/`, `definitions/network_services/`,
   `protocols.json` and `pulled.json`.
+  A product file may set `cpe_part` to `o` (operating system) or `h` (hardware) for its
+  `cpe_vendor`/`cpe_product` pair; absent means `a` (application), and `cpe_aliases` accepts
+  names of the three parts.
 - `custom`, the technologies and vendors: `definitions/custom/` holds `technologies.json`,
   `categories.json`, `vendors.json`, `technology_vendors.json`, `technology_aliases.json`,
   `dns_signals.yaml` and the vendors' logos in `logos/`.

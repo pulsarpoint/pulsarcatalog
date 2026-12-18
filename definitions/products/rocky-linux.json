@@ -1,0 +1,10 @@
+{
+  "name": "Rocky Linux",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "rocky",
+  "cpe_product": "rocky",
+  "categories": [
+    28
+  ]
+}

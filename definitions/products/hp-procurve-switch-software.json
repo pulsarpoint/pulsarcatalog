@@ -1,0 +1,10 @@
+{
+  "name": "HP ProCurve switch software",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "hp",
+  "cpe_product": "procurve_switch_software",
+  "categories": [
+    28
+  ]
+}

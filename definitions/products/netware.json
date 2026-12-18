@@ -1,0 +1,10 @@
+{
+  "name": "NetWare",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "novell",
+  "cpe_product": "netware",
+  "categories": [
+    28
+  ]
+}

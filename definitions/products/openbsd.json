@@ -1,0 +1,10 @@
+{
+  "name": "OpenBSD",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "openbsd",
+  "cpe_product": "openbsd",
+  "categories": [
+    28
+  ]
+}

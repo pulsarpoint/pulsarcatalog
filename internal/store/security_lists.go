@@ -115,7 +115,7 @@ type CVEDetail struct {
 }
 
 // CPEMatchRow is one CPE match row of a CVE; Owner is the catalogue product that owns its
-// application CPE, nil when none does. VendorKey and ProductKey are the keys of its vendor and
+// CPE name (same part, vendor and product), nil when none does. VendorKey and ProductKey are the keys of its vendor and
 // product (namekey; "" for a placeholder), the values of the list's name filters.
 type CPEMatchRow struct {
 	Source         string      `json:"source"`
@@ -1011,7 +1011,7 @@ type EOLReleaseRow struct {
 // that marks the release maintained), Unknown how many are not end of life but have no date and
 // are not marked maintained (support not known), NextEOL the soonest end date after today among
 // the supported (YYYY-MM-DD, nil when none has one), CPEs are "a:f5:nginx" texts, and Products are the
-// living catalogue products that own one of its application CPEs.
+// living catalogue products that own one of its CPE names.
 type EOLProductRow struct {
 	Name      string       `json:"name"`
 	Label     string       `json:"label"`
@@ -1112,7 +1112,7 @@ type EntryEOL struct {
 // EntrySecurity is what a catalogue product's page shows about security: how many published
 // CVEs name the product, how many of those are in the KEV list and how many have a public
 // exploit or stronger (exploit evidence of level 2 or more), the newest of them and the
-// end-of-life products that name one of its application CPEs.
+// end-of-life products that name one of its CPE names.
 type EntrySecurity struct {
 	CVEs     int64      `json:"cves"`
 	KEV      int64      `json:"kev"`

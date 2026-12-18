@@ -514,3 +514,205 @@ func TestUpstreamCPEPreservationAndUnmapRefusal(t *testing.T) {
 		t.Fatalf("upstream-foo primary CPE = %q:%q, want foo:daemon", upstream.CPEVendor, upstream.CPEProduct)
 	}
 }
+
+// An nmap entry is an application name: mapping it onto a product whose own pair is an o:
+// name adds it to cpe_aliases and leaves the pair and cpe_part alone; unmapping removes only it.
+func TestNmapMappingLeavesAnOSPairAlone(t *testing.T) {
+	d, err := db.Open(t.Context(), dbtest.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	st := store.New(d)
+	if _, err := st.ApplyLocal(t.Context(), folder(
+		rec("product", "os-c", `{"name":"OS C","cpe_part":"o","cpe_vendor":"foo","cpe_product":"daemon"}`),
+	), local.Pulled{}, "fp-init", at); err != nil {
+		t.Fatal(err)
+	}
+	nmapBatch, err := nmap.Parse([]byte(testNmapProbes), strings.Repeat("1", 40))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Import(t.Context(), nmapBatch, nil, "cli", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Merge(t.Context(), 0, at); err != nil {
+		t.Fatal(err)
+	}
+
+	const fooCPE = "cpe:2.3:a:foo:daemon:*:*:*:*:*:*:*:*"
+	const fooOS = "cpe:2.3:o:foo:daemon:*:*:*:*:*:*:*:*"
+	def := func() string {
+		exp, err := st.ExportLocal(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(exp.Definitions["os-c"])
+	}
+	if _, err := st.MapNmapEntryToProduct(t.Context(), store.MapNmapEntryRequest{
+		Kind: nmap.KindCPE, Key: fooCPE, ProductKey: "os-c",
+	}, "admin", at.Add(time.Minute)); err != nil {
+		t.Fatalf("map: %v", err)
+	}
+	got := def()
+	for _, want := range []string{`"cpe_part":"o"`, `"cpe_vendor":"foo"`, `"cpe_product":"daemon"`, `"cpe_aliases":["` + fooCPE + `"]`} {
+		if !strings.Contains(strings.ReplaceAll(got, " ", ""), want) {
+			t.Fatalf("after map, missing %s in %s", want, got)
+		}
+	}
+	e, err := st.Entry(t.Context(), "os-c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(e.CPEs, fooCPE) || !slices.Contains(e.CPEs, fooOS) {
+		t.Fatalf("CPEs = %v", e.CPEs)
+	}
+
+	if _, err := st.UnmapNmapEntry(t.Context(), nmap.KindCPE, fooCPE, "admin", at.Add(2*time.Minute)); err != nil {
+		t.Fatalf("unmap: %v", err)
+	}
+	got = strings.ReplaceAll(def(), " ", "")
+	for _, want := range []string{`"cpe_part":"o"`, `"cpe_vendor":"foo"`, `"cpe_product":"daemon"`} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("after unmap, missing %s in %s", want, got)
+		}
+	}
+	if strings.Contains(got, "cpe_aliases") {
+		t.Fatalf("alias not removed: %s", got)
+	}
+}
+
+const testNmapUpstreamProbes = `
+Probe TCP NULL q||
+match http m|^HTTP.*Shared| p/Shared Daemon/ cpe:/a:acme:shared/
+match http m|^HTTP.*Foo| p/Foo Daemon/ cpe:/a:foo:daemon/
+match http m|^HTTP.*Fresh| p/FreshDaemon/ cpe:/a:fresh:daemon/
+`
+
+// setupUpstreamPair makes the product "up-prod" whose only CPE pair comes from Wappalyzer.
+func setupUpstreamPair(t *testing.T, wappalyzerCPE string) *store.Store {
+	t.Helper()
+	d, err := db.Open(t.Context(), dbtest.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	st := store.New(d)
+	if _, err := st.ApplyLocal(t.Context(), folder(), local.Pulled{}, "fp-init", at); err != nil {
+		t.Fatal(err)
+	}
+	b, err := nmap.Parse([]byte(testNmapUpstreamProbes), strings.Repeat("1", 40))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Import(t.Context(), b, nil, "cli", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Import(t.Context(), source.Batch{Source: source.Wappalyzer, Version: "w1", Records: []source.Record{
+		rec("technology", "Up Prod", `{"cpe":"`+wappalyzerCPE+`"}`)}}, nil, "cli", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Merge(t.Context(), 0, at); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func upProdCPEs(t *testing.T, st *store.Store) []string {
+	t.Helper()
+	e, err := st.Entry(t.Context(), "up-prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e.CPEs
+}
+
+func upProdDefinition(t *testing.T, st *store.Store) string {
+	t.Helper()
+	exp, err := st.ExportLocal(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(exp.Definitions["up-prod"])
+}
+
+// Unmapping an nmap name never promotes a remaining alias over a pair an upstream source gives.
+func TestUnmapNeverReplacesAnUpstreamPair(t *testing.T) {
+	const fresh = "cpe:2.3:a:fresh:daemon:*:*:*:*:*:*:*:*"
+	const shared = "cpe:2.3:a:acme:shared:*:*:*:*:*:*:*:*"
+	for _, upstream := range []string{"cpe:2.3:o:foo:daemon:*:*:*:*:*:*:*:*", "cpe:2.3:a:foo:daemon:*:*:*:*:*:*:*:*"} {
+		t.Run(upstream, func(t *testing.T) {
+			st := setupUpstreamPair(t, upstream)
+			for i, k := range []string{fresh, shared} {
+				if _, err := st.MapNmapEntryToProduct(t.Context(), store.MapNmapEntryRequest{Kind: nmap.KindCPE, Key: k, ProductKey: "up-prod"},
+					"admin", at.Add(time.Duration(i+1)*time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := st.UnmapNmapEntry(t.Context(), nmap.KindCPE, shared, "admin", at.Add(5*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			got := upProdCPEs(t, st)
+			if !slices.Contains(got, upstream) || !slices.Contains(got, fresh) || slices.Contains(got, shared) {
+				t.Fatalf("CPEs = %v", got)
+			}
+			def := upProdDefinition(t, st)
+			for _, f := range []string{"cpe_vendor", "cpe_product", "cpe_part"} {
+				if strings.Contains(def, f) {
+					t.Fatalf("the definition has its own %s: %s", f, def)
+				}
+			}
+		})
+	}
+}
+
+// An application name with the vendor and product of an upstream o: pair is a second name.
+func TestMapSameVendorProductOntoAnUpstreamOSPair(t *testing.T) {
+	const osName = "cpe:2.3:o:foo:daemon:*:*:*:*:*:*:*:*"
+	const appName = "cpe:2.3:a:foo:daemon:*:*:*:*:*:*:*:*"
+	st := setupUpstreamPair(t, osName)
+	if _, err := st.MapNmapEntryToProduct(t.Context(), store.MapNmapEntryRequest{Kind: nmap.KindCPE, Key: appName, ProductKey: "up-prod"},
+		"admin", at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	got := upProdCPEs(t, st)
+	if !slices.Contains(got, osName) || !slices.Contains(got, appName) {
+		t.Fatalf("CPEs = %v", got)
+	}
+	def := upProdDefinition(t, st)
+	if !strings.Contains(def, "cpe_aliases") || strings.Contains(def, "cpe_vendor") || strings.Contains(def, "cpe_part") {
+		t.Fatalf("definition: %s", def)
+	}
+}
+
+// The part of an entry without a pair is empty; with a pair it is the pair's.
+func TestEntryPartIsEmptyWithoutAPair(t *testing.T) {
+	st := setupUpstreamPair(t, "cpe:2.3:o:foo:daemon:*:*:*:*:*:*:*:*")
+	if _, err := st.Import(t.Context(), source.Batch{Source: source.Wappalyzer, Version: "w2", Records: []source.Record{
+		rec("technology", "Up Prod", `{"cpe":"cpe:2.3:o:foo:daemon:*:*:*:*:*:*:*:*"}`),
+		rec("technology", "No Pair", `{}`)}}, nil, "cli", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Merge(t.Context(), 0, at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"up-prod": "o", "no-pair": ""} {
+		d, err := st.Entry(t.Context(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.CPEPart != want {
+			t.Errorf("%s detail part = %q, want %q", key, d.CPEPart, want)
+		}
+	}
+	rows, _, err := st.Entries(t.Context(), store.EntryFilter{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		want := map[string]string{"up-prod": "o", "no-pair": ""}[r.Key]
+		if (r.Key == "up-prod" || r.Key == "no-pair") && r.CPEPart != want {
+			t.Errorf("%s row part = %q, want %q", r.Key, r.CPEPart, want)
+		}
+	}
+}

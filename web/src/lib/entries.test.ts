@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cpeFilterPreview, deliveryLabel, emptyFilters, entriesHref, hasCpeFilter, replacementChoices, replacementSearch, fieldLabel, fieldValueText, filtersFromURL, methodLabel, relationTarget, sourceLabel, sourceLabels, sourceOptions, ynLabel } from './entries';
+import { cpeFilterPreview, cpeSheetPart, deliveryLabel, emptyFilters, entriesHref, hasCpeFilter, replacementChoices, replacementSearch, fieldLabel, fieldValueText, filtersFromURL, methodLabel, relationTarget, sourceLabel, sourceLabels, sourceOptions, ynLabel } from './entries';
 
 describe('entries helpers', () => {
 	it('builds the address of a filtered list and reads it back', () => {
@@ -18,6 +18,17 @@ describe('entries helpers', () => {
 		expect(hasCpeFilter(emptyFilters)).toBe(false);
 		expect(cpeFilterPreview('a', 'apache', 'http_server')).toBe('cpe:2.3:a:apache:http_server:*:*:*:*:*:*:*:*');
 		expect(cpeFilterPreview('a', 'apache', '')).toBe('cpe:2.3:a:apache:*:*:*:*:*:*:*:*:*');
+		expect(cpeFilterPreview('o', 'linux', 'linux_kernel')).toBe('cpe:2.3:o:linux:linux_kernel:*:*:*:*:*:*:*:*');
+		expect(cpeFilterPreview('h', 'cisco', '')).toBe('cpe:2.3:h:cisco:*:*:*:*:*:*:*:*:*');
+		expect(cpeFilterPreview('', '', '')).toBe('cpe:2.3:*:*:*:*:*:*:*:*:*:*:*');
+	});
+	it('opens the CPE filter sheet on application only when no CPE filter is active', () => {
+		expect(cpeSheetPart('', '', '')).toBe('a');
+		expect(cpeSheetPart('o', 'linux', '')).toBe('o');
+		expect(cpeSheetPart('h', '', '')).toBe('h');
+		// any part + a vendor stays any part: it also matches the vendor's o: and h: names
+		expect(cpeSheetPart('', 'linux', '')).toBe('');
+		expect(cpeSheetPart('', 'linux', 'linux_kernel')).toBe('');
 	});
 	it('labels methods and sources', () => {
 		expect(methodLabel('scriptSrc')).toBe('Script address');

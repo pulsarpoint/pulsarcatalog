@@ -1,0 +1,10 @@
+{
+  "name": "RouterOS",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "mikrotik",
+  "cpe_product": "routeros",
+  "categories": [
+    28
+  ]
+}

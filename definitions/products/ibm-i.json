@@ -1,0 +1,13 @@
+{
+  "name": "IBM i",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "ibm",
+  "cpe_product": "os_400",
+  "cpe_aliases": [
+    "cpe:2.3:o:ibm:i:*:*:*:*:*:*:*:*"
+  ],
+  "categories": [
+    28
+  ]
+}

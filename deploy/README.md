@@ -162,6 +162,12 @@ import, a merge or a person's request; it shows its last error and is tried agai
   target's bucket. A backup is refused into any location's bucket.
 - Removing a target only takes it off the list: its bucket keeps every file, so its readers keep
   the last version pushed there until the files are deleted in the store itself.
+- Since the change of 2026-12-18 a product's `"cpes"` carry operating-system (`o`) and hardware
+  (`h`) CPE names besides application (`a`) names. A reader that accepts only `a` names refuses
+  the whole catalogue and keeps the version it had (PulsarProtect does until its matching
+  upgrade). Upgrade such a reader before a PulsarCatalog with this change is deployed, and check
+  every reader of every location (PulsarProtect on R2, companycollect's services on RustFS)
+  for this before the deploy.
 
 #### The upgrade that removes the switches (migration 0034)
 

@@ -1,0 +1,10 @@
+{
+  "name": "Mageia",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "mageia",
+  "cpe_product": "mageia",
+  "categories": [
+    28
+  ]
+}
