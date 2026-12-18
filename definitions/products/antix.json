@@ -1,0 +1,10 @@
+{
+  "name": "antiX",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "antixlinux",
+  "cpe_product": "antix_linux",
+  "categories": [
+    28
+  ]
+}

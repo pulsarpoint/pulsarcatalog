@@ -1,0 +1,10 @@
+{
+  "name": "CentOS Stream",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "centos",
+  "cpe_product": "stream",
+  "categories": [
+    28
+  ]
+}

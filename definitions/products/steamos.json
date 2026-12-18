@@ -1,0 +1,10 @@
+{
+  "name": "SteamOS",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "valvesoftware",
+  "cpe_product": "steamos",
+  "categories": [
+    28
+  ]
+}

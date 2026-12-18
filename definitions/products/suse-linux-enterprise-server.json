@@ -1,0 +1,14 @@
+{
+  "name": "SUSE Linux Enterprise Server",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "suse",
+  "cpe_product": "linux_enterprise_server",
+  "cpe_aliases": [
+    "cpe:2.3:o:suse:sles:*:*:*:*:*:*:*:*",
+    "cpe:2.3:o:suse:suse_linux_enterprise_server:*:*:*:*:*:*:*:*"
+  ],
+  "categories": [
+    28
+  ]
+}

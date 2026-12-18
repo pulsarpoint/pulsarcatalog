@@ -1,0 +1,6 @@
+{
+  "name": "SunOS",
+  "cpe_aliases": [
+    "cpe:2.3:o:sun:sunos:*:*:*:*:*:*:*:*"
+  ]
+}

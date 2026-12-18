@@ -1,0 +1,10 @@
+{
+  "name": "Linux Mint",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "linuxmint",
+  "cpe_product": "linuxmint",
+  "categories": [
+    28
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "name": "EuroLinux",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "eurolinux",
+  "cpe_product": "eurolinux",
+  "categories": [
+    28
+  ]
+}

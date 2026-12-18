@@ -1,0 +1,14 @@
+{
+  "name": "macOS",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "apple",
+  "cpe_product": "macos",
+  "cpe_aliases": [
+    "cpe:2.3:o:apple:mac_os_x:*:*:*:*:*:*:*:*",
+    "cpe:2.3:o:apple:mac_os:*:*:*:*:*:*:*:*"
+  ],
+  "categories": [
+    28
+  ]
+}

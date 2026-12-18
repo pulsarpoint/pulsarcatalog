@@ -1,0 +1,10 @@
+{
+  "name": "iPadOS",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "apple",
+  "cpe_product": "ipados",
+  "categories": [
+    28
+  ]
+}

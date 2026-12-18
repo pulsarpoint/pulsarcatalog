@@ -1,0 +1,10 @@
+{
+  "name": "Ubicom IPOS",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "ubicom",
+  "cpe_product": "ipos",
+  "categories": [
+    28
+  ]
+}

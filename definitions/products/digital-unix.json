@@ -1,0 +1,10 @@
+{
+  "name": "Digital UNIX",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "dec",
+  "cpe_product": "digital_unix",
+  "categories": [
+    28
+  ]
+}

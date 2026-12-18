@@ -1,0 +1,10 @@
+{
+  "name": "VxWorks",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "windriver",
+  "cpe_product": "vxworks",
+  "categories": [
+    28
+  ]
+}

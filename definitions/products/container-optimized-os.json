@@ -1,0 +1,10 @@
+{
+  "name": "Container-Optimized OS",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "google",
+  "cpe_product": "container-optimized_os",
+  "categories": [
+    28
+  ]
+}

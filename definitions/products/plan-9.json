@@ -1,0 +1,10 @@
+{
+  "name": "Plan 9",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "belllabs",
+  "cpe_product": "plan_9",
+  "categories": [
+    28
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "name": "ESXi",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "vmware",
+  "cpe_product": "esxi",
+  "categories": [
+    28
+  ]
+}

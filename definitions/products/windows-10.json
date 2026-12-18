@@ -1,0 +1,10 @@
+{
+  "name": "Windows 10",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "microsoft",
+  "cpe_product": "windows_10",
+  "categories": [
+    28
+  ]
+}

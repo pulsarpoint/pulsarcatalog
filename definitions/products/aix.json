@@ -1,0 +1,10 @@
+{
+  "name": "AIX",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "ibm",
+  "cpe_product": "aix",
+  "categories": [
+    28
+  ]
+}

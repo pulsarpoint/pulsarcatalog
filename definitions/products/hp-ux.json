@@ -1,0 +1,10 @@
+{
+  "name": "HP-UX",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "hp",
+  "cpe_product": "hp-ux",
+  "categories": [
+    28
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "name": "SUSE Linux Enterprise Micro",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "suse",
+  "cpe_product": "linux_enterprise_micro",
+  "categories": [
+    28
+  ]
+}

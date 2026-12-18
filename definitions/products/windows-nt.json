@@ -1,0 +1,10 @@
+{
+  "name": "Windows NT",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "microsoft",
+  "cpe_product": "windows_nt",
+  "categories": [
+    28
+  ]
+}

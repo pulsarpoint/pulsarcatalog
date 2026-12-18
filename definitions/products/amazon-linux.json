@@ -1,0 +1,13 @@
+{
+  "name": "Amazon Linux",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "amazon",
+  "cpe_product": "amazon_linux",
+  "cpe_aliases": [
+    "cpe:2.3:o:amazon:linux:*:*:*:*:*:*:*:*"
+  ],
+  "categories": [
+    28
+  ]
+}

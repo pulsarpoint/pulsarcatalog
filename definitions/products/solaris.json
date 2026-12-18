@@ -1,0 +1,13 @@
+{
+  "name": "Solaris",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "oracle",
+  "cpe_product": "solaris",
+  "cpe_aliases": [
+    "cpe:2.3:o:sun:solaris:*:*:*:*:*:*:*:*"
+  ],
+  "categories": [
+    28
+  ]
+}

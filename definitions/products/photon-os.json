@@ -1,0 +1,10 @@
+{
+  "name": "Photon OS",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "vmware",
+  "cpe_product": "photon_os",
+  "categories": [
+    28
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Red Hat Enterprise Linux",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "redhat",
+  "cpe_product": "enterprise_linux",
+  "categories": [
+    28
+  ]
+}

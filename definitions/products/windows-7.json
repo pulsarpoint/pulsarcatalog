@@ -1,0 +1,10 @@
+{
+  "name": "Windows 7",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "microsoft",
+  "cpe_product": "windows_7",
+  "categories": [
+    28
+  ]
+}

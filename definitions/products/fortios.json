@@ -1,0 +1,10 @@
+{
+  "name": "FortiOS",
+  "delivery": "self_hosted",
+  "cpe_part": "o",
+  "cpe_vendor": "fortinet",
+  "cpe_product": "fortios",
+  "categories": [
+    28
+  ]
+}
