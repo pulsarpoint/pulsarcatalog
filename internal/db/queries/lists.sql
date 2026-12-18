@@ -9,7 +9,7 @@
 -- wappalyzer); the icon filter is 'yes' (a stored file), 'no' or '' (any). The vendors list does
 -- the same with the vendor's logo.
 -- name: ListEntries :many
-SELECT p.key, p.name, p.name_from, p.cpe_part, p.vendor_key, v.name AS vendor_name, p.saas, p.oss, p.protocol, p.delivery, to_jsonb(p.sources) AS sources,
+SELECT p.key, p.name, p.name_from, p.cpe_part, p.cpe_vendor, p.vendor_key, v.name AS vendor_name, p.saas, p.oss, p.protocol, p.delivery, to_jsonb(p.sources) AS sources,
     p.methods, p.detection_count, p.service_count, p.disagreement_count, p.first_seen, p.retired_at,
     p.replaced_by, r.name AS replaced_by_name, p.icon,
     COALESCE((SELECT ir.sha256 FROM icon_refs ir WHERE ir.kind = 'product' AND ir.name = p.icon

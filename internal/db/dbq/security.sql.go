@@ -488,7 +488,7 @@ type CVEMatchesRow struct {
 }
 
 // A CVE's CPE match rows by source and order, each with the catalogue product that owns its
-// application CPE, if one does. configuration_ord and affected_entry are NULL when the row has
+// CPE name (same part, vendor and product), if one does. configuration_ord and affected_entry are NULL when the row has
 // none (see CVEConfigurations and the CVE's "affected" rows). pending says the row was not read
 // since the last upgrade, so it may lack its conditions and its entry: a row of the record ('cna',
 // 'adp') whose record_hash is empty, a row of the NVD whose item_hash is empty; no sec_cves or
@@ -1170,7 +1170,7 @@ type EntryEOLProductsRow struct {
 	Link  string
 }
 
-// The end-of-life products that name an application CPE of a catalogue product.
+// The end-of-life products that name a CPE name of a catalogue product.
 func (q *Queries) EntryEOLProducts(ctx context.Context, productKey string) ([]EntryEOLProductsRow, error) {
 	rows, err := q.db.QueryContext(ctx, entryEOLProducts, productKey)
 	if err != nil {
@@ -1933,7 +1933,7 @@ type ListCVEsOfProductRow struct {
 // TestCVEsUseIndexesInAGenericPlan).
 //
 // Every list returns the same row: the score and severity are NVD's when NVD has a score, else
-// the record's; score_source says whose. "Linked" is an application CPE of a catalogue product
+// the record's; score_source says whose. "Linked" is a CPE name of a catalogue product (same part, vendor and product)
 // (the view sec_product_cves, written out so the CVE's id reaches sec_cpe_matches' key).
 //
 // The order is a column (@sort) and a direction (@sign: -1 the newest or highest first, 1 the
@@ -2466,9 +2466,10 @@ type ListCVEsWithExploitLinkedRow struct {
 
 // The CVEs at a level of exploit evidence or stronger that are of a catalogue product (linked):
 // ListCVEsWithExploit with linked a plain condition. The planner turns the EXISTS into a join
-// from its small side: the catalogue products' application CPEs (product_cpes, then
+// from its small side: the catalogue products' CPE names (product_cpes, then
 // sec_cpe_matches_product, the distinct CVEs: 3,863 published on the full import, against
-// 77,582 at level 2 or more), then each one's level by sec_exploit_levels_level and the CVE by
+// 77,582 at level 2 or more; the 3,863 was measured on 2026-12 data before operating-system
+// products existed, and the linked set is much larger with them), then each one's level by sec_exploit_levels_level and the CVE by
 // its key. Measured with ListCVEsWithExploit, the same cases (in ms): custom plans (estimated
 // 2,295 to 3,500) 4 to 23, the count (2,289 to 3,118) 3 to 12; generic plans (2,667; the count
 // 2,658) 7 to 23, the count 7 to 17. Driving from the linked side instead (a DISTINCT subquery

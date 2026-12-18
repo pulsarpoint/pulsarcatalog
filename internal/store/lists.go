@@ -152,7 +152,7 @@ func (s *Store) Entries(ctx context.Context, f EntryFilter, page int64) ([]Entry
 		if err := json.Unmarshal(r.Methods, &m); err != nil {
 			return nil, false, errors.New("an entry's methods are not readable")
 		}
-		out[i] = EntryRow{Key: r.Key, Name: r.Name, NameFrom: r.NameFrom, CPEPart: r.CpePart, Vendor: vendorRef(r.VendorKey, r.VendorName),
+		out[i] = EntryRow{Key: r.Key, Name: r.Name, NameFrom: r.NameFrom, CPEPart: partOfPair(r.CpePart, r.CpeVendor), Vendor: vendorRef(r.VendorKey, r.VendorName),
 			Categories: strs(r.CategoryNames), SaaS: nullBool(r.Saas), OSS: nullBool(r.Oss), Protocol: r.Protocol, Delivery: r.Delivery,
 			Sources: strs(r.Sources), Methods: m, DetectionCount: int(r.DetectionCount), ServiceCount: int(r.ServiceCount),
 			DisagreementCount: int(r.DisagreementCount), FirstSeen: r.FirstSeen.UTC(), Retired: r.RetiredAt.Valid,
@@ -175,6 +175,15 @@ func (s *Store) CountEntries(ctx context.Context, f EntryFilter) (int64, error) 
 		Method: p.Method, Category: p.Category, Vendor: p.Vendor, HasService: p.HasService, NoVendor: p.NoVendor,
 		NoDetection: p.NoDetection, Disagree: p.Disagree, Protocol: p.Protocol, Icon: p.Icon})
 	return n, db.CleanError(err)
+}
+
+// partOfPair is the part to show for an entry's primary CPE pair: empty when the entry has
+// no pair (the column holds 'a' for those).
+func partOfPair(part, vendor string) string {
+	if vendor == "" {
+		return ""
+	}
+	return part
 }
 
 // CPEPartOption describes one CPE part ('a', 'h', 'o') and how many entries match it.
@@ -426,7 +435,7 @@ func (s *Store) Entry(ctx context.Context, key string) (EntryDetail, error) {
 	}
 	d := EntryDetail{Key: p.Key, Name: p.Name, NameFrom: p.NameFrom, Description: p.Description, Website: p.Website,
 		Icon: p.Icon, IconSHA256: p.IconSha256, SaaS: nullBool(p.Saas), OSS: nullBool(p.Oss), Protocol: p.Protocol, Delivery: p.Delivery, Pricing: strs(p.Pricing),
-		CPEPart: p.CpePart, CPEVendor: p.CpeVendor, CPEProduct: p.CpeProduct, Sources: strs(p.Sources), Methods: m,
+		CPEPart: partOfPair(p.CpePart, p.CpeVendor), CPEVendor: p.CpeVendor, CPEProduct: p.CpeProduct, Sources: strs(p.Sources), Methods: m,
 		DetectionCount: int(p.DetectionCount), ServiceCount: int(p.ServiceCount), DisagreementCount: int(p.DisagreementCount),
 		FirstSeen: p.FirstSeen.UTC(), Retired: p.RetiredAt.Valid, RetiredAt: nullTime(p.RetiredAt),
 		Vendor: vendorRef(p.VendorKey, p.VendorName)}

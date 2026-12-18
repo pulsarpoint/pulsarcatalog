@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -501,7 +502,27 @@ func (s *Store) removeClaimFromLocalProductInTx(ctx context.Context, q *dbq.Quer
 	if err != nil {
 		return 0, false, fmt.Errorf("unmap nmap entry: %w", err)
 	}
-	removed, err := removeClaimFromProduct(&prod, kind, key)
+	// An upstream pair is one the merged product has that the local file does not give;
+	// the map action reads it from the same row.
+	hasUpstreamPair := false
+	if row, err := q.EntryProduct(ctx, productKey); err == nil {
+		if mv, mp := strings.TrimSpace(row.CpeVendor), strings.TrimSpace(row.CpeProduct); mv != "" && mp != "" {
+			lv, lp, lpart := "", "", "a"
+			if prod.CPEVendor != nil {
+				lv = strings.TrimSpace(*prod.CPEVendor)
+			}
+			if prod.CPEProduct != nil {
+				lp = strings.TrimSpace(*prod.CPEProduct)
+			}
+			if prod.CPEPart != nil {
+				lpart = *prod.CPEPart
+			}
+			hasUpstreamPair = !(lv == mv && lp == mp && lpart == cmp.Or(row.CpePart, "a"))
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return 0, false, db.CleanError(err)
+	}
+	removed, err := removeClaimFromProduct(&prod, kind, key, hasUpstreamPair)
 	if err != nil {
 		return 0, false, fmt.Errorf("%w: %v", ErrBadInput, err)
 	}
@@ -522,7 +543,9 @@ func (s *Store) removeClaimFromLocalProductInTx(ctx context.Context, q *dbq.Quer
 	return importID, true, nil
 }
 
-func removeClaimFromProduct(prod *local.Product, kind, key string) (bool, error) {
+// removeClaimFromProduct removes a claim from p. An alias is promoted to the local pair
+// only when the product has no pair from an upstream source (hasUpstreamPair).
+func removeClaimFromProduct(prod *local.Product, kind, key string, hasUpstreamPair bool) (bool, error) {
 	switch kind {
 	case nmap.KindCPE:
 		target, err := cpe.ParseProductClaim(key)
@@ -558,7 +581,7 @@ func removeClaimFromProduct(prod *local.Product, kind, key string) (bool, error)
 		slices.Sort(prod.CPEAliases)
 		noLocalPrimary := (prod.CPEVendor == nil || strings.TrimSpace(*prod.CPEVendor) == "") &&
 			(prod.CPEProduct == nil || strings.TrimSpace(*prod.CPEProduct) == "")
-		if removed && noLocalPrimary && len(prod.CPEAliases) > 0 {
+		if removed && noLocalPrimary && !hasUpstreamPair && len(prod.CPEAliases) > 0 {
 			if k, err := cpe.ParseProductClaim(prod.CPEAliases[0]); err == nil {
 				v, p := k.Vendor(), k.Product()
 				prod.CPEVendor = &v

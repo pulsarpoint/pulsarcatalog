@@ -109,12 +109,6 @@ location, each on its own: a target that fails or hangs holds back neither the o
 import, a merge or a person's request; it shows its last error and is tried again on every
 5-minute tick and by its Publish button.
 
-This version publishes a product's operating-system (`o`) and hardware (`h`) CPE names in `"cpes"`,
-besides its application (`a`) names. A PulsarProtect that does not accept them refuses the whole
-catalogue and keeps the version it had. So upgrade every PulsarProtect installation first, then
-deploy this PulsarCatalog version; an installation not yet upgraded stays on its last catalogue
-until it is.
-
 - The key a target is given needs to read, list and write under its prefix (`v1/latest.json`,
   `v1/versions/`, `v1/icons/`; the list is for Publish's repair of icon objects). Readers get
   keys of their own: PulsarProtect a read-only key on the R2 target, companycollect's services
@@ -168,6 +162,12 @@ until it is.
   target's bucket. A backup is refused into any location's bucket.
 - Removing a target only takes it off the list: its bucket keeps every file, so its readers keep
   the last version pushed there until the files are deleted in the store itself.
+- Since the change of 2026-12-18 a product's `"cpes"` carry operating-system (`o`) and hardware
+  (`h`) CPE names besides application (`a`) names. A reader that accepts only `a` names refuses
+  the whole catalogue and keeps the version it had (PulsarProtect does until its matching
+  upgrade). Upgrade such a reader before a PulsarCatalog with this change is deployed, and check
+  every reader of every location (PulsarProtect on R2, companycollect's services on RustFS)
+  for this before the deploy.
 
 #### The upgrade that removes the switches (migration 0034)
 
