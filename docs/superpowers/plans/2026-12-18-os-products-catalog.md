@@ -4,7 +4,7 @@
 
 **Goal:** A catalogue product can own an operating-system (or hardware) CPE name, from the import to the published catalogue, and the operating systems the catalogue lacks exist as definition files.
 
-**Architecture:** A CPE name of a product gets a part (`a`, `o`, `h`) as a column and as a third key field (`cpe.ProductKey`). The part travels: source readers → merge → `product_cpes` → lists, security joins and the publisher. A switch keeps names other than `a` out of the published catalogue until readers accept them.
+**Architecture:** A CPE name of a product gets a part (`a`, `o`, `h`) as a column and as a third key field (`cpe.ProductKey`). The part travels: source readers → merge → `product_cpes` → lists, security joins and the publisher, which always writes the real part (no switch: see Task 6).
 
 **Tech Stack:** Go, PostgreSQL (golang-migrate, sqlc: `make gen`, `make sqlc-check`), SvelteKit in `web/` (`pnpm --dir web check`, `pnpm --dir web test`).
 
@@ -15,7 +15,7 @@
 - `cpe.ApplicationKey`, `cpe.NewApplicationKey`, `cpe.ParseProductClaim` and `Name.ApplicationKey` keep their signatures and behaviour exactly: another repository builds against them.
 - An `a:` name and an `o:` name with the same vendor and product are different names everywhere: duplicate checks, the contested-claim rule, every SQL join.
 - A name whose part is not `a` is never written, shown or published as `a`.
-- With the switch off (`PC_PUBLISH_OS_CPES` unset or `off`), a catalogue whose products own only `a:` names is published byte for byte as today. The format stays `pulsarcatalog/v1`; no published object gets a new field.
+- A catalogue whose products own only `a:` names is published byte for byte as today. The format stays `pulsarcatalog/v1`; no published object gets a new field. (Tasks 2's switch `PC_PUBLISH_OS_CPES` is removed again by Task 6, on the owner's decision.)
 - Never edit a migration that exists (0001–0038). The new one is `0039_product_cpe_part` with an `.up.sql` and a `.down.sql`.
 - Never edit `web/src/lib/secui/` or `testdata/published/`.
 - The nmap import, the nmap mappings store and its page stay application-only: where their code compares a product's own pair with an application key, a pair whose part is not `a` is never equal to it and is never replaced or removed by them.
@@ -27,7 +27,7 @@
 
 1. A product whose own pair is `o:` meets the nmap mapping actions (map, unmap, create product): the `o:` pair must survive untouched and an added application name must go to `cpe_aliases`. Test in Task 3.
 2. `a:v:p` on one product and `o:v:p` on another: both keep their name through merge, storage and the lists; neither is reported as contested. Tests in Tasks 2 and 3.
-3. The switch off with `o:` rows in the database: the published `"cpes"` holds no `o:` string and no `a:` string made from an `o:` row; a product whose only name is `o:` publishes no `"cpes"` entry at all. Test in Task 2.
+3. `o:` rows in the database: the published `"cpes"` holds the `o:` string and never an `a:` string made from an `o:` row. Test in Task 6.
 4. A CVE match row of part `a` for `linux:linux_kernel` must not appear in the CVE list of the product that owns `o:linux:linux_kernel` (and the reverse). Test in Task 4.
 5. A definition file with `cpe_part` but no pair, with an unknown part, or with the explicit clearing form (both `""`) together with `cpe_part`: refused with a message that names the field. Test in Task 3.
 
@@ -260,3 +260,22 @@ One more file differs: `sunos.json` is `{"name": "SunOS", "cpe_aliases": ["cpe:2
 - [ ] **Step 3: Write the files** and the README sentence.
 - [ ] **Step 4: Run** `./definitions/`, `./internal/sources/local/`, and every test outside those two packages that reads the real `definitions` package (find them with `grep -rln '"github.com/pulsarpoint/pulsarcatalog/definitions"' --include='*_test.go' internal cmd`; skip files with the build tags `fixtures` and `measure`), one command at a time. A test that fails because it counts the definitions' products is corrected to the new count; any other failure is reported, not worked around.
 - [ ] **Step 5: Commit** `feat(definitions): 73 operating-system products with their CPE names`.
+
+---
+
+### Task 6: No publish switch
+
+Added on 2026-12-18 after Task 2 was built: the owner decided against the switch. Operating-system and hardware names are always published.
+
+**Files:**
+- Modify: `internal/publish/snapshot.go`, `internal/store/publish.go`, `internal/catalog/catalog.go`, `internal/config/config.go`, `cmd/pulsarcatalog/` (where the option is passed), and every test and test helper that passes `publish.Options{}`
+- Modify: `deploy/ansible/roles/pulsarcatalog/templates/env.j2`, `deploy/ansible/group_vars/pulsarcatalog_servers/main.yml`, `deploy/README.md`
+
+**Interfaces — Produces:** `publish.Build(ctx, q, sources)` and `(*store.Store).PublishSnapshot(ctx)` with the signatures they had before Task 2. `publish.Options`, `catalog.WithPublishOptions`, `config.Config.PublishOSCPEs`, the env variable `PC_PUBLISH_OS_CPES` and the Ansible variable `pulsarcatalog_publish_os_cpes` no longer exist anywhere (`grep -rn 'PUBLISH_OS_CPES\|publish_os_cpes\|PublishOSCPEs\|NonApplicationCPEs\|WithPublishOptions' --include='*' . ` outside `docs/` and `.superpowers/` finds nothing).
+
+- [ ] **Step 1: Change the publisher tests:** a product owning `{o, canonical, ubuntu_linux}` publishes `cpe:2.3:o:canonical:ubuntu_linux:*:*:*:*:*:*:*:*`; a product owning `{a, canonical, ubuntu_linux}` publishes the `a:` string; no test mentions a switch. Remove the config tests of the variable.
+- [ ] **Step 2: Remove** the option, its wiring, the config field, the env line and the Ansible variable.
+- [ ] **Step 3: `deploy/README.md`:** replace the switch's paragraph with the deploy rule: this version publishes operating-system and hardware CPE names in `"cpes"`; a PulsarProtect that does not accept them refuses the whole catalogue and keeps the version it had; so upgrade every PulsarProtect installation first, then deploy this PulsarCatalog version; an installation not yet upgraded stays on its last catalogue until it is.
+- [ ] **Step 4: Run** `./internal/publish/`, `./internal/config/`, `./internal/catalog/ -run 'Publish'`, `./internal/store/ -run 'Publish|CPE'`, one at a time; `make fmt-check`; `go build ./...`; `go vet ./internal/... ./cmd/...`; `go vet -tags fixtures ./internal/catalog/` and `go vet -tags measure ./internal/catalog/` if those tags exist there.
+- [ ] **Step 5: Commit** `refactor: operating-system CPE names are always published (no PC_PUBLISH_OS_CPES)`.
+

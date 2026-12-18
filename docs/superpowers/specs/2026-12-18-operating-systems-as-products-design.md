@@ -30,16 +30,16 @@ package from this repository).
 2. The operating systems the catalogue already has get their names back, and the ones it
    lacks are added as definition files.
 3. The catalogue's own pages show an operating-system product's CVEs and end-of-life dates.
-4. Nothing an existing reader receives changes until a switch is turned on.
+4. A catalogue whose products own only application names is published exactly as today.
 
 ## Not in this work
 
 - The nmap import and the "nmap mappings" page stay application-only (operating-system names
   from nmap are the next step).
 - The published format name stays `pulsarcatalog/v1`; no product gets a new field.
-- `testdata/published/` is not rebuilt (the owner has uncommitted work in those files; with
-  the switch off the fixtures would only gain products, and `TestThePublishedFixtures` checks
-  the committed files against themselves).
+- `testdata/published/` is not rebuilt (the owner has uncommitted work in those files;
+  `TestThePublishedFixtures` checks the committed files against themselves). The fixtures are
+  rebuilt with the PulsarProtect part, which needs operating-system names in them.
 - `web/src/lib/secui/` is not edited (it is the folder PulsarProtect copies).
 - Release-specific Windows names (`windows_10_22h2`, `windows_11_24h2`, …) are owned by no
   product. They are versions written into a product name; how to treat them is decided with
@@ -50,8 +50,8 @@ package from this repository).
 - An application name and an operating-system name with the same vendor and product must
   never be treated as the same name (they are different CPE names): not in the duplicate
   check, not in the contested-claim rule, not in a security join.
-- With the switch off, the published bytes of a catalogue whose products own only `a:` names
-  are exactly what they are today.
+- The published bytes of a catalogue whose products own only `a:` names are exactly what
+  they are today.
 - A name that is not `a` is never published as `a`.
 
 ## Design
@@ -75,11 +75,13 @@ product) everywhere, including "two living products claim the same name, so neit
 The field text of `cpe` stays `vendor:product` for an application name, so no existing product
 shows a changed field; another part is written `o:vendor:product`.
 
-**Publishing.** The `"cpes"` array carries each name with its real part. A switch,
-`PC_PUBLISH_OS_CPES` (`on` or `off`, unset is `off`), decides whether names other than `a` are
-published at all. It exists because today's PulsarProtect refuses a whole catalogue that
-holds one name that is not `a` (it then keeps the version it had). The switch is turned on
-only after every reader is upgraded. This follows the precedent of `PC_PUBLISH_PRODUCT_CPES`.
+**Publishing.** The `"cpes"` array carries each name with its real part, always. There is
+no switch (the owner's decision, 2026-12-18: a switch would only be one more setting to
+remember and remove). What replaces it is a deploy rule, written in `deploy/README.md`:
+today's PulsarProtect refuses a whole catalogue that holds one name that is not `a` and keeps
+the version it had, so every PulsarProtect installation is upgraded to a version that accepts
+the part before this PulsarCatalog version is deployed. An installation that is not yet
+upgraded stays on its last catalogue until it is; nothing is lost.
 
 **Telling an operating system.** A product is an operating system when it owns an `o:` name.
 No new product field: today's reader refuses unknown fields.
